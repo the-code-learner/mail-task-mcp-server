@@ -247,9 +247,55 @@ def install_tracked_links_webgui_v984(app: Any, base: Any, core: Any) -> None:
             )
         return RedirectResponse(_redirect(owner, project, "Tracked link revoked"),status_code=303)
 
+    async def reveal(request: Request) -> Response:
+        """Read-only capability disclosure only after verified explicit POST."""
+        form, error = await base._verified_form(request)
+        if error is not None:
+            return error
+        try:
+            owner, project = _scope(form, base)
+            link_id = str(form.get("tracked_link_id") or "").strip()
+            if not link_id or len(link_id) > 200:
+                raise ValueError("Invalid tracked link")
+            result = core.list_tracked_links(
+                owner_id=owner, project_id=project,
+                active_only=False, limit=500,
+            )
+            if not isinstance(result, dict) or result.get("ok") is not True:
+                raise ValueError("Tracked link lookup failed")
+            item = next(
+                (x for x in result.get("links", [])
+                 if isinstance(x, dict) and str(x.get("id") or "") == link_id
+                 and str(x.get("owner_id") or "") == owner
+                 and str(x.get("project_id") or "") == str(project or "")),
+                None,
+            )
+            if item is None:
+                raise ValueError("Tracked link not found")
+            url = str(item.get("tracked_url") or "")
+            if not url:
+                raise ValueError("Tracked link unavailable")
+            dest = str(item.get("destination_url") or "")
+        except (ValueError, KeyError, TypeError):
+            return PlainTextResponse("Tracked link not available", status_code=404)
+        # No <a>, images, redirects or resource fetches. The browser only sees
+        # the URL after the authorized administrator explicitly presses Reveal.
+        return PlainTextResponse(
+            "Tracked URL (explicit display, not requested):\n" + url
+            + ("\n\nDestination:\n" + dest if dest else "") + "\n",
+            headers={
+                "Cache-Control": "no-store, max-age=0",
+                "Content-Security-Policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+                "X-Robots-Tag": "noindex, nofollow, noarchive",
+            },
+        )
+
     index = next(
         (i for i, route in enumerate(app.router.routes) if isinstance(route, Mount)),
         len(app.router.routes),
     )
     app.router.routes.insert(index, Route("/dashboard/tracked-links/create", create, methods=["POST"]))
     app.router.routes.insert(index+1, Route("/dashboard/tracked-links/revoke", revoke, methods=["POST"]))
+    app.router.routes.insert(index+2, Route("/dashboard/tracked-links/reveal", reveal, methods=["POST"]))
