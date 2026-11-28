@@ -203,6 +203,22 @@ def _technical_details(inventory: dict[str, Any], proxy: dict[str, Any]) -> str:
 <div class="scroll v963-url-table"><table><thead><tr><th>URL</th><th>Domain</th><th>Source</th><th>Source snippet</th><th>Anchor</th><th>Classification</th><th>Tracking</th><th>Declared size</th><th>Cache / proxy</th><th>Redirect</th><th>Observed / inferred</th></tr></thead><tbody>{''.join(rows) or '<tr><td colspan="11" class="muted">No URL found.</td></tr>'}</tbody></table></div></details>'''
 
 
+def _url_reveal_form(base: Any, account_id: str, mailbox: str, uid: str) -> str:
+    """The form itself contains no original URL or link capability."""
+    return (
+        '<form method="post" action="/dashboard/inbox/reveal-urls" target="_blank" '
+        'class="v963-explicit-urls">'
+        '<input type="hidden" name="csrf" value="' + escape(str(base._csrf_value()), quote=True) + '">'
+        '<input type="hidden" name="account_id" value="' + escape(account_id, quote=True) + '">'
+        '<input type="hidden" name="mailbox" value="' + escape(mailbox, quote=True) + '">'
+        '<input type="hidden" name="uid" value="' + escape(uid, quote=True) + '">'
+        '<button type="submit">Reveal original URLs (explicit)</button>'
+        '<span class="small muted">Only this action reveals original URLs in a separate '
+        'plain-text page. No link is automatically fetched by Postmaster.</span>'
+        '</form>'
+    )
+
+
 def _allow_passive(row: dict[str, Any]) -> bool:
     source = str(row.get("source_type") or "").casefold()
     if source in {"img src", "source src", "video poster", "style url()", "style-block url()"}:
@@ -378,7 +394,8 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
     body_text = str(detail.get("body") or "")
     inventory = attach_cache_state(inventory_message(body_html, body_text), base.mailbox_cache_store(), account_id=account_id, mailbox=mailbox, uid=uid)
     proxy = base.privacy_proxy_store().status()
-    safe = safe_email_html(body_html) if body_html else f'<pre>{escape(body_text[:100000])}</pre>'
+    safe = (hide_urls_in_safe_html(safe_email_html(body_html)) if body_html
+            else f'<pre>{escape(hide_url_text(body_text[:100000]))}</pre>')
     close = _href(params, message_uid=None, compose_mode=None, full_html=None, full_html_intent=None)
     action_base = {**params, "message_uid": uid}
     buttons = []
@@ -432,7 +449,7 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
     if compose_mode in {"reply", "reply_all", "forward"}:
         compose = _thread_compose(base, account_id, mailbox, uid, compose_mode, raw, body_text, role=role, body_html=body_html)
     counterpart = str(detail.get("to") if role == "sent" else detail.get("from") or "")
-    return f'''<div class="v963-detail"><div class="v963-inbox-head"><div><h3>{escape(str(detail.get('subject') or 'Message'))}</h3><p class="small muted">{escape('To' if role == 'sent' else 'From')}: {escape(counterpart)} · {escape(str(detail.get('date') or ''))}</p></div><a data-v960-fragment="inbox" href="{escape(close, quote=True)}">Close</a></div><div class="v963-detail-actions">{''.join(buttons)}</div>{mode_label}{warning}{body_view}{_technical_details(inventory, proxy)}{compose}</div>'''
+    return f'''<div class="v963-detail"><div class="v963-inbox-head"><div><h3>{escape(str(detail.get('subject') or 'Message'))}</h3><p class="small muted">{escape('To' if role == 'sent' else 'From')}: {escape(counterpart)} · {escape(str(detail.get('date') or ''))}</p></div><a data-v960-fragment="inbox" href="{escape(close, quote=True)}">Close</a></div><div class="v963-detail-actions">{''.join(buttons)}</div>{mode_label}{warning}{body_view}{_technical_details(inventory, proxy)}{_url_reveal_form(base, account_id, mailbox, uid)}{compose}</div>'''
 
 
 def render_inbox_v963(base: Any, request: Request) -> str:
@@ -537,7 +554,7 @@ def render_inbox_v963(base: Any, request: Request) -> str:
         )) if all_accounts else ""
         badge = (f'<small class="v989-account-origin">{escape(account_label)}</small>'
                  if all_accounts and account_label else "")
-        rows.append(f'<tr class="{css}" data-v960-href="{escape(href, quote=True)}"><td>{dot}</td><td>{escape(counterpart)}</td><td>{escape(str(row.get("subject") or ""))}<small class="v989-snippet-source">{escape(str(row.get("snippet") or "")[:160])}</small>{badge}</td><td>{escape(str(row.get("date") or ""))}</td></tr>')
+        rows.append(f'<tr class="{css}" data-v960-href="{escape(href, quote=True)}"><td>{dot}</td><td>{escape(counterpart)}</td><td>{escape(str(row.get("subject") or ""))}<small class="v989-snippet-source">{escape(hide_url_text(str(row.get("snippet") or "")[:160]))}</small>{badge}</td><td>{escape(str(row.get("date") or ""))}</td></tr>')
         is_selected = (
             uid and row_uid == uid and
             (not all_accounts or
@@ -672,6 +689,48 @@ async def delete_saved_draft(base: Any, request: Request):
     )
 
 
+async def reveal_message_urls(base: Any, request: Request):
+    """Authorized, explicit disclosure of URLs; never fetch or follow them."""
+    form, error = await base._verified_form(request)
+    if error:
+        return error
+    account_id = str(form.get("account_id") or "").strip()
+    mailbox = str(form.get("mailbox") or "").strip()
+    uid = str(form.get("uid") or "").strip()
+    if not account_id or not mailbox or not uid.isdecimal() or int(uid) < 1:
+        return Response(status_code=400)
+    account = base.account_store().get_account(account_id)
+    if not account or account.get("enabled") is False:
+        return Response(status_code=404)
+    store = base.mailbox_cache_store()
+    if not any(str(row.get("name") or "") == mailbox
+               for row in store.list_mailboxes(account_id)):
+        return Response(status_code=404)
+    selected = store.get_message(account_id, mailbox, uid, include_body=True)
+    if not selected or not selected.get("body_cached"):
+        return Response(status_code=404)
+    inventory = inventory_message(
+        str(selected.get("body_html") or ""),
+        str(selected.get("body") or ""),
+    )
+    urls = list(dict.fromkeys(
+        str(row.get("url") or "") for row in inventory.get("urls") or []
+        if str(row.get("url") or "")
+    ))
+    content = (
+        "Explicit URL inspection (no URLs were fetched)\n"
+        + "Original URL count: " + str(len(urls)) + "\n\n"
+        + "\n".join(urls)
+    )
+    return PlainTextResponse(content, headers={
+        "Cache-Control": "no-store, max-age=0",
+        "Content-Security-Policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex, nofollow, noarchive",
+    })
+
+
 async def confirm_full_html(base: Any, request: Request):
     form, error = await base._verified_form(request)
     if error:
@@ -784,6 +843,7 @@ def install_webgui_v963(app: Any, base: Any) -> None:
     v951.render_inbox = v960.render_inbox
     routes = [
         ("/dashboard/inbox/refresh", refresh_inbox, ["POST"], "v963_inbox_refresh"),
+        ("/dashboard/inbox/reveal-urls", reveal_message_urls, ["POST"], "v981014_reveal_urls"),
         ("/dashboard/inbox/full-html", confirm_full_html, ["POST"], "v963_full_html"),
         ("/dashboard/inbox/draft", save_thread_draft, ["POST"], "v963_inbox_draft"),
         ("/dashboard/inbox/draft/delete", delete_saved_draft, ["POST"], "v9810_delete_saved_draft"),
