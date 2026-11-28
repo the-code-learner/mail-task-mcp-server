@@ -2,6 +2,16 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 9.8.10-beta.13 - 2026-11-28
+
+### Short changelog preview in WebGUI update approval (#110)
+- **Settings → Versions & updates** now displays a compact "What's new" section directly inside the existing version-change confirmation popup, before the explicit approval checkbox. The selected release's heading and up to three key changes are visible without leaving Postmaster.
+- Release notes are retrieved only for the **exact published GitHub release tag** selected by the current authenticated preview, including stable/beta changes and manual exact-version pinning. A dedicated "Read full release notes on GitHub" link opens the official release page in a new tab. The snippet covers the selected release only, not every intermediate version when skipping updates.
+- Notes are treated as untrusted plain text, safely escaped and length-bounded. GitHub requests use a validated repository/tag, a strict size and time limit, an in-process cache and a background worker thread so the WebGUI remains responsive. Missing or unavailable notes are clearly labeled rather than replaced with invented changes.
+- The feature is presentation-only: server-side pending preview, expiration, CSRF, second-step explicit consent and matching execute action are unchanged. Full-page no-JavaScript confirmation also displays the same brief notes and maintains the previous confirmation controls.
+- Adds regression tests for exact-tag release validation, Markdown extraction, HTML injection resistance, offline fallback, caching, nonblocking fetch and no changes to update authorization. **768 v9 tests passed** on feature PR #110; the release PR and final main commit require their own full CI.
+- Public tracking endpoints, /t/c private test capabilities, Cloudflare policies, Portainer YAML, existing mail/file/task data, and running deployments are unchanged. Users must explicitly approve an update from the WebGUI.
+
 ## 9.8.10-beta.12 - 2026-11-28
 
 ### Installation-private non-tracking /t/c/* security audit probe (#101)
