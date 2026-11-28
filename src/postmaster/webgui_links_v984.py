@@ -15,6 +15,7 @@ from starlette.routing import Mount, Route
 
 from .webgui_helpers import owner_options, project_options
 from .webgui_v962_perf import active_projects, owners
+from .mail_url_redaction_v981014 import hide_url_text
 
 
 def _e(value: Any) -> str:
@@ -120,7 +121,7 @@ def render_tracked_links_v984(base: Any, core: Any, request: Request, *, target_
         status = str(link.get("status") or "unknown")
         target = str(link.get("destination_url") or link.get("filename") or link.get("file_id") or "")
         kind = "Tracked file" if link.get("target_type") == "stored_file" else "Tracked URL"
-        tracked_url = str(link.get("tracked_url") or "")
+        # Tracked URL must not be serialized into the dashboard HTML.
         counters = link.get("analytics") or link.get("aggregate") or {}
         if not isinstance(counters, dict):
             counters = {}
@@ -137,14 +138,21 @@ def render_tracked_links_v984(base: Any, core: Any, request: Request, *, target_
                 '<input type="hidden" name="confirm" value="yes">'
                 '<button type="submit" class="danger">Revoke</button></form>'
             )
+        reveal = (
+            '<form method="post" action="/dashboard/tracked-links/reveal" target="_blank">'
+            f'<input type="hidden" name="csrf" value="{_e(csrf)}">'
+            f'<input type="hidden" name="owner_id" value="{_e(oid)}">'
+            f'<input type="hidden" name="project_id" value="{_e(pid)}">'
+            f'<input type="hidden" name="tracked_link_id" value="{_e(link_id)}">'
+            '<button type="submit">Reveal URL (explicit)</button></form>'
+        )
         rows.append(
             '<tr>'
-            f'<td><strong>{_e(link.get("label"))}</strong><div class="small muted">{_e(kind)} · {_e(status)}</div>'
+            f'<td><strong>{_e(hide_url_text(str(link.get("label") or "")))}</strong><div class="small muted">{_e(kind)} · {_e(status)}</div>'
             f'<small class="mono">{_e(link_id)}</small></td>'
             f'<td><span class="small">{_e(oid)} / {_e(pid or "owner-wide")}</span></td>'
-            f'<td><span class="small">{_e(target)}</span></td>'
-            f'<td><input aria-label="Tracked link URL" class="v984-link-value" readonly '
-            f'value="{_e(tracked_url)}" onclick="this.select()" size="28"></td>'
+            f'<td><span class="small">{_e(hide_url_text(target))}</span></td>'
+            f'<td>{reveal}</td>'
             f'<td>{_e(count)}</td><td>{revocation}</td></tr>'
         )
     errors_html = (
@@ -239,9 +247,55 @@ def install_tracked_links_webgui_v984(app: Any, base: Any, core: Any) -> None:
             )
         return RedirectResponse(_redirect(owner, project, "Tracked link revoked"),status_code=303)
 
+    async def reveal(request: Request) -> Response:
+        """Read-only capability disclosure only after verified explicit POST."""
+        form, error = await base._verified_form(request)
+        if error is not None:
+            return error
+        try:
+            owner, project = _scope(form, base)
+            link_id = str(form.get("tracked_link_id") or "").strip()
+            if not link_id or len(link_id) > 200:
+                raise ValueError("Invalid tracked link")
+            result = core.list_tracked_links(
+                owner_id=owner, project_id=project,
+                active_only=False, limit=500,
+            )
+            if not isinstance(result, dict) or result.get("ok") is not True:
+                raise ValueError("Tracked link lookup failed")
+            item = next(
+                (x for x in result.get("links", [])
+                 if isinstance(x, dict) and str(x.get("id") or "") == link_id
+                 and str(x.get("owner_id") or "") == owner
+                 and str(x.get("project_id") or "") == str(project or "")),
+                None,
+            )
+            if item is None:
+                raise ValueError("Tracked link not found")
+            url = str(item.get("tracked_url") or "")
+            if not url:
+                raise ValueError("Tracked link unavailable")
+            dest = str(item.get("destination_url") or "")
+        except (ValueError, KeyError, TypeError):
+            return PlainTextResponse("Tracked link not available", status_code=404)
+        # No <a>, images, redirects or resource fetches. The browser only sees
+        # the URL after the authorized administrator explicitly presses Reveal.
+        return PlainTextResponse(
+            "Tracked URL (explicit display, not requested):\n" + url
+            + ("\n\nDestination:\n" + dest if dest else "") + "\n",
+            headers={
+                "Cache-Control": "no-store, max-age=0",
+                "Content-Security-Policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+                "X-Robots-Tag": "noindex, nofollow, noarchive",
+            },
+        )
+
     index = next(
         (i for i, route in enumerate(app.router.routes) if isinstance(route, Mount)),
         len(app.router.routes),
     )
     app.router.routes.insert(index, Route("/dashboard/tracked-links/create", create, methods=["POST"]))
     app.router.routes.insert(index+1, Route("/dashboard/tracked-links/revoke", revoke, methods=["POST"]))
+    app.router.routes.insert(index+2, Route("/dashboard/tracked-links/reveal", reveal, methods=["POST"]))

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from starlette.requests import Request
 
 from .tracking_geoip_v984 import global_tracking_network_events
+from .mail_url_redaction_v981014 import hide_url_text
 
 _ZONE = ZoneInfo("Europe/Rome")
 _PERIODS = {"24h": timedelta(hours=24), "7d": timedelta(days=7),
@@ -192,7 +193,7 @@ def _event_html(event: dict[str, Any]) -> str:
     disclosure; no external resource is fetched or opened while rendering.
     """
     def e(k: str) -> str:
-        return escape(str(event.get(k) or "—"))
+        return escape(hide_url_text(str(event.get(k) or "—")))
 
     kind = str(event.get("event_kind") or "")
     names = {
@@ -202,11 +203,11 @@ def _event_html(event: dict[str, Any]) -> str:
         "tracked_file_download": "File scaricato",
     }
     title = names.get(kind, kind)
-    subject = str(event.get("email_subject") or "").strip()
+    subject = hide_url_text(str(event.get("email_subject") or "").strip())
     recipient = str(event.get("recipient") or "").strip()
     original = str(event.get("original_url") or "").strip()
     filename = str(event.get("download_filename") or "").strip()
-    label = str(event.get("label") or "").strip()
+    label = hide_url_text(str(event.get("label") or "").strip())
     href = str(event.get("email_href") or "").strip()
     info: list[str] = []
     if kind.startswith("email_"):
@@ -216,7 +217,7 @@ def _event_html(event: dict[str, Any]) -> str:
         if recipient:
             info.append("<small>Destinatario: " + escape(recipient) + "</small>")
         if kind == "email_click" and original:
-            info.append("<small>Destinazione del link: " + escape(original) + "</small>")
+            info.append("<small>Destinazione del link: [URL hidden — reveal explicitly in Mail]</small>")
         if href.startswith("/?") and href.endswith("#inbox"):
             info.append(
                 '<a data-v960-fragment="inbox" href="' + escape(href, quote=True)
@@ -230,17 +231,8 @@ def _event_html(event: dict[str, Any]) -> str:
             info.append("<small>Etichetta: " + escape(label) + "</small>")
     else:
         info.append("<strong>URL di destinazione:</strong>")
-        try:
-            parts = urlsplit(original)
-            clickable = parts.scheme.lower() in {"http", "https"} and bool(parts.netloc)
-        except ValueError:
-            clickable = False
-        if clickable:
-            info.append('<a href="' + escape(original, quote=True) +
-                        '" target="_blank" rel="noopener noreferrer">' +
-                        escape(original) + "</a>")
-        elif original:
-            info.append("<small>" + escape(original) + "</small>")
+        if original:
+            info.append("<small>[URL hidden — use Tracked Links to reveal]</small>")
         else:
             info.append("<small>Destinazione non disponibile</small>")
         if label:
