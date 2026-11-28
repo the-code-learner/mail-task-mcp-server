@@ -74,7 +74,7 @@ class LiveAccessAuditTests(unittest.TestCase):
             "Protection not verified",
             "Likely authentication gate", "Provider not independently proven",
             "Origin exposed without credentials", "originMarker",
-            "tokenType:'invalid placeholders'",
+            "tokenType:'synthetic /t/c/* probe; invalid placeholders elsewhere'",
             "Synthetic public link probe confirmed",
             "res.headers.get('x-postmaster-audit-probe')==='tc-v1'",
             "anon.status===204 && anon.auditMarker",
