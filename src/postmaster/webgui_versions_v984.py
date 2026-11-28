@@ -503,7 +503,7 @@ def _changelog_excerpt(notes: dict[str, Any] | None, target: str) -> str:
     )
     return (
         '<section class="pm-vconfirm-changelog" aria-labelledby="pm-vconfirm-changelog-title">'
-        '<h2 id="pm-vconfirm-changelog-title">What\\'s new in ' + _e(target) + '</h2>'
+        "<h2 id=\"pm-vconfirm-changelog-title\">What's new in " + _e(target) + '</h2>'
         + detail + link
         + '<p class="pm-vconfirm-changelog-kicker">Summary of the selected release only; '
         'it does not include every intermediate version.</p>'
