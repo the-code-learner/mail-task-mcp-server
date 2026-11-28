@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from .security_access_audit_v98109 import ROUTES
+from .security_access_audit_probe_v981012 import PUBLIC_AUDIT_PATH, PUBLIC_AUDIT_MARKER
 
 _SAFE_PROBES = {
     "/": "/",
@@ -17,7 +18,7 @@ _SAFE_PROBES = {
     "/mcp*": "/mcp",
     "/health*": "/health",
     "/files/*": "/files/__postmaster_audit_invalid_file__",
-    "/t/c/*": "/t/c/__postmaster_audit_invalid_token__",
+    "/t/c/*": PUBLIC_AUDIT_PATH,
     "/track/open/*": "/track/open/__postmaster_audit_invalid_token__.gif",
     "/t/i/*": "/t/i/__postmaster_audit_invalid_token__",
     "/api/amp/*": "/api/amp/__postmaster_audit_invalid_token__",
@@ -61,7 +62,8 @@ AUDIT_SCRIPT = r"""<script id="postmaster-access-audit-v981011">
         status === 404 || status === 405 || status === 410 ? 'missing' :
         status >= 200 && status < 300 ? 'success' :
         status >= 300 && status < 400 ? 'redirect' : 'error';
-      return {kind,status,originMarker};
+      const auditMarker = res.headers.get('x-postmaster-audit-probe')==='tc-v1';
+      return {kind,status,originMarker,auditMarker};
     } catch (err) {
       return {kind:ctrl.signal.aborted ? 'timeout' : 'network_error',
         status:null,originMarker:false};
@@ -77,9 +79,14 @@ AUDIT_SCRIPT = r"""<script id="postmaster-access-audit-v981011">
         return {level:'warning',label:'Public callback may be blocked',
           note:'Anonymous request was denied or redirected; verify a valid disposable token.'};
       }
+      if(item.family==='/t/c/*' && anon.kind==='success' &&
+          anon.status===204 && anon.auditMarker){
+        return {level:'likely',label:'Synthetic public link probe confirmed',
+          note:'The public /t/c/* test handler responded without cookies. No tracking, recipient, file or real link was used; real tracked links need separate validation.'};
+      }
       if(anon.kind==='success'){
         return {level:'neutral',label:'Anonymous HTTP response observed',
-          note:'A valid disposable token is still required to prove delivery.'};
+          note:'The response may come from an intermediate proxy; real capabilities still need separate validation.'};
       }
       return {level:'unknown',label:'Public access not established',
         note:'Invalid test token, missing route, HTTP error or network failure.'};
@@ -107,7 +114,7 @@ AUDIT_SCRIPT = r"""<script id="postmaster-access-audit-v981011">
 
   function statusLabel(result) {
     if(result.status!==null)return 'HTTP '+result.status +
-      (result.originMarker?' · Postmaster marker':'');
+      (result.auditMarker?' · Synthetic audit probe':(result.originMarker?' · Postmaster marker':''));
     return ({
       redirect:'Redirect (not followed)',opaque:'Opaque',
       timeout:'Timed out',network_error:'Network/CORS failure'
