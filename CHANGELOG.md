@@ -2,6 +2,18 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 9.8.10-beta.11 - 2026-11-28
+
+### Executable browser Access audit and runtime route inventory (issue #101)
+- Extends **Settings → Access audit** with an explicit **Run audit (GET checks)** button. Nine fixed, non-mutating route-family probes are executed from the administrator's browser against the **current HTTPS origin only**. An optional hostname in the UI must equal the current hostname; arbitrary operator-supplied URLs are never fetched and the Postmaster backend does not become an SSRF scanner.
+- Tests every route family twice: first without any cookies or authorization (`fetch(credentials: "omit")`), then with the current browser session (`fetch(credentials: "same-origin")`). A four-second timeout per request, concurrency limits, `redirect: "manual"`, cache bypass, referrer suppression and immediate response-stream cancellation prevent redirect chasing or downloading message/file content.
+- Uses guaranteed invalid placeholder IDs in `/t/c/*`, `/track/open/*`, `/t/i/*`, `/api/amp/*` and the legacy `/files/*` probes. No genuine recipient open/click is intentionally recorded, no email is sent, and no state-changing HTTP method or Access policy update is issued. Ordinary origin/edge request logs can still record the audit probes.
+- Displays **Anonymous** and **With session** statuses per route and conservative diagnostic summaries. An anonymous successful origin response carrying a Postmaster marker triggers an exposure warning. A redirect, HTTP 401/403 or invalid-token 404/405 **does not prove** that Cloudflare Access is correctly configured or that valid public downloads function. Real external Access policies, authorized MCP clients and direct origin/alternate host exposure still need deployment-owner checks.
+- Adds a bounded inventory of actual Starlette/ASGI runtime routes and mounted paths with their registered methods, alongside a client-only **Download JSON report** control that never exports authentication cookies, real bearer links, response bodies or redirect destinations.
+- Updates `docs/ACCESS_ROUTE_AUDIT.md` with a deployment-neutral setup and audit procedure, interpreting ambiguous results and requiring manual independent tests before issue #101 can be certified/closed. Provider, hostname and desired optional public callbacks remain operator-provided; no installation-specific data is embedded in the public repo.
+- Adds eight regression tests covering fixed probe allowlists, browser credential boundaries, HTTPS/same-host checks, non-certification, JSON reporting, runtime route inventory, escaping and opt-in UI, plus existing preview tests. The functional PR #106 passed **752 v9 regression tests**; the release PR and final main commit require independent green CI.
+- No changes to Cloudflare Access/Workers, tracking authorization, Portainer YAML, deployed instances, MCP tool count or external runtime dependencies. Installing the beta requires the normal explicit update confirmation.
+
 ## 9.8.10-beta.10 - 2026-11-28
 
 ### Mail folder sidebar and safe draft discard/delete corrections (#100 follow-up)
