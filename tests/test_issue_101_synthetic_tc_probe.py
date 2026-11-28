@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import unittest
-from unittest.mock import AsyncMock
 
 import httpx
 from starlette.applications import Starlette
@@ -32,12 +30,14 @@ class SyntheticPublicTrackedLinkAuditTests(unittest.TestCase):
         self.assertNotIn("fetch('https://", AUDIT_SCRIPT)
 
     def test_handler_has_no_store_or_tracking_side_effects(self):
-        source = inspect.getsource(synthetic_public_link_probe)
+        # The function's compiled names, not its explanatory comments,
+        # must remain free of tracking/database/service dependencies.
+        names = synthetic_public_link_probe.__code__.co_names
         for forbidden in (
             "record_click", "record_open", "analytics_store", "link_store",
             "file_store", "redirect", "get_by_token", "logger", "schedule",
         ):
-            self.assertNotIn(forbidden, source)
+            self.assertNotIn(forbidden, names)
         async def exercise():
             request = Request({"type": "http", "method": "GET",
                                "path": PUBLIC_AUDIT_PATH, "query_string": b"",
