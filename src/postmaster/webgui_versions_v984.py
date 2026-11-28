@@ -18,6 +18,7 @@ from starlette.routing import Mount, Route
 from . import runtime_control
 from . import release_channels_v986 as channels
 from .update_status import latest_version_status
+from .release_notes_preview_v981013 import release_notes_for_preview
 
 
 def _e(value: Any) -> str:
@@ -446,6 +447,13 @@ VERSION_CONFIRM_STYLE = r"""
 .pm-vconfirm-info{display:flex;gap:10px;align-items:flex-start;background:#203147;border:1px solid #354b64;border-radius:10px;padding:11px 13px;margin:14px 0;color:#cad8ec;font-size:12px}
 .pm-vconfirm-info-icon{font-size:17px;color:#8fb4ed;line-height:1.2}
 .pm-vconfirm-info strong{color:#e9f2ff}
+.pm-vconfirm-changelog{margin:14px 0;padding:14px 15px;border:1px solid #3c526e;border-radius:11px;background:#1b2d42}
+.pm-vconfirm-changelog h2{font-size:14px!important;line-height:1.35;margin:0 0 5px!important;color:#ecf3ff;font-weight:750}
+.pm-vconfirm-changelog-kicker{font-size:11px;color:#a6bdd9;margin:0 0 9px}
+.pm-vconfirm-changelog ul{margin:8px 0 10px;padding-left:19px}
+.pm-vconfirm-changelog li{font-size:12px;line-height:1.48;color:#d6e4f5;margin:0 0 7px;overflow-wrap:anywhere}
+.pm-vconfirm-changelog a{color:#9ec5ff;font-size:12px;text-decoration:underline;text-underline-offset:2px}
+.pm-vconfirm-changelog p{font-size:12px;color:#bdcee4;margin:7px 0}
 .pm-vconfirm-details{border:1px solid #344960;border-radius:9px;margin:15px 0;background:#1a2a3e}
 .pm-vconfirm-details summary{cursor:pointer;padding:11px 12px;color:#afc5e1;font-size:12px;font-weight:750}
 .pm-vconfirm-details dl{margin:0;padding:0 12px 10px}
@@ -463,8 +471,49 @@ VERSION_CONFIRM_STYLE = r"""
 """
 
 
+def _changelog_excerpt(notes: dict[str, Any] | None, target: str) -> str:
+    """Brief, fully escaped summary of the exact published target release.
+
+    The snippet is advisory only: it is never consulted by preview/execute
+    security checks. Unavailable notes cannot silently suggest no changes.
+    """
+    note = notes if isinstance(notes, dict) else {}
+    available = note.get("available") is True
+    title = str(note.get("title") or "")[:105]
+    raw_bullets = note.get("bullets")
+    bullets = [str(item)[:210] for item in raw_bullets[:3]] if isinstance(raw_bullets, list) else []
+    if not (title or bullets):
+        available = False
+    official = str(note.get("url") or "")
+    link = (
+        '<a href="' + _e(official) + '" target="_blank" rel="noopener noreferrer">'
+        'Read full release notes on GitHub</a>'
+        if official.startswith("https://github.com/") else ""
+    )
+    items = (
+        '<ul>' + ''.join('<li>' + _e(item) + '</li>' for item in bullets) + '</ul>'
+        if available and bullets else ""
+    )
+    detail = (
+        ('<p class="pm-vconfirm-changelog-kicker">' + _e(title) + '</p>' if title else "")
+        + items
+        if available else
+        '<p>Release notes are temporarily unavailable. You can still review '
+        'the selected version and approve the update.</p>'
+    )
+    return (
+        '<section class="pm-vconfirm-changelog" aria-labelledby="pm-vconfirm-changelog-title">'
+        "<h2 id=\"pm-vconfirm-changelog-title\">What's new in " + _e(target) + '</h2>'
+        + detail + link
+        + '<p class="pm-vconfirm-changelog-kicker">Summary of the selected release only; '
+        'it does not include every intermediate version.</p>'
+        '</section>'
+    )
+
+
 def _confirmation_markup(operation: str, info: dict[str, Any],
-                         preview_id: str, csrf: str, ttl: Any) -> str:
+                         preview_id: str, csrf: str, ttl: Any,
+                         notes: dict[str, Any] | None = None) -> str:
     """Escaped, accessible confirmation. No call to execute occurs here."""
     exact_target = str(info.get("target_version_ref") or "")
     current = str(info.get("current_version") or "Unknown")
@@ -504,6 +553,7 @@ def _confirmation_markup(operation: str, info: dict[str, Any],
         '<div><strong>A container restart is required.</strong> '
         'Postmaster will install the selected release, restart, and verify the running version '
         'before returning to the dashboard. Scheduled tasks and stored files are not removed.</div></div>'
+        + _changelog_excerpt(notes, exact_target) +
         '<details class="pm-vconfirm-details"><summary>Technical details</summary><dl>'
         f'<div><dt>Operation</dt><dd>{_e(label)}</dd></div>'
         f'<div><dt>Current build</dt><dd>{_e(info.get("current_build"))}</dd></div>'
@@ -661,9 +711,17 @@ def install_versions_webgui_v984(app: Any, base: Any, core: Any,
                 '<p><a href="/?ui_view=system#system">Back to Settings</a></p>',
                 status=400,
             )
+        # Only a successful, CSRF-verified pending preview reaches this
+        # point. Fetch release notes independently of the update approval.
+        try:
+            notes = await release_notes_for_preview(exact_target)
+        except Exception:
+            # Release notes are advisory. A network/parser problem must not
+            # invalidate an already-authenticated, pending update preview.
+            notes = {"available": False, "title": "", "bullets": [], "url": ""}
         markup = _confirmation_markup(
             operation, info, preview_id, base._csrf_value(),
-            result.get("confirmation_expires_in_seconds"),
+            result.get("confirmation_expires_in_seconds"), notes,
         )
         if req.headers.get("X-Postmaster-Preview-Modal") == "1":
             return HTMLResponse(
