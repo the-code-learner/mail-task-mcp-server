@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from starlette.requests import Request
+from .security_access_audit_probe_v981012 import get_synthetic_probe_path
 
 
 ROUTES: tuple[tuple[str, str, str], ...] = (
@@ -158,7 +159,9 @@ def access_audit_panel(request: Request) -> str:
         + '</details>'
     )
     return (
-        '<section class="v985-settings-card" id="postmaster-access-audit">'
+        '<section class="v985-settings-card" id="postmaster-access-audit" '
+        'data-pm-audit-tc-probe="' + escape(get_synthetic_probe_path(), quote=True) + '">'
+
         '<h3>External access security audit — controlled browser checks</h3>'
         '<p>Independent of Cloudflare, provider domains and local deployment files. '
         'Only <code>/t/c/*</code> is required by current public tracked download '
@@ -187,8 +190,8 @@ def access_audit_panel(request: Request) -> str:
         '<p class="small muted">Run audit sends at most 18 bounded GET requests '
         'to this browser\'s current HTTPS origin only: each route is tested '
         'without cookies and then with your existing session. The /t/c/* test '
-        'uses a fixed synthetic 204 endpoint that never records tracking events '
-        'or accesses files. Other tokenized paths use invalid test tokens. '
+        'uses a private, installation-generated synthetic 204 capability that '
+        'cannot record tracking events or access files. Other tokenized paths '        'use invalid test tokens. The private audit token is not exported. '
         'No redirects are followed and no response bodies are read. '
         'No email is sent, no real link is clicked and no Access policy '
         'is changed.</p>'
@@ -208,7 +211,7 @@ def access_audit_panel(request: Request) -> str:
         '<li>Verify authorized browser sessions and MCP clients still function.</li>'
         '<li>Audit tunnel routes, DNS, reverse proxy, origin firewall and direct '
         'IP/port exposure; no Access policy protects an origin bypass.</li>'
-        '<li>For <code>/t/c/*</code>, the built-in fixed synthetic 204 '
+        '<li>For <code>/t/c/*</code>, the installation-specific synthetic 204 '
         'probe verifies public routing without creating click events or '
         'sharing a file. Real tracked-link delivery still requires a '
         'separate disposable valid link and explicit authorization.</li></ol>'
