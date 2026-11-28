@@ -449,7 +449,7 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
     if compose_mode in {"reply", "reply_all", "forward"}:
         compose = _thread_compose(base, account_id, mailbox, uid, compose_mode, raw, body_text, role=role, body_html=body_html)
     counterpart = str(detail.get("to") if role == "sent" else detail.get("from") or "")
-    return f'''<div class="v963-detail"><div class="v963-inbox-head"><div><h3>{escape(str(detail.get('subject') or 'Message'))}</h3><p class="small muted">{escape('To' if role == 'sent' else 'From')}: {escape(counterpart)} · {escape(str(detail.get('date') or ''))}</p></div><a data-v960-fragment="inbox" href="{escape(close, quote=True)}">Close</a></div><div class="v963-detail-actions">{''.join(buttons)}</div>{mode_label}{warning}{body_view}{_technical_details(inventory, proxy)}{_url_reveal_form(base, account_id, mailbox, uid)}{compose}</div>'''
+    return f'''<div class="v963-detail"><div class="v963-inbox-head"><div><h3>{escape(hide_url_text(str(detail.get('subject') or 'Message')))}</h3><p class="small muted">{escape('To' if role == 'sent' else 'From')}: {escape(counterpart)} · {escape(str(detail.get('date') or ''))}</p></div><a data-v960-fragment="inbox" href="{escape(close, quote=True)}">Close</a></div><div class="v963-detail-actions">{''.join(buttons)}</div>{mode_label}{warning}{body_view}{_technical_details(inventory, proxy)}{_url_reveal_form(base, account_id, mailbox, uid)}{compose}</div>'''
 
 
 def render_inbox_v963(base: Any, request: Request) -> str:
@@ -554,7 +554,7 @@ def render_inbox_v963(base: Any, request: Request) -> str:
         )) if all_accounts else ""
         badge = (f'<small class="v989-account-origin">{escape(account_label)}</small>'
                  if all_accounts and account_label else "")
-        rows.append(f'<tr class="{css}" data-v960-href="{escape(href, quote=True)}"><td>{dot}</td><td>{escape(counterpart)}</td><td>{escape(str(row.get("subject") or ""))}<small class="v989-snippet-source">{escape(hide_url_text(str(row.get("snippet") or "")[:160]))}</small>{badge}</td><td>{escape(str(row.get("date") or ""))}</td></tr>')
+        rows.append(f'<tr class="{css}" data-v960-href="{escape(href, quote=True)}"><td>{dot}</td><td>{escape(counterpart)}</td><td>{escape(hide_url_text(str(row.get("subject") or "")))}<small class="v989-snippet-source">{escape(hide_url_text(str(row.get("snippet") or "")[:160]))}</small>{badge}</td><td>{escape(str(row.get("date") or ""))}</td></tr>')
         is_selected = (
             uid and row_uid == uid and
             (not all_accounts or
