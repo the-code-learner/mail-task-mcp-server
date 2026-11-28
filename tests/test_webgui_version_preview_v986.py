@@ -83,7 +83,7 @@ class WebguiVersionPendingPreviewV986(unittest.TestCase):
             return_value={"available": False, "title": "", "bullets": [],
                           "tag": "v9.8.5", "url": ""},
         )
-        self.notes_patch.start()
+        self.notes_mock = self.notes_patch.start()
         self.addCleanup(self.notes_patch.stop)
 
     def test_preview_renders_real_confirmation_with_server_side_preview_id(self):
@@ -196,6 +196,47 @@ class WebguiVersionPendingPreviewV986(unittest.TestCase):
             self.assertIn(token, VERSIONS_SCRIPT + VERSION_CONFIRM_STYLE)
         self.assertIn("HTMLFormElement.prototype.submit.call(form)", VERSIONS_SCRIPT)
         self.assertNotIn('fetch("/dashboard/versions/execute"', VERSIONS_SCRIPT)
+
+    def test_preview_popup_includes_small_changelog_for_exact_target(self):
+        self.notes_mock.return_value = {
+            "available": True,
+            "title": "Security and WebGUI improvements",
+            "bullets": ["Fix for files", "New protected audit", "Better Mail controls"],
+            "url": "https://github.com/the-code-learner/mail-task-mcp-server/"
+                   "releases/tag/v9.8.5",
+            "tag": "v9.8.5",
+        }
+        client,core,base = _client()
+        with client:
+            result=client.post("/dashboard/versions/preview",
+                headers={"X-Postmaster-Preview-Modal":"1"},
+                data={"csrf":base._csrf_value(), "operation":"switch-version",
+                      "target_version":"v9.8.5"})
+        self.assertEqual(result.status_code,200)
+        self.assertIn("What's new in v9.8.5",result.text)
+        self.assertIn("Security and WebGUI improvements",result.text)
+        self.assertIn("<li>Fix for files</li>",result.text)
+        self.assertIn("Read full release notes on GitHub",result.text)
+        self.assertIn('rel="noopener noreferrer"',result.text)
+        self.assertIn('name="approved" value="yes" required',result.text)
+        self.assertIn('name="preview_id" value="pv_demo_6fd25"',result.text)
+        self.assertEqual(core.execute_calls,[])
+        self.notes_mock.assert_awaited_once_with("v9.8.5")
+
+    def test_changelog_failure_does_not_approve_update_or_guess_features(self):
+        self.notes_mock.return_value = {
+            "available":False, "title":"", "bullets":[], "url":"", "tag":"v9.8.5"
+        }
+        client,core,base = _client()
+        with client:
+            result=client.post("/dashboard/versions/preview",
+                headers={"X-Postmaster-Preview-Modal":"1"},
+                data={"csrf":base._csrf_value(), "operation":"update-latest"})
+        self.assertEqual(result.status_code,200)
+        self.assertIn("Release notes are temporarily unavailable",result.text)
+        self.assertIn("Confirm update &amp; restart",result.text)
+        self.assertIn('name="approved" value="yes" required',result.text)
+        self.assertEqual(core.execute_calls,[])
 
     def test_preview_is_read_only_and_csrf_protected(self):
         client,core,base=_client()
