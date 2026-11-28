@@ -32,7 +32,7 @@ class AccessAuditBeta9Tests(unittest.TestCase):
         html = access_audit_panel(request())
         self.assertIn("Preview access matrix", html)
         self.assertIn("Not tested", html)
-        self.assertIn("does not prove", html)
+        self.assertIn("do not prove", html)
         self.assertIn("no-network", access_audit_panel.__doc__.lower()) if False else None
         self.assertIn('name="audit_hostname"', html)
         self.assertIn("no network requests", html.lower())
