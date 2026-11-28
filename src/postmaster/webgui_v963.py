@@ -122,7 +122,7 @@ def _mailbox_tabs(params: dict[str, str], catalog: list[dict[str, Any]], selecte
         if not name:
             continue
         role = str(row.get("role") or "other")
-        label = name if role == "other" else labels.get(role, role.title())
+        label = name if role in {"other", "spam", "trash"} else labels.get(role, role.title())
         links.append(
             f'<a data-v960-fragment="inbox" class="{"active" if name == selected else ""}" '
             f'href="{escape(_href(params, mailbox=name, page=1, message_uid=None, full_html=None, full_html_intent=None, compose_mode=None), quote=True)}">{escape(label)}</a>'
@@ -458,15 +458,17 @@ def render_inbox_v963(base: Any, request: Request) -> str:
                         registered.get("inbox_mailbox") or "INBOX"), "role": "received"}]
                 except Exception:
                     candidate_catalog = [{"name": "INBOX", "role": "received"}]
+            # An arbitrary IMAP folder (role="other") must never silently
+            # become a different account's first unrelated "other" folder.
             matching = next(
                 (str(entry.get("name")) for entry in candidate_catalog
-                 if str(entry.get("role") or "") == role and entry.get("name")),
-                None,
+                 if str(entry.get("name") or "") == mailbox), None
             )
-            if not matching:
+            if not matching and role != "other":
                 matching = next(
                     (str(entry.get("name")) for entry in candidate_catalog
-                     if str(entry.get("name") or "") == mailbox), None
+                     if str(entry.get("role") or "") == role and entry.get("name")),
+                    None,
                 )
             if matching:
                 account_pairs.append((candidate_id, matching))
