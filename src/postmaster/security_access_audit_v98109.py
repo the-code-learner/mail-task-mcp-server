@@ -129,7 +129,7 @@ def access_audit_panel(request: Request) -> str:
             '<tr data-pm-audit-route="' + escape(path, quote=True) + '">'
             '<td><code>' + escape(path) + '</code></td>'
             '<td>' + escape(description) + '</td>'
-            '<td>' + escape(declaration) + '</td>'
+            '<td data-pm-audit-expected>' + escape(declaration) + '</td>'
             '<td>' + escape(note) + '</td>'
             '<td data-pm-audit-result>Not tested</td></tr>'
         )
