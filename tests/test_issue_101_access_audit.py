@@ -32,10 +32,13 @@ class AccessAuditBeta9Tests(unittest.TestCase):
         html = access_audit_panel(request())
         self.assertIn("Preview access matrix", html)
         self.assertIn("Not tested", html)
-        self.assertIn("does not prove", html)
+        self.assertIn("do not prove", html)
         self.assertIn("no-network", access_audit_panel.__doc__.lower()) if False else None
         self.assertIn('name="audit_hostname"', html)
-        self.assertIn("send network requests", html.lower())
+        self.assertIn("no network requests", html.lower())
+        self.assertIn("Run audit (GET checks)", html)
+        self.assertIn("data-pm-audit-download", html)
+        self.assertIn("registered entries", html)
         self.assertNotIn("api_token", html.lower())
         self.assertEqual(html.count("Not tested"), len(ROUTES))
 
@@ -68,7 +71,7 @@ class AccessAuditBeta9Tests(unittest.TestCase):
     def test_settings_contains_access_audit_pane_not_cloudflare_secrets(self):
         source = webgui_settings_v985.render_settings_v985.__code__.co_consts
         self.assertTrue(any("access" in str(item) for item in source))
-        self.assertIn('No network requests', __import__(
+        self.assertIn("No Cloudflare API changes", __import__(
             "postmaster.security_access_audit_v98109", fromlist=["x"]
         ).__doc__)
 

@@ -11,6 +11,7 @@ from . import webgui_v951 as v951
 from .webgui_versions_v984 import versions_settings
 from .webgui_geoip_v9899 import geoip_settings_panel
 from .security_access_audit_v98109 import access_audit_panel
+from .security_access_audit_runner_v981011 import AUDIT_SCRIPT
 from .webgui_v962_views import _panel
 
 
@@ -188,6 +189,15 @@ SETTINGS_STYLE = r"""
 .v985-settings .card.wide,.v985-settings-card{border:1px solid var(--v970-line)!important;
  background:var(--v970-surface)!important;border-radius:10px!important;padding:18px!important;margin:14px 0!important}
 .v985-settings h3{font-size:16px;margin:0 0 12px}
+.pm-audit-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.pm-audit-result{display:block;font-size:12px;margin-bottom:4px}
+.pm-audit-warning{color:var(--v970-danger,#b85050)}
+.pm-audit-likely{color:var(--v970-accent)}
+.pm-audit-neutral,.pm-audit-unknown{color:var(--v970-muted)}
+.pm-audit-route-inventory{margin:14px 0;border-top:1px solid var(--v970-line);padding-top:12px}
+#postmaster-access-audit [data-pm-audit-result]{min-width:220px}
+#postmaster-access-audit [data-pm-audit-download][hidden]{display:none!important}
+
 .v985-settings #v984-versions form{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
 .v985-settings #v984-versions form label{display:flex;flex-direction:column;gap:5px}
 .v985-settings #v984-versions select{min-width:160px}
@@ -214,3 +224,5 @@ def install_settings_v985(v951_mod: Any, v962: Any) -> None:
     v962._styles=styles
     if 'id="v986-settings-tabs"' not in v962.SCRIPT:
         v962.SCRIPT += SETTINGS_SCRIPT
+    if 'id="postmaster-access-audit-v981011"' not in v962.SCRIPT:
+        v962.SCRIPT += AUDIT_SCRIPT

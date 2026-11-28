@@ -4,9 +4,20 @@ Postmaster is **provider-neutral**. Cloudflare Access is one possible external p
 
 ## Settings UI and limits
 
-The **Settings → Access audit** page is a read-only planning interface. Operators can enter an optional public hostname, select their access provider and declare which narrow routes they intend to expose publicly. The page generates a per-route checklist, but reports **Not tested** for every actual result. It performs **no DNS, HTTP, Cloudflare API or origin probes**, writes **no configuration**, stores **no credentials** and changes **no Access policies**. Inputs are temporary GET URL fields; do not enter secrets.
+The **Settings → Access audit** page provides two deliberately distinct operations, independent of the chosen provider:
 
-An Access application screenshot does not establish that an origin is inaccessible directly. A complete audit requires operator-run anonymous and authenticated requests on their own deployment, plus origin reachability verification.
+1. **Preview access matrix** remains a network-free planning form: operators enter an optional hostname, select a provider and declare intended public callbacks. It does not save settings, change policy or fetch URLs.
+2. **Run audit (GET checks)**, activated **only by an explicit button click**, makes bounded browser-origin GET requests on the **current HTTPS WebUI hostname only**. The optional hostname must match the browser's actual hostname; an arbitrary entered hostname is never fetched. A blank hostname defaults to the current hostname.
+
+The browser checks each of nine fixed route families twice: **without credentials** (`fetch(credentials: "omit")`, excluding Cloudflare Access cookies and auth headers) and **with the browser's existing same-origin session** (`fetch(credentials: "same-origin")`). All requests use a 4-second limit, `redirect: "manual"`, `cache: "no-store"`, and `referrerPolicy: "no-referrer"`. No login redirects are followed or body bytes read. Tokenized endpoints are probed **exclusively with purposely invalid placeholders**, never recipient tokens, signed file URLs or valid tracking capabilities. This can create ordinary gateway/origin HTTP access logs, but does not intentionally generate recipient open/click events. No POST, email send, file download or state-changing request is performed. The server does not become an SSRF-capable scanner and the feature needs no Cloudflare tokens, server-side HTTP client, new YAML settings or network allowlist.
+
+Every row shows **Anonymous** and **With session** evidence. A strong origin marker on an anonymous successful protected-route response indicates **origin reached without Access credentials** and must be investigated. If the anonymous request redirects or is denied and the authenticated counterpart reaches Postmaster, the page reports **Likely authentication gate**, never an independently confirmed Cloudflare policy. A browser `opaqueredirect` response does not expose the redirect destination or status. HTTP 401/403 can come from the origin as well as the edge, and HTTP 404/405/410 with an invalid bearer token cannot prove that valid public traffic works. A 200 without an origin marker might be a login page. Thus a browser-only audit **cannot claim a universal pass**. It does not test logged-out sessions on different devices or networks, direct origin bypass, Cloudflare account policy configuration, genuine valid tracked file deliveries, authorized MCP service-token behavior or safe mutating operations.
+
+Use **Download JSON report** to save a local, client-side report with fixed probe paths, status/kind, expected policy and cautious assessment. It contains no cookies, Access tokens, signed URLs, redirect targets or response bodies. The hostname may still identify your deployment; inspect it before sharing publicly. Results are ephemeral, are not stored by Postmaster, and never change Cloudflare policies.
+
+The panel also displays a bounded **Runtime HTTP route inventory** collected from the registered app routes (including mounted subroutes when inspectable). This is an inventory, not a proof of coverage or access enforcement. New external integrations and alternate hostnames still need separate inspection.
+
+An Access application screenshot or a green browser probe does **not** establish that the origin is inaccessible directly. A complete issue #101 audit still requires independent anonymous, authorized, safe-mutating and origin-reachability checks on the operator's own deployment.
 
 ## Recommended route matrix
 
@@ -38,6 +49,18 @@ See [FILE_HANDOFF](FILE_HANDOFF.md), [STORED_FILE_DELIVERY](STORED_FILE_DELIVERY
 4. Check Cloudflare application hostname/path precedence and overlapping scopes. Shared Access policies can affect other applications, so do not change a shared policy without examining its full impact.
 5. Audit the complete ingress chain: public hostname → Tunnel → reverse proxy → Postmaster. Access protecting an external hostname does not protect a bypass via a second hostname, origin IP, local proxy or published port.
 6. Keep credentials, signed URLs, live tracking tokens, file capabilities and Access AUD JWTs out of public issue comments and screenshots.
+
+## Using the browser-run audit
+
+1. Open Postmaster through its **public HTTPS hostname**, with your normal authorized administrative browser session.
+2. Navigate to **Settings → Access audit**. If you enter a hostname, use exactly the hostname in the address bar (no scheme, port or path); or leave the field blank.
+3. Select the access provider and mark any deliberate public exceptions. Initially only `/t/c/*` is selected. For open tracking pixels, hosted email images and AMP callbacks, mark exceptions **only if that is the actual intended policy**, not merely to silence an audit warning.
+4. Click **Run audit (GET checks)**. The browser makes up to 18 bounded safe GET requests against this exact origin. If the hostname differs, if the page is not HTTPS, or if another run is already active, no audit starts.
+5. Compare **Anonymous** and **With session** in the Result column. Investigate `Origin exposed without credentials` immediately for expected protected routes; `Likely authentication gate` is a useful hint but not final certification. `Public access not established` is normal when intentionally invalid bearer tokens are used.
+6. Click **Download JSON report** and review the result locally; share only sanitized results.
+7. Perform the remaining manual checks below, including independent external anonymous requests and a disposable valid `/t/c/*` capability you control.
+
+The same-domain browser strategy is intentional. It prevents a WebUI operator from triggering arbitrary outbound requests from the Postmaster server. Results may depend on browser networking, Cloudflare policies, logged-in state, or an intervening service worker; treat errors/timeouts as **inconclusive**, not evidence of protection.
 
 ## Acceptance checklist for an actual deployment
 

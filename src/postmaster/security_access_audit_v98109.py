@@ -1,7 +1,9 @@
-"""Read-only, provider-neutral access audit planning for the Settings WebUI.
+"""Provider-neutral Access route inventory, planning and browser audit UI.
 
-This is an operator-supplied checklist, NOT remote reachability verification.
-No network requests, Cloudflare API calls, secrets, or persistence are performed.
+The initial GET preview makes no network requests. The explicit Run audit
+button issues fixed credential-free and normal-session same-origin GET probes
+from the *browser*; the Postmaster server never fetches a supplied hostname.
+No Cloudflare API changes, settings persistence or credential collection.
 """
 from __future__ import annotations
 
@@ -42,11 +44,46 @@ def _hostname(value: str) -> str:
     return candidate if parsed.hostname == candidate else ""
 
 
-def access_audit_panel(request: Request) -> str:
-    """Render an in-browser checklist with user-entered, non-secret deployment inputs.
+def runtime_route_inventory(request: Request, *, limit: int = 256) -> list[tuple[str, str]]:
+    """List actual runtime-registered routes without invoking their handlers.
 
-    Inputs remain in the GET URL solely as a temporary planning preview.
-    They are never stored, used to fetch a host, or applied as access policy.
+    Bounded to avoid expensive introspection on unexpected or nested ASGI
+    applications. Does not assume that route definitions prove edge protection.
+    """
+    app = request.scope.get("app")
+    router = getattr(app, "router", None)
+    found: set[tuple[str, str]] = set()
+
+    def walk(routes: Any, prefix: str, depth: int) -> None:
+        if depth > 5 or len(found) >= limit or not routes:
+            return
+        for route in routes:
+            if len(found) >= limit:
+                break
+            part = str(getattr(route, "path", "") or "")
+            full = (prefix.rstrip("/") + "/" + part.lstrip("/")) if prefix else (part or "/")
+            if full == "":
+                full = "/"
+            methods = getattr(route, "methods", None)
+            if methods:
+                found.add((full, ", ".join(sorted(str(method) for method in methods))))
+            else:
+                found.add((full, "Mounted / ASGI"))
+            children = getattr(route, "routes", None)
+            if children is None:
+                children = getattr(getattr(route, "app", None), "routes", None)
+            if children:
+                walk(children, full, depth + 1)
+
+    walk(getattr(router, "routes", None), "", 0)
+    return sorted(found, key=lambda entry: (entry[0].casefold(), entry[1]))
+
+
+def access_audit_panel(request: Request) -> str:
+    """Render a bounded access plan plus optional browser-run security samples.
+
+    The preview is a local GET form. Explicit browser probes never make
+    server-side network connections, follow redirects, or modify policies.
     """
     q = request.query_params
     provider = str(q.get("audit_provider") or "cloudflare").strip().lower()
@@ -60,12 +97,13 @@ def access_audit_panel(request: Request) -> str:
         selected = {"/t/c/*"}
     selected.intersection_update(_PUBLIC_CHOICES)
     hostname_note = (
-        '<p class="small muted">Hostname shown for documentation only. '
-        'No network request or DNS lookup is made.</p>'
+        '<p class="small muted">The preview is local. Run audit only tests '
+        'the current WebUI hostname from your browser, never an arbitrary host.</p>'
         if host else
         '<p class="small muted">Use a public hostname such as '
         '<code>postmaster.example.com</code>, without a scheme or path. '
-        'No credentials or Cloudflare tokens are required.</p>'
+        'Leave blank to use the current WebUI hostname. No Access tokens '
+        'or API credentials are needed.</p>'
     )
     options = "".join(
         '<option value="' + k + '"' + (' selected' if k == provider else '') + '>'
@@ -88,27 +126,45 @@ def access_audit_panel(request: Request) -> str:
             "Authenticated control plane"
         )
         rows.append(
-            '<tr><td><code>' + escape(path) + '</code></td>'
+            '<tr data-pm-audit-route="' + escape(path, quote=True) + '">'
+            '<td><code>' + escape(path) + '</code></td>'
             '<td>' + escape(description) + '</td>'
-            '<td>' + escape(declaration) + '</td>'
+            '<td data-pm-audit-expected>' + escape(declaration) + '</td>'
             '<td>' + escape(note) + '</td>'
-            '<td>Not tested</td></tr>'
+            '<td data-pm-audit-result>Not tested</td></tr>'
         )
     warning = (
-        '<p class="small muted">This checklist does not prove that Cloudflare '
-        'Access, another proxy, DNS, the Tunnel, or origin firewall rules are '
-        'correct. Test anonymous GET/HEAD/POST and authorized client access '
-        'from outside your network. Verify that the origin cannot be reached '
-        'directly. Review every declared exception before changing policies.</p>'
+        '<p class="small muted">These GET samples do not prove that Cloudflare '
+        'Access, another proxy, DNS, the Tunnel, or the origin firewall rules '
+        'are correct. Redirects and 401/403 may be issued by a gateway or the '
+        'origin; 404/405 on invalid tokens cannot prove public delivery. '
+        'Separately verify anonymous mutating methods (without real actions), '
+        'authorized clients, alternate origins/ports and one disposable valid '
+        'tracked link. No security certification is produced.</p>'
+    )
+    inventory = runtime_route_inventory(request)
+    inventory_markup = (
+        '<details class="pm-audit-route-inventory"><summary>Runtime HTTP route inventory ('
+        + str(len(inventory)) + ' registered entries)</summary>'
+        + ('<p class="small muted">These routes are registered by the live runtime. '
+           'This listing does not test Cloudflare policies, other hostnames or '
+           'direct-origin reachability.</p><div class="scroll"><table><thead>'
+           '<tr><th>Registered path</th><th>Methods</th></tr></thead><tbody>'
+           + ''.join('<tr><td><code>' + escape(path) + '</code></td><td>'
+                     + escape(methods) + '</td></tr>' for path, methods in inventory)
+           + '</tbody></table></div>' if inventory else
+           '<p class="small muted">Runtime route inventory unavailable '
+           'in this view; only the route-family checklist is shown.</p>')
+        + '</details>'
     )
     return (
         '<section class="v985-settings-card" id="postmaster-access-audit">'
-        '<h3>External access security audit — planning only</h3>'
+        '<h3>External access security audit — controlled browser checks</h3>'
         '<p>Independent of Cloudflare, provider domains and local deployment files. '
         'Only <code>/t/c/*</code> is required by current public tracked download '
         'links. Other mail callbacks are optional and may stop working for external '
         'recipients if placed behind interactive authentication.</p>'
-        '<form method="get" action="/">'
+        '<form method="get" action="/" data-pm-audit-form="1">'
         '<input type="hidden" name="ui_view" value="system">'
         '<input type="hidden" name="settings_tab" value="access">'
         '<input type="hidden" name="audit_preview" value="1">'
@@ -120,19 +176,33 @@ def access_audit_panel(request: Request) -> str:
         + '"></label></div>' + hostname_note +
         '<p><strong>Declare paths accessible without an Access login</strong></p>'
         '<div class="v951-checks">' + checks + '</div>'
-        '<p class="small muted">These are declarations only. The preview will not '
-        'save them, change Cloudflare policies, or send network requests.</p>'
+        '<p class="small muted">These are declarations only. Preview makes '
+        'no network requests and does not change Cloudflare policies.</p>'
         '<button type="submit">Preview access matrix</button></form>'
+        '<div class="pm-audit-actions">'
+        '<button type="button" class="primary" data-pm-audit-run="1">'
+        'Run audit (GET checks)</button>'
+        '<button type="button" data-pm-audit-download="1" hidden>'
+        'Download JSON report</button></div>'
+        '<p class="small muted">Run audit sends at most 18 bounded GET requests '
+        'to this browser\'s current HTTPS origin only: each route is tested '
+        'without cookies and then with your existing session. Invalid tokens '
+        'are used for tracking/file paths, no redirects are followed, and '
+        'no response bodies are read. No email is sent, no real link is clicked '
+        'and no Access policy is changed.</p>'
+        '<p class="small" role="status" aria-live="polite" '
+        'data-pm-audit-status>Not started. Use Run audit to check selected expectations.</p>'
         '<div class="scroll"><table><thead><tr>'
         '<th>Route family</th><th>Purpose</th><th>Expected policy</th>'
         '<th>Impact</th><th>Actual result</th></tr></thead><tbody>'
         + "".join(rows) + '</tbody></table></div>'
-        + warning +
+        + warning + inventory_markup +
         '<details><summary>How to verify the deployment</summary>'
         '<ol><li>Review the access applications and their exact hostname/path '
         'matching, including bypass policies and authorization identities.</li>'
-        '<li>Test each route anonymously from an external network and confirm '
-        'the expected login / denial, without using real tracking tokens.</li>'
+        '<li>Run the browser audit on the public HTTPS hostname; then test '
+        'anonymous GET/HEAD and safe unauthenticated mutation attempts from '
+        'an independent network, without real tracking tokens.</li>'
         '<li>Verify authorized browser sessions and MCP clients still function.</li>'
         '<li>Audit tunnel routes, DNS, reverse proxy, origin firewall and direct '
         'IP/port exposure; no Access policy protects an origin bypass.</li>'
@@ -142,4 +212,4 @@ def access_audit_panel(request: Request) -> str:
     )
 
 
-__all__ = ["ROUTES", "access_audit_panel", "_hostname"]
+__all__ = ["ROUTES", "access_audit_panel", "_hostname", "runtime_route_inventory"]
