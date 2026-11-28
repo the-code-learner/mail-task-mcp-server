@@ -49,6 +49,7 @@ from .webgui_mail_v986 import install_mail_gui_v986, modern_inbox_markup
 from .scheduled_email_integration_v98919 import install_scheduled_email_runtime_v98919
 from .generic_tracking_v983 import bind_generic_tracked_link_store_v983
 from .inline_images_v9810 import install_compose_images
+from .security_access_audit_probe_v981012 import install_public_link_audit_probe
 from .tracking_telemetry_v971 import (
     install_tracking_telemetry_v971,
     install_tracking_webgui_v971,
@@ -235,6 +236,14 @@ install_mail_gui_v986(_webgui_v960, _webgui_v962)
 # Postmaster Files-based inline images are delivery-hosted, with per-recipient
 # open telemetry only when tracking is enabled, preserving the no-pixel fallback.
 install_compose_images(app, _base, _v983_store)
+# Fixed, stateless /t/c/* probe must match before all tokenized tracking handlers.
+# Registered only after all tracking route wrappers are installed.
+try:
+    install_public_link_audit_probe(app)
+except (OSError, ValueError):
+    # The audit is optional. A missing/unwritable or untrusted private-token
+    # volume must never take the Mail/MCP service offline or weaken /t/c.
+    _base.logger.warning("Synthetic Access audit unavailable: private token initialization failed")
 
 # Mail renderer composition contract: the Safe Email renderer supplies mailbox
 # data and the cached safe reader, then the modern UX transforms the resulting
