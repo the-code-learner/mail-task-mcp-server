@@ -2,6 +2,17 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 9.8.10-beta.14 - 2026-11-28
+
+### WebGUI tracked-URL privacy hardening (P2, PR #112)
+- The authenticated Mail WebGUI now **hides full HTTP(S), common schemeless and relative tracked URLs by default**, including ordinary Safe Email text/HTML, plain snippets in Inbox/Sent rows, email subjects and technical diagnostics (raw URL, source fragments, anchors, redirects, reasons and evidence). Existing Safe Email sanitization still removes navigable links and active resources.
+- **Reveal original URLs (explicit)** in the selected email reader requires a fresh CSRF-verified POST for an existing, enabled account, exact cached mailbox and UID. The response is a separate no-cache/no-script, non-clickable plain-text URL list. No public tracking endpoint is fetched, no email is sent, no Stored File is downloaded, and the original MIME/metadata remains intact.
+- Tracking event details no longer render outbound destinations as external anchors or literal URLs. The **Tracked URLs & files** manager masks destinations and removes real tracked-link URLs from HTML field values; an explicit CSRF-verified **Reveal URL** action provides a separate plain-text display for the exact selected owner/project/link ID. Tracked URLs are not fetched or clicked when merely visiting Tracking.
+- These controls reduce accidental URL disclosure to DOM-reading browser extensions and background link scanners. **They do not establish the cause** of previously recorded multi-link bursts; user-agent/IP similarity alone cannot certify internal preview activity. Original analytics events and recipient engagement metrics are **not reclassified, removed or modified**.
+- Historical forensic checks and regression tests cover redaction, never exposing tokens on default dashboard fragments, opt-in read-only reveal, CSRF/scope validation, and independent historical tracking preservation. **779 v9 tests passed** on feature PR #112; release PR and final main commit require separate full CI.
+- The WebGUI email list remains **cache-first**; if an email is present on IMAP but not listed, operators must sync its actual provider folder before filtering. No silent IMAP download of unopened email bodies is introduced.
+- No changes to Cloudflare Access/Workers, tracking link format, Stored File handoffs, Portainer YAML, running installations or provider account credentials. Updates still require explicit administrator approval.
+
 ## 9.8.10-beta.13 - 2026-11-28
 
 ### Short changelog preview in WebGUI update approval (#110)
