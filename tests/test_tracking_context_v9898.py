@@ -98,17 +98,19 @@ class TrackingContextV9898(unittest.TestCase):
         self.assertIn("link-opaque-id",html)
         self.assertNotIn("Linked email / tracked link",html)
 
-    def test_link_event_shows_escaped_url_and_prevents_unsafe_schemes(self):
+    def test_link_event_hides_raw_urls_and_never_creates_external_anchor(self):
         html=_event_html({"event_kind":"tracked_url_click",
                           "original_url":"https://example.org/files?a=1&b=2"})
-        self.assertIn("https://example.org/files?a=1&amp;b=2",html)
-        self.assertIn('rel="noopener noreferrer"',html)
+        self.assertNotIn("https://example.org/files",html)
+        self.assertNotIn('rel="noopener noreferrer"',html)
+        self.assertIn("URL hidden",html)
         unsafe=_event_html({"event_kind":"tracked_url_click",
                             "original_url":"javascript:alert(1)"})
         self.assertNotIn('href="javascript:',unsafe)
         malformed=_event_html({"event_kind":"tracked_url_click",
                                "original_url":"http://[invalid"})
-        self.assertIn("http://[invalid",malformed)
+        self.assertNotIn("http://[invalid",malformed)
+        self.assertIn("URL hidden",malformed)
 
     def test_email_context_subject_recipient_and_safe_mail_link(self):
         html=_event_html({
