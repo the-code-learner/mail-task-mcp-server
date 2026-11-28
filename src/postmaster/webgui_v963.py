@@ -302,7 +302,7 @@ def _thread_compose(
         role=role, v960=v960,
     )
     composer = composer.replace("v971-floating-compose", "v963-thread-compose", 1)
-    composer = composer.replace('id="v960-compose"', 'id="v963-thread-compose"', 1)
+    composer = composer.replace('id="v960-compose"', 'id="v963-thread-compose" open', 1)
     composer = re.sub(
         r'<label>Action <select name="thread_mode">.*?</select></label>',
         '<input type="hidden" name="thread_mode" value="' + escape(target_mode, quote=True) + '">',
