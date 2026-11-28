@@ -180,7 +180,7 @@ AUDIT_SCRIPT = r"""<script id="postmaster-access-audit-v981011">
     const report={
       version:1,createdAt:new Date().toISOString(),hostname:here,provider,
       scope:'Browser-origin only; not a full Cloudflare policy or origin-bypass certification',
-      method:'GET', tokenType:'invalid placeholders',credentials:'omit and same-origin',
+      method:'GET', tokenType:'synthetic /t/c/* probe; invalid placeholders elsewhere',credentials:'omit and same-origin',
       checks:[]
     };
     let completed=0;
