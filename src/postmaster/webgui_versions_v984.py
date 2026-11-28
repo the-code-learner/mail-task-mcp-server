@@ -713,7 +713,12 @@ def install_versions_webgui_v984(app: Any, base: Any, core: Any,
             )
         # Only a successful, CSRF-verified pending preview reaches this
         # point. Fetch release notes independently of the update approval.
-        notes = await release_notes_for_preview(exact_target)
+        try:
+            notes = await release_notes_for_preview(exact_target)
+        except Exception:
+            # Release notes are advisory. A network/parser problem must not
+            # invalidate an already-authenticated, pending update preview.
+            notes = {"available": False, "title": "", "bullets": [], "url": ""}
         markup = _confirmation_markup(
             operation, info, preview_id, base._csrf_value(),
             result.get("confirmation_expires_in_seconds"), notes,
