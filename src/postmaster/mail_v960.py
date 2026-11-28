@@ -63,6 +63,16 @@ def classify_mailbox_role(name: str, flags: list[str] | tuple[str, ...], setting
     for role, names in _LOCALIZED_ROLE_NAMES.items():
         if folded in names:
             return role
+    # Servers such as Dovecot/Cyrus may prefix folders with INBOX. or place
+    # special folders under a hierarchy without advertising IMAP SPECIAL-USE.
+    # Match only an exact recognized final path segment, never a substring.
+    for separator in ("/", "."):
+        if separator not in folded:
+            continue
+        leaf = folded.rsplit(separator, 1)[-1].strip()
+        for role, names in _LOCALIZED_ROLE_NAMES.items():
+            if leaf in names:
+                return role
     return "other"
 
 
