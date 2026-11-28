@@ -2,6 +2,17 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 9.8.10-beta.12 - 2026-11-28
+
+### Installation-private non-tracking /t/c/* security audit probe (#101)
+- Adds a **non-tracking test capability** to the existing `/t/c/{token}` route for Settings → Access audit. Unlike the first proposed implementation, there is **no publicly known fixed audit URL**. Every installation generates its own random **256-bit token** via `secrets.token_urlsafe(32)` on first startup and securely reuses it across restarts, storing it in a `0600` owner-only private file alongside the persistent email analytics database. Neither token nor URL is baked into source code, GitHub, YAML or environment settings.
+- The original tracking route is wrapped **in place**, without registering a separate public/static route and without changing how legitimate links, clicks, and Stored File downloads work. Only the exact installation-secret token returns **HTTP 204 with X-Postmaster-Audit-Probe: tc-v1**, no content and no redirect, analytics store access, event, recipient, campaign or file. Arbitrary other tokens proceed to the original tracking handler unchanged.
+- The secret test URL is supplied only to the authenticated Settings audit HTML fragment, **not** to the public/global JavaScript bundle or downloadable JSON report. Browser tests still use their current public HTTPS origin, credential-free and authenticated GET comparisons, no automatic scanning, no redirects, no real tokens for other callback families.
+- Secure file handling refuses symlinks, wrong ownership, group/world-readable modes or malformed values. If a private audit token cannot be prepared, only the synthetic audit is disabled; the core Mail, MCP and live tracking routes remain available.
+- Adds regression coverage for unique installation identities, token durability across restarts and shared-volume workers, exact existing route preservation, no tracking-side effects, token redaction and private file modes. **758 v9 tests passed** on functional PR #108; the release PR and exact main commit require separate green CI.
+- Documents that `/api/amp/status`, `/track/open/{token}.gif`, and `/t/i/*` are still implemented, optional email callbacks, and that restricting Access exceptions can impact AMP, open tracking and hosted inline images. No Cloudflare Access/Worker, Portainer YAML or installed instance changes.
+- The synthetic 204 proves public routing to a single non-tracking endpoint; it **does not certify** the entire Access policy, access via other hostnames/origin ports or the functionality of genuine tracked links. Issue #101 stays open pending live operator validation.
+
 ## 9.8.10-beta.11 - 2026-11-28
 
 ### Executable browser Access audit and runtime route inventory (issue #101)
