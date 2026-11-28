@@ -124,7 +124,8 @@ def _mailbox_tabs(params: dict[str, str], catalog: list[dict[str, Any]], selecte
         role = str(row.get("role") or "other")
         label = name if role in {"other", "spam", "trash"} else labels.get(role, role.title())
         links.append(
-            f'<a data-v960-fragment="inbox" class="{"active" if name == selected else ""}" '
+            f'<a data-v960-fragment="inbox" data-v963-mailbox-role="{escape(role, quote=True)}" '
+            f'class="{"active" if name == selected else ""}" '
             f'href="{escape(_href(params, mailbox=name, page=1, message_uid=None, full_html=None, full_html_intent=None, compose_mode=None), quote=True)}">{escape(label)}</a>'
         )
     return '<nav class="v960-mailbox-tabs" aria-label="Mailboxes">' + "".join(links) + "</nav>"
