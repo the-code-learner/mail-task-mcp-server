@@ -148,7 +148,7 @@ def render_tracked_links_v984(base: Any, core: Any, request: Request, *, target_
         )
         rows.append(
             '<tr>'
-            f'<td><strong>{_e(link.get("label"))}</strong><div class="small muted">{_e(kind)} · {_e(status)}</div>'
+            f'<td><strong>{_e(hide_url_text(str(link.get("label") or "")))}</strong><div class="small muted">{_e(kind)} · {_e(status)}</div>'
             f'<small class="mono">{_e(link_id)}</small></td>'
             f'<td><span class="small">{_e(oid)} / {_e(pid or "owner-wide")}</span></td>'
             f'<td><span class="small">{_e(hide_url_text(target))}</span></td>'
