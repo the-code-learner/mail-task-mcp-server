@@ -165,6 +165,11 @@ AUDIT_SCRIPT = r"""<script id="postmaster-access-audit-v981011">
     const declared=new Set([...form.querySelectorAll('input[name="audit_public"]:checked')]
       .map(input=>input.value));
     const provider=form.querySelector('select[name="audit_provider"]')?.value||'other';
+    panel.querySelectorAll('tr[data-pm-audit-route]').forEach(row=>{
+      const field=row.querySelector('[data-pm-audit-expected]');
+      if(field)field.textContent=declared.has(row.dataset.pmAuditRoute)
+        ?'Public (declared)':'Access required (declared)';
+    });
     const report={
       version:1,createdAt:new Date().toISOString(),hostname:here,provider,
       scope:'Browser-origin only; not a full Cloudflare policy or origin-bypass certification',
