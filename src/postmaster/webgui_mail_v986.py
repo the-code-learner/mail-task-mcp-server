@@ -118,6 +118,12 @@ def modern_compose_markup(html: str) -> str:
         '<button type="submit" name="compose_action" value="schedule">Schedule send</button>',
         1,
     )
+    html = html.replace(
+        '<button type="submit" name="compose_action" value="draft">Save draft</button>',
+        '<button type="submit" name="compose_action" value="draft">Save draft</button>'
+        '<button type="button" class="v9810-discard" data-v9810-discard '
+        'title="Discard unsaved content without deleting stored drafts">Discard</button>', 1,
+    )
     return html.replace(
         '<summary>Compose inside Inbox</summary>',
         '<summary>Compose email</summary>', 1
@@ -427,6 +433,7 @@ MAIL_STYLE = r"""
 #panel-inbox .v971-floating-compose .v951-formgrid>label input,
 #panel-inbox .v971-floating-compose .v951-formgrid>label select{
  min-height:36px!important;border:1px solid var(--v970-line)}
+.v9810-discard{border-color:var(--v970-danger)!important;color:var(--v970-danger)!important}
 .v986-composer-editor{display:flex;flex-direction:column;gap:9px;grid-column:1/-1;
  border:1px solid var(--v970-line);border-radius:10px;background:var(--v970-surface);padding:12px}
 .v986-composer-editor-head{display:flex;align-items:end;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -1312,6 +1319,15 @@ MAIL_SCRIPT = r"""<script id="v986-mail-composer">
    enhanceBetaInbox(inbox);
  }
  document.addEventListener('submit',ev=>{
+   const deletion=ev.target.closest?.('form[data-v9810-delete-draft]');
+   if(deletion){
+     if(!window.confirm('Move this saved draft to Trash? It will remain recoverable there.')){
+       ev.preventDefault();ev.stopImmediatePropagation();return;
+     }
+     const field=deletion.querySelector('input[name="confirm_delete"]');
+     if(!field){ev.preventDefault();return;}
+     field.value='delete';
+   }
    const sync=ev.target.closest?.('form[action="/dashboard/inbox/refresh"]');
    if(sync){
      const button=sync.querySelector('button[type=submit]');
@@ -1325,6 +1341,18 @@ MAIL_SCRIPT = r"""<script id="v986-mail-composer">
  if(main)new MutationObserver(init).observe(main,{childList:true,subtree:false});
  document.addEventListener('click',ev=>{
    if(ev.target.closest('[data-v985-compose]'))queueMicrotask(init);
+   const discard=ev.target.closest?.('[data-v9810-discard]');
+   if(!discard)return;
+   ev.preventDefault();
+   if(!window.confirm('Discard this unsaved composition? Already saved drafts will not be deleted.'))return;
+   // Navigate out of the ephemeral form so rich HTML/AMP state and any chosen
+   // FileStore attachment IDs cannot reappear when Compose is opened again.
+   const target=new URL(location.href);
+   ['message_uid','message_mailbox','compose_mode','full_html','full_html_intent',
+    'compose_result'].forEach(key=>target.searchParams.delete(key));
+   target.searchParams.set('ui_view','inbox');
+   target.hash='inbox';
+   location.assign(target.pathname+target.search+target.hash);
  });
  init();
 })();

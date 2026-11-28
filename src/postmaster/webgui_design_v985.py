@@ -21,6 +21,7 @@ NAV_GROUPS_V985 = (
         ("sent", "Sent", "➤"),
         ("drafts", "Drafts", "▤"),
         ("spam", "Spam", "◇"),
+        ("trash", "Trash", "▣"),
     )),
     ("Analytics", (
         ("tracking", "Tracking", "◎"),
@@ -51,7 +52,7 @@ MORE_VIEWS = (
     ("compose", "Compose (legacy)", "CP"),
 )
 
-MAILBOXES = {"inbox": "INBOX", "sent": "Sent", "drafts": "Drafts", "spam": "Spam"}
+MAILBOXES = {"inbox": "INBOX", "sent": "Sent", "drafts": "Drafts", "spam": "Spam", "trash": "Trash"}
 
 
 def _link(key: str, label: str, icon: str, *, mobile: bool = False) -> str:
@@ -59,7 +60,8 @@ def _link(key: str, label: str, icon: str, *, mobile: bool = False) -> str:
         view = "inbox"
         mailbox = MAILBOXES[key]
         href = "/?ui_view=inbox&mailbox=" + mailbox + "#inbox"
-        alias = f' data-v985-mailbox="{escape(mailbox, quote=True)}"'
+        alias = (f' data-v985-mailbox="{escape(mailbox, quote=True)}"'
+                 f' data-v985-folder-role="{escape(key, quote=True)}"')
     else:
         view = key
         href = "#" + key
@@ -219,6 +221,7 @@ body{background:var(--v970-surface)!important;color:var(--v970-text)}
 .v985-nav-group{margin-top:7px!important}
 .v985-nav-group .v970-nav-label{font-size:10px!important;letter-spacing:.07em!important;
  padding:11px 10px 5px!important;text-transform:uppercase;color:var(--v970-muted)!important}
+.v985-sidebar .v985-link[hidden],.v970-more-grid .v985-link[hidden]{display:none!important}
 .v985-sidebar .v985-link{font-size:13px!important;font-weight:500!important;min-height:37px!important;
  padding:8px 10px!important;border:0!important;border-radius:8px!important;gap:9px!important;line-height:1.35}
 .v985-sidebar .v985-icon{background:transparent!important;border:0!important;font-size:16px!important;
@@ -317,7 +320,7 @@ table{font-size:12px}td,th{padding:10px 11px!important}th{font-size:10px!importa
 DESIGN_SCRIPT = r"""<script id="v985-production-ui">
 (() => {
  'use strict';
- const folders={INBOX:'inbox',Sent:'sent',Drafts:'drafts',Spam:'spam'};
+ const roles={inbox:'received',sent:'sent',drafts:'drafts',spam:'spam',trash:'trash'};
  let composePending=false;
  let pendingMailboxRole=null;
  const scope = document.querySelector('#v984-scopebar');
@@ -326,27 +329,66 @@ DESIGN_SCRIPT = r"""<script id="v985-production-ui">
    return (p.get('mailbox')||'INBOX').toLowerCase();
  }
  function syncMailboxes(){
-   // IMAP providers use different special-folder names. Reuse the role-mapped
-   // links that the existing authenticated inbox renderer already resolved.
+   // Use only the authenticated Inbox fragment's actual IMAP LIST names and
+   // roles; the old fixed four-folder menu silently hid Trash/custom folders.
    const tabs=document.querySelector('#panel-inbox.active .v960-mailbox-tabs');
    if(!tabs)return;
-   const byRole=new Map();
-   tabs.querySelectorAll('a[href]').forEach(link=>{
-     const role=(link.textContent||'').trim().toLowerCase();
-     if(['inbox','sent','drafts','spam'].includes(role))byRole.set(role,link);
+   const entries=[];
+   tabs.querySelectorAll('a[data-v963-mailbox-role][href]').forEach(link=>{
+     let u;
+     try{u=new URL(link.href,location.href);}catch(_){return;}
+     if(u.origin!==location.origin)return;
+     const name=u.searchParams.get('mailbox');
+     if(!name)return;
+     entries.push({role:link.dataset.v963MailboxRole||'other',
+       name,label:(link.textContent||name).trim()||name,href:u.href});
    });
-   document.querySelectorAll('[data-v985-mailbox]').forEach(alias=>{
-     const role=alias.dataset.v985Mailbox.toLowerCase();
-     const resolved=byRole.get(role);
-     if(resolved)alias.href=resolved.href;
+   const firstByRole=new Map(),consumed=new Set();
+   for(const entry of entries){
+     if(Object.values(roles).includes(entry.role)&&!firstByRole.has(entry.role)){
+       firstByRole.set(entry.role,entry);
+       consumed.add(entry.name);
+     }
+   }
+   document.querySelectorAll('[data-v985-folder-role]').forEach(alias=>{
+     const entry=firstByRole.get(roles[alias.dataset.v985FolderRole]);
+     alias.hidden=!entry;
+     if(entry){
+       alias.href=entry.href;
+       alias.dataset.v985Mailbox=entry.name;
+     }
    });
+   // Render additional provider folders in both desktop and mobile menus.
+   document.querySelectorAll('[data-v985-dynamic-folder]').forEach(a=>a.remove());
+   const extra=entries.filter(e=>!consumed.has(e.name));
+   function addFolder(entry,container,mobile){
+     if(!container)return;
+     const a=document.createElement('a');
+     a.className=mobile?'v970-mobile-link v985-link':'v970-nav-link v985-link';
+     a.href=entry.href;
+     a.dataset.v962Nav='inbox';a.dataset.v970Nav='inbox';
+     a.dataset.v985Mailbox=entry.name;a.dataset.v985DynamicFolder='1';
+     const ico=document.createElement('span');
+     ico.className='v970-nav-code v985-icon';
+     ico.setAttribute('aria-hidden','true');ico.textContent='▧';
+     const label=document.createElement('span');
+     label.className='v985-navlabel';label.textContent=entry.label;
+     a.append(ico,label);container.append(a);
+   }
+   const desktop=document.querySelector('.v985-sidebar .v985-nav-group');
+   const mobile=document.querySelector('.v970-more-sheet .v970-more-grid');
+   for(const entry of extra){
+     addFolder(entry,desktop,false);
+     addFolder(entry,mobile,true);
+   }
    if(pendingMailboxRole){
-     const role=pendingMailboxRole.toLowerCase();
+     const wanted=roles[pendingMailboxRole]||'';
      pendingMailboxRole=null;
-     const resolved=byRole.get(role);
-     if(resolved){
-       const desired=new URL(resolved.href,location.href).searchParams.get('mailbox')||'INBOX';
-       if(desired.toLowerCase()!==currentFolder())resolved.click();
+     const entry=firstByRole.get(wanted);
+     if(entry&&entry.name.toLowerCase()!==currentFolder()){
+       const link=[...tabs.querySelectorAll('a[href]')].find(a=>
+         new URL(a.href,location.href).searchParams.get('mailbox')===entry.name);
+       if(link)link.click();
      }
    }
  }
@@ -378,7 +420,7 @@ DESIGN_SCRIPT = r"""<script id="v985-production-ui">
    if(a){composePending=true;queueMicrotask(revealCompose);}
    const link=event.target.closest('[data-v985-mailbox]');
    if(link){
-     pendingMailboxRole=link.dataset.v985Mailbox;
+     pendingMailboxRole=link.dataset.v985FolderRole||null;
      // v962 still owns the lazy load and browser history.
      queueMicrotask(updateAliases);
    }
@@ -447,7 +489,7 @@ def install_webgui_design_v985(v962: Any, v970: Any, version: str) -> None:
 
     labels = {
         "overview": ("Overview", "Recent activity, performance and release status"),
-        "inbox": ("Mail", "Inbox, Sent, Drafts, Spam and safe reader"),
+        "inbox": ("Mail", "Inbox, Sent, Drafts, Spam, Trash, IMAP folders and safe reader"),
         "tracking": ("Tracking", "Period-scoped analytics, events, URLs and files"),
         "files": ("Files", "Stored File previews and explicit downloads"),
         "scheduler": ("Activities", "Task registry and real calendar"),

@@ -124,7 +124,8 @@ def _mailbox_tabs(params: dict[str, str], catalog: list[dict[str, Any]], selecte
         role = str(row.get("role") or "other")
         label = name if role in {"other", "spam", "trash"} else labels.get(role, role.title())
         links.append(
-            f'<a data-v960-fragment="inbox" class="{"active" if name == selected else ""}" '
+            f'<a data-v960-fragment="inbox" data-v963-mailbox-role="{escape(role, quote=True)}" '
+            f'class="{"active" if name == selected else ""}" '
             f'href="{escape(_href(params, mailbox=name, page=1, message_uid=None, full_html=None, full_html_intent=None, compose_mode=None), quote=True)}">{escape(label)}</a>'
         )
     return '<nav class="v960-mailbox-tabs" aria-label="Mailboxes">' + "".join(links) + "</nav>"
@@ -385,6 +386,29 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
         f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, compose_mode="reply_all"), quote=True)}"><button type="button">Reply to all</button></a>',
     ])
     buttons.append(f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, compose_mode="forward"), quote=True)}"><button type="button">Forward</button></a>')
+    if role == "drafts":
+        trash_folders = [
+            str(item.get("name") or "")
+            for item in base.mailbox_cache_store().list_mailboxes(account_id)
+            if str(item.get("role") or "") == "trash" and str(item.get("name") or "")
+        ]
+        if trash_folders:
+            buttons.append(
+                '<form method="post" action="/dashboard/inbox/draft/delete" '
+                'data-v9810-delete-draft="1">'
+                '<input type="hidden" name="csrf" value="' + escape(str(base._csrf_value()), quote=True) + '">'
+                '<input type="hidden" name="account_id" value="' + escape(account_id, quote=True) + '">'
+                '<input type="hidden" name="mailbox" value="' + escape(mailbox, quote=True) + '">'
+                '<input type="hidden" name="uid" value="' + escape(uid, quote=True) + '">'
+                '<input type="hidden" name="confirm_delete" value="0">'
+                '<button type="submit" class="danger">Delete saved draft</button>'
+                '</form>'
+            )
+        else:
+            buttons.append(
+                '<span class="small muted">To delete a saved draft, refresh folders '
+                'and configure a Trash folder if your provider offers one.</span>'
+            )
     full_intent = request.query_params.get("full_html_intent") == "1"
     full_render = request.query_params.get("full_html") == "1"
     buttons.append(f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, full_html_intent=1, full_html=None, compose_mode=None), quote=True)}"><button type="button">Visualizza HTML completo</button></a>')
@@ -544,6 +568,13 @@ def render_inbox_v963(base: Any, request: Request) -> str:
             f'<input type="hidden" name="account_id" value="{escape(account_id, quote=True)}">'
             f'<input type="hidden" name="mailbox" value="{escape(mailbox, quote=True)}">'
             '<button class="primary" type="submit">Aggiorna</button></form>'
+            '<form method="post" action="/dashboard/inbox/refresh" class="v9810-folder-refresh">'
+            f'<input type="hidden" name="csrf" value="{csrf}">'
+            f'<input type="hidden" name="account_id" value="{escape(account_id, quote=True)}">'
+            f'<input type="hidden" name="mailbox" value="{escape(mailbox, quote=True)}">'
+            '<input type="hidden" name="refresh_catalog" value="1">'
+            '<button type="submit" title="Discover IMAP folders without downloading their messages">'
+            '↻ Refresh folders</button></form>'
         )
     previous = f'<a data-v960-fragment="inbox" href="{escape(_href(params, page=page-1, message_uid=None), quote=True)}">← Previous</a>' if page > 1 else ""
     next_link = f'<a data-v960-fragment="inbox" href="{escape(_href(params, page=page+1, message_uid=None), quote=True)}">Next →</a>' if page * 25 < int(query["total"]) else ""
@@ -569,14 +600,75 @@ async def refresh_inbox(base: Any, request: Request):
     catalog = base.mailbox_cache_store().list_mailboxes(account_id)
     row = next((item for item in catalog if str(item.get("name") or "") == mailbox), None)
     try:
-        if row:
+        if str(form.get("refresh_catalog") or "") == "1":
+            rows = client.mailbox_catalog()
+            base.mailbox_cache_store().replace_mailboxes(
+                account_id, rows, synced_at=datetime.now(timezone.utc).isoformat(),
+            )
+            result = {"ok": True}
+            text = "IMAP folder list refreshed"
+        elif row:
             result = base.mailbox_cache_synchronizer().sync_mailbox(client, account_id=account_id, mailbox=mailbox, role=str(row.get("role") or "other"))
         else:
             result = base.mailbox_cache_synchronizer().sync_account(client, account_id=account_id)
-        text = "Inbox cache updated" if result.get("ok") else "Sync completed with errors"
+        if str(form.get("refresh_catalog") or "") != "1":
+            text = "Inbox cache updated" if result.get("ok") else "Sync completed with errors"
     except Exception as exc:
         text = f"Sync failed: {type(exc).__name__}"
     return RedirectResponse("/?" + urlencode({"ui_view": "inbox", "account_id": account_id, "mailbox": mailbox, "v963_result": text}) + "#inbox", status_code=303)
+
+
+async def delete_saved_draft(base: Any, request: Request):
+    """Move only an explicitly selected persisted Drafts UID into provider Trash.
+
+    This action never permanently expunges Trash, deletes an arbitrary mailbox
+    message, or acts on an unsaved composer. Requires verified CSRF and a
+    separate, explicit browser confirmation field.
+    """
+    from starlette.responses import PlainTextResponse
+    form, error = await base._verified_form(request)
+    if error:
+        return error
+    aid = str(form.get("account_id") or "").strip()
+    source = str(form.get("mailbox") or "").strip()
+    uid = str(form.get("uid") or "").strip()
+    if (not aid or not source or not uid.isdecimal() or int(uid) < 1
+            or str(form.get("confirm_delete") or "") != "delete"):
+        return PlainTextResponse("Draft deletion requires explicit confirmation", status_code=400)
+    try:
+        # Fail closed if the sender account or mailbox is unavailable.
+        account = base.account_store().get_account(aid)
+        if not account or account.get("enabled") is False:
+            raise ValueError("account unavailable")
+        store = base.mailbox_cache_store()
+        catalog = store.list_mailboxes(aid)
+        source_row = next(
+            (row for row in catalog if str(row.get("name") or "") == source), None
+        )
+        if not source_row or str(source_row.get("role") or "") != "drafts":
+            raise ValueError("source is not an authorized Drafts folder")
+        if store.get_message(aid, source, uid, include_body=False) is None:
+            raise ValueError("selected draft is no longer cached")
+        trash = next(
+            (str(row.get("name") or "") for row in catalog
+             if str(row.get("role") or "") == "trash"
+             and str(row.get("name") or "") != source), ""
+        )
+        if not trash:
+            raise ValueError("Trash folder not found: refresh folders and retry")
+        moved = base.mail_client(aid).move_email(source, uid, trash)
+        if not isinstance(moved, dict) or moved.get("ok") is not True:
+            raise RuntimeError("IMAP draft move did not complete")
+        store.evict_message(aid, source, uid)
+        result = "Saved draft moved to Trash"
+    except Exception as exc:
+        # Do not echo IMAP/server exception bodies, which can contain credentials.
+        result = "Draft deletion failed: " + type(exc).__name__
+    return RedirectResponse(
+        "/?" + urlencode({"ui_view": "inbox", "account_id": aid,
+                            "mailbox": source, "v963_result": result}) + "#inbox",
+        status_code=303,
+    )
 
 
 async def confirm_full_html(base: Any, request: Request):
@@ -693,6 +785,7 @@ def install_webgui_v963(app: Any, base: Any) -> None:
         ("/dashboard/inbox/refresh", refresh_inbox, ["POST"], "v963_inbox_refresh"),
         ("/dashboard/inbox/full-html", confirm_full_html, ["POST"], "v963_full_html"),
         ("/dashboard/inbox/draft", save_thread_draft, ["POST"], "v963_inbox_draft"),
+        ("/dashboard/inbox/draft/delete", delete_saved_draft, ["POST"], "v9810_delete_saved_draft"),
         ("/dashboard/privacy-proxy/configure", configure_proxy, ["POST"], "v963_proxy_configure"),
         ("/dashboard/privacy-proxy/test", test_proxy, ["POST"], "v963_proxy_test"),
         ("/dashboard/privacy-proxy/dismiss", dismiss_proxy, ["POST"], "v963_proxy_dismiss"),
