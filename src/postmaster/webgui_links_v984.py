@@ -15,6 +15,7 @@ from starlette.routing import Mount, Route
 
 from .webgui_helpers import owner_options, project_options
 from .webgui_v962_perf import active_projects, owners
+from .mail_url_redaction_v981014 import hide_url_text
 
 
 def _e(value: Any) -> str:
@@ -120,7 +121,7 @@ def render_tracked_links_v984(base: Any, core: Any, request: Request, *, target_
         status = str(link.get("status") or "unknown")
         target = str(link.get("destination_url") or link.get("filename") or link.get("file_id") or "")
         kind = "Tracked file" if link.get("target_type") == "stored_file" else "Tracked URL"
-        tracked_url = str(link.get("tracked_url") or "")
+        # Tracked URL must not be serialized into the dashboard HTML.
         counters = link.get("analytics") or link.get("aggregate") or {}
         if not isinstance(counters, dict):
             counters = {}
@@ -137,14 +138,21 @@ def render_tracked_links_v984(base: Any, core: Any, request: Request, *, target_
                 '<input type="hidden" name="confirm" value="yes">'
                 '<button type="submit" class="danger">Revoke</button></form>'
             )
+        reveal = (
+            '<form method="post" action="/dashboard/tracked-links/reveal" target="_blank">'
+            f'<input type="hidden" name="csrf" value="{_e(csrf)}">'
+            f'<input type="hidden" name="owner_id" value="{_e(oid)}">'
+            f'<input type="hidden" name="project_id" value="{_e(pid)}">'
+            f'<input type="hidden" name="tracked_link_id" value="{_e(link_id)}">'
+            '<button type="submit">Reveal URL (explicit)</button></form>'
+        )
         rows.append(
             '<tr>'
             f'<td><strong>{_e(link.get("label"))}</strong><div class="small muted">{_e(kind)} · {_e(status)}</div>'
             f'<small class="mono">{_e(link_id)}</small></td>'
             f'<td><span class="small">{_e(oid)} / {_e(pid or "owner-wide")}</span></td>'
-            f'<td><span class="small">{_e(target)}</span></td>'
-            f'<td><input aria-label="Tracked link URL" class="v984-link-value" readonly '
-            f'value="{_e(tracked_url)}" onclick="this.select()" size="28"></td>'
+            f'<td><span class="small">{_e(hide_url_text(target))}</span></td>'
+            f'<td>{reveal}</td>'
             f'<td>{_e(count)}</td><td>{revocation}</td></tr>'
         )
     errors_html = (
