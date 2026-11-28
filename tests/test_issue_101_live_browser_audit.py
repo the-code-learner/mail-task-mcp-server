@@ -53,8 +53,8 @@ class LiveAccessAuditTests(unittest.TestCase):
         for term in (
             "method:'GET'", "mode:'same-origin'", "credentials,",
             "redirect:'manual'", "cache:'no-store'", "referrerPolicy:'no-referrer'",
-            "new URL(path, location.origin)", "probe(test.path,'omit')",
-            "probe(test.path,'same-origin')", "MAX_MS = 4000",
+            "new URL(path, location.origin)", "probe(actualPath,'omit')",
+            "probe(actualPath,'same-origin')", "MAX_MS = 4000",
             "res.body.cancel()", "requested!==here", "location.protocol!=='https:'",
             "btn.disabled=true",
         ):
