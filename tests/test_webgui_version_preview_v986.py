@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
@@ -73,6 +74,18 @@ def _client():
 
 
 class WebguiVersionPendingPreviewV986(unittest.TestCase):
+    def setUp(self):
+        # Existing approval/CSRF tests must remain hermetic: GitHub release
+        # notes are optional display data, not update authorization.
+        self.notes_patch = patch(
+            "postmaster.webgui_versions_v984.release_notes_for_preview",
+            new_callable=AsyncMock,
+            return_value={"available": False, "title": "", "bullets": [],
+                          "tag": "v9.8.5", "url": ""},
+        )
+        self.notes_patch.start()
+        self.addCleanup(self.notes_patch.stop)
+
     def test_preview_renders_real_confirmation_with_server_side_preview_id(self):
         client,core,base=_client()
         with client:
