@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response, PlainTextResponse
 from starlette.routing import Route
 
 from . import webgui_v951 as v951
@@ -19,6 +19,7 @@ from . import webgui_v952 as v952
 from . import webgui_v953 as v953
 from . import webgui_v960 as v960
 from .email_inventory_v963 import inventory_message
+from .mail_url_redaction_v981014 import hide_url_text, hide_urls_in_safe_html
 from .email_privacy_v963 import (
     attach_cache_state,
     fetch_passive_resources,
@@ -174,24 +175,24 @@ def _technical_details(inventory: dict[str, Any], proxy: dict[str, Any]) -> str:
         dims = ""
         if item.get("width") or item.get("height"):
             dims = f"{item.get('width') or '?'} × {item.get('height') or '?'}"
-        reasons = "; ".join(str(value) for value in item.get("tracking_reasons") or []) or "—"
-        observed = "; ".join(str(value) for value in item.get("observed_evidence") or []) or "—"
+        reasons = hide_url_text("; ".join(str(value) for value in item.get("tracking_reasons") or [])) or "—"
+        observed = hide_url_text("; ".join(str(value) for value in item.get("observed_evidence") or [])) or "—"
         redirect = "—"
         if item.get("redirect_location"):
-            redirect = f"{item.get('redirect_status') or ''} Location: {item.get('redirect_location')}"
+            redirect = f"{item.get('redirect_status') or ''} Location: [URL hidden — reveal explicitly]"
         rows.append(
             "<tr>"
-            f'<td><code>{escape(str(item.get("url") or ""))}</code></td>'
+            f'<td><code>[URL hidden — reveal explicitly]</code></td>'
             f'<td>{escape(str(item.get("domain") or "—"))}</td>'
             f'<td>{escape(str(item.get("source_type") or "—"))}</td>'
-            f'<td class="snippet">{escape(str(item.get("source_snippet") or "—"))}</td>'
-            f'<td>{escape(str(item.get("anchor_text") or "—"))}</td>'
+            f'<td class="snippet">{escape(hide_url_text(str(item.get("source_snippet") or "—")))}</td>'
+            f'<td>{escape(hide_url_text(str(item.get("anchor_text") or "—")))}</td>'
             f'<td>{escape(str(item.get("classification") or "unknown"))}</td>'
             f'<td>{int(item.get("tracking_score") or 0)}/100<br><span class="small muted">{escape(reasons)}</span></td>'
             f'<td>{escape(dims or "—")}</td>'
             f'<td>{escape(str(item.get("cache_status") or "not fetched"))}<br>{escape(str(item.get("proxy_status") or "not contacted"))}</td>'
             f'<td>{escape(redirect)}</td>'
-            f'<td>{escape(observed)}<br><span class="small muted">Inference: {escape(str(item.get("inference") or "heuristic"))}</span></td>'
+            f'<td>{escape(observed)}<br><span class="small muted">Inference: {escape(hide_url_text(str(item.get("inference") or "heuristic")))}</span></td>'
             "</tr>"
         )
     return f'''
