@@ -1,5 +1,7 @@
 # Changelog
 
+Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
+
 ## 9.8.10 - 2026-11-28
 
 ### Stable promotion of v9.8.10-beta.14
@@ -8,8 +10,6 @@
 - The beta.14 privacy hardening reduces exposure of tracked URLs to browser-side scanners, but the exact source of historical unsolicited multi-link requests **has not been established**. No definitive remediation claim is made. Continue monitoring; normal public link-request recording, tracking history and KPI definitions remain unchanged.
 - Preserves one canonical Portainer `postmaster-mcp.yml` without edits, existing persistent data, prior immutable beta tags and the existing stable/beta update-selection and explicit runtime-activation workflow.
 - Stable publication is gated on successful v9 runtime regression tests for the exact merged main commit and publishes immutable `v9.8.10` as a non-prerelease GitHub Release. Running installations are not switched automatically by this source promotion.
-
-Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
 ## 9.8.10-beta.14 - 2026-11-28
 
