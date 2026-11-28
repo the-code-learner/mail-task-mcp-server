@@ -267,6 +267,28 @@ class MailboxCacheStore:
             )
         return len(missing)
 
+    def evict_message(self, account_id: str, mailbox: str, uid: str) -> bool:
+        """Evict only one successfully moved/deleted source message and its resources.
+
+        Never infer mailbox contents from a partial or unsuccessful IMAP command.
+        """
+        with self._lock, self._connect() as conn:
+            deleted = conn.execute(
+                "DELETE FROM mailbox_cache_messages WHERE account_id=? AND mailbox=? AND uid=?",
+                (account_id, mailbox, str(uid)),
+            ).rowcount
+            conn.execute(
+                "DELETE FROM mailbox_cache_remote_resources WHERE account_id=? AND mailbox=? AND uid=?",
+                (account_id, mailbox, str(uid)),
+            )
+            if deleted:
+                conn.execute(
+                    "UPDATE mailbox_cache_state SET message_count=MAX(0,message_count-1) "
+                    "WHERE account_id=? AND mailbox=?",
+                    (account_id, mailbox),
+                )
+        return bool(deleted)
+
     def upsert_header(
         self,
         *,
