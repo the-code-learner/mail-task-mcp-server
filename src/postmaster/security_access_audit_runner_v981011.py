@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from .security_access_audit_v98109 import ROUTES
-from .security_access_audit_probe_v981012 import PUBLIC_AUDIT_PATH, PUBLIC_AUDIT_MARKER
+from .security_access_audit_probe_v981012 import PUBLIC_AUDIT_MARKER
 
 _SAFE_PROBES = {
     "/": "/",
@@ -18,7 +18,7 @@ _SAFE_PROBES = {
     "/mcp*": "/mcp",
     "/health*": "/health",
     "/files/*": "/files/__postmaster_audit_invalid_file__",
-    "/t/c/*": PUBLIC_AUDIT_PATH,
+    "/t/c/*": "/t/c/{installation-private-audit-token}",
     "/track/open/*": "/track/open/__postmaster_audit_invalid_token__.gif",
     "/t/i/*": "/t/i/__postmaster_audit_invalid_token__",
     "/api/amp/*": "/api/amp/__postmaster_audit_invalid_token__",
@@ -166,8 +166,14 @@ AUDIT_SCRIPT = r"""<script id="postmaster-access-audit-v981011">
       live.textContent='Audit not started: use Postmaster over HTTPS to test the external Access gateway.';
       return;
     }
-    // One direct user gesture authorizes only fixed GET probes with invalid
-    // tokens, never real user data, destination URLs or mutating requests.
+    // The installation token is only in the authenticated Settings
+    // fragment. This globally served JavaScript contains no real token.
+    const privateTcProbe=panel.dataset.pmAuditTcProbe||'';
+    if(!/^\/t\/c\/[A-Za-z0-9_-]{43}$/.test(privateTcProbe)){
+      live.textContent='Audit not started: installation-specific synthetic token is unavailable. Check private persistent storage permissions.';
+      return;
+    }
+    // Explicit user gesture authorizes fixed GETs and one stateless token.
     running=true;btn.disabled=true;download.hidden=true;lastReport=null;
     const declared=new Set([...form.querySelectorAll('input[name="audit_public"]:checked')]
       .map(input=>input.value));
@@ -189,12 +195,15 @@ AUDIT_SCRIPT = r"""<script id="postmaster-access-audit-v981011">
       // Bounded at three route pairs at a time; each request has a 4s timeout.
       for(let i=0;i<tests.length;i+=3){
         await Promise.all(tests.slice(i,i+3).map(async test=>{
+          const actualPath=test.family==='/t/c/*'?privateTcProbe:test.path;
           const [anonymous,authorized]=await Promise.all([
-            probe(test.path,'omit'),probe(test.path,'same-origin')
+            probe(actualPath,'omit'),probe(actualPath,'same-origin')
           ]);
           const expectedPublic=declared.has(test.family);
           const item={
-            family:test.family,probe:test.path,expected:expectedPublic?'public':'protected',
+            family:test.family,
+            probe:test.family==='/t/c/*'?'/t/c/{private-audit-token}':test.path,
+            expected:expectedPublic?'public':'protected',
             anonymous,authorized
           };
           item.verdict=classify(item,expectedPublic);
@@ -220,8 +229,8 @@ AUDIT_SCRIPT = r"""<script id="postmaster-access-audit-v981011">
   document.addEventListener('click', event=>{
     const btn=event.target.closest?.('[data-pm-audit-download]');
     if(!btn || !lastReport)return;
-    // The report contains only fixed probe names and HTTP outcomes, no
-    // cookies, redirects, token URLs, response bodies or policy secrets.
+    // The report contains only anonymized probe templates and HTTP
+    // outcomes. No installation token, cookies, redirects or body bytes.
     const blob=new Blob([JSON.stringify(lastReport,null,2)+'\n'],
       {type:'application/json'});
     const url=URL.createObjectURL(blob);
