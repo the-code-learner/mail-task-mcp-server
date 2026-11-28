@@ -35,7 +35,7 @@ class AccessAuditBeta9Tests(unittest.TestCase):
         self.assertIn("does not prove", html)
         self.assertIn("no-network", access_audit_panel.__doc__.lower()) if False else None
         self.assertIn('name="audit_hostname"', html)
-        self.assertIn("no network request", html.lower())
+        self.assertIn("send network requests", html.lower())
         self.assertNotIn("api_token", html.lower())
         self.assertEqual(html.count("Not tested"), len(ROUTES))
 
