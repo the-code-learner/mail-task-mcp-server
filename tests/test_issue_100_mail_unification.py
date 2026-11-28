@@ -103,7 +103,7 @@ class MailThreadBeta9Tests(unittest.TestCase):
         )
         self.assertIn("INBOX.Junk", result)
         self.assertIn("Deleted Items", result)
-        self.assertIn(">Spam</a>", result)
+        self.assertIn(">Junk</a>", result)
         self.assertIn(">Trash</a>", result)
         self.assertEqual(result.count('class="active"'), 1)
 
