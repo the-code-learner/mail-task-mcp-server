@@ -13,7 +13,7 @@ from postmaster.security_access_audit_v98109 import (
     ROUTES, access_audit_panel, runtime_route_inventory,
 )
 from postmaster.security_access_audit_runner_v981011 import AUDIT_PROBES, AUDIT_SCRIPT
-from postmaster.security_access_audit_probe_v981012 import PUBLIC_AUDIT_PATH, PUBLIC_AUDIT_MARKER
+from postmaster.security_access_audit_probe_v981012 import PUBLIC_AUDIT_MARKER
 from postmaster import webgui_settings_v985
 
 
@@ -41,7 +41,7 @@ class LiveAccessAuditTests(unittest.TestCase):
         self.assertEqual(by_path["/dashboard/*"], "/dashboard/view/system")
         self.assertEqual(by_path["/"], "/")
         self.assertEqual(by_path["/mcp*"], "/mcp")
-        self.assertEqual(by_path["/t/c/*"], PUBLIC_AUDIT_PATH)
+        self.assertEqual(by_path["/t/c/*"], "/t/c/{installation-private-audit-token}")
         self.assertEqual(PUBLIC_AUDIT_MARKER, "tc-v1")
         self.assertEqual(by_path["/track/open/*"],
                          "/track/open/__postmaster_audit_invalid_token__.gif")
@@ -63,6 +63,7 @@ class LiveAccessAuditTests(unittest.TestCase):
         self.assertNotIn("method:'POST'", AUDIT_SCRIPT)
         self.assertNotIn("credentials:'include'", AUDIT_SCRIPT)
         self.assertNotIn("new URL(requested", AUDIT_SCRIPT)
+        self.assertNotIn("get_synthetic_probe_path", AUDIT_SCRIPT)
         self.assertNotIn("document.cookie", AUDIT_SCRIPT)
         self.assertNotIn("response.text()", AUDIT_SCRIPT)
         self.assertNotIn("res.json()", AUDIT_SCRIPT)
@@ -78,6 +79,7 @@ class LiveAccessAuditTests(unittest.TestCase):
             "Synthetic public link probe confirmed",
             "res.headers.get('x-postmaster-audit-probe')==='tc-v1'",
             "anon.status===204 && anon.auditMarker",
+            "privateTcProbe=panel.dataset.pmAuditTcProbe",
             "NOT a certified security audit",
         ):
             with self.subTest(marker=marker):
