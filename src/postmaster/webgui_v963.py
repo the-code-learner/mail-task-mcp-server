@@ -328,7 +328,7 @@ def _thread_compose(
     composer = composer.replace(
         '<label class="wide">Subject <input name="subject" placeholder="Required for new messages"></label>',
         '<label class="wide">Subject <input name="subject" value="'
-        + escape(subject, quote=True) + '" readonly></label>', 1,
+        + escape(subject, quote=True) + '"' + ('' if mode == "forward" else ' readonly') + '></label>', 1,
     )
     composer = composer.replace(
         '<textarea name="body"></textarea>',
