@@ -114,7 +114,7 @@ def _href(params: dict[str, str], **changes: Any) -> str:
 
 
 def _mailbox_tabs(params: dict[str, str], catalog: list[dict[str, Any]], selected: str) -> str:
-    rows = [row for row in catalog if str(row.get("role") or "") in {"received", "sent", "spam", "drafts", "trash"}] or catalog
+    rows = [row for row in catalog if str(row.get("name") or "").strip()]
     labels = {"received": "Inbox", "sent": "Sent", "spam": "Spam", "drafts": "Drafts", "trash": "Trash", "other": "Mailbox"}
     links: list[str] = []
     for row in rows:
@@ -122,7 +122,7 @@ def _mailbox_tabs(params: dict[str, str], catalog: list[dict[str, Any]], selecte
         if not name:
             continue
         role = str(row.get("role") or "other")
-        label = name if role == "other" else labels.get(role, role.title())
+        label = name if role in {"other", "spam", "trash"} else labels.get(role, role.title())
         links.append(
             f'<a data-v960-fragment="inbox" class="{"active" if name == selected else ""}" '
             f'href="{escape(_href(params, mailbox=name, page=1, message_uid=None, full_html=None, full_html_intent=None, compose_mode=None), quote=True)}">{escape(label)}</a>'
@@ -248,32 +248,122 @@ def _full_html_frame(rendered: str) -> str:
     return f'<iframe class="v963-full-frame" sandbox="allow-same-origin" referrerpolicy="no-referrer" srcdoc="{escape(srcdoc, quote=True)}"></iframe>'
 
 
-def _thread_compose(base: Any, account_id: str, mailbox: str, uid: str, mode: str, raw: bytes, body_text: str) -> str:
-    message = parse_message(raw)
-    csrf = escape(str(base._csrf_value()), quote=True)
-    settings = base.account_store().settings(account_id)
-    plan = reply_all_plan(message, settings)
-    to_display = ", ".join(plan["to"])
-    cc_value = ", ".join(plan["cc"]) if mode == "reply_all" else ""
-    if mode == "forward":
-        title = "Forward"
-        subject = forward_subject(str(message.get("Subject", "") or ""))
-        body = forward_body(message, body_text)
-        recipient = '<label>To <input name="to" required placeholder="recipient@example.com"></label><label>Cc <input name="cc"></label>'
-        attachments = sum(1 for part in message.walk() if part.get_filename() or part.get_content_disposition() == "attachment")
-        attachment_ui = f'<label class="wide"><input type="checkbox" name="include_attachments" value="1" checked> Reuse {attachments} original attachment(s) via existing source_mailbox/source_uid semantics</label>' if attachments else ""
-    else:
-        title = "Reply to all" if mode == "reply_all" else "Reply"
-        subject = str(plan["subject"])
-        body = ""
-        recipient = f'<div><span class="small muted">To</span><br>{escape(to_display)}</div><label>Cc <input name="cc" value="{escape(cc_value, quote=True)}"></label>'
-        attachment_ui = ""
-    return f'''
-<details class="card v963-thread-compose" open><summary>{escape(title)} · Compose / draft</summary>
-<form method="post" action="/dashboard/inbox/draft"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="account_id" value="{escape(account_id, quote=True)}"><input type="hidden" name="mailbox" value="{escape(mailbox, quote=True)}"><input type="hidden" name="uid" value="{escape(uid, quote=True)}"><input type="hidden" name="draft_mode" value="{escape(mode, quote=True)}">
-<div class="v951-formgrid">{recipient}<label class="wide">Subject <input name="subject" value="{escape(subject, quote=True)}" {"readonly" if mode != "forward" else ""}></label><label class="wide">Message <textarea name="body" rows="10" required>{escape(body)}</textarea></label>{attachment_ui}</div>
-<p class="small muted">This action creates a draft only. It never sends automatically. Reply threading uses Reply-To/From, In-Reply-To and References from the selected message; Reply-all never reads Bcc.</p><div class="v963-detail-actions"><button class="primary" type="submit">Save draft</button></div></form></details>'''
+def _thread_compose(
+    base: Any, account_id: str, mailbox: str, uid: str, mode: str,
+    raw: bytes, body_text: str, *, role: str = "received", body_html: str = "",
+) -> str:
+    """Use the exact Compose UI and send/draft action for all mail thread actions.
 
+    Thread recipients are resolved server-side from the selected source message.
+    Form To is display-only for threaded actions; backend threading never trusts it.
+    """
+    from .thread_recipients import resolve_thread_recipients, sender_identity_addresses
+    from .webgui_mail_files_v971 import _floating_composer
+
+    message = parse_message(raw)
+    settings = base.account_store().settings(account_id)
+    accounts = base.account_store().list_accounts(include_disabled=False)
+    is_sent = role == "sent"
+
+    if mode == "forward":
+        target_mode = "forward"
+        title = "Forward"
+        to, cc = [], []
+        subject = forward_subject(str(message.get("Subject") or ""))
+        body = forward_body(message, body_text)
+        # Quote only sanitized original HTML; do not carry active content or scripts.
+        original_html = safe_email_html(body_html) if body_html.strip() else ""
+        preamble = "<p>---------- Forwarded message ----------</p>"
+        html = preamble + original_html if original_html else ""
+    else:
+        target_mode = "follow_up" if is_sent else "reply"
+        resolved = resolve_thread_recipients(
+            message, mode=target_mode,
+            sender_identities=sender_identity_addresses(settings),
+        )
+        to = list(resolved["to"])
+        cc = list(resolved["cc"])
+        if mode == "reply_all" and not is_sent:
+            plan = reply_all_plan(message, settings, require_reply_target=True)
+            cc = list(plan["cc"])
+        subject = str(resolved["subject"])
+        title = "Reply to all" if mode == "reply_all" else "Reply"
+        # Preserve a readable quote in the unified editor; never auto-fetch media.
+        quote = str(body_text or "").strip()
+        body = (
+            "\n\n--- Original message ---\n"
+            + "\n".join("> " + line for line in quote.splitlines())
+            if quote else ""
+        )
+        html = ""
+
+    composer = _floating_composer(
+        base, accounts, account_id, mailbox=mailbox, uid=uid,
+        role=role, v960=v960,
+    )
+    composer = composer.replace("v971-floating-compose", "v963-thread-compose", 1)
+    composer = composer.replace('id="v960-compose"', 'id="v963-thread-compose" open', 1)
+    composer = re.sub(
+        r'<label>Action <select name="thread_mode">.*?</select></label>',
+        '<input type="hidden" name="thread_mode" value="' + escape(target_mode, quote=True) + '">',
+        composer, count=1, flags=re.S,
+    )
+    # A user cannot silently switch the source account of a threaded operation.
+    composer = re.sub(
+        r'<label>Sender account <select name="account_id">.*?</select></label>',
+        '<input type="hidden" name="account_id" value="' + escape(account_id, quote=True) + '">'
+        '<p class="small muted">Sender: ' + escape(str(settings.email_address)) + '</p>',
+        composer, count=1, flags=re.S,
+    )
+    composer = composer.replace(
+        '<label>To <input name="to" placeholder="recipient@example.com"></label>',
+        '<label>To <input name="to" value="' + escape(", ".join(to), quote=True)
+        + '" ' + ("readonly" if mode != "forward" else 'placeholder="recipient@example.com"')
+        + '></label>', 1,
+    )
+    composer = composer.replace(
+        '<label>Cc <input name="cc" placeholder="cc@example.com"></label>',
+        '<label>Cc <input name="cc" value="' + escape(", ".join(cc), quote=True) + '"></label>', 1,
+    )
+    composer = composer.replace(
+        '<label class="wide">Subject <input name="subject" placeholder="Required for new messages"></label>',
+        '<label class="wide">Subject <input name="subject" value="'
+        + escape(subject, quote=True) + '"' + ('' if mode == "forward" else ' readonly') + '></label>', 1,
+    )
+    composer = composer.replace(
+        '<textarea name="body"></textarea>',
+        '<textarea name="body">' + escape(body) + '</textarea>', 1,
+    )
+    composer = composer.replace(
+        '<textarea name="body_html"></textarea>',
+        '<textarea name="body_html">' + escape(html) + '</textarea>', 1,
+    )
+    if html:
+        composer = composer.replace('data-v986-editor>', 'data-v986-editor data-v986-initial-format="html">', 1)
+
+    if mode == "forward":
+        attachment_count = sum(
+            1 for part in message.walk()
+            if part.get_filename() or part.get_content_disposition() == "attachment"
+        )
+        if attachment_count:
+            composer = composer.replace(
+                '<div class="v960-actions">',
+                '<label class="wide"><input type="checkbox" name="include_original_attachments"'
+                ' value="1" checked> Include ' + str(attachment_count)
+                + ' original attachment(s)</label><div class="v960-actions">', 1,
+            )
+    note = (
+        "This action saves a draft only if you choose Save draft; Send requires a "
+        "separate explicit click. In Sent, threaded replies use the original visible "
+        "To/Cc recipients (never Bcc)."
+    )
+    composer = composer.replace(
+        '<summary>Compose</summary>', '<summary>' + escape(title) + '</summary>', 1,
+    ).replace(
+        '<summary>Compose email</summary>', '<summary>' + escape(title) + '</summary>', 1,
+    )
+    return '<div class="v963-thread-notice small muted">' + escape(note) + '</div>' + composer
 
 def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, role: str, uid: str, request: Request) -> str:
     client = base.mail_client(account_id)
@@ -290,11 +380,10 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
     close = _href(params, message_uid=None, compose_mode=None, full_html=None, full_html_intent=None)
     action_base = {**params, "message_uid": uid}
     buttons = []
-    if role != "sent":
-        buttons.extend([
-            f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, compose_mode="reply"), quote=True)}"><button type="button">Reply</button></a>',
-            f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, compose_mode="reply_all"), quote=True)}"><button type="button">Reply to all</button></a>',
-        ])
+    buttons.extend([
+        f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, compose_mode="reply"), quote=True)}"><button type="button">Reply</button></a>',
+        f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, compose_mode="reply_all"), quote=True)}"><button type="button">Reply to all</button></a>',
+    ])
     buttons.append(f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, compose_mode="forward"), quote=True)}"><button type="button">Forward</button></a>')
     full_intent = request.query_params.get("full_html_intent") == "1"
     full_render = request.query_params.get("full_html") == "1"
@@ -316,7 +405,7 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
     compose = ""
     compose_mode = (request.query_params.get("compose_mode") or "").strip()
     if compose_mode in {"reply", "reply_all", "forward"}:
-        compose = _thread_compose(base, account_id, mailbox, uid, compose_mode, raw, body_text)
+        compose = _thread_compose(base, account_id, mailbox, uid, compose_mode, raw, body_text, role=role, body_html=body_html)
     counterpart = str(detail.get("to") if role == "sent" else detail.get("from") or "")
     return f'''<div class="v963-detail"><div class="v963-inbox-head"><div><h3>{escape(str(detail.get('subject') or 'Message'))}</h3><p class="small muted">{escape('To' if role == 'sent' else 'From')}: {escape(counterpart)} · {escape(str(detail.get('date') or ''))}</p></div><a data-v960-fragment="inbox" href="{escape(close, quote=True)}">Close</a></div><div class="v963-detail-actions">{''.join(buttons)}</div>{mode_label}{warning}{body_view}{_technical_details(inventory, proxy)}{compose}</div>'''
 
@@ -369,15 +458,17 @@ def render_inbox_v963(base: Any, request: Request) -> str:
                         registered.get("inbox_mailbox") or "INBOX"), "role": "received"}]
                 except Exception:
                     candidate_catalog = [{"name": "INBOX", "role": "received"}]
+            # An arbitrary IMAP folder (role="other") must never silently
+            # become a different account's first unrelated "other" folder.
             matching = next(
                 (str(entry.get("name")) for entry in candidate_catalog
-                 if str(entry.get("role") or "") == role and entry.get("name")),
-                None,
+                 if str(entry.get("name") or "") == mailbox), None
             )
-            if not matching:
+            if not matching and role != "other":
                 matching = next(
                     (str(entry.get("name")) for entry in candidate_catalog
-                     if str(entry.get("name") or "") == mailbox), None
+                     if str(entry.get("role") or "") == role and entry.get("name")),
+                    None,
                 )
             if matching:
                 account_pairs.append((candidate_id, matching))

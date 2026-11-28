@@ -868,7 +868,8 @@ MAIL_SCRIPT = r"""<script id="v986-mail-composer">
    const amp=form.querySelector('textarea[name="body_amp"]');
    if(!visual||!code||!picker||!body||!html||!amp)return;
    const drafts={plain:body.value||'',html:html.value||'',amp:amp.value||''};
-   let format='plain',mode='visual',visualDirty=false,lockedAMP=false,lockedHTML=false;
+   let format=['plain','html','amp'].includes(editor.dataset.v986InitialFormat) ? editor.dataset.v986InitialFormat : 'plain';
+   let mode='visual',visualDirty=false,lockedAMP=false,lockedHTML=false;
    const say=msg=>{if(status)status.textContent=msg;};
    const read=()=>mode==='code'?code.value:
      format==='plain'?visual.innerText:visual.innerHTML;
@@ -1303,10 +1304,11 @@ MAIL_SCRIPT = r"""<script id="v986-mail-composer">
    if(composer){
      const heading=inbox.querySelector('.v986-inbox-head');
      if(heading && composer.previousElementSibling!==heading)heading.after(composer);
-     composer.querySelectorAll('[data-v986-editor]').forEach(setupEditor);
-     const form=composer.querySelector('form[data-v960-send]');
-     if(form)setupAttachments(form);
    }
+   // The per-message Reply / Reply all / Forward form is the same Compose
+   // component as the floating composer. Initialize both after lazy fragments.
+   inbox.querySelectorAll('[data-v986-editor]').forEach(setupEditor);
+   inbox.querySelectorAll('form[data-v960-send]').forEach(setupAttachments);
    enhanceBetaInbox(inbox);
  }
  document.addEventListener('submit',ev=>{

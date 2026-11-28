@@ -136,7 +136,7 @@ class MailboxCacheV963Tests(unittest.TestCase):
         self.assertEqual(self.client.body_fetches, [])
         self.assertFalse(first["send_capability"])
         self.assertEqual(self.client.send_calls, 0)
-        page = self.store.query_messages(account_id="a", mailbox="INBOX", page=1, page_size=25)
+        page = self.store.query_messages(account_id="a", mailbox="INBOX", page=1, page_size=25, since_days=-1)
         self.assertEqual(page["total"], 2)
         self.assertTrue(next(row for row in page["messages"] if row["uid"] == "1")["seen"])
         self.assertFalse(next(row for row in page["messages"] if row["uid"] == "2")["seen"])
@@ -190,7 +190,7 @@ class MailboxCacheV963Tests(unittest.TestCase):
     def test_persistence_and_five_minute_service_contract(self):
         self.sync.sync_mailbox(self.client, account_id="a", mailbox="INBOX")
         restarted = MailboxCacheStore(self.path)
-        self.assertEqual(restarted.query_messages(account_id="a", mailbox="INBOX")["total"], 2)
+        self.assertEqual(restarted.query_messages(account_id="a", mailbox="INBOX", since_days=-1)["total"], 2)
         self.assertEqual(_SYNC_INTERVAL_SECONDS, 300.0)
         service = MailboxSyncService(self.sync, list_accounts=lambda: [], client_factory=lambda _: self.client)
         self.assertEqual(service.interval_seconds, 300.0)
