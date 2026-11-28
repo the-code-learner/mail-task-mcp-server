@@ -12,6 +12,7 @@ from starlette.requests import Request
 
 from postmaster import webgui_v963
 from postmaster.mailbox_cache_v963 import MailboxCacheStore
+from postmaster.mail_v960 import classify_mailbox_role
 from postmaster.webgui_design_v985 import navigation, DESIGN_SCRIPT
 from postmaster.webgui_mail_v986 import modern_compose_markup, MAIL_SCRIPT
 
@@ -66,6 +67,15 @@ class MailFoldersDraftsBeta10Tests(unittest.TestCase):
         self.assertIn("label.textContent=entry.label", DESIGN_SCRIPT)
         self.assertIn("alias.dataset.v985Mailbox=entry.name", DESIGN_SCRIPT)
         self.assertIn("pendingMailboxRole=link.dataset.v985FolderRole", DESIGN_SCRIPT)
+
+    def test_localized_nested_provider_special_folders_without_imap_flags(self):
+        settings = SimpleNamespace(inbox_mailbox="INBOX", sent_mailbox="Sent",
+                                   draft_mailbox="Drafts", junk_mailbox="Junk")
+        self.assertEqual(classify_mailbox_role("INBOX.Trash", [], settings), "trash")
+        self.assertEqual(classify_mailbox_role("[Gmail]/Trash", [], settings), "trash")
+        self.assertEqual(classify_mailbox_role("INBOX.Drafts", [], settings), "drafts")
+        self.assertEqual(classify_mailbox_role("Accounts/Deleted Items", [], settings), "trash")
+        self.assertEqual(classify_mailbox_role("Personal.TrashBin", [], settings), "other")
 
     def test_authenticated_folder_tabs_include_role_and_provider_name(self):
         html = webgui_v963._mailbox_tabs(
