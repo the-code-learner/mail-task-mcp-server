@@ -2,6 +2,17 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 9.8.10-beta.10 - 2026-11-28
+
+### Mail folder sidebar and safe draft discard/delete corrections (#100 follow-up)
+- Fixes the beta.9 discrepancy where provider IMAP folders were present in the hidden mailbox catalog but absent from the four-item hardcoded sidebar. The desktop navigation and mobile folder menu now synchronize against the authenticated cached IMAP LIST catalog, including real Trash/Deleted Items, provider-specific and custom folders. Escapes untrusted folder names and retains the existing lazy mailbox navigation and selected-folder highlighting. Nonexistent special folders are hidden after discovery.
+- Explicit **Refresh folders** triggers an authenticated CSRF-protected IMAP LIST discovery for the selected account, updating the folder catalog without fetching message bodies or silently synchronizing all folders. It is especially useful when a new folder was created after the last IMAP sync.
+- Recognizes common nested IMAP special folder names such as INBOX.Trash, INBOX.Drafts, and slash-separated provider folders even if SPECIAL-USE flags are absent. Existing configured account folder names and provider flags retain priority.
+- Adds **Discard** to the shared HTML/AMP visual/code composer, alongside Send/Save draft. Discard requires browser confirmation and abandons the unsaved composition without SMTP delivery, IMAP APPEND, or deleting a previously saved draft.
+- Adds **Delete saved draft** when viewing a selected cached Drafts message, with a separate confirmation and a CSRF-verified POST that moves only that message's IMAP UID into an existing discovered Trash folder. No arbitrary mailbox message or entire draft collection can be removed by this action. The source MIME and remote-resource cache entry are evicted only after the IMAP move succeeds; if the provider has no recognized Trash, deletion is blocked with an explanation rather than permanently expunging anything.
+- Adds regression tests for desktop/mobile navigation, provider folder naming and HTML escaping, explicit folder discovery, sender/account and Drafts-role boundaries, deletion confirmation, IMAP move failure, targeted local cache eviction, and composer discard. All **744 v9 regression tests** passed in the functional PR; release commit requires its own green full CI.
+- Preserves existing single-trunk release policy and Portainer YAML, email account data, Cloudflare Access/Worker settings, Privacy Proxy, 134 MCP commands, outgoing send/approval behavior and installed instances. Publication does not automatically restart Postmaster.
+
 ## 9.8.10-beta.9 - 2026-11-28
 
 ### WebGUI Mail thread unification, IMAP folders and read-only Access audit (#100 / #101)
