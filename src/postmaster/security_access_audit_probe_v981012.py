@@ -121,7 +121,7 @@ def install_public_link_audit_probe(app: Any, *, token_file: Path | None = None)
 
         async def audit_or_tracked_link(request: Request, _prior=old_handler):
             received = str(request.path_params.get("token") or "")
-            if secrets.compare_digest(received, token):
+            if len(received) == len(token) and received.isascii() and secrets.compare_digest(received, token):
                 return await synthetic_public_link_probe(request)
             existing = _prior(request)
             return await existing if inspect.isawaitable(existing) else existing
