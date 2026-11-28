@@ -2,6 +2,17 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 9.8.10-beta.9 - 2026-11-28
+
+### WebGUI Mail thread unification, IMAP folders and read-only Access audit (#100 / #101)
+- Forward, Reply and Reply All now open the same Compose visual/code HTML/AMP editor and Stored Files picker used by new messages; the source account is fixed to the selected message, with original subject and a readable quote prefilled. Forward subject stays editable, and the original MIME attachments can be included explicitly alongside selected Stored Files. Send and Save draft still use the existing CSRF-protected compose endpoint and outbound controls.
+- Reply and Reply All are available from Sent. Sent actions use the existing threaded follow-up operation so replies target the original visible To/Cc participants instead of the account's own From, retaining Message-ID threading and filtering known sender identities. Bcc is never copied from a sent message. Inbox Reply All retains To/Cc recipient normalization.
+- Mail folder navigation now includes every real IMAP mailbox returned by the provider rather than hiding unclassified folders. Junk/Spam and Trash/Deleted names remain distinguishable, including provider-specific names. In All accounts, arbitrary role=other folders are matched by their actual names instead of silently mixing different folders.
+- Settings adds a provider-neutral **Access audit** tab. Operators can enter an optional hostname and declare intended public callback paths to preview a route/policy matrix, with guided verification instructions. No secrets, runtime access-policy mutations, Cloudflare API/DNS/HTTP probes, or saved deployment configuration are involved. Every actual access test remains explicitly marked **Not tested**.
+- New docs/ACCESS_ROUTE_AUDIT.md documents the recommended protected control plane, /t/c/* as the required public tracked-file/click path, and optional open-pixel, hosted-image and AMP callback exceptions. Historical signed /files/* does **not** need a public Access bypass for current tracked downloads.
+- Issue #101 is **not certified or closed** by this read-only planning UI: effective host/path Access policy, external unauthenticated access and direct-origin bypass checks require deployment-owner testing. All Cloudflare policies, Workers and Portainer YAML remain unchanged.
+- Adds issue-specific regression tests and makes historical IMAP fixture tests independent of the current date. The functional PR passed all 735 v9 regression tests and mandatory CI controls. Publication does not restart or update running Postmaster installations.
+
 ## 9.8.10-beta.8 - 2026-11-20
 
 ### Full HTML remote content diagnostic fix (issue #97)
