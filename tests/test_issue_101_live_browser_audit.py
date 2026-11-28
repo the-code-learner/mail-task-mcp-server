@@ -13,6 +13,7 @@ from postmaster.security_access_audit_v98109 import (
     ROUTES, access_audit_panel, runtime_route_inventory,
 )
 from postmaster.security_access_audit_runner_v981011 import AUDIT_PROBES, AUDIT_SCRIPT
+from postmaster.security_access_audit_probe_v981012 import PUBLIC_AUDIT_PATH, PUBLIC_AUDIT_MARKER
 from postmaster import webgui_settings_v985
 
 
@@ -40,10 +41,11 @@ class LiveAccessAuditTests(unittest.TestCase):
         self.assertEqual(by_path["/dashboard/*"], "/dashboard/view/system")
         self.assertEqual(by_path["/"], "/")
         self.assertEqual(by_path["/mcp*"], "/mcp")
-        self.assertEqual(by_path["/t/c/*"], "/t/c/__postmaster_audit_invalid_token__")
+        self.assertEqual(by_path["/t/c/*"], PUBLIC_AUDIT_PATH)
+        self.assertEqual(PUBLIC_AUDIT_MARKER, "tc-v1")
         self.assertEqual(by_path["/track/open/*"],
                          "/track/open/__postmaster_audit_invalid_token__.gif")
-        for family in ("/files/*", "/t/c/*", "/track/open/*", "/t/i/*", "/api/amp/*"):
+        for family in ("/files/*", "/track/open/*", "/t/i/*", "/api/amp/*"):
             self.assertIn("__postmaster_audit_invalid", by_path[family])
         self.assertFalse(any("https:" in x["path"] for x in AUDIT_PROBES))
 
@@ -73,6 +75,9 @@ class LiveAccessAuditTests(unittest.TestCase):
             "Likely authentication gate", "Provider not independently proven",
             "Origin exposed without credentials", "originMarker",
             "tokenType:'invalid placeholders'",
+            "Synthetic public link probe confirmed",
+            "res.headers.get('x-postmaster-audit-probe')==='tc-v1'",
+            "anon.status===204 && anon.auditMarker",
             "NOT a certified security audit",
         ):
             with self.subTest(marker=marker):
