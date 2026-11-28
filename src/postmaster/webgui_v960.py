@@ -360,6 +360,26 @@ async def compose_send(base: Any, request: Request):
     action = str(form.get("compose_action") or "send").strip()
     to = _split_addresses(form.get("to")); cc = _split_addresses(form.get("cc")); bcc = _split_addresses(form.get("bcc"))
     attachments = [{"file_id": value} for value in _split_addresses(form.get("attachment_file_ids"))]
+    # Forward may carry the original MIME attachments, in addition to explicitly
+    # selected Postmaster Files. Resolve them only from the selected cached message.
+    mailbox = str(form.get("thread_mailbox") or "").strip()
+    uid = str(form.get("thread_uid") or "").strip()
+    if mode == "forward" and form.get("include_original_attachments") and mailbox and uid:
+        from email import policy
+        from email.parser import BytesParser
+        source_account = str(form.get("account_id") or "").strip()
+        raw = base.mailbox_cache_store().raw_message(source_account, mailbox, uid)
+        if not raw:
+            return RedirectResponse(
+                "/?ui_view=inbox&compose_result=Original+MIME+unavailable#inbox",
+                status_code=303,
+            )
+        original = BytesParser(policy=policy.default).parsebytes(raw)
+        index = 0
+        for part in original.walk():
+            if part.get_filename() or part.get_content_disposition() == "attachment":
+                attachments.append({"source_mailbox": mailbox, "source_uid": uid, "index": index})
+                index += 1
     common = {
         "body": str(form.get("body") or ""),
         "body_html": str(form.get("body_html") or "").strip() or None,
