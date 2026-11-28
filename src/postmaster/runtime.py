@@ -238,7 +238,12 @@ install_mail_gui_v986(_webgui_v960, _webgui_v962)
 install_compose_images(app, _base, _v983_store)
 # Fixed, stateless /t/c/* probe must match before all tokenized tracking handlers.
 # Registered only after all tracking route wrappers are installed.
-install_public_link_audit_probe(app)
+try:
+    install_public_link_audit_probe(app)
+except (OSError, ValueError):
+    # The audit is optional. A missing/unwritable or untrusted private-token
+    # volume must never take the Mail/MCP service offline or weaken /t/c.
+    _base.logger.warning("Synthetic Access audit unavailable: private token initialization failed")
 
 # Mail renderer composition contract: the Safe Email renderer supplies mailbox
 # data and the cached safe reader, then the modern UX transforms the resulting
