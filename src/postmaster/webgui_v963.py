@@ -262,8 +262,10 @@ def _harden_full_html(html: str) -> str:
 
 def _full_html_frame(rendered: str) -> str:
     csp = "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+    # Only user-activated, sanitized links can open ordinary external tabs.
+    # Scripts, forms, top navigation and automatic remote loads remain blocked.
     srcdoc = f'<meta http-equiv="Content-Security-Policy" content="{csp}">{rendered}'
-    return f'<iframe class="v963-full-frame" sandbox="allow-same-origin" referrerpolicy="no-referrer" srcdoc="{escape(srcdoc, quote=True)}"></iframe>'
+    return f'<iframe class="v963-full-frame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" srcdoc="{escape(srcdoc, quote=True)}"></iframe>'
 
 
 def _thread_compose(
