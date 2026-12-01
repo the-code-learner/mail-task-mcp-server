@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlencode, urlparse
 
 from .email_inventory_v963 import inventory_message
+from .inbound_inspection_urls import safe_urlparse
 from .email_privacy_v963 import (
     _ALLOWED_PROXY_TYPES,
     _MAX_PROXY_BYTES,
@@ -30,6 +31,7 @@ _BLOCKED_NETWORK_CLASSIFICATIONS = {
     "unsubscribe",
     "action url",
     "redirector",
+    "invalid url",
 }
 
 
@@ -209,7 +211,7 @@ class _NullContext:
 
 def _passive_allowed(row: dict[str, Any]) -> bool:
     url = str(row.get("url") or "").strip()
-    if not url.lower().startswith(("http://", "https://")):
+    if not url.lower().startswith(("http://", "https://")) or safe_urlparse(url) is None:
         return False
     source = str(row.get("source_type") or "").casefold()
     classification = str(row.get("classification") or "").casefold()
@@ -272,8 +274,8 @@ class _FullHtmlRewriterV969(HTMLParser):
         target = unescape(value or "").strip()
         if target.startswith("#"):
             return target
-        parsed = urlparse(target)
-        if parsed.scheme.casefold() in {"http", "https", "mailto"}:
+        parsed = safe_urlparse(target)
+        if parsed and parsed.scheme.casefold() in {"http", "https", "mailto"}:
             return target
         return ""
 
@@ -313,13 +315,19 @@ class _FullHtmlRewriterV969(HTMLParser):
                 out.append((name, self._css(value)))
                 continue
             if name in {"src", "background", "poster"}:
-                if urlparse(unescape(value).strip()).scheme.casefold() in {"http", "https"}:
+                parsed = safe_urlparse(unescape(value).strip())
+                if parsed is None:
+                    continue
+                if parsed.scheme.casefold() in {"http", "https"}:
                     local = self.resource_urls.get(unescape(value).strip())
                     if local:
                         out.append((name, local))
                     continue
             if tag == "link" and name == "href":
-                if urlparse(unescape(value).strip()).scheme.casefold() in {"http", "https"}:
+                parsed = safe_urlparse(unescape(value).strip())
+                if parsed is None:
+                    continue
+                if parsed.scheme.casefold() in {"http", "https"}:
                     local = self.resource_urls.get(unescape(value).strip())
                     if local:
                         out.append((name, local))
