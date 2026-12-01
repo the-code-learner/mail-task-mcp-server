@@ -4,12 +4,11 @@ import re
 from html import unescape
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urlparse
 
 import bleach
 
 from .inbound_inspection_rules import URL_TEXT_RE, unique_strings
-from .inbound_inspection_urls import inspect_url
+from .inbound_inspection_urls import inspect_url, safe_urlparse
 
 _CSS_URL_RE = re.compile(r'''(?is)url\(\s*(['"]?)(.*?)\1\s*\)''')
 _DIM_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$", re.I)
@@ -28,11 +27,13 @@ _SAFE_ATTRS = {
 
 
 def _remote(value: str) -> bool:
-    return urlparse(unescape(value or "").strip()).scheme.casefold() in {"http", "https"}
+    parsed = safe_urlparse(unescape(value or "").strip())
+    return bool(parsed and parsed.scheme.casefold() in {"http", "https"})
 
 
 def _embedded(value: str) -> bool:
-    return urlparse(unescape(value or "").strip()).scheme.casefold() in {"cid", "data"}
+    parsed = safe_urlparse(unescape(value or "").strip())
+    return bool(parsed and parsed.scheme.casefold() in {"cid", "data"})
 
 
 def _small_dimension(value: str | None) -> bool:

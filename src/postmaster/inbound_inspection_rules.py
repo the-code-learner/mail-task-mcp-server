@@ -28,7 +28,7 @@ TRACKER_PATH_HINTS = (
 )
 
 URL_TEXT_RE = re.compile(
-    r"(?i)\b(?:https?://|www\.)[^\s<>'\"\]\)]+"
+    r"(?i)\b(?:https?://\[[^\s<>'\"\]/\)]+\][^\s<>'\"\]\)]*|(?:https?://|www\.)[^\s<>'\"\]\)]+)"
 )
 
 DOMAIN_TEXT_RE = re.compile(

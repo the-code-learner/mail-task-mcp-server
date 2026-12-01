@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlencode, urlparse
 
 from .email_inventory_v963 import inventory_message
+from .inbound_inspection_urls import safe_urlparse
 from .email_privacy_v963 import (
     _ALLOWED_PROXY_TYPES,
     _MAX_PROXY_BYTES,
@@ -30,6 +31,7 @@ _BLOCKED_NETWORK_CLASSIFICATIONS = {
     "unsubscribe",
     "action url",
     "redirector",
+    "invalid url",
 }
 
 
@@ -209,7 +211,7 @@ class _NullContext:
 
 def _passive_allowed(row: dict[str, Any]) -> bool:
     url = str(row.get("url") or "").strip()
-    if not url.lower().startswith(("http://", "https://")):
+    if not url.lower().startswith(("http://", "https://")) or safe_urlparse(url) is None:
         return False
     source = str(row.get("source_type") or "").casefold()
     classification = str(row.get("classification") or "").casefold()
@@ -272,8 +274,8 @@ class _FullHtmlRewriterV969(HTMLParser):
         target = unescape(value or "").strip()
         if target.startswith("#"):
             return target
-        parsed = urlparse(target)
-        if parsed.scheme.casefold() in {"http", "https", "mailto"}:
+        parsed = safe_urlparse(target)
+        if parsed and parsed.scheme.casefold() in {"http", "https", "mailto"}:
             return target
         return ""
 
@@ -302,24 +304,45 @@ class _FullHtmlRewriterV969(HTMLParser):
         data = {str(key).casefold(): str(value or "") for key, value in attrs}
         out: list[tuple[str, str]] = []
         for name, value in data.items():
-            if name.startswith("on") or name in {"srcset", "action", "formaction"}:
+            if name.startswith("on") or name in {
+                "srcset", "action", "formaction", "target", "ping", "download",
+                "attributionsrc", "xlink:href",
+            }:
                 continue
-            if tag == "a" and name == "href":
+            if tag in {"a", "area"} and name in {"rel", "referrerpolicy"}:
+                # The sender cannot weaken the navigation privacy policy.
+                continue
+            if tag in {"a", "area"} and name == "href":
                 target = self._navigation_href(value)
                 if target:
                     out.append(("href", target))
+                    if not target.startswith("#"):
+                        # Explicit navigation must never replace the mail reader
+                        # or target another named window. Do not send a referrer
+                        # or grant the destination a reference to Postmaster.
+                        out.extend([
+                            ("target", "_blank"),
+                            ("rel", "noopener noreferrer"),
+                            ("referrerpolicy", "no-referrer"),
+                        ])
                 continue
             if name == "style":
                 out.append((name, self._css(value)))
                 continue
             if name in {"src", "background", "poster"}:
-                if urlparse(unescape(value).strip()).scheme.casefold() in {"http", "https"}:
+                parsed = safe_urlparse(unescape(value).strip())
+                if parsed is None:
+                    continue
+                if parsed.scheme.casefold() in {"http", "https"}:
                     local = self.resource_urls.get(unescape(value).strip())
                     if local:
                         out.append((name, local))
                     continue
             if tag == "link" and name == "href":
-                if urlparse(unescape(value).strip()).scheme.casefold() in {"http", "https"}:
+                parsed = safe_urlparse(unescape(value).strip())
+                if parsed is None:
+                    continue
+                if parsed.scheme.casefold() in {"http", "https"}:
                     local = self.resource_urls.get(unescape(value).strip())
                     if local:
                         out.append((name, local))

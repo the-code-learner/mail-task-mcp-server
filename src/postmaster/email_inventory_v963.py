@@ -56,6 +56,8 @@ def semantic_navigation_kind(url: str) -> str | None:
 
 def _plain_classification(url: str) -> tuple[str, int, list[str], list[str]]:
     inspected = inspect_url(url)
+    if inspected.get("invalid_url"):
+        return "invalid URL", 0, ["malformed URL; blocked"], ["URL parsing failed"]
     reasons: list[str] = []
     observed: list[str] = []
     score = 0
