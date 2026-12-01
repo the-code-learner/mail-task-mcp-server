@@ -7,6 +7,7 @@ from html import escape
 from typing import Any
 
 from .provider_classification import classify_click_events
+from .mail_url_redaction_v981014 import URL_HIDDEN, hide_url_text
 from .tracking_geoip_v984 import enrich_ip, ensure_email_geo_columns
 
 
@@ -479,9 +480,9 @@ def _event_details(row: dict[str, Any]) -> str:
 <p><strong>Persisted source IP</strong><br><code>{escape(str(row.get('source_ip') or 'unavailable'))}</code></p>
 <p><strong>Geolocation estimate</strong><br>{escape(_fmt_geo(row))}</p>
 <p><strong>Client</strong><br>{escape(str(row.get('browser') or '—'))} · {escape(str(row.get('os') or '—'))} · {escape(str(row.get('client_source') or '—'))}</p>
-<p><strong>User-Agent</strong><br><code>{escape(str(row.get('user_agent') or '—'))}</code></p>
-<p><strong>Exact URL</strong><br><code>{escape(url or 'not applicable')}</code></p>
-<p><strong>Classification evidence</strong><br>{escape(reasons)}</p>
+<p><strong>User-Agent</strong><br><code>{escape(hide_url_text(str(row.get('user_agent') or '—')))}</code></p>
+<p><strong>URL (hidden by default)</strong><br><code>{escape(URL_HIDDEN if url else 'not applicable')}</code></p>
+<p><strong>Classification evidence</strong><br>{escape(hide_url_text(reasons))}</p>
 <p><strong>Telemetry captured</strong><br>{escape(str(row.get('captured_at') or 'not retained'))}</p>
 </div></details>
 """
@@ -512,9 +513,9 @@ def _events_table(rows: list[dict[str, Any]], *, compact: bool = False) -> str:
             body.append(
                 '<tr class="v971-tracking-event">'
                 f"<td>{escape(kind)}</td>"
-                f"<td><strong>{escape(title)}</strong><br><span class=\"small muted\">{escape(str(row.get('recipient') or ''))}</span></td>"
+                f"<td><strong>{escape(hide_url_text(title))}</strong><br><span class=\"small muted\">{escape(str(row.get('recipient') or ''))}</span></td>"
                 f"<td>{escape(str(row.get('observed_at') or ''))}<br><span class=\"small muted\">count {count}</span></td>"
-                f"<td>{'<code>' + escape(url) + '</code>' if url else '—'}</td>"
+                f"<td>{'<code>' + escape(URL_HIDDEN) + '</code>' if url else '—'}</td>"
                 f"<td>{escape(classification)}<br><span class=\"small muted\">confidence {escape(str(row.get('classification_confidence') or 'low'))}</span></td>"
                 f"<td>{_event_details(row)}</td>"
                 "</tr>"
@@ -522,7 +523,7 @@ def _events_table(rows: list[dict[str, Any]], *, compact: bool = False) -> str:
     if compact:
         head = "<tr><th>Event</th><th>Recipient</th><th>Time</th><th>Count</th><th>Estimate</th><th>Details</th></tr>"
     else:
-        head = "<tr><th>Event</th><th>Message / recipient</th><th>Event time / count</th><th>Exact URL</th><th>Estimated classification</th><th>Details</th></tr>"
+        head = "<tr><th>Event</th><th>Message / recipient</th><th>Event time / count</th><th>URL (hidden by default)</th><th>Estimated classification</th><th>Details</th></tr>"
     return '<div class="scroll"><table class="v971-tracking-table"><thead>' + head + "</thead><tbody>" + "".join(body) + "</tbody></table></div>"
 
 
