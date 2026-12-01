@@ -36,7 +36,7 @@ def _visible_host(value: str) -> str:
     elif re.fullmatch(r"(?i)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}", visible):
         if visible.rsplit(".", 1)[-1].casefold() in {
             "png", "jpg", "jpeg", "gif", "webp", "svg", "pdf", "doc", "docx",
-            "xls", "xlsx", "ppt", "pptx", "zip", "txt", "csv", "eml",
+            "xls", "xlsx", "ppt", "pptx", "txt", "csv", "eml",
         }:
             return ""
         probe = "https://" + visible
