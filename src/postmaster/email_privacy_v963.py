@@ -22,7 +22,7 @@ import bleach
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
-from .inbound_inspection_urls import inspect_url
+from .inbound_inspection_urls import inspect_url, safe_urlparse
 from .mailbox_cache_v963 import MailboxCacheStore
 from .privacy_diagnostics_v98101 import (
     PrivacyFetchFailure, safe_exception_state, safe_worker_response_error,
@@ -62,7 +62,8 @@ def _now() -> str:
 
 
 def _remote(url: str) -> bool:
-    return urlparse(unescape(url or "").strip()).scheme.casefold() in {"http", "https"}
+    parsed = safe_urlparse(unescape(url or "").strip())
+    return bool(parsed and parsed.scheme.casefold() in {"http", "https"})
 
 
 def _declared_dimension(value: str | None) -> float | None:
@@ -82,6 +83,8 @@ def _classification(record: dict[str, Any]) -> tuple[str, int, list[str], list[s
     url = str(record.get("url") or "")
     source = str(record.get("source_type") or "")
     inspected = inspect_url(url, visible_text=str(record.get("anchor_text") or ""))
+    if inspected.get("invalid_url"):
+        return "invalid URL", 0, ["malformed URL; blocked"], ["URL parsing failed"]
     parsed = urlparse(url)
     haystack = " ".join([parsed.hostname or "", parsed.path or "", parsed.query or ""]).casefold()
     width = _declared_dimension(str(record.get("width") or ""))
@@ -265,7 +268,7 @@ def inventory_html(html: str) -> dict[str, Any]:
                 "tracking_reasons": reasons,
                 "observed_evidence": observed,
                 "inference": "heuristic classification; not a certainty",
-                "passive_resource": row.get("source_type") in _PASSIVE_SOURCES,
+                "passive_resource": not inspected.get("invalid_url") and row.get("source_type") in _PASSIVE_SOURCES,
                 "network_contacted": False,
                 "redirector_hint": bool(inspected.get("redirector")),
                 "redirect_target_hint": str(inspected.get("redirect_target") or ""),
