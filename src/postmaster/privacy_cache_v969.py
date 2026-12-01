@@ -304,12 +304,27 @@ class _FullHtmlRewriterV969(HTMLParser):
         data = {str(key).casefold(): str(value or "") for key, value in attrs}
         out: list[tuple[str, str]] = []
         for name, value in data.items():
-            if name.startswith("on") or name in {"srcset", "action", "formaction"}:
+            if name.startswith("on") or name in {
+                "srcset", "action", "formaction", "target", "ping", "download",
+                "attributionsrc", "xlink:href",
+            }:
                 continue
-            if tag == "a" and name == "href":
+            if tag in {"a", "area"} and name in {"rel", "referrerpolicy"}:
+                # The sender cannot weaken the navigation privacy policy.
+                continue
+            if tag in {"a", "area"} and name == "href":
                 target = self._navigation_href(value)
                 if target:
                     out.append(("href", target))
+                    if not target.startswith("#"):
+                        # Explicit navigation must never replace the mail reader
+                        # or target another named window. Do not send a referrer
+                        # or grant the destination a reference to Postmaster.
+                        out.extend([
+                            ("target", "_blank"),
+                            ("rel", "noopener noreferrer"),
+                            ("referrerpolicy", "no-referrer"),
+                        ])
                 continue
             if name == "style":
                 out.append((name, self._css(value)))
