@@ -392,7 +392,14 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
     message = BytesParser(policy=policy.default).parsebytes(raw)
     body_html = str(detail.get("body_html") or "")
     body_text = str(detail.get("body") or "")
-    inventory = attach_cache_state(inventory_message(body_html, body_text), base.mailbox_cache_store(), account_id=account_id, mailbox=mailbox, uid=uid)
+    inventory_failed = False
+    try:
+        inventory = attach_cache_state(inventory_message(body_html, body_text), base.mailbox_cache_store(), account_id=account_id, mailbox=mailbox, uid=uid)
+    except Exception:
+        # Diagnostics must not prevent reading a locally available message.
+        # Fail closed: no remote-content confirmation or cached full HTML here.
+        inventory_failed = True
+        inventory = {}
     proxy = base.privacy_proxy_store().status()
     safe = (hide_urls_in_safe_html(safe_email_html(body_html)) if body_html
             else f'<pre>{escape(hide_url_text(body_text[:100000]))}</pre>')
@@ -427,10 +434,12 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
                 '<span class="small muted">To delete a saved draft, refresh folders '
                 'and configure a Trash folder if your provider offers one.</span>'
             )
-    full_intent = request.query_params.get("full_html_intent") == "1"
-    full_render = request.query_params.get("full_html") == "1"
-    buttons.append(f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, full_html_intent=1, full_html=None, compose_mode=None), quote=True)}"><button type="button">Visualizza HTML completo</button></a>')
-    warning = ""
+    full_intent = not inventory_failed and request.query_params.get("full_html_intent") == "1"
+    full_render = not inventory_failed and request.query_params.get("full_html") == "1"
+    if not inventory_failed:
+        buttons.append(f'<a data-v960-fragment="inbox" href="{escape(_href(action_base, full_html_intent=1, full_html=None, compose_mode=None), quote=True)}"><button type="button">Visualizza HTML completo</button></a>')
+    warning = ('<div class="v963-warning">URL inspection unavailable. Safe Email is displayed; remote content remains blocked.</div>'
+               if inventory_failed else "")
     if full_intent and not full_render:
         w = inventory.get("warning") or {}
         csrf = escape(str(base._csrf_value()), quote=True)
@@ -449,7 +458,7 @@ def _detail(base: Any, params: dict[str, str], account_id: str, mailbox: str, ro
     if compose_mode in {"reply", "reply_all", "forward"}:
         compose = _thread_compose(base, account_id, mailbox, uid, compose_mode, raw, body_text, role=role, body_html=body_html)
     counterpart = str(detail.get("to") if role == "sent" else detail.get("from") or "")
-    return f'''<div class="v963-detail"><div class="v963-inbox-head"><div><h3>{escape(hide_url_text(str(detail.get('subject') or 'Message')))}</h3><p class="small muted">{escape('To' if role == 'sent' else 'From')}: {escape(counterpart)} · {escape(str(detail.get('date') or ''))}</p></div><a data-v960-fragment="inbox" href="{escape(close, quote=True)}">Close</a></div><div class="v963-detail-actions">{''.join(buttons)}</div>{mode_label}{warning}{body_view}{_technical_details(inventory, proxy)}{_url_reveal_form(base, account_id, mailbox, uid)}{compose}</div>'''
+    return f'''<div class="v963-detail"><div class="v963-inbox-head"><div><h3>{escape(hide_url_text(str(detail.get('subject') or 'Message')))}</h3><p class="small muted">{escape('To' if role == 'sent' else 'From')}: {escape(counterpart)} · {escape(str(detail.get('date') or ''))}</p></div><a data-v960-fragment="inbox" href="{escape(close, quote=True)}">Close</a></div><div class="v963-detail-actions">{''.join(buttons)}</div>{mode_label}{warning}{body_view}{_technical_details(inventory, proxy) if not inventory_failed else ""}{_url_reveal_form(base, account_id, mailbox, uid) if not inventory_failed else ""}{compose}</div>'''
 
 
 def render_inbox_v963(base: Any, request: Request) -> str:
