@@ -2,6 +2,16 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 9.8.11-beta.1 - 2026-12-01
+
+### Safe email URL inspection, tracking privacy and Full HTML navigation (#116)
+- Fix WebGUI message opening failures such as `ValueError: Invalid IPv6 URL` when an attachment label contains square brackets. Distinguish filenames from visible domains, preserve valid bracketed IPv6 addresses, and handle malformed URLs and redirect targets without aborting the message inventory. Invalid resources are excluded from passive fetches.
+- If URL diagnostics fail unexpectedly, preserve the locally sanitized Safe Email reader without enabling Full HTML or URL reveal.
+- Hide original URLs in the legacy Inbox Recent tracking activity overlay and Sent tracking details, including URL-bearing diagnostic text. This is additional preventive hardening for #114, not confirmation of the original unsolicited-request cause. Raw tracking records, request counting and KPIs remain unchanged.
+- Open explicit external links from the Full HTML reader in separate ordinary browser tabs, with `noopener noreferrer` and no referrer. Preserve in-document fragment navigation and prevent sender-controlled target, ping, download and attribution attributes. The email iframe retains its restrictions on scripts, forms and top-level navigation. Explicit navigation contacts the destination directly in the browser, not through the passive-resource Privacy Proxy.
+- Eleven new regression tests, including a real Chrome click against a local-only HTTP fixture, passed with all 790 tests on feature PR #116. Publication requires successful CI for the exact release commit.
+- No changes to the canonical Portainer YAML, dependencies, Cloudflare configuration, persistent data or running installations.
+
 ## 9.8.10 - 2026-11-28
 
 ### Stable promotion of v9.8.10-beta.14
