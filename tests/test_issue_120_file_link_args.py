@@ -149,7 +149,10 @@ class NativeFileArgumentsTests(unittest.TestCase):
             mcp=FakeMCP(), send_email=old_send, reply_email=old_reply,
             follow_up_email=old_follow, get_email=Mock(), list_open_events=Mock(),
         )
-        install_runtime_mail_v984(base, core, lambda: {"ok": True})
+        install_runtime_mail_v984(
+            base, core, lambda: {"ok": True},
+            tracking_approval_db=str(Path(self.tmp.name) / "tracking-approvals.sqlite"),
+        )
         result = core.send_email(
             to=["reader@example.test"], subject="CV", body="Read",
             account_id="test", track_opens=True, file_id="stored_123",
