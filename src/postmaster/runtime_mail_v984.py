@@ -9,7 +9,6 @@ from typing import Any, Callable, Mapping, Sequence
 from mcp.types import ToolAnnotations
 
 from .calendar_v984 import build_calendar_request, detect_calendar_parts, job_calendar_window
-from .outbound_file_link_guidance_v98112 import preflight_generic_file_links
 from .email_search_v984 import EmailSearchError, HybridEmailIndex, combine_attachment_text
 from .tracking_policy_v984 import (
     TrackingApprovalError,
@@ -396,20 +395,6 @@ def install_runtime_mail_v984(
     old_get_email = core.get_email
     old_list_tracking_deliveries = getattr(core, "list_tracking_deliveries", None)
 
-    def generic_file_link_preflight(body: str = "", body_html: str | None = None,
-                                    body_amp: str | None = None) -> dict[str, Any] | None:
-        if "/t/c/glnk_" not in (str(body or "") + str(body_html or "") + str(body_amp or "")).casefold():
-            return None
-        provider = getattr(base, "generic_tracked_link_store_v982", None)
-        if not callable(provider):
-            return {"ok": False, "error_code": "generic_tracking_store_unavailable",
-                    "error": "Cannot validate outbound generic tracked-file links; no email was sent.",
-                    "correction_hint": 'Use body_html: <a href="postmaster-file:<FILE_ID>">Download document</a>',
-                    "email_sent": False}
-        return preflight_generic_file_links(
-            provider(), body=body, body_html=body_html, body_amp=body_amp,
-        )
-
     def send_email(
         to: list[str],
         subject: str,
@@ -441,18 +426,11 @@ def install_runtime_mail_v984(
         Unicode explicitly supplied by the user. Prefer a Postmaster Stored File/signed storage link over
         embedding an attachment unless the user requests an attachment or the recipient/workflow requires it.
 
-        For per-delivery Stored File links, use body_html with
-        <a href="postmaster-file:<FILE_ID>">Download document</a> using the original
-        file_id, NOT a generic create_tracked_file_link URL in HTML or plain body.
-
         If the effective tracking state is OFF -- including account-default OFF when track_opens=None -- do
         not send until the user gives fresh explicit chat approval for this exact send. First call returns a
         one-use tracking_disable preview id; retry only after that approval with tracking_disable_approval_id.
         Suppressed-recipient approval remains a separate exact per-send boundary.
         """
-        invalid_file_link = generic_file_link_preflight(body, body_html, body_amp)
-        if invalid_file_link:
-            return invalid_file_link
         if send_at:
             # Scheduling itself is the explicit authorization; no second
             # approval is requested when the worker reaches the due time.
@@ -538,9 +516,6 @@ def install_runtime_mail_v984(
                   unsubscribe_url: str | None, unsubscribe_email: str | None, one_click_unsubscribe: bool,
                   dsn_notify_success: bool, idempotency_key: str | None, force_send: bool,
                   confirm_suppressed_recipients: list[str] | None, tracking_disable_approval_id: str | None):
-        invalid_file_link = generic_file_link_preflight(body, body_html)
-        if invalid_file_link:
-            return invalid_file_link
         aid = _account_id(base, account_id)
         eff = effective_tracking(track_opens, account_tracking_default=_tracking_default(base, account_id))
         extras = {
