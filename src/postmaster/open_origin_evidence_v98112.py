@@ -294,6 +294,51 @@ def classify_open_origin(row: Mapping[str, Any], index: Mapping[str, Any] | None
     }
 
 
+
+def revise_open_engagement(row: Mapping[str, Any], index: Mapping[str, Any], initial: Mapping[str, Any] | None = None, *, as_of: Any = None) -> dict[str, Any]:
+    """Retrospective delivery evidence, separate from immutable event-time inference.
+
+    A later click is weak evidence of engagement, never proof about who fetched
+    the earlier pixel. Scores are not given numeric probabilities before
+    labelled calibration.
+    """
+    base = dict(initial) if initial is not None else classify_open_origin(row, index)
+    try:
+        authoritative = index.get("by_id", {}).get(int(row.get("id") or row.get("event_id")), {})
+    except (ValueError, TypeError):
+        authoritative = {}
+    current = {**dict(row), **authoritative}
+    opened = _time(current.get("opened_at") or current.get("observed_at"))
+    delivery = _clean(current.get("delivery_id"))
+    cutoff = _time(as_of) if as_of is not None else None
+    first = str(base.get("human_engagement") or "not_established")
+    later = [] if opened is None else [
+        c for c in index.get("clicks_by_delivery", {}).get(delivery, [])
+        if (ct := _time(c.get("observed_at"))) is not None
+        and opened < ct <= opened + 86400
+        and (cutoff is None or ct <= cutoff)
+    ]
+    n = len(later)
+    machine = base.get("origin_hypothesis") in {
+        "security_scanner_candidate", "automated_prefetch_candidate",
+        "apple_mpp_candidate",
+    }
+    revised = "possible" if n and not machine else first
+    return {
+        "status": "unavailable" if opened is None else ("revised" if revised != first else ("new_evidence" if n else "unchanged")),
+        "initial_human_engagement": first,
+        "current_human_engagement": revised,
+        "initial_origin_hypothesis": base.get("origin_hypothesis"),
+        "current_origin_hypothesis": base.get("origin_hypothesis"),
+        "revision_rule_ids": ["later.delivery_click_unverified"] if n else [],
+        "post_event_click_count": n,
+        "observation_window_seconds": 86400,
+        "observation_cutoff": "query_time" if cutoff is None else str(as_of),
+        "human_probability": None,
+        "probability_calibrated": False,
+        "calibration_note": "Later clicks are weak delivery evidence, not proof of human pixel fetch",
+    }
+
 def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Decorate copies of rows without altering persistent observations."""
     context = _read_context(analytics)
@@ -302,6 +347,7 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
     for row in rows:
         item = dict(row)
         item["open_origin_inference"] = classify_open_origin(item, index)
+        item["open_engagement_revision"] = revise_open_engagement(item, index, item["open_origin_inference"])
         result.append(item)
     return result, {
         "model_version": MODEL_VERSION,
@@ -310,6 +356,8 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
         "network_enriched_count": sum(bool(r.get("source_ip")) for r in context.get("rows", [])),
         "full_history_query_time": True,
         "future_events_excluded_from_event_features": True,
+        "retrospective_revision_separate": True,
+        "retrospective_probabilities_calibrated": False,
         "raw_events_modified": False,
         "ground_truth_calibrated": False,
         "apple_relay_cidr_is_not_apple_mpp_proof": True,
@@ -317,4 +365,4 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
     }
 
 
-__all__ = ["MODEL_VERSION", "classify_open_origin", "classify_open_rows"]
+__all__ = ["MODEL_VERSION", "classify_open_origin", "classify_open_rows", "revise_open_engagement"]
