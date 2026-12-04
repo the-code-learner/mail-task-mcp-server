@@ -8,7 +8,17 @@ from __future__ import annotations
 from math import exp
 from typing import Any, Mapping
 
-SCORE_VERSION = "open-human-evidence-score-v1"
+SCORE_VERSION = "open-human-evidence-score-v2-provisional-percent"
+
+# Aggregated read-only tracking snapshot; none of these are human labels.
+HISTORICAL_COHORT = {
+    "pixel_requests": 1445, "distinct_deliveries": 426,
+    "google_image_proxy": 378, "bare_mozilla": 141,
+    "browser_signature": 481, "other": 445,
+    "google_within_60_seconds": 51, "google_after_5_minutes": 290,
+    "source": "Postmaster read-only observed-event audit 2026-12-04",
+    "verified_human_pixel_origin_labels": 0,
+}
 # These are explicit expert priors for initial triage, NOT fitted coefficients.
 # All evidence must come from the causal event-time origin model.
 
@@ -66,8 +76,40 @@ def score_open_human_likelihood(
 
     log_odds_index = sum(x["weight"] for x in parts)
     score = round(100.0 / (1.0 + exp(-max(-8.0, min(8.0, log_odds_index)))), 1)
+    # The percentage is a provisional subjective estimate, NOT a calibrated
+    # probability. The range is an explicit heuristic sensitivity band.
+    uncertainty_points = {
+        "security_scanner_candidate": 18,
+        "automated_prefetch_candidate": 25,
+        "direct_client_candidate": 25,
+        "google_image_proxy": 32,
+        "apple_mpp_candidate": 40,
+        "microsoft_or_enterprise_image_proxy": 35,
+        "unknown": 40,
+    }.get(origin, 40)
+    uncertainty_points += 8 if not data.get("source_ip") else 0
+    uncertainty_points += 8 if not data.get("delivery_time") else 0
+    uncertainty_points += 5 if not data.get("user_agent") else 0
+    uncertainty_points = min(50, uncertainty_points)
+    estimate_range = [
+        round(max(0.0, score - uncertainty_points), 1),
+        round(min(100.0, score + uncertainty_points), 1),
+    ]
     return {
         "score_version": SCORE_VERSION,
+        "estimated_human_read_percent": score,
+        "estimated_human_read_range_percent": estimate_range,
+        "estimate_type": "provisional_expert_heuristic_not_statistically_calibrated",
+        "estimate_confidence_interval": False,
+        "estimated_read_path": (
+            "via_google_proxy" if origin == "google_image_proxy"
+            else "via_privacy_or_enterprise_proxy" if origin in {
+                "apple_mpp_candidate", "microsoft_or_enterprise_image_proxy"
+            } else "likely_automated" if origin in {
+                "security_scanner_candidate", "automated_prefetch_candidate"
+            } else "direct_or_unknown"
+        ),
+        "historical_cohort": HISTORICAL_COHORT,
         "human_likelihood_score_percent": score,
         "score_type": "uncalibrated_heuristic_ranking_index",
         "human_probability_percent": None,
@@ -81,7 +123,9 @@ def score_open_human_likelihood(
         "limitations": [
             "No verified positive/negative pixel-origin ground-truth labels",
             "A later human reply is evidence about the delivery, not proof of human origin for this pixel request",
-            "The score is not a statistical percentage chance of a human reading",
+            "Estimated human-read percentages are provisional expert judgements, not observed human-read frequencies",
+            "The range is a heuristic sensitivity band, NOT a 95% confidence interval",
+            "Historical group frequencies do not label individual requests as human or automated",
         ],
     }
 
