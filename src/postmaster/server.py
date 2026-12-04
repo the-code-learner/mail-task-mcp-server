@@ -21,6 +21,7 @@ from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
 from .mail_bridge import MailBridgeError, Settings
+from .outbound_file_link_guidance_v98112 import EmailNativeFileLinkUsageError
 from .mail_extensions import EnhancedMailClient
 from .account_store import MailAccountStore, AccountStoreError
 from .email_analytics import analytics_store, AnalyticsError, TRANSPARENT_GIF, validate_amp_document
@@ -102,7 +103,10 @@ def _safe_call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
     except (MailBridgeError, SchedulerError, AccountStoreError, AnalyticsError, KnowledgeError, SemanticError, FileStoreError, RemoteFileError) as exc:
-        return {"ok": False, "error": str(exc)}
+        result = {"ok": False, "error": str(exc)}
+        if isinstance(exc, EmailNativeFileLinkUsageError):
+            result.update(exc.mcp_fields())
+        return result
     except Exception as exc:
         logger.exception("Unhandled MCP operation failure in %s", getattr(fn, "__name__", repr(fn)))
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
