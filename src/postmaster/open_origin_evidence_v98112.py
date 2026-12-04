@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from .open_human_score_v98113 import score_open_human_likelihood
+from .open_human_calibration_activation_v98113 import load_calibration_artifact, activate_calibrated_probability
 
 MODEL_VERSION = "open-origin-evidence-v3-causal-query-time"
 MAX_CONTEXT_ROWS = 10000
@@ -345,11 +346,15 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
     """Decorate copies of rows without altering persistent observations."""
     context = _read_context(analytics)
     index = _index_context(context)
+    artifact, calibration_status = load_calibration_artifact()
     result = []
     for row in rows:
         item = dict(row)
         item["open_origin_inference"] = classify_open_origin(item, index)
-        item["open_origin_inference"]["human_likelihood_estimate"] = score_open_human_likelihood(item, item["open_origin_inference"])
+        item["open_origin_inference"]["human_likelihood_estimate"] = activate_calibrated_probability(
+            score_open_human_likelihood(item, item["open_origin_inference"]),
+            artifact, calibration_status,
+        )
         item["open_engagement_revision"] = revise_open_engagement(item, index, item["open_origin_inference"])
         result.append(item)
     return result, {
@@ -363,7 +368,9 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
         "retrospective_probabilities_calibrated": False,
         "human_likelihood_score_is_probability": False,
         "raw_events_modified": False,
-        "ground_truth_calibrated": False,
+        "ground_truth_calibrated": bool(artifact),
+        "calibration_activation": calibration_status,
+        "score_is_calibrated_probability": bool(artifact),
         "apple_relay_cidr_is_not_apple_mpp_proof": True,
         "external_network_calls": False,
     }
