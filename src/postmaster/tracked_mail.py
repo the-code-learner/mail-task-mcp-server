@@ -13,6 +13,9 @@ from typing import Any
 from .email_analytics import AnalyticsError, analytics_store
 from .link_tracking import link_store
 from .mail_bridge import MailBridgeError
+from .outbound_file_link_guidance_v98112 import (
+    EmailNativeFileLinkUsageError, is_same_origin_generic_tracking_href,
+)
 from .mail_extensions import EnhancedMailClient, _plain_to_html
 from .thread_recipients import ThreadRecipientsMixin
 
@@ -54,6 +57,11 @@ class LinkTrackingMailClient(ThreadRecipientsMixin, EnhancedMailClient):
         try:
             return link_store().normalize_postmaster_html(body_html)
         except AnalyticsError as exc:
+            if (
+                str(exc) == "Unknown Postmaster tracking-link token"
+                and is_same_origin_generic_tracking_href(body_html)
+            ):
+                raise EmailNativeFileLinkUsageError() from exc
             raise MailBridgeError(
                 f"Outbound HTML contains an unresolved Postmaster tracking artifact: {exc}"
             ) from exc
