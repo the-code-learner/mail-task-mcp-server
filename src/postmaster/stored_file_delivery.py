@@ -274,7 +274,15 @@ class StoredFileLinkTrackingStore(LinkTrackingStore):
             tracked.append(self._safe_link_metadata(record, tracked_url))
             if stored_file_id is not None:
                 share_urls.append((stored_file_id, tracked_url))
-        return rewrite_anchor_tags(html, replacements), tracked, share_urls
+        rendered = rewrite_anchor_tags(html, replacements)
+        # When the MCP caller omitted link_text, display the actual
+        # per-recipient HTTPS download URL, never postmaster-file:file_id.
+        # This is formatting only: tokens/links/events remain unchanged.
+        from .email_file_links_v98112 import reveal_generated_file_url_labels
+        rendered = reveal_generated_file_url_labels(
+            rendered, [url for _, url in share_urls]
+        )
+        return rendered, tracked, share_urls
 
     def instrument_html(
         self,
@@ -309,7 +317,11 @@ class StoredFileLinkTrackingStore(LinkTrackingStore):
             replacements.append(
                 (str(anchor["raw_tag"]), replace_href(str(anchor["raw_tag"]), public_url))
             )
-        return rewrite_anchor_tags(body_html or "", replacements)
+        rendered = rewrite_anchor_tags(body_html or "", replacements)
+        from .email_file_links_v98112 import reveal_generated_file_url_labels
+        return reveal_generated_file_url_labels(
+            rendered, [url for _, url in share_urls]
+        )
 
     def _decorate_occurrences(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         occurrence_ids = [
