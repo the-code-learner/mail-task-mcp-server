@@ -63,6 +63,15 @@ class EmailNativeFileLinkUsageError(MailBridgeError):
             "error_code": self.error_code,
             "correction_hint": self.correction_hint,
             "example": self.example,
+            "expected_success": {
+                "stored_file_download_links": True,
+                "deliveries[].stored_file_download_links": True,
+                "deliveries[].links": "Per-recipient link entries with target_type=stored_file",
+                "raw_download_events": (
+                    "Every actual HTTP request that reaches the per-delivery tracked file "
+                    "endpoint is recorded as raw tracking; it is not proof of a human open"
+                ),
+            },
             "email_sent": False,
             "draft_created": False,
         }
