@@ -15,6 +15,8 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
+from .open_human_score_v98113 import score_open_human_likelihood
+
 MODEL_VERSION = "open-origin-evidence-v3-causal-query-time"
 MAX_CONTEXT_ROWS = 10000
 
@@ -347,6 +349,7 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
     for row in rows:
         item = dict(row)
         item["open_origin_inference"] = classify_open_origin(item, index)
+        item["open_origin_inference"]["human_likelihood_estimate"] = score_open_human_likelihood(item, item["open_origin_inference"])
         item["open_engagement_revision"] = revise_open_engagement(item, index, item["open_origin_inference"])
         result.append(item)
     return result, {
@@ -358,6 +361,7 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
         "future_events_excluded_from_event_features": True,
         "retrospective_revision_separate": True,
         "retrospective_probabilities_calibrated": False,
+        "human_likelihood_score_is_probability": False,
         "raw_events_modified": False,
         "ground_truth_calibrated": False,
         "apple_relay_cidr_is_not_apple_mpp_proof": True,
