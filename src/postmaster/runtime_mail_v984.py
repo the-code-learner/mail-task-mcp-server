@@ -9,6 +9,8 @@ from typing import Any, Callable, Mapping, Sequence
 from mcp.types import ToolAnnotations
 
 from .calendar_v984 import build_calendar_request, detect_calendar_parts, job_calendar_window
+from .email_file_links_v98112 import append_email_file_link
+from .stored_file_delivery import StoredFileMailError
 from .email_search_v984 import EmailSearchError, HybridEmailIndex, combine_attachment_text
 from .tracking_policy_v984 import (
     TrackingApprovalError,
@@ -395,6 +397,23 @@ def install_runtime_mail_v984(
     old_get_email = core.get_email
     old_list_tracking_deliveries = getattr(core, "list_tracking_deliveries", None)
 
+    def format_native_file_link(body: str, body_html: str | None,
+                                file_id: str | None, link_text: str | None):
+        try:
+            return append_email_file_link(
+                body, body_html, file_id=file_id, link_text=link_text
+            ), None
+        except StoredFileMailError as exc:
+            return body_html, {
+                "ok": False, "error_code": "invalid_email_file_link",
+                "error": str(exc), "email_sent": False,
+                "correction_hint": (
+                    "Pass file_id=<ORIGINAL_FILE_ID> and optionally link_text='Download file'. "
+                    "Without link_text, the actual per-recipient HTTPS URL will appear "
+                    "as the link text."
+                ),
+            }
+
     def send_email(
         to: list[str],
         subject: str,
@@ -419,6 +438,8 @@ def install_runtime_mail_v984(
         tracking_disable_approval_id: str | None = None,
         send_at: str | None = None,
         schedule_timezone: str = "Europe/Rome",
+        file_id: str | None = None,
+        link_text: str | None = None,
     ):
         """WRITE ACTION. Send now, or explicitly schedule this exact email for autonomous delivery.
 
@@ -426,11 +447,20 @@ def install_runtime_mail_v984(
         Unicode explicitly supplied by the user. Prefer a Postmaster Stored File/signed storage link over
         embedding an attachment unless the user requests an attachment or the recipient/workflow requires it.
 
+        For per-delivery Stored File links, pass file_id=<ORIGINAL_FILE_ID>
+        and optional link_text="Download document". Without link_text, the
+        generated recipient-specific HTTPS URL becomes the visible link text.
+        Legacy body_html anchors with postmaster-file:<FILE_ID> remain supported.
+        A generic create_tracked_file_link URL is not equivalent.
+
         If the effective tracking state is OFF -- including account-default OFF when track_opens=None -- do
         not send until the user gives fresh explicit chat approval for this exact send. First call returns a
         one-use tracking_disable preview id; retry only after that approval with tracking_disable_approval_id.
         Suppressed-recipient approval remains a separate exact per-send boundary.
         """
+        body_html, link_error = format_native_file_link(body, body_html, file_id, link_text)
+        if link_error:
+            return link_error
         if send_at:
             # Scheduling itself is the explicit authorization; no second
             # approval is requested when the worker reaches the due time.
@@ -549,12 +579,16 @@ def install_runtime_mail_v984(
         unsubscribe_url: str | None = None, unsubscribe_email: str | None = None, one_click_unsubscribe: bool = False,
         dsn_notify_success: bool = False, idempotency_key: str | None = None, force_send: bool = False,
         confirm_suppressed_recipients: list[str] | None = None, tracking_disable_approval_id: str | None = None,
+        file_id: str | None = None, link_text: str | None = None,
     ):
         """WRITE ACTION. Reply in-thread through the existing outbound pipeline.
 
         Prefer Stored File/signed storage links over attachments unless an attachment is requested/required.
         Any effective tracking-OFF reply requires fresh one-use explicit chat approval before transmission.
         """
+        body_html, link_error = format_native_file_link(body, body_html, file_id, link_text)
+        if link_error:
+            return link_error
         return _threaded("reply_email", old_reply, mailbox=mailbox, uid=uid, body=body, cc=cc, bcc=bcc,
                          body_html=body_html, attachments=attachments, track_opens=track_opens, campaign_id=campaign_id,
                          account_id=account_id, newsletter_mode=newsletter_mode, unsubscribe_url=unsubscribe_url,
@@ -570,12 +604,16 @@ def install_runtime_mail_v984(
         unsubscribe_url: str | None = None, unsubscribe_email: str | None = None, one_click_unsubscribe: bool = False,
         dsn_notify_success: bool = False, idempotency_key: str | None = None, force_send: bool = False,
         confirm_suppressed_recipients: list[str] | None = None, tracking_disable_approval_id: str | None = None,
+        file_id: str | None = None, link_text: str | None = None,
     ):
         """WRITE ACTION. Follow up on an outbound message through the existing pipeline.
 
         Prefer Stored File/signed storage links over attachments unless an attachment is requested/required.
         Any effective tracking-OFF follow-up requires fresh one-use explicit chat approval before transmission.
         """
+        body_html, link_error = format_native_file_link(body, body_html, file_id, link_text)
+        if link_error:
+            return link_error
         return _threaded("follow_up_email", old_follow, mailbox=mailbox, uid=uid, body=body, cc=cc, bcc=bcc,
                          body_html=body_html, attachments=attachments, track_opens=track_opens, campaign_id=campaign_id,
                          account_id=account_id, newsletter_mode=newsletter_mode, unsubscribe_url=unsubscribe_url,
