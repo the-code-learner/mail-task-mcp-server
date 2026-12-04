@@ -17,7 +17,8 @@ from starlette.routing import Route
 from .delivery_reliability import ReliabilityStore
 from .imap_idle import IMAPIdleManager, IMAPIdleWatcher, IdleSettings
 from .mail_v950 import PostmasterV950MailClient
-from .stored_file_delivery import stored_file_link_store
+from .stored_file_delivery import stored_file_link_store, StoredFileMailError
+from .email_file_links_v98112 import append_email_file_link
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -301,6 +302,23 @@ def install_runtime_v950(app: Any, base: Any, core: Any, legacy_dashboard: Any, 
     core.mcp.add_tool(follow_up_email, name="follow_up_email")
     core.follow_up_email = follow_up_email
 
+    def format_draft_html(body: str, body_html: str | None,
+                          file_id: str | None, link_text: str | None):
+        try:
+            return append_email_file_link(
+                body, body_html, file_id=file_id, link_text=link_text
+            ), None
+        except StoredFileMailError as exc:
+            return body_html, {
+                "ok": False, "error_code": "invalid_email_file_link",
+                "error": str(exc), "draft_created": False,
+                "correction_hint": (
+                    "Pass file_id=<ORIGINAL_FILE_ID> and optional link_text='Download file'. "
+                    "Without link_text, the per-recipient HTTPS URL will appear "
+                    "in the email after sending."
+                ),
+            }
+
     def create_draft(
         to: list[str], subject: str, body: str = "", cc: list[str] | None = None,
         bcc: list[str] | None = None, body_html: str | None = None,
@@ -308,8 +326,14 @@ def install_runtime_v950(app: Any, base: Any, core: Any, legacy_dashboard: Any, 
         account_id: str | None = None, newsletter_mode: bool = False,
         unsubscribe_url: str | None = None, unsubscribe_email: str | None = None,
         one_click_unsubscribe: bool = False,
+        file_id: str | None = None, link_text: str | None = None,
     ):
-        """WRITE ACTION. Existing draft creation with optional explicit newsletter headers."""
+        """WRITE ACTION. Use file_id with optional link_text for an email-native Stored File.
+        If link_text is omitted, the actual URL becomes visible at per-recipient send.
+        """
+        body_html, link_error = format_draft_html(body, body_html, file_id, link_text)
+        if link_error:
+            return link_error
         return base._safe_call(
             mail_client(account_id).create_draft,
             to=to, subject=subject, body=body, cc=cc, bcc=bcc,
@@ -328,8 +352,12 @@ def install_runtime_v950(app: Any, base: Any, core: Any, legacy_dashboard: Any, 
         attachments: list[dict[str, Any]] | None = None, account_id: str | None = None,
         newsletter_mode: bool = False, unsubscribe_url: str | None = None,
         unsubscribe_email: str | None = None, one_click_unsubscribe: bool = False,
+        file_id: str | None = None, link_text: str | None = None,
     ):
-        """WRITE ACTION. Existing threaded reply draft with optional explicit newsletter headers."""
+        """WRITE ACTION. Reply draft with optional Stored File file_id and link_text."""
+        body_html, link_error = format_draft_html(body, body_html, file_id, link_text)
+        if link_error:
+            return link_error
         return base._safe_call(
             mail_client(account_id).create_reply_draft,
             mailbox=mailbox, uid=uid, body=body, cc=cc, bcc=bcc,
@@ -348,8 +376,12 @@ def install_runtime_v950(app: Any, base: Any, core: Any, legacy_dashboard: Any, 
         attachments: list[dict[str, Any]] | None = None, account_id: str | None = None,
         newsletter_mode: bool = False, unsubscribe_url: str | None = None,
         unsubscribe_email: str | None = None, one_click_unsubscribe: bool = False,
+        file_id: str | None = None, link_text: str | None = None,
     ):
-        """WRITE ACTION. Existing follow-up draft with optional explicit newsletter headers."""
+        """WRITE ACTION. Follow-up draft with optional Stored File file_id and link_text."""
+        body_html, link_error = format_draft_html(body, body_html, file_id, link_text)
+        if link_error:
+            return link_error
         return base._safe_call(
             mail_client(account_id).create_follow_up_draft,
             mailbox=mailbox, uid=uid, body=body, cc=cc, bcc=bcc,
