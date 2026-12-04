@@ -52,7 +52,7 @@ def _pav(cases: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
             }]
     return [
         {"max_score": b["max_score"], "n": b["n"],
-         "rate": round((b["human"] + 1) / (b["n"] + 2), 6)}
+         "rate": round(b["human"] / b["n"], 6)}
         for b in fitted
     ]
 
