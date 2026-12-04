@@ -23,8 +23,8 @@ _CORRECTION = (
     "use the ORIGINAL file_id returned by save_uploaded_file (not the tracked "
     "URL, link ID or token) and set body_html to an anchor such as "
     f"{_NATIVE_ANCHOR}. Postmaster creates a separate per-delivery link. "
-    "Do NOT retry by moving the generic URL into body/plain text or body_amp, "
-    "and do NOT disable tracking to work around the error. The usual explicit "
+    "Do NOT retry by moving the generic URL into body/plain text or body_amp. "
+    "Do NOT disable tracking to work around the error. The usual explicit "
     "approval is still required if email open tracking is OFF."
 )
 
