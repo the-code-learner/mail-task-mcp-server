@@ -18,7 +18,6 @@ from .delivery_reliability import ReliabilityStore
 from .imap_idle import IMAPIdleManager, IMAPIdleWatcher, IdleSettings
 from .mail_v950 import PostmasterV950MailClient
 from .stored_file_delivery import stored_file_link_store
-from .outbound_file_link_guidance_v98112 import preflight_generic_file_links
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -302,18 +301,6 @@ def install_runtime_v950(app: Any, base: Any, core: Any, legacy_dashboard: Any, 
     core.mcp.add_tool(follow_up_email, name="follow_up_email")
     core.follow_up_email = follow_up_email
 
-    def generic_file_link_preflight(body: str = "", body_html: str | None = None,
-                                    body_amp: str | None = None) -> dict[str, Any] | None:
-        if "/t/c/glnk_" not in (str(body or "") + str(body_html or "") + str(body_amp or "")).casefold():
-            return None
-        provider = getattr(base, "generic_tracked_link_store_v982", None)
-        if not callable(provider):
-            return {"ok": False, "error_code": "generic_tracking_store_unavailable",
-                    "error": "Cannot validate outbound generic tracked-file links; no draft was created.",
-                    "correction_hint": 'Use body_html: <a href="postmaster-file:<FILE_ID>">Download document</a>',
-                    "draft_created": False}
-        return preflight_generic_file_links(provider(), body=body, body_html=body_html, body_amp=body_amp)
-
     def create_draft(
         to: list[str], subject: str, body: str = "", cc: list[str] | None = None,
         bcc: list[str] | None = None, body_html: str | None = None,
@@ -322,13 +309,7 @@ def install_runtime_v950(app: Any, base: Any, core: Any, legacy_dashboard: Any, 
         unsubscribe_url: str | None = None, unsubscribe_email: str | None = None,
         one_click_unsubscribe: bool = False,
     ):
-        """WRITE ACTION. For an email-native Stored File link, use body_html:
-        <a href="postmaster-file:<FILE_ID>">Download document</a> (original file_id).
-        Generic create_tracked_file_link URLs are not per-delivery email links.
-        """
-        invalid_file_link = generic_file_link_preflight(body, body_html, body_amp)
-        if invalid_file_link:
-            return invalid_file_link
+        """WRITE ACTION. Existing draft creation with optional explicit newsletter headers."""
         return base._safe_call(
             mail_client(account_id).create_draft,
             to=to, subject=subject, body=body, cc=cc, bcc=bcc,
@@ -348,12 +329,7 @@ def install_runtime_v950(app: Any, base: Any, core: Any, legacy_dashboard: Any, 
         newsletter_mode: bool = False, unsubscribe_url: str | None = None,
         unsubscribe_email: str | None = None, one_click_unsubscribe: bool = False,
     ):
-        """WRITE ACTION. Threaded reply draft. Email-native file links:
-        body_html: <a href="postmaster-file:<FILE_ID>">Download document</a>.
-        """
-        invalid_file_link = generic_file_link_preflight(body, body_html)
-        if invalid_file_link:
-            return invalid_file_link
+        """WRITE ACTION. Existing threaded reply draft with optional explicit newsletter headers."""
         return base._safe_call(
             mail_client(account_id).create_reply_draft,
             mailbox=mailbox, uid=uid, body=body, cc=cc, bcc=bcc,
@@ -373,12 +349,7 @@ def install_runtime_v950(app: Any, base: Any, core: Any, legacy_dashboard: Any, 
         newsletter_mode: bool = False, unsubscribe_url: str | None = None,
         unsubscribe_email: str | None = None, one_click_unsubscribe: bool = False,
     ):
-        """WRITE ACTION. Follow-up draft. Email-native file links:
-        body_html: <a href="postmaster-file:<FILE_ID>">Download document</a>.
-        """
-        invalid_file_link = generic_file_link_preflight(body, body_html)
-        if invalid_file_link:
-            return invalid_file_link
+        """WRITE ACTION. Existing follow-up draft with optional explicit newsletter headers."""
         return base._safe_call(
             mail_client(account_id).create_follow_up_draft,
             mailbox=mailbox, uid=uid, body=body, cc=cc, bcc=bcc,
