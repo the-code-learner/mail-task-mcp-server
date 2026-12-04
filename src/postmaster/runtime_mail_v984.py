@@ -636,7 +636,9 @@ def install_runtime_mail_v984(
                 sent_at=sent_at, opened_at=row.get("opened_at") or row.get("created_at"),
                 user_agent=str(row.get("user_agent") or ""), client_source=str(row.get("client_source") or ""),
             )
-        rows, evidence_policy = classify_open_rows(rows, base.analytics_store())
+        analytics_provider = getattr(base, "analytics_store", None)
+        analytics = analytics_provider() if callable(analytics_provider) else None
+        rows, evidence_policy = classify_open_rows(rows, analytics)
         if isinstance(result, Mapping):
             out = dict(result)
             key = "events" if "events" in result else ("open_events" if "open_events" in result else None)
