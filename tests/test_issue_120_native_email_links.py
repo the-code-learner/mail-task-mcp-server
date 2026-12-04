@@ -61,6 +61,9 @@ class NativeEmailLinkErrorRegression(unittest.TestCase):
         self.assertIn("body_html", result["error"])
         self.assertIn("postmaster-file:<FILE_ID>", result["error"])
         self.assertIn("save_uploaded_file", result["correction_hint"])
+        self.assertIn("file_id=<ORIGINAL_FILE_ID>", result["correction_hint"])
+        self.assertIn("link_text='Download document'", result["correction_hint"])
+        self.assertIn("recipient-specific HTTPS", result["correction_hint"])
         self.assertIn("Do NOT retry", result["correction_hint"])
         self.assertIn("Do NOT disable tracking", result["correction_hint"])
         self.assertFalse(result["email_sent"])
@@ -77,15 +80,18 @@ class NativeEmailLinkErrorRegression(unittest.TestCase):
         for operation in ("send_email", "reply_email", "follow_up_email"):
             with self.subTest(operation=operation):
                 payload = example[operation]
-                self.assertIn("body_html", payload)
+                self.assertEqual(payload["file_id"], "<ORIGINAL_FILE_ID>")
+                self.assertEqual(payload["link_text"], "Download document")
                 self.assertIn("body", payload)
-                self.assertTrue(has_stored_file_links(payload["body_html"]))
-                self.assertEqual(
-                    self.client._normalize_outbound_html(payload["body_html"]),
-                    payload["body_html"],
-                )
-                self.assertNotIn("/t/c/", payload["body_html"])
+                self.assertNotIn("/t/c/", str(payload))
+        self.assertNotIn("link_text", example["send_email_default_url_text"])
+        self.assertEqual(
+            example["send_email_default_url_text"]["file_id"], "<ORIGINAL_FILE_ID>"
+        )
         self.assertEqual(example["send_email"]["to"], ["recipient@example.test"])
+        advanced = example["advanced_body_html"]["body_html"]
+        self.assertTrue(has_stored_file_links(advanced))
+        self.assertEqual(self.client._normalize_outbound_html(advanced), advanced)
         for operation in ("reply_email", "follow_up_email"):
             self.assertIn("uid", example[operation])
             self.assertIn("mailbox", example[operation])
