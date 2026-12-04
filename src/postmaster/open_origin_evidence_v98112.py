@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-MODEL_VERSION = "open-origin-evidence-v2-query-time"
+MODEL_VERSION = "open-origin-evidence-v3-causal-query-time"
 MAX_CONTEXT_ROWS = 10000
 
 
@@ -99,7 +99,7 @@ def _index_context(context: Mapping[str, Any] | None) -> dict[str, Any]:
     by_id: dict[int, dict[str, Any]] = {}
     by_delivery: dict[str, list[dict[str, Any]]] = defaultdict(list)
     by_ip: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    clicked: dict[str, int] = defaultdict(int)
+    clicks_by_delivery: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for value in source.get("rows", []):
         if not isinstance(value, Mapping):
             continue
@@ -119,10 +119,10 @@ def _index_context(context: Mapping[str, Any] | None) -> dict[str, Any]:
         if isinstance(click, Mapping):
             delivery = _clean(click.get("delivery_id"))
             if delivery:
-                clicked[delivery] += 1
+                clicks_by_delivery[delivery].append(dict(click))
     return {
         "by_id": by_id, "by_delivery": by_delivery, "by_ip": by_ip,
-        "clicked": clicked, "history_total": source.get("history_total"),
+        "clicks_by_delivery": clicks_by_delivery, "history_total": source.get("history_total"),
         "history_truncated": bool(source.get("history_truncated", True)),
         "read_error": bool(source.get("read_error", True)),
     }
@@ -164,9 +164,9 @@ def classify_open_origin(row: Mapping[str, Any], index: Mapping[str, Any] | None
         stamp = _time(peer.get("opened_at"))
         if stamp is None:
             continue
-        if abs(observed - stamp) <= 60:
+        if stamp <= observed and (stamp < observed or int(peer.get("id") or -1) < key) and observed - stamp <= 60:
             near_delivery += 1
-        if abs(observed - stamp) <= 2 and fingerprint and fingerprint == _clean(peer.get("client_fingerprint")):
+        if stamp <= observed and (stamp < observed or int(peer.get("id") or -1) < key) and observed - stamp <= 2 and fingerprint and fingerprint == _clean(peer.get("client_fingerprint")):
             same_fingerprint_near += 1
     for peer in ip_peers:
         if int(peer.get("id") or -1) == key or observed is None:
@@ -175,9 +175,9 @@ def classify_open_origin(row: Mapping[str, Any], index: Mapping[str, Any] | None
         if stamp is None:
             continue
         other_recipient = _clean(peer.get("recipient")).casefold()
-        if abs(observed - stamp) <= 30 and other_recipient and other_recipient != recipient:
+        if stamp <= observed and (stamp < observed or int(peer.get("id") or -1) < key) and observed - stamp <= 30 and other_recipient and other_recipient != recipient:
             shared_ip_recipients.add(other_recipient)
-    observed_clicks = int(idx.get("clicked", {}).get(delivery, 0)) if delivery else 0
+    observed_clicks = sum(1 for c in idx.get("clicks_by_delivery", {}).get(delivery, []) if observed is not None and (ct := _time(c.get("observed_at"))) is not None and ct <= observed)
     reasons: list[str] = []
     is_google = "googleimageproxy" in ua or "google_image_proxy" in source or "gmail_image_proxy" in source
     is_apple_mpp = any(k in (ua + " " + source) for k in (
@@ -287,10 +287,57 @@ def classify_open_origin(row: Mapping[str, Any], index: Mapping[str, Any] | None
             "http_headers": False,  # not persisted in historical schema
             "verified_human_label": False,  # none exists in historical rows
         },
-        "calibration": "uncalibrated: labelled control sample not yet available",
+        "feature_cutoff": "event_timestamp_inclusive",
+        "causal_feature_policy": "prior opens/clicks only; replies and subsequent events excluded",
+        "calibration": "uncalibrated: retrospective replies are validation evidence, not event-time features",
         "network_attribution": "observed proxy/network, never assumed recipient device",
     }
 
+
+
+def revise_open_engagement(row: Mapping[str, Any], index: Mapping[str, Any], initial: Mapping[str, Any] | None = None, *, as_of: Any = None) -> dict[str, Any]:
+    """Retrospective delivery evidence, separate from immutable event-time inference.
+
+    A later click is weak evidence of engagement, never proof about who fetched
+    the earlier pixel. Scores are not given numeric probabilities before
+    labelled calibration.
+    """
+    base = dict(initial) if initial is not None else classify_open_origin(row, index)
+    try:
+        authoritative = index.get("by_id", {}).get(int(row.get("id") or row.get("event_id")), {})
+    except (ValueError, TypeError):
+        authoritative = {}
+    current = {**dict(row), **authoritative}
+    opened = _time(current.get("opened_at") or current.get("observed_at"))
+    delivery = _clean(current.get("delivery_id"))
+    cutoff = _time(as_of) if as_of is not None else None
+    first = str(base.get("human_engagement") or "not_established")
+    later = [] if opened is None else [
+        c for c in index.get("clicks_by_delivery", {}).get(delivery, [])
+        if (ct := _time(c.get("observed_at"))) is not None
+        and opened < ct <= opened + 86400
+        and (cutoff is None or ct <= cutoff)
+    ]
+    n = len(later)
+    machine = base.get("origin_hypothesis") in {
+        "security_scanner_candidate", "automated_prefetch_candidate",
+        "apple_mpp_candidate",
+    }
+    revised = "possible" if n and not machine else first
+    return {
+        "status": "unavailable" if opened is None else ("revised" if revised != first else ("new_evidence" if n else "unchanged")),
+        "initial_human_engagement": first,
+        "current_human_engagement": revised,
+        "initial_origin_hypothesis": base.get("origin_hypothesis"),
+        "current_origin_hypothesis": base.get("origin_hypothesis"),
+        "revision_rule_ids": ["later.delivery_click_unverified"] if n else [],
+        "post_event_click_count": n,
+        "observation_window_seconds": 86400,
+        "observation_cutoff": "query_time" if cutoff is None else str(as_of),
+        "human_probability": None,
+        "probability_calibrated": False,
+        "calibration_note": "Later clicks are weak delivery evidence, not proof of human pixel fetch",
+    }
 
 def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Decorate copies of rows without altering persistent observations."""
@@ -300,6 +347,7 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
     for row in rows:
         item = dict(row)
         item["open_origin_inference"] = classify_open_origin(item, index)
+        item["open_engagement_revision"] = revise_open_engagement(item, index, item["open_origin_inference"])
         result.append(item)
     return result, {
         "model_version": MODEL_VERSION,
@@ -307,6 +355,9 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
         "history_complete": not context.get("history_truncated"),
         "network_enriched_count": sum(bool(r.get("source_ip")) for r in context.get("rows", [])),
         "full_history_query_time": True,
+        "future_events_excluded_from_event_features": True,
+        "retrospective_revision_separate": True,
+        "retrospective_probabilities_calibrated": False,
         "raw_events_modified": False,
         "ground_truth_calibrated": False,
         "apple_relay_cidr_is_not_apple_mpp_proof": True,
@@ -314,4 +365,4 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
     }
 
 
-__all__ = ["MODEL_VERSION", "classify_open_origin", "classify_open_rows"]
+__all__ = ["MODEL_VERSION", "classify_open_origin", "classify_open_rows", "revise_open_engagement"]

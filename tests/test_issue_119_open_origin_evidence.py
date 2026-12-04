@@ -73,7 +73,7 @@ class OpenOriginEvidenceRegression(unittest.TestCase):
         b = sample(2, delivery_id="d2", recipient="example2@example.test",
                    user_agent="Mozilla/5.0", client_source="unknown",
                    source_ip="2001:db8::7", opened_at="2026-12-01T10:00:05+00:00")
-        result = infer(a, [b])
+        result = infer(b, [a])
         self.assertEqual(result["origin_hypothesis"], "automated_prefetch_candidate")
         self.assertIn("network.shared_ip_cross_recipient_30s", result["rule_ids"])
         self.assertEqual(result["human_engagement"], "not_established")
@@ -86,7 +86,7 @@ class OpenOriginEvidenceRegression(unittest.TestCase):
                    opened_at="2026-12-01T10:00:05+00:00")
         b = sample(2, user_agent="Mozilla/5.0", client_source="unknown",
                    opened_at="2026-12-01T10:00:06+00:00")
-        result = infer(a, [b])
+        result = infer(b, [a])
         self.assertEqual(result["origin_hypothesis"], "automated_prefetch_candidate")
         self.assertIn("sequence.same_fingerprint_rapid_repeat", result["rule_ids"])
 
@@ -94,7 +94,7 @@ class OpenOriginEvidenceRegression(unittest.TestCase):
         e = sample(client_source="direct_or_unknown",
                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/123.0.0.0 Safari/537.36",
                    source_ip="192.0.2.10")
-        result = infer(e, clicks=[{"delivery_id": "d1", "observed_at": "2026-12-01T10:04:00+00:00"}])
+        result = infer(e, clicks=[{"delivery_id": "d1", "observed_at": "2026-12-01T10:00:30+00:00"}])
         self.assertEqual(result["origin_hypothesis"], "direct_client_candidate")
         self.assertEqual(result["human_engagement"], "possible")
         self.assertNotEqual(result["human_engagement"], "supported")
