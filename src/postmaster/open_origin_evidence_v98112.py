@@ -327,6 +327,12 @@ def revise_open_engagement(row: Mapping[str, Any], index: Mapping[str, Any], ini
         "apple_mpp_candidate",
     }
     revised = "possible" if n and not machine else first
+    initial_estimate = (base.get("human_likelihood_estimate") or {}).get("estimated_human_read_percent")
+    # Later click evidence can at most shift a provisional estimate by
+    # six percentage points. Neither origin nor initial score is rewritten.
+    # This is deliberately weak because link scanners can also click.
+    shift = 6.0 if n and not machine and isinstance(initial_estimate, (int, float)) else 0.0
+    revised_estimate = round(min(100.0, initial_estimate + shift), 1) if isinstance(initial_estimate, (int, float)) else None
     return {
         "status": "unavailable" if opened is None else ("revised" if revised != first else ("new_evidence" if n else "unchanged")),
         "initial_human_engagement": first,
@@ -335,6 +341,10 @@ def revise_open_engagement(row: Mapping[str, Any], index: Mapping[str, Any], ini
         "current_origin_hypothesis": base.get("origin_hypothesis"),
         "revision_rule_ids": ["later.delivery_click_unverified"] if n else [],
         "post_event_click_count": n,
+        "initial_estimated_human_read_percent": initial_estimate,
+        "revised_estimated_human_read_percent": revised_estimate,
+        "revision_estimate_delta_points": shift,
+        "revision_estimate_type": "provisional_weak_click_evidence_not_calibrated",
         "observation_window_seconds": 86400,
         "observation_cutoff": "query_time" if cutoff is None else str(as_of),
         "human_probability": None,
@@ -367,6 +377,8 @@ def classify_open_rows(rows: list[dict[str, Any]], analytics: Any) -> tuple[list
         "retrospective_revision_separate": True,
         "retrospective_probabilities_calibrated": False,
         "human_likelihood_score_is_probability": False,
+        "provisional_human_read_percentages_enabled": True,
+        "provisional_percentage_is_calibrated_probability": False,
         "raw_events_modified": False,
         "ground_truth_calibrated": bool(artifact),
         "calibration_activation": calibration_status,
