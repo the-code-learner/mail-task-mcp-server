@@ -2,6 +2,24 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 9.8.11-beta.2 - 2026-12-04
+
+### Native email Stored File links (#120 / PR #121)
+- `send_email`, `reply_email`, `follow_up_email` and their three draft variants accept `file_id` (original Stored File identifier) plus optional `link_text`. Agents do not need to construct a `postmaster-file:` HTML anchor manually; the original schema remains supported.
+- When `link_text` is absent, Postmaster inserts the **actual recipient-specific HTTPS tracked download URL** as the clickable text only after generating that delivery's link. A custom label is HTML-escaped. The same correct per-recipient link and label is included in the sanitized archived Sent copy. Draft references are resolved at send time, not during draft creation.
+- Outbound HTML validation returns a machine-readable correction code, concrete `file_id`/`link_text` examples and guidance when a generic `create_tracked_file_link` URL is mistakenly used as an email-native file link; it explicitly rejects plaintext/tracking-off workarounds as advice, without introducing a general ban on ordinary plaintext URLs.
+- Native Stored File download links retain their existing per-recipient accounting. Every actual HTTP request is still recorded as an unfiltered raw tracking event; no synthetic downloads occur during composition.
+
+### Additional query-time evidence for email opens (#119 / PR #122)
+- Adds `open_origin_inference` to authenticated open-event queries and private tracking views. Separates fetch-origin hypotheses (Google image proxy, explicit Apple MPP candidate, enterprise proxy, scanner, rapid automated requests, direct client candidate or unknown) from evidence of human involvement.
+- Uses locally available per-delivery timing, client/fingerprint, stored source IP/ASN/provider telemetry, cross-recipient bursts, repeated fetches and recorded click correlation; includes evidence/rule IDs, missing-data indicators and clear uncertainty. No external IP lookup is performed. A delayed Google proxy fetch is **not** by itself proof of a human open, and Private Relay/ordinary CDN ASN values are not treated as confirmed Apple Mail MPP.
+- Existing MCP v1 event classes are retained for compatibility; the new interpretation is additive and query-time. Existing raw events, counters, retention, history and click data are not altered.
+- This is an **initial technical increment**, not final acceptance of #119: calibrated precision/recall, refreshed authoritative provider CIDR evidence and labelled Apple MPP/Google/Outlook/controlled-recipient validation still require further work. Issue #119 remains open.
+
+### Safety and release validation
+- Feature PR #121 passed 804 tests; the combined #122 merge passed 813 regression tests, including no-request-until-real-click Stored File fixtures. Final release-commit CI is separately required before beta publication.
+- No edits to the canonical Portainer YAML, Cloudflare Access rules, dependencies or running instances. Beta tags are immutable and existing stable v9.8.10 is unchanged. The separate investigation of unsolicited multi-link requests (#114) remains open.
+
 ## 9.8.11-beta.1 - 2026-12-01
 
 ### Safe email URL inspection, tracking privacy and Full HTML navigation (#116)
