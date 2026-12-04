@@ -9,6 +9,7 @@ from typing import Any, Callable, Mapping, Sequence
 from mcp.types import ToolAnnotations
 
 from .calendar_v984 import build_calendar_request, detect_calendar_parts, job_calendar_window
+from .open_origin_evidence_v98112 import MODEL_VERSION as OPEN_ORIGIN_MODEL_VERSION, classify_open_rows
 from .email_file_links_v98112 import append_email_file_link
 from .stored_file_delivery import StoredFileMailError
 from .email_search_v984 import EmailSearchError, HybridEmailIndex, combine_attachment_text
@@ -652,9 +653,10 @@ def install_runtime_mail_v984(
                          account_id: str | None = None, limit: int = 500):
         """Read-only. List observed open-image events with conservative timing classification.
 
-        Google Image Proxy events more than 60 seconds after sent_at are marked likely_human_via_proxy, not
-        guaranteed-human. If the open row lacks sent_at, Postmaster resolves it from the matching delivery.
-        Proxy-derived IP/location/browser/OS remain unreliable regardless of timing.
+        Legacy timing classes are preserved for backwards compatibility. Every row also
+        includes open_origin_inference: a distinct query-time fetch-origin hypothesis,
+        human-engagement inference, evidence quality and rule IDs. Delayed Google
+        proxy fetches do not prove a human read. Raw events are never changed.
         """
         result = old_list_open_events(delivery_id=delivery_id, campaign_id=campaign_id, recipient=recipient, account_id=account_id, limit=limit)
         if not isinstance(result, (list, Mapping)):
@@ -672,12 +674,18 @@ def install_runtime_mail_v984(
                 sent_at=sent_at, opened_at=row.get("opened_at") or row.get("created_at"),
                 user_agent=str(row.get("user_agent") or ""), client_source=str(row.get("client_source") or ""),
             )
+        analytics_provider = getattr(base, "analytics_store", None)
+        analytics = analytics_provider() if callable(analytics_provider) else None
+        rows, evidence_policy = classify_open_rows(rows, analytics)
         if isinstance(result, Mapping):
             out = dict(result)
             key = "events" if "events" in result else ("open_events" if "open_events" in result else None)
             if key:
                 out[key] = rows
-            out["classification_policy"] = {"google_image_proxy_human_delay_seconds": 60, "human_is_probabilistic": True, "proxy_metadata_reliable": False}
+            out["classification_policy"] = {"google_image_proxy_human_delay_seconds": 60,
+                                            "legacy_timing_label": True, "human_is_probabilistic": True,
+                                            "proxy_metadata_reliable": False,
+                                            "origin_inference": evidence_policy}
             return out
         return rows
 
@@ -810,6 +818,8 @@ def install_runtime_mail_v984(
             "tracking_disable_requires_fresh_chat_approval": True,
             "tracking_disable_approval_one_use": True,
             "google_image_proxy_likely_human_after_seconds": 60,
+            "google_proxy_60s_rule_is_legacy_only": True,
+            "open_origin_inference_model": OPEN_ORIGIN_MODEL_VERSION,
             "proxy_attribution_metadata_reliable": False,
             "subject_ascii_preferred": True,
             "stored_file_link_preferred_over_attachment": True,

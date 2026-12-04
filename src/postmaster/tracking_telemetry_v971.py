@@ -7,6 +7,7 @@ from html import escape
 from typing import Any
 
 from .provider_classification import classify_click_events
+from .open_origin_evidence_v98112 import classify_open_rows
 from .mail_url_redaction_v981014 import URL_HIDDEN, hide_url_text
 from .tracking_geoip_v984 import enrich_ip, ensure_email_geo_columns
 
@@ -446,11 +447,15 @@ def sensitive_events_for_account(
             )
         clicks = classified
 
+    opens, _evidence_policy = classify_open_rows(opens, analytics)
     for row in opens:
-        label, confidence, reasons = _open_classification(row)
-        row["estimated_classification"] = label
-        row["classification_confidence"] = confidence
-        row["classification_reasons"] = reasons
+        inference = row.get("open_origin_inference") or {}
+        row["estimated_classification"] = (
+            str(inference.get("origin_hypothesis") or "unknown")
+            + " / engagement " + str(inference.get("human_engagement") or "not_established")
+        )
+        row["classification_confidence"] = str(inference.get("confidence") or "low")
+        row["classification_reasons"] = list(inference.get("rule_ids") or [])
 
     rows = opens + clicks
     rows.sort(

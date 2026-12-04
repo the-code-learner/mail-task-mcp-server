@@ -5,6 +5,7 @@ from typing import Any
 
 from mcp.types import ToolAnnotations
 
+from .open_origin_evidence_v98112 import classify_open_rows
 from .tracking_geoip_v984 import (
     generic_details, geoip_status, global_tracking_network_events,
     persist_generic_network,
@@ -56,13 +57,27 @@ def install_runtime_tracking_v984(base: Any, core: Any, *, store: Any) -> dict[s
         expose the details or new tokens.
         """
         try:
-            return global_tracking_network_events(
+            result = global_tracking_network_events(
                 analytics, account_id=account_id, owner_id=owner_id,
                 project_id=project_id, event_kind=event_kind,
                 recipient=recipient, country=country, city=city,
                 provider=provider, domain=domain, asn=asn, sort=sort,
                 since=since, until=until, limit=limit, offset=offset,
             )
+            if isinstance(result, dict):
+                events = list(result.get("events") or [])
+                opens = [
+                    {**row, "id": row.get("event_id"), "opened_at": row.get("observed_at")}
+                    for row in events if row.get("event_kind") == "email_open"
+                ]
+                if opens:
+                    enriched, policy = classify_open_rows(opens, analytics)
+                    by_id = {int(row["id"]): row["open_origin_inference"] for row in enriched}
+                    result = {**result, "events": [
+                        {**row, "open_origin_inference": by_id.get(int(row.get("event_id") or -1))}
+                        if row.get("event_kind") == "email_open" else row for row in events
+                    ], "open_origin_inference_policy": policy}
+            return result
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -89,8 +104,8 @@ def install_runtime_tracking_v984(base: Any, core: Any, *, store: Any) -> dict[s
             if not q:
                 return {"ok": False, "error": "Event not found"}
             # A same-timestamp tie is possible. Select exactly by kind and numeric id.
-            data = global_tracking_network_events(
-                analytics, event_kind=event_kind, since=str(q[0]), until=str(q[0]),
+            data = list_tracking_network_events(
+                event_kind=event_kind, since=str(q[0]), until=str(q[0]),
                 limit=500,
             )
             for row in data["events"]:
