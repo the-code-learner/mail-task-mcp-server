@@ -251,11 +251,18 @@ class StoredFileLinkTrackingStore(LinkTrackingStore):
                 if stored_file_resolver is None:
                     raise StoredFileMailError("stored_file_resolver_unavailable")
                 file_info = stored_file_resolver(stored_file_id)
+                # The internal placeholder is never a real link caption.
+                # Preserve neutral analytics metadata, not internal markers
+                # or per-delivery opaque tracked URLs.
+                from .email_file_links_v98112 import AUTO_URL_LABEL
+                anchor_text = str(anchor.get("anchor_text") or "")
+                if anchor_text == AUTO_URL_LABEL:
+                    anchor_text = "Download URL"
                 record = self._insert_stored_file_link(
                     delivery=delivery,
                     file_info=file_info,
                     position=anchor_index,
-                    anchor_text=str(anchor.get("anchor_text") or "")[:500],
+                    anchor_text=anchor_text[:500],
                 )
             elif track_web_links and eligible_web_url(href) and not already_tracked_url(href, public_base):
                 record = self._insert_link(
