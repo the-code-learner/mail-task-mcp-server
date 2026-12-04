@@ -65,6 +65,9 @@ class NativeEmailLinkErrorRegression(unittest.TestCase):
         self.assertIn("Do NOT disable tracking", result["correction_hint"])
         self.assertFalse(result["email_sent"])
         self.assertFalse(result["draft_created"])
+        self.assertTrue(result["expected_success"]["stored_file_download_links"])
+        self.assertIn("target_type=stored_file", result["expected_success"]["deliveries[].links"])
+        self.assertIn("Every actual HTTP request", result["expected_success"]["raw_download_events"])
         self.assertNotIn("SyntheticOpaqueTokenForTestsOnly", str(result))
         self.assertNotIn("sender@example.test", str(result))
 
