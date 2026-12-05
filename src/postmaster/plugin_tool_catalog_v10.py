@@ -117,7 +117,7 @@ def _schema_check(node: Any, depth: int = 0) -> None:
     if set(node) - SCHEMA_KEYS:
         raise CatalogError("unsupported schema keyword")
     typ = node.get("type")
-    if typ not in TYPES:
+    if not isinstance(typ, str) or typ not in TYPES:
         raise CatalogError("one explicit JSON schema type required")
     if "title" in node and (not isinstance(node["title"], str) or len(node["title"]) > MAX_TEXT):
         raise CatalogError("invalid schema title")
@@ -329,7 +329,8 @@ class ToolCatalog:
             return self._by_id.get(entry.tool_id) == entry
 
     def _lookup(self, caller: TrustedCaller, tool_id: str) -> ToolEntry:
-        if not isinstance(caller, TrustedCaller) or not TOOL_ID_RE.fullmatch(tool_id):
+        if (not isinstance(caller, TrustedCaller) or not isinstance(tool_id, str)
+            or not TOOL_ID_RE.fullmatch(tool_id)):
             raise CatalogDenied("tool unavailable")
         with self._lock:
             entry = self._by_id.get(tool_id)
@@ -400,7 +401,9 @@ class ToolCatalog:
         expected_schema_digest: str,
     ) -> Any:
         e = self._lookup(caller, tool_id)
-        if not DIGEST_RE.fullmatch(expected_schema_digest) or expected_schema_digest != e.schema_digest:
+        if (not isinstance(expected_schema_digest, str)
+            or not DIGEST_RE.fullmatch(expected_schema_digest)
+            or expected_schema_digest != e.schema_digest):
             raise CatalogError("tool schema changed; describe the tool again")
         if not self._can_invoke(caller, e):
             raise CatalogDenied("tool invocation denied or awaiting approval")
