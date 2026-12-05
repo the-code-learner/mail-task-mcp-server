@@ -101,6 +101,7 @@ class BrokeredToolHost:
             and bool(caller.principal_id)
             and bool(caller.tenant_id)
             and caller.tenant_id == self._tenant(entry)
+            and (entry.tenant_id is None or entry.tenant_id == caller.tenant_id)
         )
 
     def may_discover(self, caller: TrustedCaller, entry: ToolEntry) -> bool:
@@ -113,12 +114,20 @@ class BrokeredToolHost:
     def may_invoke(self, caller: TrustedCaller, entry: ToolEntry) -> bool:
         return self.may_discover(caller, entry) and self._actor(caller, entry) is True
 
-    def catalog(self) -> ToolCatalog:
-        """Create opt-in catalog. No tools registered with production FastMCP."""
+    def catalog(self, *, multi_tenant: bool = False) -> ToolCatalog:
+        """One opt-in registry for many tenants; no production FastMCP install.
+
+        Strict multi-tenant registration requires an authenticated, Core-owned
+        tenant_id for each published installation. Resource/grant validation
+        remains independent and uses the scoped Permission Broker.
+        """
+        if multi_tenant and (self._scoped_broker is None or self._install_active is None):
+            raise TypeError("multi-tenant MCP catalog requires persisted install and scoped grants")
         return ToolCatalog(
             can_discover=self.may_discover,
             can_invoke=self.may_invoke,
             execute=self.execute,
+            multi_tenant=multi_tenant,
         )
 
     def _check_grants(
