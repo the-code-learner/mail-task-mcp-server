@@ -76,4 +76,20 @@ jobs:
             --mount "type=bind,src=$HOST_SOCKET_DIR,dst=/run/postmaster-broker,readonly" \
             -e POSTMASTER_CI_IPC=true \
             postmaster-plugin-isolation-probe:ci
+          # Runner-host process uses a DIFFERENT Unix UID. Even if it
+          # claims the same plugin identity, it must be denied.
+          python - "$HOST_SOCKET_DIR/broker.sock" <<'PY'
+          import json, os, socket, sys
+          assert os.geteuid() != 10002, "adversarial client must have a different UID"
+          with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+              client.settimeout(4)
+              client.connect(sys.argv[1])
+              client.sendall(json.dumps({
+                  "method": "plugin.identity",
+                  "plugin_id": "com.postmaster.ci_probe"
+              }).encode() + b"\n")
+              response = json.loads(client.makefile("rb").readline(16384))
+          assert response == {"ok": False, "error": "unauthorized_peer"}, response
+          print("Mismatched Unix peer denied by SO_PEERCRED")
+          PY
           wait "$BROKER_PID"
