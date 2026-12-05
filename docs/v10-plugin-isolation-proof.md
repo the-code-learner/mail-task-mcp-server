@@ -14,6 +14,16 @@ The test verifies that plugin-private storage works and that **no** Postmaster `
 
 This is a **positive baseline for offline plugins only**: `network none` also blocks any host RPC transport over TCP. A real v10 plugin runtime will need a separate, authenticated, narrowly scoped host↔runner transport (e.g. distinct Unix socket or brokered RPC with verified peer identity). Adding that channel and proving it cannot be used to call privileged APIs is the next major security gate.
 
+## Minimal authenticated Unix-socket IPC experiment
+
+The second GitHub Actions step launches a tiny **host-side synthetic broker** using a private Unix-domain socket from `tests/v10_plugin_ipc_host_probe.py`. Docker bind-mounts **only the socket directory** into the no-network, read-only plugin container. No core `/data`, SQLite or production credentials are mounted.
+
+On Linux, the broker reads `SO_PEERCRED` to identify the peer's OS UID. In this test UID 10002 maps to a fixed plugin ID and artifact digest. The plugin deliberately claims a different privileged ID/digest in its JSON request: the broker ignores these fields and returns its **supervisor-derived** identity. A plugin-private ping succeeds, while a request for `knowledge.memories.read` is refused.
+
+This is still a **single-worker test**, not production authentication: UID alone cannot safely identify several plugin containers if they share the same UID, and a directory/socket mount is not sufficient access control if the host lets arbitrary code spawn processes with the expected UID. The eventual supervisor must allocate isolated identities/UIDs and sockets, bind them to immutable artifacts and authorized users, mediate the complete Permission Broker API and prevent other plugins from accessing that socket.
+
+No internet, TCP connection or provider APIs are needed for this proof.
+
 ## What this does not prove
 
 - Cryptographic identity/approval, client-side token secrecy, or isolation between two actively executing third-party plugins.
