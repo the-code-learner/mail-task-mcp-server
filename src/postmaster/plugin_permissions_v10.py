@@ -6,6 +6,8 @@ plugin must never be permitted to supply its own principal, artifact digest
 or to call the privileged grant-mutation API directly.
 
 No core databases, credentials, file paths or SQLite handles are exposed.
+The legacy unscoped v1 grants remain readable solely through the original
+prototype API. Protected v10 paths must use the separate scoped grant ledger.
 The broker's service handlers must independently enforce the resolved scope.
 """
 from __future__ import annotations
@@ -185,6 +187,42 @@ class PermissionBroker:
                   id INTEGER PRIMARY KEY,
                   grant_id INTEGER,
                   plugin_id TEXT NOT NULL,
+                  event TEXT NOT NULL,
+                  actor TEXT NOT NULL,
+                  created_at INTEGER NOT NULL
+                );
+                -- v10 scoped security plane. New grants are never inferred from
+                -- legacy global plugin ID+digest grants. No automatic migration.
+                CREATE TABLE IF NOT EXISTS v10_scoped_plugin_grants (
+                  id INTEGER PRIMARY KEY,
+                  tenant_id TEXT NOT NULL,
+                  installation_id TEXT NOT NULL,
+                  plugin_id TEXT NOT NULL,
+                  artifact_sha256 TEXT NOT NULL,
+                  generation INTEGER NOT NULL CHECK(generation > 0),
+                  service TEXT NOT NULL,
+                  operation TEXT NOT NULL,
+                  scope TEXT NOT NULL,
+                  visibility TEXT NOT NULL,
+                  allowed_resources TEXT NOT NULL,
+                  expires_at INTEGER,
+                  granted_by TEXT NOT NULL,
+                  granted_at INTEGER NOT NULL,
+                  revoked_at INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_v10_scoped_grants_exact
+                  ON v10_scoped_plugin_grants (
+                    tenant_id, installation_id, plugin_id,
+                    artifact_sha256, generation, service, operation, revoked_at
+                  );
+                CREATE TABLE IF NOT EXISTS v10_scoped_permission_audit (
+                  id INTEGER PRIMARY KEY,
+                  grant_id INTEGER NOT NULL,
+                  tenant_id TEXT NOT NULL,
+                  installation_id TEXT NOT NULL,
+                  plugin_id TEXT NOT NULL,
+                  artifact_sha256 TEXT NOT NULL,
+                  generation INTEGER NOT NULL,
                   event TEXT NOT NULL,
                   actor TEXT NOT NULL,
                   created_at INTEGER NOT NULL
