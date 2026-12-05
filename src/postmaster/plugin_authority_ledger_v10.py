@@ -155,6 +155,31 @@ def verify_authority_under_fence(
     _fetch_verified(db, "pm_permission", ticket)
 
 
+def _revoke_digest_grants(
+    db: sqlite3.Connection, plugin_id: str,
+    artifact_sha256: str, *, actor: str,
+) -> None:
+    """Atomically revoke old code grants; prevent re-enable inheriting them."""
+    now = int(time.time())
+    rows = db.execute(
+        """SELECT id FROM plugin_grants WHERE plugin_id=?
+           AND artifact_sha256=? AND revoked_at IS NULL""",
+        (plugin_id, artifact_sha256),
+    ).fetchall()
+    for row in rows:
+        grant_id = int(row["id"])
+        db.execute(
+            "UPDATE plugin_grants SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
+            (now, grant_id),
+        )
+        db.execute(
+            """INSERT INTO plugin_permission_audit
+               (grant_id, plugin_id, event, actor, created_at)
+               VALUES (?, ?, 'revoked', ?, ?)""",
+            (grant_id, plugin_id, actor, now),
+        )
+
+
 class CoreAuthorityLedger:
     """Trusted Core-only persistently revocable session + actor + plugin state."""
 
@@ -171,6 +196,26 @@ class CoreAuthorityLedger:
                     revision INTEGER NOT NULL,
                     expires_at INTEGER NOT NULL,
                     revoked_at INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS v10_external_access_sessions (
+                    token_fingerprint TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL UNIQUE,
+                    principal_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    jwt_expires_at INTEGER NOT NULL,
+                    FOREIGN KEY (session_id) REFERENCES v10_core_sessions(session_id)
+                );
+                CREATE TABLE IF NOT EXISTS v10_plugin_lifecycle_audit (
+                    id INTEGER PRIMARY KEY,
+                    installation_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    plugin_id TEXT NOT NULL,
+                    artifact_sha256 TEXT NOT NULL,
+                    generation INTEGER NOT NULL,
+                    revision INTEGER NOT NULL,
+                    event TEXT NOT NULL,
+                    authorized_actor TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS v10_plugin_installations (
                     installation_id TEXT PRIMARY KEY,
@@ -219,6 +264,76 @@ class CoreAuthorityLedger:
             )
         return session_id
 
+    def bind_access_session_by_host(
+        self, caller: TrustedCaller, *,
+        token_fingerprint: str, jwt_expires_at: int,
+    ) -> str:
+        """Bind a *verified* Access JWT to ONE revocable Core session.
+
+        Called exclusively by the opt-in CoreAccessSessionBridge immediately
+        after verifying the JWT signature/issuer/audience and host tenant map.
+        Stores a SHA256 fingerprint, NEVER the raw JWT. Revoked or expired
+        bindings cannot be silently resurrected with the same JWT; Access
+        must issue a different signed token for a new session.
+        """
+        if (
+            not isinstance(caller, TrustedCaller)
+            or not _valid(caller.principal_id, _SUBJECT)
+            or not _valid(caller.tenant_id, _SUBJECT)
+            or not isinstance(token_fingerprint, str)
+            or re.fullmatch(r"[a-f0-9]{64}", token_fingerprint) is None
+            or type(jwt_expires_at) is not int
+            or jwt_expires_at <= int(time.time())
+        ):
+            raise AuthorityDenied("verified Core Access identity required")
+        now = int(time.time())
+        with self._broker._lock, self._broker._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT token_fingerprint, session_id, principal_id,
+                          tenant_id, jwt_expires_at
+                   FROM v10_external_access_sessions
+                   WHERE token_fingerprint=?""",
+                (token_fingerprint,),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["principal_id"] != caller.principal_id
+                    or existing["tenant_id"] != caller.tenant_id
+                    or existing["jwt_expires_at"] != jwt_expires_at
+                ):
+                    raise AuthorityDenied("Access token replay with mismatched Core scope")
+                session = db.execute(
+                    """SELECT principal_id, tenant_id, revoked_at, expires_at
+                       FROM v10_core_sessions WHERE session_id=?""",
+                    (existing["session_id"],),
+                ).fetchone()
+                if (
+                    session is None
+                    or session["principal_id"] != caller.principal_id
+                    or session["tenant_id"] != caller.tenant_id
+                    or session["revoked_at"] is not None
+                    or session["expires_at"] <= now
+                ):
+                    raise AuthorityDenied("Access session locally revoked or expired")
+                return str(existing["session_id"])
+            session_id = secrets.token_urlsafe(24)
+            expiry = min(jwt_expires_at, now + _MAX_SESSION_SECONDS)
+            db.execute(
+                """INSERT INTO v10_core_sessions
+                   (session_id, principal_id, tenant_id, revision, expires_at)
+                   VALUES (?, ?, ?, 1, ?)""",
+                (session_id, caller.principal_id, caller.tenant_id, expiry),
+            )
+            db.execute(
+                """INSERT INTO v10_external_access_sessions
+                   (token_fingerprint, session_id, principal_id, tenant_id,
+                    jwt_expires_at) VALUES (?, ?, ?, ?, ?)""",
+                (token_fingerprint, session_id, caller.principal_id,
+                 caller.tenant_id, jwt_expires_at),
+            )
+            return session_id
+
     def revoke_session_by_host(
         self, session_id: str, *, authorized_actor: str, user_confirmed: bool,
     ) -> None:
@@ -248,7 +363,7 @@ class CoreAuthorityLedger:
             raise AuthorityDenied("invalid verified plugin installation")
         with self._broker._lock, self._broker._connect() as db:
             existing = db.execute(
-                """SELECT tenant_id, plugin_id, generation
+                """SELECT tenant_id, plugin_id, artifact_sha256, generation
                    FROM v10_plugin_installations WHERE installation_id=?""",
                 (artifact.installation_id,),
             ).fetchone()
@@ -267,18 +382,40 @@ class CoreAuthorityLedger:
                      artifact.artifact_sha256, generation),
                 )
             else:
+                # Any activation of an existing installation must not revive
+                # grants approved for an earlier lifecycle generation.
+                _revoke_digest_grants(
+                    db, existing["plugin_id"], existing["artifact_sha256"],
+                    actor=authorized_actor,
+                )
                 db.execute(
                     """UPDATE v10_plugin_installations
                        SET artifact_sha256=?, generation=?, revision=revision+1, enabled=1
                        WHERE installation_id=?""",
                     (artifact.artifact_sha256, generation, artifact.installation_id),
                 )
+            lifecycle = db.execute(
+                """SELECT revision FROM v10_plugin_installations WHERE installation_id=?""",
+                (artifact.installation_id,),
+            ).fetchone()
+            db.execute(
+                """INSERT INTO v10_plugin_lifecycle_audit
+                   (installation_id, tenant_id, plugin_id, artifact_sha256,
+                    generation, revision, event, authorized_actor, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (artifact.installation_id, tenant_id, artifact.plugin_id,
+                 artifact.artifact_sha256, generation, int(lifecycle["revision"]),
+                 "activate", authorized_actor, int(time.time())),
+            )
 
     def disable_installation_by_host(
         self, artifact: VerifiedArtifact, *, tenant_id: str,
         authorized_actor: str, user_confirmed: bool,
+        event: str = "disable",
     ) -> None:
         _host(authorized_actor, user_confirmed)
+        if event not in {"disable", "remove"}:
+            raise AuthorityDenied("unsupported lifecycle action")
         if not isinstance(artifact, VerifiedArtifact) or not _valid(tenant_id, _SUBJECT):
             raise AuthorityDenied("invalid installation identity")
         with self._broker._lock, self._broker._connect() as db:
@@ -292,6 +429,48 @@ class CoreAuthorityLedger:
             ).rowcount
             if changed != 1:
                 raise AuthorityDenied("exact plugin installation unavailable")
+            # Keep grant revoke in the SAME SQLite commit as disable/remove.
+            _revoke_digest_grants(
+                db, artifact.plugin_id, artifact.artifact_sha256,
+                actor=authorized_actor,
+            )
+            installed = db.execute(
+                """SELECT generation, revision FROM v10_plugin_installations
+                   WHERE installation_id=? AND tenant_id=?""",
+                (artifact.installation_id, tenant_id),
+            ).fetchone()
+            db.execute(
+                """INSERT INTO v10_plugin_lifecycle_audit
+                   (installation_id, tenant_id, plugin_id, artifact_sha256,
+                    generation, revision, event, authorized_actor, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (artifact.installation_id, tenant_id, artifact.plugin_id,
+                 artifact.artifact_sha256, int(installed["generation"]),
+                 int(installed["revision"]), event, authorized_actor,
+                 int(time.time())),
+            )
+
+    def is_active_installation(
+        self, artifact: VerifiedArtifact, *, tenant_id: str,
+        generation: int | None = None,
+    ) -> bool:
+        """Trusted host query; grants and actor ACL are still separate."""
+        if not isinstance(artifact, VerifiedArtifact) or not _valid(tenant_id, _SUBJECT):
+            return False
+        if generation is not None and (type(generation) is not int or generation < 1):
+            return False
+        with self._broker._lock, self._broker._connect() as db:
+            row = db.execute(
+                """SELECT generation, enabled FROM v10_plugin_installations
+                   WHERE installation_id=? AND tenant_id=? AND plugin_id=?
+                     AND artifact_sha256=?""",
+                (artifact.installation_id, tenant_id,
+                 artifact.plugin_id, artifact.artifact_sha256),
+            ).fetchone()
+        return (
+            row is not None and row["enabled"] == 1
+            and (generation is None or row["generation"] == generation)
+        )
 
     def set_actor_access_by_host(
         self, caller: TrustedCaller, *,

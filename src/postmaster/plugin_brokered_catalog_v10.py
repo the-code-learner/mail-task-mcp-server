@@ -60,6 +60,7 @@ class BrokeredToolHost:
         actor_resource_acl: ResourceAcl,
         audit: AuditSink,
         dispatch_to_runner: RunnerHandler,
+        installation_active: Callable[[TrustedCaller, ToolEntry], bool] | None = None,
     ) -> None:
         deps = (
             tenant_of_installation, can_discover, actor_may_invoke,
@@ -76,6 +77,9 @@ class BrokeredToolHost:
         self._acl = actor_resource_acl
         self._audit = audit
         self._dispatch = dispatch_to_runner
+        if installation_active is not None and not callable(installation_active):
+            raise TypeError("host installation authority policy must be callable")
+        self._install_active = installation_active
 
     def _same_tenant(self, caller: TrustedCaller, entry: ToolEntry) -> bool:
         return (
@@ -86,7 +90,11 @@ class BrokeredToolHost:
         )
 
     def may_discover(self, caller: TrustedCaller, entry: ToolEntry) -> bool:
-        return self._same_tenant(caller, entry) and self._discover(caller, entry) is True
+        return (
+            self._same_tenant(caller, entry)
+            and (self._install_active is None or self._install_active(caller, entry) is True)
+            and self._discover(caller, entry) is True
+        )
 
     def may_invoke(self, caller: TrustedCaller, entry: ToolEntry) -> bool:
         return self.may_discover(caller, entry) and self._actor(caller, entry) is True

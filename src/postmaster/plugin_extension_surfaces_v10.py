@@ -94,6 +94,7 @@ class SurfaceRegistry:
         *,
         can_publish: Callable[[VerifiedArtifact, Surface], bool],
         can_view: Callable[[object, Surface], bool],
+        installation_active: Callable[[ActiveContribution], bool] | None = None,
     ) -> None:
         if not surfaces or len(surfaces) > 1024:
             raise SurfaceError("invalid surface count")
@@ -108,6 +109,9 @@ class SurfaceRegistry:
         self._points = points
         self._publish = can_publish
         self._view = can_view
+        if installation_active is not None and not callable(installation_active):
+            raise SurfaceError("host installation authority policy required")
+        self._install_active = installation_active
         self._active: dict[str, tuple[ActiveContribution, ...]] = {}
         self._revision = 0
         self._lock = threading.RLock()
@@ -174,7 +178,10 @@ class SurfaceRegistry:
 
     def current(self, entry: ActiveContribution) -> bool:
         with self._lock:
-            return entry in self._active.get(entry.identity.installation_id, ())
+            return (
+                entry in self._active.get(entry.identity.installation_id, ())
+                and (self._install_active is None or self._install_active(entry) is True)
+            )
 
     def discover(self, caller: object, surface_name: str) -> tuple[ActiveContribution, ...]:
         point = self._points.get(surface_name)
@@ -184,6 +191,7 @@ class SurfaceRegistry:
             entries = tuple(
                 item for group in self._active.values() for item in group
                 if item.declaration.surface_name == surface_name
+                and (self._install_active is None or self._install_active(item) is True)
             )
         return tuple(sorted(entries, key=lambda x: (
             -x.declaration.priority, x.identity.installation_id, x.declaration.export_name
