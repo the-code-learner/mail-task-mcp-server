@@ -41,7 +41,7 @@ def mcp_call(base_url: str, method: str, params: dict | None, request_id: int) -
                 raise SmokeFailure("unexpected MCP HTTP response")
             media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip()
             raw = response.read(2_000_000)
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as exc:
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
         # Never echo HTTP response bodies or server error traces: tests may
         # run in environments that someday have secrets.
         raise SmokeFailure(f"MCP request {method} failed: {type(exc).__name__}") from None
