@@ -344,7 +344,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         catalog = self.host_catalog(transport=deferred)
         task = asyncio.create_task(self.call(catalog))
         await asyncio.wait_for(proposed.wait(), 3)
-        self.assertTrue(catalog.retire(self.identity))
+        self.assertTrue(catalog.retire(self.identity, tenant_id=self.tenant))
         resume.set()
         with self.assertRaises(CatalogDenied):
             await task
