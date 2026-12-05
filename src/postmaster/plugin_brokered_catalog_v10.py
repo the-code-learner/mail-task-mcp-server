@@ -23,6 +23,9 @@ from .plugin_permissions_v10 import (
     PluginIdentity,
     PluginPermissionDenied,
 )
+from .plugin_scoped_permissions_v10 import (
+    ScopedPermissionBroker, ScopedInstallation, ScopedPermissionDecision,
+)
 from .plugin_tool_catalog_v10 import (
     CatalogDenied,
     ToolCatalog,
@@ -31,7 +34,7 @@ from .plugin_tool_catalog_v10 import (
 )
 
 RunnerHandler = Callable[
-    [TrustedCaller, ToolEntry, dict[str, Any], Callable[[], tuple[PermissionDecision, ...]]],
+    [TrustedCaller, ToolEntry, dict[str, Any], Callable[[], tuple[PermissionDecision | ScopedPermissionDecision, ...]]],
     Awaitable[Any] | Any,
 ]
 TenantResolver = Callable[[ToolEntry], str]
@@ -45,7 +48,7 @@ class BrokeredToolHost:
     """Build a catalog with independent actor and plugin grants.
 
     Only Core may instantiate this with trusted host callbacks. No insecure
-    default or guessed owner/tenant. PermissionBroker v1 supports a restricted
+    default or guessed owner/tenant. The original PermissionBroker v1 supports a restricted
     service vocabulary; unsupported capabilities fail closed.
     """
 
@@ -61,6 +64,8 @@ class BrokeredToolHost:
         audit: AuditSink,
         dispatch_to_runner: RunnerHandler,
         installation_active: Callable[[TrustedCaller, ToolEntry], bool] | None = None,
+        scoped_broker: ScopedPermissionBroker | None = None,
+        installation_generation: Callable[[ToolEntry], int] | None = None,
     ) -> None:
         deps = (
             tenant_of_installation, can_discover, actor_may_invoke,
@@ -80,6 +85,15 @@ class BrokeredToolHost:
         if installation_active is not None and not callable(installation_active):
             raise TypeError("host installation authority policy must be callable")
         self._install_active = installation_active
+        if (scoped_broker is None) != (installation_generation is None):
+            raise TypeError("scoped broker and trusted installation generation must be paired")
+        if scoped_broker is not None and (
+            not isinstance(scoped_broker, ScopedPermissionBroker)
+            or not callable(installation_generation)
+        ):
+            raise TypeError("trusted scoped grants and installed Runner generation required")
+        self._scoped_broker = scoped_broker
+        self._generation = installation_generation
 
     def _same_tenant(self, caller: TrustedCaller, entry: ToolEntry) -> bool:
         return (
@@ -110,15 +124,20 @@ class BrokeredToolHost:
     def _check_grants(
         self, caller: TrustedCaller, entry: ToolEntry, args: Mapping[str, Any],
         is_current: Callable[[], bool],
-    ) -> tuple[PermissionDecision, ...]:
+    ) -> tuple[PermissionDecision | ScopedPermissionDecision, ...]:
         if not is_current() or not self.may_invoke(caller, entry):
             raise CatalogDenied("tool unavailable or permission denied")
         # No privileged tool can become callable by omitting its capability
         # declaration. Every invocation needs at least one broker grant.
         if not entry.required_capabilities:
             raise CatalogDenied("tool unavailable or permission denied")
-        identity = PluginIdentity(entry.identity.plugin_id, entry.identity.artifact_sha256)
-        decisions: list[PermissionDecision] = []
+        if self._scoped_broker is not None:
+            scoped_identity = ScopedInstallation.from_host(
+                caller.tenant_id, entry.identity, self._generation(entry),
+            )
+        else:
+            identity = PluginIdentity(entry.identity.plugin_id, entry.identity.artifact_sha256)
+        decisions: list[PermissionDecision | ScopedPermissionDecision] = []
         for capability in entry.required_capabilities:
             try:
                 service, operation = capability.rsplit(".", 1)
@@ -129,7 +148,12 @@ class BrokeredToolHost:
                 if resource_id is not None and not isinstance(resource_id, str):
                     raise InvalidPluginPermission("invalid host resource resolution")
                 request = PermissionRequest(service, operation, resource_id)
-                decision = self._broker.authorize(identity, request)
+                if self._scoped_broker is not None:
+                    decision = self._scoped_broker.authorize(scoped_identity, request)
+                else:
+                    # Legacy metadata-only development fallback. Protected v10
+                    # tool invocation MUST supply the scoped broker.
+                    decision = self._broker.authorize(identity, request)
                 # Core actor and account/project ACL are additional, even for
                 # an all_authorized plugin grant.
                 if self._acl(caller, entry, request, decision) is not True:
@@ -155,7 +179,7 @@ class BrokeredToolHost:
             raise
         self._audit("authorized", caller, entry)
 
-        def pre_effect() -> tuple[PermissionDecision, ...]:
+        def pre_effect() -> tuple[PermissionDecision | ScopedPermissionDecision, ...]:
             # Call AFTER any await, ideally under the Core transaction lock.
             decisions = self._check_grants(caller, entry, args, is_current)
             self._audit("pre_effect", caller, entry)

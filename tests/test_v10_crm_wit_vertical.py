@@ -26,6 +26,7 @@ from postmaster.plugin_brokered_catalog_v10 import BrokeredToolHost
 from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
 from postmaster.plugin_crm_wit_adapter_v10 import ContactStore, CrmWitProposalDispatcher, ProposalRejected
 from postmaster.plugin_permissions_v10 import PermissionBroker, PermissionRequest, PluginIdentity
+from postmaster.plugin_scoped_permissions_v10 import ScopedPermissionBroker, ScopedInstallation
 from postmaster.plugin_runner_ipc_v10 import RunnerProbeClient, RunnerIPCRejected
 from postmaster.plugin_tool_catalog_v10 import CatalogDenied, ToolDeclaration, TrustedCaller, VerifiedArtifact
 
@@ -49,6 +50,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         self.caller = TrustedCaller("alice", "tenant-a")
         self.foreign = TrustedCaller("mallory", "tenant-b")
         self.broker = PermissionBroker(Path(self.temp.name) / "plugin_grants.sqlite")
+        self.scoped = ScopedPermissionBroker(self.broker)
         self.authority = CoreAuthorityLedger(self.broker)
         self.store = ContactStore(Path(self.temp.name) / "core_contacts.sqlite", broker=self.broker, authority_required=True)
         self.store.seed_by_host(contact_id="contact_1", tenant_id="tenant-a", engagement_level=2)
@@ -119,11 +121,15 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
 
     def grant(self, *, scope="selected", resources=("contact_1", "contact_2", "contact_4"), identity=None):
         target = identity or self.identity
-        return self.broker.grant_by_host(
-            PluginIdentity(target.plugin_id, target.artifact_sha256),
+        installation = ScopedInstallation.from_host(
+            self.tenant, target, self.fixture["generation"],
+        )
+        return self.scoped.grant_by_host(
+            installation,
             PermissionRequest("contacts", "edit"),
             scope=scope, allowed_resources=resources if scope == "selected" else (),
             visibility="none", authorized_actor="alice", user_confirmed=True,
+            approver=self.caller,
         )
 
     def host_catalog(self, *, transport=None):
@@ -154,6 +160,12 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
             actor_resource_acl=allowed_resource,
             audit=lambda event, caller, entry: self.audit.append(event),
             dispatch_to_runner=counted,
+            scoped_broker=self.scoped,
+            installation_generation=lambda entry: self.fixture["generation"],
+            installation_active=lambda caller, entry: self.authority.is_active_installation(
+                entry.identity, tenant_id=caller.tenant_id,
+                generation=self.fixture["generation"],
+            ),
         )
         catalog = host.catalog()
         self.declare(catalog)
@@ -179,7 +191,10 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
 
     async def call(self, catalog, *, contact="contact_1", revision=1, caller=None):
         user = caller or self.caller
-        visible = catalog.search(self.caller, "prioritize")["results"][0]
+        visible = catalog.search(self.caller, "prioritize")["results"]
+        if not visible:
+            raise CatalogDenied("plugin unavailable under persisted installation authority")
+        visible = visible[0]
         return await catalog.invoke(
             user, visible["tool_id"],
             {"target": contact, "expected_revision": revision},
@@ -291,7 +306,11 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         catalog = self.host_catalog(transport=deferred)
         task = asyncio.create_task(self.call(catalog))
         await asyncio.wait_for(proposed.wait(), 3)
-        self.broker.revoke_by_host(grant, authorized_actor="alice", user_confirmed=True)
+        self.scoped.revoke_by_host(
+            ScopedInstallation.from_host(self.tenant, self.identity, self.fixture["generation"]),
+            grant, authorized_actor="alice", user_confirmed=True,
+            approver=self.caller,
+        )
         resume.set()
         with self.assertRaises(CatalogDenied):
             await task
@@ -338,7 +357,11 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         catalog = self.host_catalog()
         bad = VerifiedArtifact("com.postmaster.crm", "inst_crm12345", "b"*64)
         self.declare(catalog, bad)
-        self.grant(identity=bad)
+        # A stale new digest cannot acquire a scoped grant from the Core:
+        # only the exact active Runner installation can be approved.
+        from postmaster.plugin_permissions_v10 import PluginPermissionDenied
+        with self.assertRaises(PluginPermissionDenied):
+            self.grant(identity=bad)
         with self.assertRaises(CatalogDenied):
             await self.call(catalog)
         self.assertEqual(self.record()["priority"], 0)

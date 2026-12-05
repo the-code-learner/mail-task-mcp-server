@@ -3,6 +3,8 @@ name: v10 persisted session ACL installation fence (draft)
 on:
   pull_request:
     paths:
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'tests/test_v10_scoped_permissions.py'
       - 'src/postmaster/plugin_authority_ledger_v10.py'
       - 'src/postmaster/plugin_atomic_permission_v10.py'
       - 'src/postmaster/plugin_crm_wit_adapter_v10.py'
@@ -24,6 +26,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Tenant+installation scoped grant test suite
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
       - name: Test durable authority revisions and concurrent session/logout/disable
         env:
           PYTHONPATH: src

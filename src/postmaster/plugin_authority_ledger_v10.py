@@ -388,6 +388,14 @@ class CoreAuthorityLedger:
                     db, existing["plugin_id"], existing["artifact_sha256"],
                     actor=authorized_actor,
                 )
+                from .plugin_scoped_permissions_v10 import revoke_installation_scoped_grants
+                revoke_installation_scoped_grants(
+                    db, tenant_id=tenant_id,
+                    installation_id=artifact.installation_id,
+                    plugin_id=existing["plugin_id"],
+                    artifact_sha256=existing["artifact_sha256"],
+                    actor=authorized_actor,
+                )
                 db.execute(
                     """UPDATE v10_plugin_installations
                        SET artifact_sha256=?, generation=?, revision=revision+1, enabled=1
@@ -432,6 +440,14 @@ class CoreAuthorityLedger:
             # Keep grant revoke in the SAME SQLite commit as disable/remove.
             _revoke_digest_grants(
                 db, artifact.plugin_id, artifact.artifact_sha256,
+                actor=authorized_actor,
+            )
+            from .plugin_scoped_permissions_v10 import revoke_installation_scoped_grants
+            revoke_installation_scoped_grants(
+                db, tenant_id=tenant_id,
+                installation_id=artifact.installation_id,
+                plugin_id=artifact.plugin_id,
+                artifact_sha256=artifact.artifact_sha256,
                 actor=authorized_actor,
             )
             installed = db.execute(

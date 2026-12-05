@@ -3,6 +3,8 @@ name: v10 Cloudflare JWT auth + persisted plugin lifecycle (draft)
 on:
   pull_request:
     paths:
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'tests/test_v10_scoped_permissions.py'
       - 'src/postmaster/plugin_access_jwt_v10.py'
       - 'src/postmaster/plugin_authority_ledger_v10.py'
       - 'src/postmaster/plugin_lifecycle_core_v10.py'
@@ -39,6 +41,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_v10_access_jwt_auth.py' -v
       - name: Verify durable-first plugin enable/update/disable/remove projections
         run: python -m unittest discover -s tests -p 'test_v10_plugin_lifecycle_core.py' -v
+      - name: Enforce exact scoped approvals across installations
+        run: python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
       - name: Previous Core security and progressive discovery regression
         run: |
           python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v

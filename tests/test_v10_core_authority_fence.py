@@ -20,6 +20,9 @@ from postmaster.plugin_crm_wit_adapter_v10 import ContactStore
 from postmaster.plugin_permissions_v10 import (
     PermissionBroker, PermissionRequest, PluginIdentity,
 )
+from postmaster.plugin_scoped_permissions_v10 import (
+    ScopedPermissionBroker, ScopedInstallation,
+)
 from postmaster.plugin_tool_catalog_v10 import (
     CatalogDenied, TrustedCaller, VerifiedArtifact,
 )
@@ -32,6 +35,7 @@ class CoreAuthorityFenceTests(unittest.TestCase):
         root = Path(tmp.name)
         self.broker = PermissionBroker(root / "broker.sqlite")
         self.authority = CoreAuthorityLedger(self.broker)
+        self.scoped = ScopedPermissionBroker(self.broker)
         self.caller = TrustedCaller("alice", "tenant-a")
         self.other = TrustedCaller("mallory", "tenant-b")
         self.artifact = VerifiedArtifact("com.postmaster.crm", "inst_crm12345", "a" * 64)
@@ -55,11 +59,15 @@ class CoreAuthorityFenceTests(unittest.TestCase):
             contact_id="contact_1", tenant_id="tenant-a",
             engagement_level=2,
         )
-        self.broker_grant = self.broker.grant_by_host(
-            PluginIdentity(self.artifact.plugin_id, self.artifact.artifact_sha256),
+        self.scoped_identity = ScopedInstallation.from_host(
+            self.caller.tenant_id, self.artifact, 2,
+        )
+        self.broker_grant = self.scoped.grant_by_host(
+            self.scoped_identity,
             PermissionRequest("contacts", "edit"),
             scope="selected", allowed_resources=("contact_1",),
             authorized_actor="alice", user_confirmed=True,
+            approver=self.caller,
         )
 
     def ticket(self):
@@ -69,8 +77,8 @@ class CoreAuthorityFenceTests(unittest.TestCase):
         )
 
     def grant_decision(self):
-        return (self.broker.authorize(
-            PluginIdentity(self.artifact.plugin_id, self.artifact.artifact_sha256),
+        return (self.scoped.authorize(
+            self.scoped_identity,
             PermissionRequest("contacts", "edit", "contact_1"),
         ),)
 
@@ -241,9 +249,7 @@ class CoreAuthorityFenceTests(unittest.TestCase):
         def locked_core_write():
             with self.store._db() as db:
                 with self.store._fence.transaction(db) as locked:
-                    locked.verify(PluginIdentity(
-                        self.artifact.plugin_id, self.artifact.artifact_sha256
-                    ), grant)
+                    locked.verify_scoped(self.scoped_identity, grant)
                     locked.verify_authority(
                         ticket, caller=self.caller, artifact=self.artifact,
                         resource_id="contact_1", capability="contacts.edit",
