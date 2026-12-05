@@ -23,6 +23,7 @@ from .plugin_authority_ledger_v10 import (
     AuthorityDenied, AuthorityTicket, CoreAuthorityLedger,
 )
 from .plugin_permissions_v10 import PermissionBroker, PermissionDecision, PluginIdentity, PluginPermissionDenied
+from .plugin_scoped_permissions_v10 import ScopedInstallation, ScopedPermissionDecision
 from .plugin_tool_catalog_v10 import CatalogDenied, ToolEntry, TrustedCaller, VerifiedArtifact
 
 CONTACT_RE = re.compile(r"[a-z][a-z0-9_]{2,63}\Z")
@@ -41,10 +42,16 @@ class ContactStore:
     def __init__(
         self, path: Path, *, broker: PermissionBroker,
         authority_required: bool = True,
+        scoped_required: bool | None = None,
     ) -> None:
         if type(authority_required) is not bool:
             raise TypeError("authority_required must be a boolean")
+        if scoped_required is None:
+            scoped_required = authority_required
+        if type(scoped_required) is not bool or (authority_required and not scoped_required):
+            raise TypeError("protected Core effects require tenant/install scoped grants")
         self._authority_required = authority_required
+        self._scoped_required = scoped_required
         self._path = Path(path)
         self._fence = SqliteAtomicGrantFence(broker)
         self._lock = threading.RLock()
@@ -121,7 +128,7 @@ class ContactStore:
         expected_revision: int,
         candidate: int,
         artifact: VerifiedArtifact,
-        pre_effect: Callable[[], tuple[PermissionDecision, ...]],
+        pre_effect: Callable[[], tuple[PermissionDecision | ScopedPermissionDecision, ...]],
         authority_ticket: AuthorityTicket | None = None,
     ) -> dict[str, int | str]:
         """Host-only mutation, fenced against concurrent broker grant revokes.
@@ -150,6 +157,9 @@ class ContactStore:
             raise CatalogDenied("Core plugin grant revoked before mutation") from exc
         if (
             not isinstance(decisions, tuple) or len(decisions) != 1
+            or not isinstance(decisions[0], (
+                ScopedPermissionDecision if self._scoped_required else PermissionDecision,
+            ))
             or decisions[0].service != "contacts"
             or decisions[0].operation != "edit"
             or decisions[0].resource_id != contact_id
@@ -174,7 +184,16 @@ class ContactStore:
                 # Linearization: revocation either committed BEFORE this lock
                 # (deny) or will commit AFTER our domain+outbox commit.
                 try:
-                    locked.verify(identity, decisions)
+                    if self._scoped_required:
+                        if authority_ticket is None:
+                            raise CatalogDenied("scoped installation generation required")
+                        installation = ScopedInstallation.from_host(
+                            caller.tenant_id, artifact,
+                            authority_ticket.installation_generation,
+                        )
+                        locked.verify_scoped(installation, decisions)
+                    else:
+                        locked.verify(identity, decisions)
                     if authority_ticket is not None:
                         locked.verify_authority(
                             authority_ticket, caller=caller, artifact=artifact,
