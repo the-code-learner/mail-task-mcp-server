@@ -122,6 +122,19 @@ class PermissionBrokerTests(unittest.TestCase):
                        visibility="masked", scope="selected",
                        allowed_resources=("account-1",))
 
+    def test_network_allowlist_is_required_for_any_grant(self):
+        req = PermissionRequest("network.http", "request", "api-linkedin-com")
+        with self.assertRaises(InvalidPluginPermission):
+            self.allow(req=req, scope="all_authorized", visibility="none",
+                       allowed_resources=())
+        self.allow(req=req, scope="selected", visibility="none",
+                   allowed_resources=("api-linkedin-com",))
+        self.assertEqual(self.broker.authorize(self.alpha, req).scope, "selected")
+        with self.assertRaises(PluginPermissionDenied):
+            self.broker.authorize(
+                self.alpha, PermissionRequest("network.http", "request", "private-lan")
+            )
+
     def test_external_network_is_separate_from_reading_files(self):
         self.allow(req=PermissionRequest("files.shared", "read", "file-1"),
                    allowed_resources=("file-1",))
