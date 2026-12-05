@@ -55,6 +55,18 @@ class ComposeTransitionTests(unittest.TestCase):
             self.assertNotIn("OWNER/postmaster-mcp", text)
             self.assertNotIn("architecture-draft-not-for-production", text)
 
+    def test_v9_publishers_must_not_release_v10_to_old_github_feed(self):
+        stable = (ROOT / ".github/workflows/stable-release.yml").read_text(
+            encoding="utf-8"
+        )
+        beta = (ROOT / ".github/workflows/beta-release.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('if [[ "$version" != 9.* ]]; then', stable)
+        self.assertIn("is_stable=false", stable)
+        self.assertIn('if not requested.startswith("9."):', beta)
+        self.assertIn("separate v10 distribution feed", beta)
+
     def test_non_deployable_v10_candidate_cannot_be_mistaken_for_release(self):
         text = CANDIDATE.read_text(encoding="utf-8")
         self.assertIn("NOT DEPLOYABLE", text)
