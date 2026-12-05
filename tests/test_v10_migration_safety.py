@@ -1,0 +1,109 @@
+"""v10 migration safety foundation: test data preservation without live data."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from v10_migration_safety import (
+    MigrationSafetyError, create_offline_backup, inventory, main,
+)
+
+
+class V10MigrationFoundationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.data = self.root / "source_data"
+        self.code = self.root / "source_code"
+        self.data.mkdir()
+        self.code.mkdir()
+        (self.data / "mail_accounts.key").write_bytes(b"test secret in private volume")
+        (self.data / "files").mkdir()
+        (self.data / "files" / "asset.bin").write_bytes(b"file bytes must survive")
+        (self.code / ".postmaster-runtime-control.json").write_text(
+            '{"release_channel":"stable_beta","selector":"v9.8.11-beta.1"}',
+            encoding="utf-8"
+        )
+        with sqlite3.connect(self.data / "knowledge.db") as db:
+            db.execute("CREATE TABLE memories (id INTEGER PRIMARY KEY, content TEXT)")
+            db.execute("INSERT INTO memories(content) VALUES ('private memory')")
+        with sqlite3.connect(self.data / "scheduler.db") as db:
+            db.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT)")
+            db.execute("INSERT INTO jobs VALUES ('job_one', 'scheduled')")
+        self.roots = {"data": self.data, "code": self.code}
+
+    def test_inventory_contains_db_keys_and_control_with_no_changes(self):
+        records, counts = inventory(self.roots)
+        self.assertEqual(counts["sqlite_databases"], 2)
+        self.assertEqual(counts["key_files"], 1)
+        self.assertEqual(counts["runtime_control_files"], 1)
+        self.assertIn("source_data", str(self.data))
+        self.assertTrue(any(r["path"] == ".postmaster-runtime-control.json" for r in records))
+        with sqlite3.connect(self.data / "knowledge.db") as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memories").fetchone()[0], 1)
+
+    def test_backup_copies_all_persistent_state_and_sqlite(self):
+        dest = self.root / "backup"
+        result = create_offline_backup(self.roots, dest, stopped_confirmed=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual((dest / "data" / "mail_accounts.key").read_bytes(),
+                         (self.data / "mail_accounts.key").read_bytes())
+        self.assertEqual((dest / "data" / "files" / "asset.bin").read_bytes(), b"file bytes must survive")
+        self.assertEqual(
+            (dest / "code" / ".postmaster-runtime-control.json").read_text(),
+            (self.code / ".postmaster-runtime-control.json").read_text()
+        )
+        with sqlite3.connect(dest / "data" / "knowledge.db") as db:
+            self.assertEqual(db.execute("SELECT content FROM memories").fetchone()[0],
+                             "private memory")
+        with sqlite3.connect(dest / "data" / "scheduler.db") as db:
+            self.assertEqual(db.execute("SELECT status FROM jobs").fetchone()[0],
+                             "scheduled")
+        manifest = json.loads((dest / "postmaster-v9-backup-manifest.json").read_text())
+        self.assertEqual(manifest["source_counts"]["sqlite_databases"], 2)
+
+    def test_requires_offline_operator_confirmation(self):
+        dest = self.root / "backup"
+        with self.assertRaises(MigrationSafetyError):
+            create_offline_backup(self.roots, dest)
+        self.assertFalse(dest.exists())
+
+    def test_refuses_source_overlap(self):
+        with self.assertRaises(MigrationSafetyError):
+            create_offline_backup(self.roots, self.data / "backup",
+                                  stopped_confirmed=True)
+
+    def test_refuses_existing_destination_to_protect_old_backup(self):
+        dest = self.root / "backup"
+        dest.mkdir()
+        with self.assertRaises(MigrationSafetyError):
+            create_offline_backup(self.roots, dest, stopped_confirmed=True)
+
+    def test_refuses_symlinks_to_private_state(self):
+        (self.data / "unsafe-link").symlink_to(self.code)
+        with self.assertRaises(MigrationSafetyError):
+            inventory(self.roots)
+
+    def test_json_inventory_output_does_not_leak_names_or_secrets(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        output = StringIO()
+        with redirect_stdout(output):
+            status = main(["--data-root", str(self.data),
+                           "--code-root", str(self.code), "--inventory"])
+        self.assertEqual(status, 0)
+        printed = output.getvalue()
+        self.assertNotIn("mail_accounts.key", printed)
+        self.assertNotIn("test secret", printed)
+        self.assertNotIn("private memory", printed)
+        self.assertIn("sqlite_databases", printed)
+
+
+if __name__ == "__main__":
+    unittest.main()
