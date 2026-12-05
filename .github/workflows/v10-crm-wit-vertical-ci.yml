@@ -1,0 +1,80 @@
+name: v10 real WIT proposal through Rust Runner and Core (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_crm_wit_adapter_v10.py'
+      - 'src/postmaster/plugin_runner_ipc_v10.py'
+      - 'tests/test_v10_crm_wit_vertical.py'
+      - '.github/workflows/v10-crm-wit-vertical-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-crm-wit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Typed guest WIT export -> brokered Core contact/outbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Confirm WIT fixture and empty capabilities in Runner
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          wit = Path("plugin-runner/wit/crm-proposal.wit").read_text()
+          code = Path("plugin-runner/src/lib.rs").read_text()
+          ipc = Path("plugin-runner/src/ipc.rs").read_text()
+          assert "export propose-priority: func" in wit
+          assert "Linker::<PluginStore>::new(&self.engine)" in code
+          assert 'get_typed_func::<(u32,), (u32,)>' in code
+          assert '"propose"' in ipc and 'SO_PEERCRED' in ipc
+          cargo = Path("plugin-runner/Cargo.toml").read_text()
+          assert "default-features = false" in cargo
+          assert 'wasmtime_wasi' not in cargo
+          assert 'reqwest' not in cargo
+          print("typed WIT ABI, empty host linker and guarded Unix IPC")
+          PY
+      - name: Execute Wasmtime component tests and typed function calls
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Self-test actual typed WIT export
+        run: cargo run --manifest-path plugin-runner/Cargo.toml -- --self-test
+      - name: Real Python Core + WIT CRM + permission broker integration
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_crm_wit_vertical.py' -v
+          python -m unittest discover -s tests -p 'test_v10_runner_real_ipc.py' -v
+      - name: Existing Core catalog / broker / extension regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_brokered_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_plugin_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_tool_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_extension_surfaces.py' -v
+      - name: Guard against production startup
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          code=$?
+          set -e
+          test "$code" -ne 0
