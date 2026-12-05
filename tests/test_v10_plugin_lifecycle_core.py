@@ -23,6 +23,9 @@ from postmaster.plugin_lifecycle_core_v10 import (
 from postmaster.plugin_permissions_v10 import (
     PermissionBroker, PermissionRequest, PluginIdentity, PluginPermissionDenied,
 )
+from postmaster.plugin_scoped_permissions_v10 import (
+    ScopedPermissionBroker, ScopedInstallation,
+)
 from postmaster.plugin_tool_catalog_v10 import (
     CatalogDenied, ToolDeclaration, TrustedCaller, VerifiedArtifact,
 )
@@ -34,6 +37,7 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         self.broker = PermissionBroker(Path(temp.name) / "broker.sqlite")
         self.authority = CoreAuthorityLedger(self.broker)
+        self.scoped = ScopedPermissionBroker(self.broker)
         self.caller = TrustedCaller("alice", "tenant-a")
         self.other = TrustedCaller("bob", "tenant-b")
         self.old = VerifiedArtifact("com.postmaster.crm", "inst_crm12345", "a" * 64)
@@ -60,6 +64,9 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
             audit=lambda event, caller, entry: self.audit.append(event),
             dispatch_to_runner=handler,
             installation_active=lambda caller, entry: self.holder["manager"].catalog_gate(caller, entry),
+            scoped_broker=self.scoped,
+            installation_generation=lambda entry:
+                self.prepared.get(entry.identity.artifact_sha256, 1),
         )
         self.catalog = host.catalog()
         self.surfaces = SurfaceRegistry(
@@ -104,8 +111,11 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
         )]
 
     def grant(self, artifact):
-        return self.broker.grant_by_host(
-            PluginIdentity(artifact.plugin_id, artifact.artifact_sha256),
+        return self.scoped.grant_by_host(
+            ScopedInstallation.from_host(
+                "tenant-a", artifact,
+                self.prepared[artifact.artifact_sha256],
+            ),
             PermissionRequest("contacts", "edit"),
             scope="selected", allowed_resources=("contact_1",),
             authorized_actor="alice", user_confirmed=True,
@@ -152,8 +162,8 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.catalog.search(self.caller, "")["results"], [])
 
     async def test_publish_surface_tool_broker_and_disable_immediately(self):
-        self.grant(self.old)
         self.publish()
+        self.grant(self.old)
         self.assertEqual(len(self.contributions_visible()), 1)
         self.assertTrue((await self.invoke())["confirmed"])
         self.manager.disable(self.old, authorized_actor="alice", user_confirmed=True)
@@ -162,14 +172,14 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.contributions_visible(), ())
         self.assertEqual(self.retired, [self.old.artifact_sha256])
         with self.assertRaises(PluginPermissionDenied):
-            self.broker.authorize(
-                PluginIdentity(self.old.plugin_id, self.old.artifact_sha256),
+            self.scoped.authorize(
+                ScopedInstallation.from_host("tenant-a", self.old, 1),
                 PermissionRequest("contacts", "edit", "contact_1"),
             )
 
     async def test_durable_disable_hides_stale_metadata_after_simulated_crash(self):
-        self.grant(self.old)
         self.publish()
+        self.grant(self.old)
         # Simulates process exit after persisting revoke but before registry
         # projections and Wasmtime unload: stale metadata remains in memory.
         self.authority.disable_installation_by_host(
@@ -183,8 +193,8 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.retired)
 
     async def test_update_blocks_old_and_does_not_inherit_grants(self):
-        self.grant(self.old)
         self.publish()
+        self.grant(self.old)
         self.assertTrue((await self.invoke())["confirmed"])
         self.publish(self.new, previous=self.old, generation=2)
         self.assertFalse(self.manager.is_active(self.old))
@@ -219,14 +229,14 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.manager.is_active(self.old))
         self.assertEqual(self.catalog.search(self.caller, "")["results"], [])
         with self.assertRaises(PluginPermissionDenied):
-            self.broker.authorize(
-                PluginIdentity(self.old.plugin_id, self.old.artifact_sha256),
+            self.scoped.authorize(
+                ScopedInstallation.from_host("tenant-a", self.old, 1),
                 PermissionRequest("contacts", "edit", "contact_1"),
             )
 
     async def test_runner_retire_failure_cannot_resurrect_disabled_plugin(self):
-        self.grant(self.old)
         self.publish()
+        self.grant(self.old)
         self.runner_retire_raises = True
         with self.assertRaises(LifecycleProjectionError):
             self.manager.disable(self.old, authorized_actor="alice", user_confirmed=True)
@@ -235,8 +245,8 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.contributions_visible(), ())
 
     async def test_host_remove_records_tombstone_and_rejects_repeated_revoke(self):
-        self.grant(self.old)
         self.publish()
+        self.grant(self.old)
         self.manager.disable(
             self.old, authorized_actor="alice", user_confirmed=True,
             remove=True,
@@ -278,11 +288,14 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
             audit=lambda event, caller, entry: None,
             dispatch_to_runner=queued,
             installation_active=lambda caller, entry: self.manager.catalog_gate(caller, entry),
+            scoped_broker=self.scoped,
+            installation_generation=lambda entry:
+                self.prepared.get(entry.identity.artifact_sha256, 1),
         )
         self.catalog = host.catalog()
         self.manager.catalog = self.catalog
-        self.grant(self.old)
         self.publish()
+        self.grant(self.old)
         call = asyncio.create_task(self.invoke())
         await asyncio.wait_for(entered.wait(), 2)
         self.manager.disable(self.old, authorized_actor="alice", user_confirmed=True)
