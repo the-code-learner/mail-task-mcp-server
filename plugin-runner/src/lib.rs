@@ -1,0 +1,382 @@
+//! Postmaster v10 single-process Wasmtime Component Model runtime foundation.
+//!
+//! This is an **inert** engine, not a network service or plugin installation
+//! endpoint. Guest components get an EMPTY linker: no ambient filesystem,
+//! network, secrets, clock, environment, subprocesses or Core credentials.
+//! Future host APIs must first pass Core Permission Broker checks.
+//!
+//! Resource limits are deliberately bounded, but StoreLimits only constrain
+//! guest Wasm resources; a separate container-wide cgroup and host I/O
+//! resource budgets are still required for production.
+
+use anyhow::{Context, Result, bail};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use wasmtime::component::{Component, Linker};
+use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+
+pub const DEFAULT_LINEAR_MEMORY_BYTES: usize = 32 * 1024 * 1024;
+pub const DEFAULT_FUEL: u64 = 10_000_000;
+pub const MAX_COMPONENT_BYTES: usize = 32 * 1024 * 1024;
+
+/// Metadata supplied by a trusted installer, not by an executing guest.
+/// SHA256 checks integrity only, NOT publisher signature or authorization.
+#[derive(Clone, Debug)]
+pub struct VerifiedWasm<'a> {
+    pub plugin_id: &'a str,
+    pub installation_id: &'a str,
+    pub expected_sha256: &'a str,
+    pub component_bytes: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SandboxLimits {
+    pub linear_memory_bytes: usize,
+    pub fuel_per_call: u64,
+    pub max_memories: usize,
+    pub max_tables: usize,
+}
+
+impl Default for SandboxLimits {
+    fn default() -> Self {
+        Self {
+            linear_memory_bytes: DEFAULT_LINEAR_MEMORY_BYTES,
+            fuel_per_call: DEFAULT_FUEL,
+            max_memories: 2,
+            max_tables: 8,
+        }
+    }
+}
+
+impl SandboxLimits {
+    fn validate(&self) -> Result<()> {
+        if self.linear_memory_bytes == 0
+            || self.linear_memory_bytes > 512 * 1024 * 1024
+            || self.fuel_per_call == 0
+            || self.max_memories == 0
+            || self.max_memories > 8
+            || self.max_tables == 0
+            || self.max_tables > 128
+        {
+            bail!("invalid sandbox limits");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedPlugin {
+    pub plugin_id: String,
+    pub installation_id: String,
+    pub artifact_sha256: String,
+    pub generation: u64,
+}
+
+struct CompiledPlugin {
+    identity: LoadedPlugin,
+    component: Arc<Component>,
+}
+
+#[derive(Debug)]
+struct PluginStore {
+    limits: StoreLimits,
+}
+
+pub struct RunnerEngine {
+    engine: Engine,
+    plugins: BTreeMap<String, CompiledPlugin>,
+    revision: u64,
+    limits: SandboxLimits,
+}
+
+impl RunnerEngine {
+    /// Exactly one Wasmtime engine shared across all plugin components.
+    pub fn new(limits: SandboxLimits) -> Result<Self> {
+        limits.validate()?;
+        let mut config = Config::new();
+        config.wasm_component_model(true);
+        config.consume_fuel(true);
+        config.epoch_interruption(true);
+        let engine = Engine::new(&config).context("cannot initialize Wasmtime engine")?;
+        Ok(Self {
+            engine,
+            plugins: BTreeMap::new(),
+            revision: 0,
+            limits,
+        })
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn count(&self) -> usize {
+        self.plugins.len()
+    }
+
+    pub fn lookup(&self, installation_id: &str) -> Option<LoadedPlugin> {
+        self.plugins
+            .get(installation_id)
+            .map(|entry| entry.identity.clone())
+    }
+
+    /// Compile bytes into Wasmtime metadata. Does NOT instantiate or execute
+    /// code; the compiled module may be reused across multiple calls.
+    pub fn load(&mut self, artifact: VerifiedWasm<'_>) -> Result<LoadedPlugin> {
+        if !valid_plugin_id(artifact.plugin_id)
+            || !valid_installation_id(artifact.installation_id)
+        {
+            bail!("invalid plugin/installation identity");
+        }
+        if artifact.component_bytes.is_empty()
+            || artifact.component_bytes.len() > MAX_COMPONENT_BYTES
+        {
+            bail!("invalid component size");
+        }
+        if artifact.expected_sha256.len() != 64
+            || !artifact
+                .expected_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            bail!("invalid expected artifact digest");
+        }
+        let calculated = format!("{:x}", Sha256::digest(artifact.component_bytes));
+        if calculated != artifact.expected_sha256 {
+            bail!("component digest mismatch");
+        }
+        if self.plugins.iter().any(|(id, entry)| {
+            id != artifact.installation_id && entry.identity.plugin_id == artifact.plugin_id
+        }) {
+            bail!("plugin already registered under another installation");
+        }
+        let component = Component::from_binary(&self.engine, artifact.component_bytes)
+            .context("artifact is not a valid Wasm component")?;
+        let next = self.revision.checked_add(1).context("registry revision overflow")?;
+        let identity = LoadedPlugin {
+            plugin_id: artifact.plugin_id.to_owned(),
+            installation_id: artifact.installation_id.to_owned(),
+            artifact_sha256: calculated,
+            generation: next,
+        };
+        // Failure-atomic: old incarnation remains installed if verification or
+        // compilation fails. Only validated artifacts are committed.
+        self.plugins.insert(
+            identity.installation_id.clone(),
+            CompiledPlugin {
+                identity: identity.clone(),
+                component: Arc::new(component),
+            },
+        );
+        self.revision = next;
+        Ok(identity)
+    }
+
+    /// Retire the exact code generation. An old install cannot unload an
+    /// updated incarnation that reused its installation ID.
+    pub fn unload_exact(&mut self, installation_id: &str, digest: &str) -> bool {
+        if self
+            .plugins
+            .get(installation_id)
+            .is_some_and(|entry| entry.identity.artifact_sha256 == digest)
+        {
+            self.plugins.remove(installation_id);
+            self.revision += 1;
+            return true;
+        }
+        false
+    }
+
+    /// Prove that a guest can be instantiated with zero host capabilities.
+    /// No guest-provided HTTP, filesystem, WASI, clocks or cross-plugin imports.
+    ///
+    /// Real tool invocation and persistent guest state are NOT wired yet;
+    /// each call uses a separate Store to avoid sharing mutable guest state.
+    pub fn probe_instantiate(&self, installation_id: &str, digest: &str) -> Result<()> {
+        let entry = self
+            .plugins
+            .get(installation_id)
+            .context("plugin is not installed")?;
+        if entry.identity.artifact_sha256 != digest {
+            bail!("stale plugin artifact");
+        }
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.limits.linear_memory_bytes)
+            .memories(self.limits.max_memories)
+            .tables(self.limits.max_tables)
+            .instances(16)
+            .build();
+        let mut store = Store::new(&self.engine, PluginStore { limits });
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(self.limits.fuel_per_call)?;
+        store.set_epoch_deadline(1);
+
+        // Deliberately empty; do not attach default WASI HTTP or filesystem
+        // imports. An imported host capability must fail to instantiate.
+        let linker = Linker::<PluginStore>::new(&self.engine);
+        let _guest = linker
+            .instantiate(&mut store, &entry.component)
+            .context("guest needs unavailable host imports or cannot instantiate")?;
+        Ok(())
+    }
+
+    pub fn tick_epoch(&self) {
+        // Production lifecycle will call this from a bounded Tokio timer.
+        self.engine.increment_epoch();
+    }
+}
+
+fn valid_plugin_id(value: &str) -> bool {
+    if value.len() < 5 || value.len() > 128 || !value.contains('.') {
+        return false;
+    }
+    value.split('.').all(|segment| {
+        !segment.is_empty()
+            && segment.as_bytes()[0].is_ascii_lowercase()
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
+fn valid_installation_id(value: &str) -> bool {
+    value.strip_prefix("inst_").is_some_and(|tail| {
+        (8..=64).contains(&tail.len())
+            && tail
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn component() -> Vec<u8> {
+        wat::parse_str("(component)").expect("valid minimal Wasm component")
+    }
+
+    fn digest(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    #[test]
+    fn two_components_load_and_instantiate_without_host_imports() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = component();
+        let sha = digest(&bytes);
+        let first = runner
+            .load(VerifiedWasm {
+                plugin_id: "com.example.alpha",
+                installation_id: "inst_alpha123",
+                expected_sha256: &sha,
+                component_bytes: &bytes,
+            })
+            .unwrap();
+        let second = runner
+            .load(VerifiedWasm {
+                plugin_id: "com.example.beta",
+                installation_id: "inst_beta1234",
+                expected_sha256: &sha,
+                component_bytes: &bytes,
+            })
+            .unwrap();
+        assert_eq!(runner.count(), 2);
+        for _ in 0..3 {
+            runner
+                .probe_instantiate(&first.installation_id, &first.artifact_sha256)
+                .unwrap();
+            runner
+                .probe_instantiate(&second.installation_id, &second.artifact_sha256)
+                .unwrap();
+        }
+        assert_eq!(runner.count(), 2);
+    }
+
+    #[test]
+    fn invalid_digest_or_binary_rejected_without_state_change() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = component();
+        let bad = runner.load(VerifiedWasm {
+            plugin_id: "com.example.alpha",
+            installation_id: "inst_alpha123",
+            expected_sha256: &"a".repeat(64),
+            component_bytes: &bytes,
+        });
+        assert!(bad.is_err());
+        assert_eq!(runner.revision(), 0);
+        let not_component = b"not a wasm component";
+        let bad2 = runner.load(VerifiedWasm {
+            plugin_id: "com.example.alpha",
+            installation_id: "inst_alpha123",
+            expected_sha256: &digest(not_component),
+            component_bytes: not_component,
+        });
+        assert!(bad2.is_err());
+        assert_eq!(runner.count(), 0);
+    }
+
+    #[test]
+    fn stale_digest_cannot_unload_updated_plugin() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = component();
+        let old = runner
+            .load(VerifiedWasm {
+                plugin_id: "com.example.alpha",
+                installation_id: "inst_alpha123",
+                expected_sha256: &digest(&bytes),
+                component_bytes: &bytes,
+            })
+            .unwrap();
+        // Another valid minimal component with distinct bytes/digest.
+        let newer = wat::parse_str("(component (type (func)))").unwrap();
+        let changed = runner
+            .load(VerifiedWasm {
+                plugin_id: "com.example.alpha",
+                installation_id: "inst_alpha123",
+                expected_sha256: &digest(&newer),
+                component_bytes: &newer,
+            })
+            .unwrap();
+        assert_ne!(old.artifact_sha256, changed.artifact_sha256);
+        assert!(changed.generation > old.generation);
+        assert!(!runner.unload_exact(&old.installation_id, &old.artifact_sha256));
+        assert_eq!(runner.count(), 1);
+        assert!(runner.unload_exact(&changed.installation_id, &changed.artifact_sha256));
+        assert_eq!(runner.count(), 0);
+    }
+
+    #[test]
+    fn invalid_limits_rejected_before_startup() {
+        let limits = SandboxLimits {
+            linear_memory_bytes: 0,
+            ..SandboxLimits::default()
+        };
+        assert!(RunnerEngine::new(limits).is_err());
+    }
+
+    #[test]
+    fn duplicate_plugin_id_is_rejected_between_installations() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = component();
+        let sha = digest(&bytes);
+        runner
+            .load(VerifiedWasm {
+                plugin_id: "com.example.alpha",
+                installation_id: "inst_alpha123",
+                expected_sha256: &sha,
+                component_bytes: &bytes,
+            })
+            .unwrap();
+        assert!(runner
+            .load(VerifiedWasm {
+                plugin_id: "com.example.alpha",
+                installation_id: "inst_beta1234",
+                expected_sha256: &sha,
+                component_bytes: &bytes,
+            })
+            .is_err());
+        assert_eq!(runner.revision(), 1);
+    }
+}
