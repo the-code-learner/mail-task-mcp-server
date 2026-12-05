@@ -1,0 +1,51 @@
+name: v10 OCI development image smoke (no publish)
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'docker/**'
+      - '.dockerignore'
+      - 'requirements.txt'
+      - 'src/**'
+      - '.github/workflows/v10-oci-candidate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-oci-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build non-published candidate image
+        run: |
+          set -eu
+          docker build \
+            -f docker/Dockerfile.v10.candidate \
+            --build-arg POSTMASTER_BUILD_VERSION=development \
+            -t postmaster-v10-candidate:ci .
+      - name: Test readonly Python imports and version present
+        run: |
+          set -eu
+          docker run --rm --entrypoint python \
+            -e MAIL_EMAIL=test@example.invalid \
+            -e MAIL_PASSWORD=test-only-password \
+            -e IMAP_HOST=imap.example.com \
+            -e SMTP_HOST=smtp.example.com \
+            -e ENABLE_SEND=false \
+            -e CONTEXT_SEMANTIC_ENABLED=false \
+            postmaster-v10-candidate:ci \
+            -c "from pathlib import Path; import postmaster.runtime; print('OCI candidate import OK, version', Path('/app/VERSION').read_text().strip())"
+      - name: Assert nonroot process, no source bootstrap and no Docker socket
+        run: |
+          set -eu
+          docker run --rm --entrypoint python postmaster-v10-candidate:ci \
+            -c "import os; from pathlib import Path; assert os.geteuid() != 0; assert not Path('/var/run/docker.sock').exists(); assert not Path('/opt/postmaster').exists(); print('candidate image security baseline OK')"
