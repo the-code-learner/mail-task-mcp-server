@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/repository-banner.svg" alt="mail-task-mcp-server — repository banner" width="100%" />
+</p>
+
 # Postmaster MCP
 
 **Self-hosted MCP control plane for email, persistent tasks, project context and AI-assisted workflows.**
