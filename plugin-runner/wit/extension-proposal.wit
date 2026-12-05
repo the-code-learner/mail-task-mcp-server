@@ -1,0 +1,11 @@
+// v10 development-only pure extension callback ABI.
+//
+// Core chooses the surface kind and a sanitized scalar. No guest receives
+// tenant, session, resource IDs, contact data, mail, secrets or Core handles.
+// The result is UNTRUSTED proposal data and never authorizes a Core effect.
+// Surface kind IDs: event=0 filter=1 guard=2 service=3 provider=4 ui_slot=5.
+package postmaster:extension-proposal@0.1.0;
+
+world extension-proposal {
+    export evaluate-extension: func(surface-kind: u32, scalar-input: u32) -> u32;
+}
