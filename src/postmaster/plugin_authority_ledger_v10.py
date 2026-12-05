@@ -155,6 +155,31 @@ def verify_authority_under_fence(
     _fetch_verified(db, "pm_permission", ticket)
 
 
+def _revoke_digest_grants(
+    db: sqlite3.Connection, plugin_id: str,
+    artifact_sha256: str, *, actor: str,
+) -> None:
+    """Atomically revoke old code grants; prevent re-enable inheriting them."""
+    now = int(time.time())
+    rows = db.execute(
+        """SELECT id FROM plugin_grants WHERE plugin_id=?
+           AND artifact_sha256=? AND revoked_at IS NULL""",
+        (plugin_id, artifact_sha256),
+    ).fetchall()
+    for row in rows:
+        grant_id = int(row["id"])
+        db.execute(
+            "UPDATE plugin_grants SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
+            (now, grant_id),
+        )
+        db.execute(
+            """INSERT INTO plugin_permission_audit
+               (grant_id, plugin_id, event, actor, created_at)
+               VALUES (?, ?, 'revoked', ?, ?)""",
+            (grant_id, plugin_id, actor, now),
+        )
+
+
 class CoreAuthorityLedger:
     """Trusted Core-only persistently revocable session + actor + plugin state."""
 
@@ -338,7 +363,7 @@ class CoreAuthorityLedger:
             raise AuthorityDenied("invalid verified plugin installation")
         with self._broker._lock, self._broker._connect() as db:
             existing = db.execute(
-                """SELECT tenant_id, plugin_id, generation
+                """SELECT tenant_id, plugin_id, artifact_sha256, generation
                    FROM v10_plugin_installations WHERE installation_id=?""",
                 (artifact.installation_id,),
             ).fetchone()
@@ -357,6 +382,12 @@ class CoreAuthorityLedger:
                      artifact.artifact_sha256, generation),
                 )
             else:
+                # Any activation of an existing installation must not revive
+                # grants approved for an earlier lifecycle generation.
+                _revoke_digest_grants(
+                    db, existing["plugin_id"], existing["artifact_sha256"],
+                    actor=authorized_actor,
+                )
                 db.execute(
                     """UPDATE v10_plugin_installations
                        SET artifact_sha256=?, generation=?, revision=revision+1, enabled=1
@@ -398,6 +429,11 @@ class CoreAuthorityLedger:
             ).rowcount
             if changed != 1:
                 raise AuthorityDenied("exact plugin installation unavailable")
+            # Keep grant revoke in the SAME SQLite commit as disable/remove.
+            _revoke_digest_grants(
+                db, artifact.plugin_id, artifact.artifact_sha256,
+                actor=authorized_actor,
+            )
             installed = db.execute(
                 """SELECT generation, revision FROM v10_plugin_installations
                    WHERE installation_id=? AND tenant_id=?""",
