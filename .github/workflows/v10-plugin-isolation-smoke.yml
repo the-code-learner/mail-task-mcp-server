@@ -7,6 +7,7 @@ on:
     paths:
       - 'docker/Dockerfile.plugin-isolation-probe'
       - 'tests/v10_plugin_container_isolation_probe.py'
+      - 'tests/v10_plugin_ipc_host_probe.py'
       - '.github/workflows/v10-plugin-isolation-smoke.yml'
       - 'docs/v10-plugin-isolation-proof.md'
   workflow_dispatch:
@@ -47,3 +48,32 @@ jobs:
             --tmpfs /plugin-data:rw,mode=0700,uid=10002,gid=10002,size=8m \
             --tmpfs /tmp:rw,mode=0700,uid=10002,gid=10002,size=8m \
             postmaster-plugin-isolation-probe:ci
+      - name: Verify Unix socket identity and deny-by-default while TCP is disabled
+        run: |
+          set -eu
+          HOST_SOCKET_DIR="$RUNNER_TEMP/postmaster-ipc-probe"
+          mkdir -p "$HOST_SOCKET_DIR"
+          chmod 0755 "$HOST_SOCKET_DIR"
+          python tests/v10_plugin_ipc_host_probe.py \
+            --socket "$HOST_SOCKET_DIR/broker.sock" --expected-uid 10002 \
+            > "$HOST_SOCKET_DIR/host-broker-output.log" 2>&1 &
+          BROKER_PID=$!
+          trap 'kill "$BROKER_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 50); do
+            test -S "$HOST_SOCKET_DIR/broker.sock" && break
+            sleep 0.2
+          done
+          test -S "$HOST_SOCKET_DIR/broker.sock"
+          docker run --rm \
+            --user 10002:10002 \
+            --network none \
+            --read-only \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --pids-limit 64 --memory 128m --cpus 0.5 \
+            --tmpfs /plugin-data:rw,mode=0700,uid=10002,gid=10002,size=8m \
+            --tmpfs /tmp:rw,mode=0700,uid=10002,gid=10002,size=8m \
+            --mount "type=bind,src=$HOST_SOCKET_DIR,dst=/run/postmaster-broker,readonly" \
+            -e POSTMASTER_CI_IPC=true \
+            postmaster-plugin-isolation-probe:ci
+          wait "$BROKER_PID"
