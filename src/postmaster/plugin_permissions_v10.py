@@ -136,6 +136,11 @@ def _validate_grant(service: str, operation: str, scope: str,
         raise InvalidPluginPermission("selected scope requires explicit resource ids")
     if scope != "selected" and allowed_resources:
         raise InvalidPluginPermission("resource ids require selected scope")
+    # Network requests must be explicitly restricted to destinations. The
+    # future HTTP broker must independently validate DNS, IPs, redirects,
+    # URL scheme and method before actual network access.
+    if service == "network.http" and scope != "selected":
+        raise InvalidPluginPermission("network requires selected destination allowlist")
     # Identity visibility is separate from ability to invoke email functions:
     # e.g. masking an address never grants ability to send.
     if service == "mail.identities":
