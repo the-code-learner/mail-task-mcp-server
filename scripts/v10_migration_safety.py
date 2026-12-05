@@ -45,15 +45,18 @@ def _walk(root: Path) -> list[Path]:
         raise MigrationSafetyError("source root missing or symbolic link")
     paths: list[Path] = []
     for folder, dirs, filenames in os.walk(root, followlinks=False):
-        for d in dirs:
+        for d in list(dirs):
             p = Path(folder) / d
             if p.is_symlink():
-                raise MigrationSafetyError("refusing symlink directory in source")
+                # Legacy v9 bootstrap uses an internal "current" symlink.
+                # Preserve it but never traverse it or allow external targets.
+                dirs.remove(d)
+                paths.append(p)
         for filename in filenames:
             p = Path(folder) / filename
             mode = p.lstat().st_mode
-            if not stat.S_ISREG(mode):
-                raise MigrationSafetyError("refusing symlinks, devices and special source files")
+            if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+                raise MigrationSafetyError("refusing special source files")
             paths.append(p)
     return sorted(paths)
 
@@ -99,21 +102,33 @@ def inventory(roots: dict[str, Path]) -> tuple[list[dict], dict]:
     for scope, root in roots.items():
         for path in _walk(root):
             relative = path.relative_to(root).as_posix()
-            kind = "file"
+            kind = "symlink" if path.is_symlink() else "file"
             lower = path.name.lower()
-            if lower.endswith(SIDECAR_SUFFIXES):
+            if kind == "file" and lower.endswith(SIDECAR_SUFFIXES):
                 kind = "sqlite_sidecar"
                 counts["sqlite_sidecars"] += 1
-            elif _logical_db(path):
+            elif kind == "file" and _logical_db(path):
                 kind = "sqlite"
                 counts["sqlite_databases"] += 1
             if lower.endswith(SENSITIVE_SUFFIXES):
                 counts["key_files"] += 1
             if "runtime-control" in lower:
                 counts["runtime_control_files"] += 1
-            digest, size = _fingerprint(path)
+            if kind == "symlink":
+                # Never store absolute symlink targets from the source volume:
+                # they could point at a live root after migration.
+                resolved_target = path.resolve(strict=True)
+                if not _inside(resolved_target, root.resolve()):
+                    raise MigrationSafetyError("refusing symlink outside source root")
+                target_relative = resolved_target.relative_to(root.resolve()).as_posix()
+                digest = hashlib.sha256(target_relative.encode("utf-8")).hexdigest()
+                size = 0
+            else:
+                digest, size = _fingerprint(path)
             item = {"scope": scope, "path": relative, "kind": kind,
                     "bytes": size, "sha256": digest}
+            if kind == "symlink":
+                item["link_target"] = target_relative
             if kind == "sqlite":
                 item.update(_sqlite_details(path))
             records.append(item)
@@ -161,6 +176,9 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
             target.parent.mkdir(parents=True, exist_ok=True)
             if record["kind"] == "sqlite":
                 _backup_sqlite(original, target)
+            elif record["kind"] == "symlink":
+                backed_up_link_target = dest / record["scope"] / record["link_target"]
+                target.symlink_to(os.path.relpath(backed_up_link_target, target.parent))
             else:
                 shutil.copy2(original, target, follow_symlinks=False)
                 # Detect source mutation and corrupted copies. This also fails
