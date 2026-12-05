@@ -46,6 +46,77 @@ class LockedGrantView:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
 
+    def verify_scoped(
+        self, installation: object, decisions: object,
+    ) -> None:
+        """Check exact host-scoped grant ID and installation under SQL lock.
+
+        Legacy unscoped v1 grants are not consulted, even if they have the
+        same plugin ID, digest, service and resource. Every decision is tied
+        to tenant, install ID, artifact SHA and generation. No guest can mint
+        or broaden these rows.
+        """
+        from .plugin_scoped_permissions_v10 import (
+            ScopedInstallation, ScopedPermissionDecision, _active,
+        )
+        if (
+            not isinstance(installation, ScopedInstallation)
+            or not isinstance(decisions, tuple)
+            or not decisions or not self._db.in_transaction
+        ):
+            raise PluginPermissionDenied("host-scoped locked grants required")
+        if not _active(self._db, installation):
+            raise PluginPermissionDenied("scoped installation disabled or replaced")
+        for decision in decisions:
+            if (
+                not isinstance(decision, ScopedPermissionDecision)
+                or decision.installation != installation
+                or type(decision.grant_id) is not int
+                or decision.grant_id <= 0
+                or decision.service in {"plugin.database", "plugin.storage"}
+            ):
+                raise PluginPermissionDenied("invalid host scoped grant decision")
+            row = self._db.execute(
+                """SELECT tenant_id, installation_id, plugin_id,
+                          artifact_sha256, generation, service, operation,
+                          scope, visibility, allowed_resources, expires_at,
+                          revoked_at
+                   FROM pm_permission.v10_scoped_plugin_grants WHERE id=?""",
+                (decision.grant_id,),
+            ).fetchone()
+            if (
+                row is None
+                or row["tenant_id"] != installation.tenant_id
+                or row["installation_id"] != installation.installation_id
+                or row["plugin_id"] != installation.plugin_id
+                or row["artifact_sha256"] != installation.artifact_sha256
+                or row["generation"] != installation.generation
+                or row["service"] != decision.service
+                or row["operation"] != decision.operation
+                or row["scope"] != decision.scope
+                or row["visibility"] != decision.visibility
+                or row["revoked_at"] is not None
+                or (row["expires_at"] is not None
+                    and row["expires_at"] <= int(time.time()))
+            ):
+                raise PluginPermissionDenied("scoped grant revoked or stale")
+            try:
+                resources = json.loads(row["allowed_resources"])
+            except (TypeError, ValueError) as exc:
+                raise PluginPermissionDenied("invalid scoped grant resources") from exc
+            if row["scope"] == "selected":
+                if (
+                    not isinstance(resources, list)
+                    or decision.resource_id is None
+                    or decision.resource_id not in resources
+                ):
+                    raise PluginPermissionDenied("scoped grant resource denied")
+            elif row["scope"] == "all_authorized":
+                if resources != []:
+                    raise PluginPermissionDenied("invalid broad scoped grant")
+            else:
+                raise PluginPermissionDenied("unsupported scoped grant category")
+
     def verify_authority(
         self, ticket: object, *, caller: object, artifact: object,
         resource_id: str, capability: str,
