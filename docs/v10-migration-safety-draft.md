@@ -1,0 +1,87 @@
+# Postmaster v10 deployment and v9 latest-beta migration — DEVELOPMENT DRAFT
+
+**Not a production upgrade procedure. Do not apply a v10 YAML to a running v9 stack.**
+Tracking: issue #130; plugin architecture #128; WhatsApp source PR #48.
+
+## Hard guarantee
+
+The currently installed **latest beta** (precise running build must be verified before migration) has existing persistent state. The clean break is **only deployment/runtime architecture**. No DB, account, encrypted credential/key, Stored File, memory, skill, project, contact, tracking history, structured data, scheduler task, pending email, or update preference is expendable.
+
+The v9 Compose file defines:
+- `mcp_data:/data` — live DBs, crypto keys, Stored Files, caches and other data.
+- `mcp_code:/opt/postmaster` — downloaded core source **and some state** such as `.postmaster-runtime-control.json` with release-channel/selector preferences.
+- `mcp_venv:/opt/venv` — rebuildable Python environment (not normally application state).
+
+**Actual Docker volume names are Compose-stack-scoped** (e.g. the prefix may differ from `mcp_data`); check Portainer/Compose and actual container Mounts, not just the YAML names.
+
+Do not create a new empty volume under a different name then assume user data was migrated. Do not run `docker compose down -v`, `docker volume prune`, remove stacks with volume deletion, or overwrite existing DBs.
+
+## Stage 0: identify live state (no changes)
+
+Before finalizing deployment or migrations, document:
+- Exact running Postmaster version and release channel, and whether code is pinned or latest.
+- Portainer stack/project, container identity, effective config, absolute source mounts and actual named volumes.
+- `/data` file tree, database schema versions, SQLite WAL/SHM state, key files, Stored Files and metadata; paths/contents of all state outside `/data` (especially `/opt/postmaster/.postmaster-runtime-control.json`).
+- Scheduler execution state and pending deliveries; do **not** have v9 and v10 workers running simultaneously against one writable dataset.
+- Existing secrets supplied via private Portainer stack/environment that cannot be reconstructed from exported database files. Do not print them in reports.
+
+The first script in this development PR provides a read-only **summary** (not a complete independent migration proof):
+
+```bash
+python scripts/v10_migration_safety.py \
+  --data-root /data --code-root /opt/postmaster --inventory
+```
+
+It prints aggregate counts only, without exposing file names, IPs, credentials or message contents. It does read files to hash them and runs SQLite integrity checks, so run in a maintenance window when practical. Verify all DBs are readable before proceeding. Never share its private detailed manifest publicly.
+
+## Stage 1: take a consistent, verified offline backup
+
+1. Stop/disable all Postmaster writers, scheduled-email workers, mail synchronizers and competing v9/v10 instances **under explicit maintainer approval**.
+2. Run the backup tool in an **offline maintenance environment** with the correct v9 data and code volumes mounted, and a **separate, secured destination** not nested in either source volume. Ensure enough disk space and protect the destination from untrusted users.
+3. Example conceptual CLI, not a preconfigured Docker/Portainer command:
+
+```bash
+python scripts/v10_migration_safety.py \
+  --data-root /data --code-root /opt/postmaster \
+  --offline-backup /backup/postmaster-v9-before-v10 \
+  --stopped-confirmed
+```
+
+4. Operator confirmation is NOT an automatic lock/stop mechanism. The tool refuses backup without `--stopped-confirmed`; it cannot itself detect external writers. For SQLite databases it creates consistent logical backups through `sqlite3.Connection.backup`, runs `PRAGMA quick_check`, and includes ordinary files and crypto keys byte-for-byte, guarding against modification while copied. It does not copy transient SQLite WAL/SHM/journal files as if they were standalone recoverable database snapshots.
+5. The backup manifest is **sensitive** and stored privately in the backup directory: contains file paths, hashes and DB counts, not plaintext DB rows. The CLI outputs only summary counts. Backup dir and manifest must not be uploaded as GitHub/CI artifacts.
+6. Verify restoration on another isolated copy. Compare file set, file hashes, SQLite table counts and application-level invariants, then prove cryptographic keys can still decrypt relevant records. A successful copy is **not** by itself a verified restore.
+
+The current script implements stages 0/1 **only**. A complete application-aware v9→v10 migrator and restore-verification harness remain follow-up work.
+
+## Stage 2: new single-file v10 YAML (design direction)
+
+The draft file `docs/examples/postmaster-v10.compose.example.yml` is **illustrative only**. A final version will use a published, verified immutable OCI core image (prefer pinned digest), normal SemVer beta tags, and optionally a plugin runner isolated from the core.
+
+There is **no plan to keep the legacy runtime source-download + numeric-beta-transport-tag mechanism** in the new YAML. Image replacement needs a secure deployment controller (Portainer/GitOps or a dedicated narrowly scoped helper), not an unconstrained Docker socket mounted into the core or plugin worker. WebGUI/MCP may preview/approve an update; an approved controller performs the actual image transition.
+
+The example binds the original data volume using explicit external volume name resolved from live inspection. If copying to new volumes is selected instead, preserve old volumes and use a tested backup/restore procedure.
+
+The v10 deployment must also migrate the **runtime-control settings** from legacy `mcp_code` into a persistent v10 data/config location. Do not just discard the legacy `mcp_code` volume because source code is now supplied by an image.
+
+## Stage 3: dry-run, rollback and cutover
+
+- Run v10 migrations on a fully isolated copy, never against live v9 volumes while v9 is active.
+- Compare first-party account identities, credentials/key decryptability, contacts, tasks, scheduler state, memory/skill inventories, file IDs/blob hashes, tracking totals, structured tables, project associations, and preference values.
+- Test both v10 normal start and the old-v9 rollback **using separate snapshots**. If the schema becomes non-reversible, rollback means restoring the pre-v10 backup, not merely switching the container image.
+- Run healthchecks AND data-integrity checks; a WebGUI that is healthy but displays an empty database is **not** a success.
+- Only after a reviewed migration plan and specific maintainer approval, apply final v10 YAML to live Portainer.
+- On any unexpected missing DB/key, wrong volume identity, schema mismatch or incomplete data comparison: **fail closed and do not cut over**.
+
+## Standalone WhatsApp plugin
+
+WhatsApp is **not** part of the v10 core image. Extract PR #48 into its own plugin repository and adapters after Plugin API v1 exists. Preserve WhatsApp tests/controlled acceptance requirements and separately review calendar, email-search and tracking changes in the original PR.
+
+## Test coverage to build beyond the foundation
+
+- Fixture created from v9 latest-beta schemas and encrypted keys (without real secrets).
+- Live-volumes discovery report and detection of incorrect/empty volumes.
+- Full application-level v9 snapshot → v10 migration → restore/rollback comparison.
+- SQLite WAL, interrupted copy, checksum mismatch, wrong decryption key, concurrent-writer rejection.
+- Version-channel preference recovery from old code volume.
+- Task/SMTP idempotency around cutover (no duplicate sends).
+- Plugin data lifecycle and v10 plugin upgrades with permission reapproval.
