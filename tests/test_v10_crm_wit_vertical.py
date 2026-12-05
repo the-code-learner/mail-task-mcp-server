@@ -335,5 +335,84 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.outbox_for(self.caller), [])
 
 
+    async def _change_authority_after_real_wasm(self, revoke):
+        self.grant()
+        await self.start_runner()
+        proposal_done, resume = asyncio.Event(), asyncio.Event()
+
+        async def deferred(caller, entry, args, pre_effect):
+            ticket = self.authority.issue_ticket(
+                caller, entry.identity, host_session_id=self.session,
+                resource_id=args["target"], capability="contacts.edit",
+            )
+            level = self.store.read_for(caller, args["target"])["engagement_level"]
+            proposed_priority = await asyncio.to_thread(
+                self.client.propose_priority, entry.identity,
+                runner_generation=self.fixture["generation"],
+                engagement_level=level,
+            )
+            proposal_done.set()
+            await resume.wait()
+            return self.store.commit_proposal(
+                caller=caller, contact_id=args["target"],
+                expected_revision=args["expected_revision"],
+                candidate=proposed_priority, artifact=entry.identity,
+                pre_effect=pre_effect, authority_ticket=ticket,
+            )
+
+        catalog = self.host_catalog(transport=deferred)
+        call = asyncio.create_task(self.call(catalog))
+        await asyncio.wait_for(proposal_done.wait(), 3)
+        try:
+            revoke()
+        finally:
+            resume.set()
+        with self.assertRaises(CatalogDenied):
+            await call
+        self.assertEqual(self.record()["priority"], 0)
+        self.assertEqual(self.record()["revision"], 1)
+        self.assertEqual(self.store.outbox_for(self.caller), [])
+
+    async def test_real_wasm_session_logout_before_commit_is_denied(self):
+        await self._change_authority_after_real_wasm(
+            lambda: self.authority.revoke_session_by_host(
+                self.session, authorized_actor="alice", user_confirmed=True,
+            )
+        )
+
+    async def test_real_wasm_actor_acl_revocation_before_commit_is_denied(self):
+        await self._change_authority_after_real_wasm(
+            lambda: self.authority.set_actor_access_by_host(
+                self.caller, resource_id="contact_1",
+                capability="contacts.edit", allowed=False,
+                authorized_actor="alice", user_confirmed=True,
+            )
+        )
+
+    async def test_real_wasm_plugin_disable_before_commit_is_denied(self):
+        await self._change_authority_after_real_wasm(
+            lambda: self.authority.disable_installation_by_host(
+                self.identity, tenant_id="tenant-a",
+                authorized_actor="alice", user_confirmed=True,
+            )
+        )
+
+    async def test_real_wasm_rejects_replaced_installation_generation(self):
+        self.grant()
+        await self.start_runner()
+        upgraded = VerifiedArtifact(
+            self.identity.plugin_id, self.identity.installation_id, "b" * 64
+        )
+        self.authority.activate_installation_by_host(
+            upgraded, tenant_id="tenant-a", generation=3,
+            authorized_actor="alice", user_confirmed=True,
+        )
+        catalog = self.host_catalog()
+        with self.assertRaises(CatalogDenied):
+            await self.call(catalog)
+        self.assertEqual(self.record()["priority"], 0)
+        self.assertEqual(self.store.outbox_for(self.caller), [])
+
+
 if __name__ == "__main__":
     unittest.main()
