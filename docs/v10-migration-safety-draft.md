@@ -25,6 +25,15 @@ Before finalizing deployment or migrations, document:
 - Scheduler execution state and pending deliveries; do **not** have v9 and v10 workers running simultaneously against one writable dataset.
 - Existing secrets supplied via private Portainer stack/environment that cannot be reconstructed from exported database files. Do not print them in reports.
 
+**Safe inspection of actual Docker volume names** (do not share full Docker inspect output: it includes environment secrets):
+
+```bash
+docker inspect --format '{{json .Mounts}}' postmaster-mcp > mounts-only.json
+python scripts/v10_discover_volumes.py --mounts-json mounts-only.json
+```
+
+This reports the actual named volumes for `/data`, `/opt/postmaster` and `/opt/venv` without host bind paths. It refuses to recommend migration if either the data or code persistent mount is missing/unrecognized. The container name may be different in Portainer: inspect the correct running beta container. Treat `mounts-only.json` as local diagnostic material; it is not a full migration approval or a backup.
+
 The first script in this development PR provides a read-only **summary** (not a complete independent migration proof):
 
 ```bash
