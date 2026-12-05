@@ -21,7 +21,7 @@ This branch adds a **durable Core-owned authority ledger** in the existing Permi
 4. `ContactStore.commit_proposal` with `authority_required=True` starts the existing combined SQLite fence and revalidates the original grant, session identity+revision+expiry, actor ACL revision/allow state, exact plugin digest+generation+enabled state and resource/operation **under the held SQLite ledger writer reservation**.
 5. The Core performs a tenant-scoped optimistic-revision UPDATE and inserts its event/outbox row in the same transaction. Competing revokes/logout/ACL changes/disable operations either commit *before* this fence and prevent the write, or commit *after* the Core domain+outbox transaction. No arbitrary guest DB access exists.
 
-The prior unprotected `ContactStore` mode is preserved **only for isolated legacy synthetic tests**; secure new tests and the WIT integration use `authority_required=True`, which fails closed without a host ticket. This is not a switch enabled in production Postmaster; no production-facing plugin API is activated.
+The prior unprotected `ContactStore` mode is preserved **only through explicit `authority_required=False` opt-out in isolated legacy synthetic tests**. The default now requires a host-issued authority ticket (`authority_required=True`) and fails closed if it is missing. This is not a switch enabled in production Postmaster; no production-facing plugin API is activated.
 
 ## Concrete tests
 
