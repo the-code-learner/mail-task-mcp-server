@@ -148,7 +148,7 @@ def probe_docker_rootless(profile: str) -> dict:
             "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
             "--tmpfs", "/tmp:rw,mode=1777,size=64m",
-            "--tmpfs", "/run:rw,mode=0755,size=64m",
+            "--tmpfs", "/run:rw,mode=0700,uid=1000,gid=1000,size=64m",
             "--tmpfs", "/home/rootless:rw,mode=0700,uid=1000,gid=1000,size=512m",
         ]
     try:
