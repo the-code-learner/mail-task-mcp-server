@@ -66,7 +66,7 @@ def main() -> None:
         server.listen(4)
         server.settimeout(20)
         print("synthetic broker ready", flush=True)
-        for _ in range(3):
+        for _ in range(4):
             with_connection, _ = server.accept()
             with with_connection:
                 with_connection.settimeout(5)
