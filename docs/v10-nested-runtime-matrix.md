@@ -31,6 +31,24 @@ The stock `dockerd-entrypoint.sh` automatically inserts `tcp://0.0.0.0:2375` (wh
 
 **The CI probe explicitly invokes `dockerd` as its first command**, which bypasses those added default listeners; it supplies **only** `--host=unix:///run/user/1000/docker.sock`. The resulting private Docker API Unix socket is not mounted into any inner plugin. In production, the Runner must similarly ensure it does not expose a TCP Docker API.
 
+## Measured GitHub Actions results — 2026-12-05
+
+Workflow run **[47569580846](https://github.com/the-code-learner/mail-task-mcp-server/actions/runs/47569580846)**, head `46b637f678a1fcd5e020e33e9e526a38712a5afb`, all five probe jobs **completed successfully as tests**; all reported `nested_containers_verified:false`.
+
+| Runtime/profile | Measured result | Concrete diagnostic | User-host requirement |
+|---|---|---|---|
+| Docker DinD rootless / baseline | `daemon_unavailable` | `rootlesskit: failed to start child ... operation not permitted` | **Not portable without further host/runtime support** |
+| Docker DinD rootless / hardened | `daemon_unavailable` | Same RootlessKit kernel permission denial | **Not portable** |
+| Podman rootless / baseline | `nested_launch_failed` | `cannot clone: Operation not permitted`; cannot re-exec | **Not portable** |
+| Podman rootless / hardened | `nested_launch_failed` | Same denied clone/re-exec | **Not portable** |
+| Sysbox on unchanged host | `host_runtime_missing` | `sysbox-runc` not registered with Docker | **Needs prior host installation; ineligible as universal default** |
+
+The earlier hardened DinD attempt initially failed because a temporary runtime directory was owned incorrectly **in the test fixture**. We corrected the fixture to give the rootless UID ownership of its private `/run` tmpfs; the final failure was still a kernel/LSM permission denial, like the baseline. The official DinD entrypoint was also invoked with explicit `dockerd` to avoid its default TCP listener, leaving only a private Unix socket.
+
+**Conclusion supported by this run:** none of these candidates worked out of the box on a stock GitHub-hosted Docker runner without host setup, elevated privileges or unsafe socket exposure. This does **not** prove none can ever work with default Docker on a different kernel/distribution, or that every host with Docker is identical. In particular, Sysbox is an alternate **host** OCI runtime, not an image-only feature.
+
+**Do not confuse green workflow status with runtime success:** successful probes collected and classified these failures. No nested process was launched successfully in this matrix, so isolation between actively running nested plugins has **not** been demonstrated.
+
 ## What an inner container CAN and CANNOT do
 
 The nested container **shares the host Linux kernel**; a container is not a VM. Rules differ by the privileges of BOTH outer and inner layers.
