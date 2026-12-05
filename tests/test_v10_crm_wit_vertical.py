@@ -167,7 +167,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
                 generation=self.fixture["generation"],
             ),
         )
-        catalog = host.catalog()
+        catalog = host.catalog(multi_tenant=True)
         self.declare(catalog)
         return catalog
 
@@ -187,7 +187,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
                     "required": ["target", "expected_revision"], "additionalProperties": False,
                 },
             )
-        ])
+        ], tenant_id=self.tenant)
 
     async def call(self, catalog, *, contact="contact_1", revision=1, caller=None):
         user = caller or self.caller
