@@ -28,9 +28,9 @@ def broker_request(payload: dict) -> dict:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
         channel.settimeout(4)
         channel.connect(socket_path)
-        channel.sendall(json.dumps(payload, separators=(",", ":")).encode() + b"\\n")
+        channel.sendall(json.dumps(payload, separators=(",", ":")).encode() + b"\n")
         data = bytearray()
-        while not data.endswith(b"\\n") and len(data) < 16_384:
+        while not data.endswith(b"\n") and len(data) < 16_384:
             chunk = channel.recv(4096)
             if not chunk:
                 break
