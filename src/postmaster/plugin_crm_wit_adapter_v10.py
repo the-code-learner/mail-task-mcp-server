@@ -5,9 +5,9 @@ engagement integer; no contact identifiers, messages, credentials, or DB.
 The Core rechecks actor+plugin grants and validates domain invariants before
 committing a contact priority update and an outbox entry atomically.
 
-Not activated by the v9 MCP runtime. This draft uses a narrow two-file
-rollback-journal SQLite grant fence for a synthetic Core write; it is NOT a
-production fence for HTTP, WAL, distributed jobs or actor ACL changes.
+Not activated by the v9 MCP runtime. A strict opt-in can now fence grants,
+sessions, actor ACLs and plugin installation revisions persisted in the broker
+ledger. It cannot cover external APIs or authority changed outside the ledger.
 """
 from __future__ import annotations
 
@@ -19,6 +19,9 @@ from typing import Any, Callable
 
 from .plugin_runner_ipc_v10 import RunnerProbeClient
 from .plugin_atomic_permission_v10 import SqliteAtomicGrantFence
+from .plugin_authority_ledger_v10 import (
+    AuthorityDenied, AuthorityTicket, CoreAuthorityLedger,
+)
 from .plugin_permissions_v10 import PermissionBroker, PermissionDecision, PluginIdentity, PluginPermissionDenied
 from .plugin_tool_catalog_v10 import CatalogDenied, ToolEntry, TrustedCaller, VerifiedArtifact
 
@@ -35,7 +38,13 @@ class ProposalRejected(ValueError):
 class ContactStore:
     """Example Core-owned service with authoritative tenant + revision checks."""
 
-    def __init__(self, path: Path, *, broker: PermissionBroker) -> None:
+    def __init__(
+        self, path: Path, *, broker: PermissionBroker,
+        authority_required: bool = True,
+    ) -> None:
+        if type(authority_required) is not bool:
+            raise TypeError("authority_required must be a boolean")
+        self._authority_required = authority_required
         self._path = Path(path)
         self._fence = SqliteAtomicGrantFence(broker)
         self._lock = threading.RLock()
@@ -113,6 +122,7 @@ class ContactStore:
         candidate: int,
         artifact: VerifiedArtifact,
         pre_effect: Callable[[], tuple[PermissionDecision, ...]],
+        authority_ticket: AuthorityTicket | None = None,
     ) -> dict[str, int | str]:
         """Host-only mutation, fenced against concurrent broker grant revokes.
 
@@ -140,6 +150,10 @@ class ContactStore:
             or decisions[0].resource_id != contact_id
         ):
             raise CatalogDenied("unexpected permission scope")
+        if self._authority_required and not isinstance(authority_ticket, AuthorityTicket):
+            raise CatalogDenied("persisted Core authority required")
+        if authority_ticket is not None and not isinstance(authority_ticket, AuthorityTicket):
+            raise CatalogDenied("invalid Core authority ticket")
         identity = PluginIdentity(artifact.plugin_id, artifact.artifact_sha256)
         with self._lock, self._db() as db:
             with self._fence.transaction(db) as locked:
@@ -156,8 +170,13 @@ class ContactStore:
                 # (deny) or will commit AFTER our domain+outbox commit.
                 try:
                     locked.verify(identity, decisions)
-                except PluginPermissionDenied as exc:
-                    raise CatalogDenied("grant revoked during Core mutation") from exc
+                    if authority_ticket is not None:
+                        locked.verify_authority(
+                            authority_ticket, caller=caller, artifact=artifact,
+                            resource_id=contact_id, capability="contacts.edit",
+                        )
+                except (PluginPermissionDenied, AuthorityDenied) as exc:
+                    raise CatalogDenied("Core authority revoked during mutation") from exc
                 updated = db.execute(
                     """UPDATE crm_fixture_contacts SET priority=?, revision=revision+1
                        WHERE tenant_id=? AND contact_id=? AND revision=?""",
@@ -200,14 +219,28 @@ class CrmWitProposalDispatcher:
         runner: RunnerProbeClient,
         runner_generation: int,
         contacts: ContactStore,
+        authority: CoreAuthorityLedger | None = None,
+        host_session_for: Callable[[TrustedCaller], str] | None = None,
     ) -> None:
         if not isinstance(runner, RunnerProbeClient) or not isinstance(contacts, ContactStore):
             raise TypeError("trusted Runner client and Core contact store required")
         if type(runner_generation) is not int or runner_generation <= 0:
             raise ValueError("invalid installed Runner generation")
+        if contacts._authority_required and (
+            not isinstance(authority, CoreAuthorityLedger)
+            or not callable(host_session_for)
+        ):
+            raise TypeError("protected Core contact writes require host session authority")
+        if authority is not None and (
+            not isinstance(authority, CoreAuthorityLedger)
+            or not callable(host_session_for)
+        ):
+            raise TypeError("invalid Core authority session provider")
         self.runner = runner
         self.runner_generation = runner_generation
         self.contacts = contacts
+        self.authority = authority
+        self._session = host_session_for
 
     async def __call__(
         self,
@@ -234,6 +267,20 @@ class CrmWitProposalDispatcher:
         data = self.contacts.read_for(caller, contact)
         if data["revision"] != expected:
             raise ProposalRejected("stale contact revision")
+        # Persisted authority snapshot must be issued BEFORE guest execution.
+        # The trusted session provider is host-injected, never a guest field.
+        authority_ticket = None
+        if self.authority is not None:
+            try:
+                authority_ticket = self.authority.issue_ticket(
+                    caller, entry.identity,
+                    host_session_id=self._session(caller),
+                    resource_id=contact, capability="contacts.edit",
+                )
+            except AuthorityDenied as exc:
+                raise CatalogDenied("Core session, actor or plugin authorization denied") from exc
+            if authority_ticket.installation_generation != self.runner_generation:
+                raise CatalogDenied("Runner and installation generation mismatch")
         # No untrusted host callback is ever linked to the guest.
         import asyncio
         proposed = await asyncio.to_thread(
@@ -245,6 +292,7 @@ class CrmWitProposalDispatcher:
         return self.contacts.commit_proposal(
             caller=caller, contact_id=contact, expected_revision=expected,
             candidate=proposed, artifact=entry.identity, pre_effect=pre_effect,
+            authority_ticket=authority_ticket,
         )
 
 

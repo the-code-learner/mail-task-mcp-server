@@ -4,11 +4,11 @@ Used ONLY by Core service adapters on dedicated local SQLite rollback-journal
 files, never guest code, WIT, MCP arguments or a plugin-visible API.
 
 A transaction locks both the domain DB and the separate Permission Broker DB
-before revalidating its exact artifact-bound grants. A host revocation that
+before revalidating artifact-bound grants and optional Core actor/session/install revisions. A host revocation that
 commits first is denied; one that races after BEGIN IMMEDIATE waits until the
 domain write/outbox commit (or rolls back). This gives a defined SQLite commit
-ordering for grants. It is not a distributed lock, not a fencing mechanism
-for HTTP/other databases, and does not synchronize in-memory actor ACL changes.
+ordering for grant, session, actor ACL and plugin-installation rows hosted in
+that ledger. It is not a distributed lock or HTTP/database fencing protocol.
 """
 from __future__ import annotations
 
@@ -45,6 +45,32 @@ class LockedGrantView:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
+
+    def verify_authority(
+        self, ticket: object, *, caller: object, artifact: object,
+        resource_id: str, capability: str,
+    ) -> None:
+        """Verify session + actor ACL + plugin installation inside the lock.
+
+        No Python host policy or network callback is invoked while SQLite
+        write-reserves the permission ledger. All authority sources must be
+        persisted in that ledger to be atomically fenced.
+        """
+        from .plugin_authority_ledger_v10 import (
+            AuthorityTicket, verify_authority_under_fence,
+        )
+        from .plugin_tool_catalog_v10 import TrustedCaller, VerifiedArtifact
+        if (
+            not isinstance(ticket, AuthorityTicket)
+            or not isinstance(caller, TrustedCaller)
+            or not isinstance(artifact, VerifiedArtifact)
+            or not self._db.in_transaction
+        ):
+            raise AtomicFenceUnavailable("trusted locked Core authority required")
+        verify_authority_under_fence(
+            self._db, ticket, caller=caller, artifact=artifact,
+            resource_id=resource_id, capability=capability,
+        )
 
     def verify(
         self, identity: PluginIdentity, decisions: Sequence[PermissionDecision],

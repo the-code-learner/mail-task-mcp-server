@@ -31,7 +31,7 @@ class AtomicGrantFenceTests(unittest.TestCase):
         self.broker_path = root / "broker.sqlite"
         self.domain_path = root / "contacts.sqlite"
         self.broker = PermissionBroker(self.broker_path)
-        self.store = ContactStore(self.domain_path, broker=self.broker)
+        self.store = ContactStore(self.domain_path, broker=self.broker, authority_required=False)
         self.caller = TrustedCaller("alice", "tenant-a")
         self.installed = VerifiedArtifact("com.postmaster.crm", "inst_crm12345", "a" * 64)
         self.identity = PluginIdentity(self.installed.plugin_id, self.installed.artifact_sha256)
