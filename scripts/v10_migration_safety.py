@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Read-only inventory and operator-gated offline backup of Postmaster v9 volumes.
+
+v10 migration foundation. Never invokes Docker, Portainer, network or application
+writes. Backup MUST be executed only after all v9 writers have stopped.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+import sys
+import time
+
+DB_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
+SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+SENSITIVE_SUFFIXES = (".key", ".pem", ".p12", ".pfx")
+
+
+class MigrationSafetyError(RuntimeError):
+    pass
+
+
+def _inside(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _fingerprint(path: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as src:
+        while part := src.read(1024 * 1024):
+            digest.update(part)
+            size += len(part)
+    return digest.hexdigest(), size
+
+
+def _walk(root: Path) -> list[Path]:
+    if not root.is_dir() or root.is_symlink():
+        raise MigrationSafetyError("source root missing or symbolic link")
+    paths: list[Path] = []
+    for folder, dirs, filenames in os.walk(root, followlinks=False):
+        for d in dirs:
+            p = Path(folder) / d
+            if p.is_symlink():
+                raise MigrationSafetyError("refusing symlink directory in source")
+        for filename in filenames:
+            p = Path(folder) / filename
+            mode = p.lstat().st_mode
+            if not stat.S_ISREG(mode):
+                raise MigrationSafetyError("refusing symlinks, devices and special source files")
+            paths.append(p)
+    return sorted(paths)
+
+
+def _paths(roots: dict[str, Path], target: Path | None = None) -> None:
+    resolved = {key: p.resolve(strict=True) for key, p in roots.items()}
+    for key, root in resolved.items():
+        if not root.is_dir() or roots[key].is_symlink():
+            raise MigrationSafetyError("invalid source root: " + key)
+        for other, value in resolved.items():
+            if key != other and (_inside(root, value) or _inside(value, root)):
+                raise MigrationSafetyError("source roots must be disjoint")
+        if target is not None and (_inside(target, root) or _inside(root, target)):
+            raise MigrationSafetyError("backup destination overlaps source root")
+
+
+def _logical_db(path: Path) -> bool:
+    return path.suffix.lower() in DB_SUFFIXES
+
+
+def _sqlite_details(path: Path) -> dict:
+    uri = "file:" + str(path.resolve()).replace("?", "%3F").replace("#", "%23") + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=3)
+    try:
+        # Never output user rows or source SQL.
+        user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        tables = int(conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='table'"
+        ).fetchone()[0])
+        check = str(conn.execute("PRAGMA quick_check").fetchone()[0])
+        if check != "ok":
+            raise MigrationSafetyError("SQLite integrity check failed")
+        return {"sqlite_user_version": user_version, "table_count": tables, "integrity": "ok"}
+    finally:
+        conn.close()
+
+
+def inventory(roots: dict[str, Path]) -> tuple[list[dict], dict]:
+    _paths(roots)
+    records: list[dict] = []
+    counts = {"files": 0, "bytes": 0, "sqlite_databases": 0,
+              "key_files": 0, "sqlite_sidecars": 0, "runtime_control_files": 0}
+    for scope, root in roots.items():
+        for path in _walk(root):
+            relative = path.relative_to(root).as_posix()
+            kind = "file"
+            lower = path.name.lower()
+            if lower.endswith(SIDECAR_SUFFIXES):
+                kind = "sqlite_sidecar"
+                counts["sqlite_sidecars"] += 1
+            elif _logical_db(path):
+                kind = "sqlite"
+                counts["sqlite_databases"] += 1
+            if lower.endswith(SENSITIVE_SUFFIXES):
+                counts["key_files"] += 1
+            if "runtime-control" in lower:
+                counts["runtime_control_files"] += 1
+            digest, size = _fingerprint(path)
+            item = {"scope": scope, "path": relative, "kind": kind,
+                    "bytes": size, "sha256": digest}
+            if kind == "sqlite":
+                item.update(_sqlite_details(path))
+            records.append(item)
+            counts["files"] += 1
+            counts["bytes"] += size
+    return records, counts
+
+
+def _backup_sqlite(source: Path, destination: Path) -> None:
+    uri = "file:" + str(source.resolve()).replace("?", "%3F").replace("#", "%23") + "?mode=ro"
+    src = sqlite3.connect(uri, uri=True, timeout=5)
+    try:
+        dst = sqlite3.connect(str(destination))
+        try:
+            src.backup(dst)
+            check = str(dst.execute("PRAGMA quick_check").fetchone()[0])
+            if check != "ok":
+                raise MigrationSafetyError("SQLite snapshot integrity failed")
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
+def create_offline_backup(roots: dict[str, Path], destination: Path,
+                          *, stopped_confirmed: bool = False) -> dict:
+    if not stopped_confirmed:
+        raise MigrationSafetyError("stop ALL Postmaster writers before backup; explicit confirmation required")
+    dest = destination.resolve()
+    _paths(roots, dest)
+    if dest.exists():
+        raise MigrationSafetyError("backup target must not exist: never overwrite an older backup")
+    # Inventory source before copying, including WAL/SHM evidence. This should
+    # run only with the application stopped. SQLite itself handles WAL state
+    # through its read-only backup API; don't copy live sidecars separately.
+    source, counts = inventory(roots)
+    dest.mkdir(mode=0o700, parents=True)
+    os.chmod(dest, 0o700)
+    try:
+        for record in source:
+            if record["kind"] == "sqlite_sidecar":
+                continue
+            original = roots[record["scope"]] / record["path"]
+            target = dest / record["scope"] / record["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if record["kind"] == "sqlite":
+                _backup_sqlite(original, target)
+            else:
+                shutil.copy2(original, target, follow_symlinks=False)
+                # Detect source mutation and corrupted copies. This also fails
+                # if a supposed offline backup was attempted with live writers.
+                source_hash, _ = _fingerprint(original)
+                copied_hash, _ = _fingerprint(target)
+                if source_hash != record["sha256"] or copied_hash != source_hash:
+                    raise MigrationSafetyError("source changed or backup copy mismatch")
+        backed_up, backup_counts = inventory({
+            scope: dest / scope for scope in roots
+        })
+        expected = {(r["scope"], r["path"]) for r in source if r["kind"] != "sqlite_sidecar"}
+        actual = {(r["scope"], r["path"]) for r in backed_up}
+        if expected != actual:
+            raise MigrationSafetyError("backup file inventory mismatch")
+        metadata = {
+            "format_version": 1,
+            "created_at_utc_epoch": int(time.time()),
+            "source_counts": counts,
+            "backup_counts": backup_counts,
+            "source_manifest": source,
+            "backup_manifest": backed_up,
+            "sqlite_note": "SQLite online backup snapshots are logical copies; hashes can differ from raw source DB and WAL sidecars are not copied",
+            "operator_confirmed_writers_stopped": True,
+        }
+        manifest = dest / "postmaster-v9-backup-manifest.json"
+        with manifest.open("x", encoding="utf-8") as handle:
+            json.dump(metadata, handle, sort_keys=True, indent=2)
+            handle.write("\n")
+        os.chmod(manifest, 0o600)
+        return {"ok": True, "backup_files": backup_counts["files"],
+                "backup_databases": backup_counts["sqlite_databases"],
+                "backup_bytes": backup_counts["bytes"],
+                "manifest_saved": True,
+                "note": "Backup contains sensitive credentials and data. Protect its directory."}
+    except Exception:
+        # Never silently remove a potentially useful partial backup.
+        raise MigrationSafetyError("backup aborted; target is PARTIAL and must not be used for migration") from None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-root", type=Path, default=Path("/data"))
+    parser.add_argument("--code-root", type=Path, default=Path("/opt/postmaster"))
+    parser.add_argument("--inventory", action="store_true", help="read-only summary (no paths, keys or contents printed)")
+    parser.add_argument("--offline-backup", type=Path, help="new target outside all source volumes")
+    parser.add_argument("--stopped-confirmed", action="store_true", help="operator certifies all Postmaster writers are stopped")
+    args = parser.parse_args(argv)
+    roots = {"data": args.data_root, "code": args.code_root}
+    if bool(args.inventory) == bool(args.offline_backup):
+        parser.error("select exactly one of --inventory or --offline-backup")
+    try:
+        if args.inventory:
+            _, counts = inventory(roots)
+            result = {"ok": True, "inventory_counts": counts,
+                      "warning": "Source path identities, keys and file contents omitted from output"}
+        else:
+            result = create_offline_backup(
+                roots, args.offline_backup, stopped_confirmed=args.stopped_confirmed
+            )
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except (MigrationSafetyError, OSError, sqlite3.Error) as exc:
+        # No raw file paths or values in CLI errors.
+        print(json.dumps({"ok": False, "error_type": type(exc).__name__,
+                          "message": "Inventory/backup refused; check operator prerequisites and logs safely"}))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
