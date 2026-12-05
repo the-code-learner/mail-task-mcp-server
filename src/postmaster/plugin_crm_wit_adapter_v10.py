@@ -5,9 +5,9 @@ engagement integer; no contact identifiers, messages, credentials, or DB.
 The Core rechecks actor+plugin grants and validates domain invariants before
 committing a contact priority update and an outbox entry atomically.
 
-Not activated by the v9 MCP runtime. Transactional fencing with grant
-revocation across different SQLite databases/processes remains TODO before
-production. The in-memory synthetic CRM is NOT a complete CRM plugin.
+Not activated by the v9 MCP runtime. This draft uses a narrow two-file
+rollback-journal SQLite grant fence for a synthetic Core write; it is NOT a
+production fence for HTTP, WAL, distributed jobs or actor ACL changes.
 """
 from __future__ import annotations
 
@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .plugin_runner_ipc_v10 import RunnerProbeClient
-from .plugin_tool_catalog_v10 import CatalogDenied, ToolEntry, TrustedCaller
+from .plugin_atomic_permission_v10 import SqliteAtomicGrantFence
+from .plugin_permissions_v10 import PermissionBroker, PermissionDecision, PluginIdentity, PluginPermissionDenied
+from .plugin_tool_catalog_v10 import CatalogDenied, ToolEntry, TrustedCaller, VerifiedArtifact
 
 CONTACT_RE = re.compile(r"[a-z][a-z0-9_]{2,63}\Z")
 _VALID_PRIORITIES = frozenset({0, 1, 2, 3})
@@ -33,8 +35,9 @@ class ProposalRejected(ValueError):
 class ContactStore:
     """Example Core-owned service with authoritative tenant + revision checks."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, broker: PermissionBroker) -> None:
         self._path = Path(path)
+        self._fence = SqliteAtomicGrantFence(broker)
         self._lock = threading.RLock()
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
@@ -108,50 +111,74 @@ class ContactStore:
         contact_id: str,
         expected_revision: int,
         candidate: int,
-        pre_effect: Callable[[], Any],
+        artifact: VerifiedArtifact,
+        pre_effect: Callable[[], tuple[PermissionDecision, ...]],
     ) -> dict[str, int | str]:
+        """Host-only mutation, fenced against concurrent broker grant revokes.
+
+        Preflight runs BEFORE the SQLite fence to avoid the broker's Python
+        write-lock -> SQLite lock inversion. Then BEGIN IMMEDIATE reserves both
+        the Core domain and attached grant ledger, and verifies the exact
+        decision/digest under that reservation. No RPC/await occurs inside.
+        """
         if type(candidate) is not int or candidate not in _VALID_PRIORITIES:
             raise ProposalRejected("untrusted guest priority must be rejected")
         if type(expected_revision) is not int or not 1 <= expected_revision <= 2_000_000_000:
             raise ProposalRejected("invalid expected contact revision")
-        if not isinstance(caller, TrustedCaller) or not CONTACT_RE.fullmatch(contact_id):
+        if not isinstance(caller, TrustedCaller) or not isinstance(contact_id, str) or not CONTACT_RE.fullmatch(contact_id):
             raise CatalogDenied("contact unavailable")
+        if not isinstance(artifact, VerifiedArtifact):
+            raise CatalogDenied("verified installed plugin required")
+        # Host policy checks actual caller, resource ACL and catalog incarnation.
+        # This is deliberately BEFORE SQLite write-reservation: broker grant
+        # operations hold a Python lock while waiting for a SQLite write lock.
+        decisions = pre_effect()
+        if (
+            not isinstance(decisions, tuple) or len(decisions) != 1
+            or decisions[0].service != "contacts"
+            or decisions[0].operation != "edit"
+            or decisions[0].resource_id != contact_id
+        ):
+            raise CatalogDenied("unexpected permission scope")
+        identity = PluginIdentity(artifact.plugin_id, artifact.artifact_sha256)
         with self._lock, self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                """SELECT priority, revision FROM crm_fixture_contacts
-                   WHERE contact_id=? AND tenant_id=?""",
-                (contact_id, caller.tenant_id),
-            ).fetchone()
-            if row is None:
-                raise CatalogDenied("contact unavailable")
-            if int(row["revision"]) != expected_revision:
-                raise ProposalRejected("stale contact revision")
-            # Must be at the Core mutation boundary, after WIT RPC/await.
-            # A production adapter must fence concurrent revoke/commit across
-            # Broker and domain stores, not only call a pre-effect checker.
-            pre_effect()
-            updated = db.execute(
-                """UPDATE crm_fixture_contacts SET priority=?, revision=revision+1
-                   WHERE tenant_id=? AND contact_id=? AND revision=?""",
-                (candidate, caller.tenant_id, contact_id, expected_revision),
-            )
-            if updated.rowcount != 1:
-                raise ProposalRejected("contact revision conflict")
-            db.execute(
-                """INSERT INTO crm_fixture_outbox
-                   (tenant_id, contact_id, prior_priority, proposed_priority,
-                    contact_revision, event_type) VALUES (?, ?, ?, ?, ?, ?)""",
-                (
-                    caller.tenant_id, contact_id, int(row["priority"]),
-                    candidate, expected_revision + 1, "crm.priority.updated.v1",
-                ),
-            )
-            return {
-                "contact_id": contact_id,
-                "priority": candidate,
-                "revision": expected_revision + 1,
-            }
+            with self._fence.transaction(db) as locked:
+                row = db.execute(
+                    """SELECT priority, revision FROM crm_fixture_contacts
+                       WHERE contact_id=? AND tenant_id=?""",
+                    (contact_id, caller.tenant_id),
+                ).fetchone()
+                if row is None:
+                    raise CatalogDenied("contact unavailable")
+                if int(row["revision"]) != expected_revision:
+                    raise ProposalRejected("stale contact revision")
+                # Linearization: revocation either committed BEFORE this lock
+                # (deny) or will commit AFTER our domain+outbox commit.
+                try:
+                    locked.verify(identity, decisions)
+                except PluginPermissionDenied as exc:
+                    raise CatalogDenied("grant revoked during Core mutation") from exc
+                updated = db.execute(
+                    """UPDATE crm_fixture_contacts SET priority=?, revision=revision+1
+                       WHERE tenant_id=? AND contact_id=? AND revision=?""",
+                    (candidate, caller.tenant_id, contact_id, expected_revision),
+                )
+                if updated.rowcount != 1:
+                    raise ProposalRejected("contact revision conflict")
+                db.execute(
+                    """INSERT INTO crm_fixture_outbox
+                       (tenant_id, contact_id, prior_priority, proposed_priority,
+                        contact_revision, event_type) VALUES (?, ?, ?, ?, ?, ?)""",
+                    (
+                        caller.tenant_id, contact_id, int(row["priority"]),
+                        candidate, expected_revision + 1, "crm.priority.updated.v1",
+                    ),
+                )
+                return {
+                    "contact_id": contact_id,
+                    "priority": candidate,
+                    "revision": expected_revision + 1,
+                }
 
     def outbox_for(self, caller: TrustedCaller) -> list[dict[str, Any]]:
         """Host-only test inspection, not an MCP/plugin public read API."""
@@ -217,7 +244,7 @@ class CrmWitProposalDispatcher:
         )
         return self.contacts.commit_proposal(
             caller=caller, contact_id=contact, expected_revision=expected,
-            candidate=proposed, pre_effect=pre_effect,
+            candidate=proposed, artifact=entry.identity, pre_effect=pre_effect,
         )
 
 

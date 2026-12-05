@@ -1,0 +1,154 @@
+"""SQLite transactional grant fence for v10 trusted Core mutations.
+
+Used ONLY by Core service adapters on dedicated local SQLite rollback-journal
+files, never guest code, WIT, MCP arguments or a plugin-visible API.
+
+A transaction locks both the domain DB and the separate Permission Broker DB
+before revalidating its exact artifact-bound grants. A host revocation that
+commits first is denied; one that races after BEGIN IMMEDIATE waits until the
+domain write/outbox commit (or rolls back). This gives a defined SQLite commit
+ordering for grants. It is not a distributed lock, not a fencing mechanism
+for HTTP/other databases, and does not synchronize in-memory actor ACL changes.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+from typing import Iterator, Sequence
+
+from .plugin_permissions_v10 import (
+    PermissionBroker, PermissionDecision, PluginIdentity, PluginPermissionDenied,
+)
+
+
+class AtomicFenceUnavailable(RuntimeError):
+    """Refuse a configuration without safe SQLite cross-file locking."""
+
+
+def _db_file(db: sqlite3.Connection, name: str) -> Path:
+    rows = db.execute("PRAGMA database_list").fetchall()
+    for row in rows:
+        if row[1] == name:
+            path = str(row[2])
+            if not path:
+                raise AtomicFenceUnavailable("in-memory database is not supported")
+            return Path(path).resolve(strict=True)
+    raise AtomicFenceUnavailable("expected attached SQLite database missing")
+
+
+class LockedGrantView:
+    """Trusted Core-only view, valid within the paired transaction."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
+
+    def verify(
+        self, identity: PluginIdentity, decisions: Sequence[PermissionDecision],
+    ) -> None:
+        if not isinstance(identity, PluginIdentity):
+            raise PluginPermissionDenied("host plugin identity required")
+        if not isinstance(decisions, tuple) or not decisions:
+            raise PluginPermissionDenied("host grant decisions required")
+        if not self._db.in_transaction:
+            raise AtomicFenceUnavailable("grant ledger must be locked by transaction")
+        for decision in decisions:
+            if (
+                not isinstance(decision, PermissionDecision)
+                or type(decision.grant_id) is not int
+                or decision.grant_id <= 0
+                or decision.plugin_id != identity.plugin_id
+                or decision.service in {"plugin.database", "plugin.storage"}
+            ):
+                raise PluginPermissionDenied("invalid fenced grant")
+            row = self._db.execute(
+                """SELECT plugin_id, artifact_sha256, service, operation, scope,
+                          visibility, allowed_resources, expires_at, revoked_at
+                   FROM pm_permission.plugin_grants WHERE id=?""",
+                (decision.grant_id,),
+            ).fetchone()
+            if (
+                row is None
+                or row["plugin_id"] != identity.plugin_id
+                or row["artifact_sha256"] != identity.artifact_sha256
+                or row["service"] != decision.service
+                or row["operation"] != decision.operation
+                or row["scope"] != decision.scope
+                or row["visibility"] != decision.visibility
+                or row["revoked_at"] is not None
+                or (row["expires_at"] is not None and row["expires_at"] <= int(time.time()))
+            ):
+                raise PluginPermissionDenied("grant revoked, expired or changed")
+            try:
+                resources = json.loads(row["allowed_resources"])
+            except (TypeError, ValueError) as exc:
+                raise PluginPermissionDenied("invalid grant resources") from exc
+            if row["scope"] == "selected":
+                if (
+                    not isinstance(resources, list)
+                    or decision.resource_id is None
+                    or decision.resource_id not in resources
+                ):
+                    raise PluginPermissionDenied("resource not covered by grant")
+            elif row["scope"] == "all_authorized":
+                if resources != []:
+                    raise PluginPermissionDenied("invalid broad grant scope")
+            else:
+                raise PluginPermissionDenied("unsupported fenced grant scope")
+
+
+class SqliteAtomicGrantFence:
+    """Core-only gate for a local domain DB plus the broker grant ledger.
+
+    Rollback-journal databases on one filesystem are required. The Core write
+    and its outbox share the same transaction. The Broker grant is re-read
+    on the SAME SQLite connection, while its DB is write-reserved.
+    """
+
+    def __init__(self, broker: PermissionBroker) -> None:
+        if not isinstance(broker, PermissionBroker):
+            raise TypeError("trusted Permission Broker required")
+        self._broker = broker
+
+    @contextmanager
+    def transaction(self, domain_db: sqlite3.Connection) -> Iterator[LockedGrantView]:
+        if not isinstance(domain_db, sqlite3.Connection) or domain_db.in_transaction:
+            raise AtomicFenceUnavailable("fresh SQLite connection required")
+        broker_path = self._broker._path.resolve(strict=True)
+        domain_path = _db_file(domain_db, "main")
+        if domain_path == broker_path:
+            raise AtomicFenceUnavailable("domain and permission DB must be separate")
+        if not domain_path.is_file() or not broker_path.is_file():
+            raise AtomicFenceUnavailable("missing broker or domain DB")
+        if os.stat(domain_path).st_dev != os.stat(broker_path).st_dev:
+            raise AtomicFenceUnavailable("cross-filesystem atomic commits unsupported")
+        # No untrusted identifiers are interpolated in SQL; the alias is fixed.
+        domain_db.execute("ATTACH DATABASE ? AS pm_permission", (str(broker_path),))
+        try:
+            for alias in ("main", "pm_permission"):
+                mode = str(domain_db.execute(f"PRAGMA {alias}.journal_mode").fetchone()[0]).lower()
+                if mode not in {"delete", "truncate", "persist"}:
+                    raise AtomicFenceUnavailable("rollback journal required; WAL/OFF/MEMORY refused")
+                sync = int(domain_db.execute(f"PRAGMA {alias}.synchronous").fetchone()[0])
+                if sync < 2:
+                    raise AtomicFenceUnavailable("SQLite FULL synchronous required")
+            # Write-reserve ALL attached databases. Competing grant revokes
+            # cannot commit until this transaction completes.
+            domain_db.execute("BEGIN IMMEDIATE")
+            try:
+                yield LockedGrantView(domain_db)
+                domain_db.commit()
+            except BaseException:
+                domain_db.rollback()
+                raise
+        finally:
+            # Always detach; never let attached security ledger escape to plugin.
+            if domain_db.in_transaction:
+                domain_db.rollback()
+            domain_db.execute("DETACH DATABASE pm_permission")
+
+
+__all__ = ["SqliteAtomicGrantFence", "AtomicFenceUnavailable", "LockedGrantView"]

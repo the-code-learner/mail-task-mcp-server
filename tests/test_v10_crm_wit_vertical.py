@@ -39,12 +39,12 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         self.proc = None
         self.caller = TrustedCaller("alice", "tenant-a")
         self.foreign = TrustedCaller("mallory", "tenant-b")
-        self.store = ContactStore(Path(self.temp.name) / "core_contacts.sqlite")
+        self.broker = PermissionBroker(Path(self.temp.name) / "plugin_grants.sqlite")
+        self.store = ContactStore(Path(self.temp.name) / "core_contacts.sqlite", broker=self.broker)
         self.store.seed_by_host(contact_id="contact_1", tenant_id="tenant-a", engagement_level=2)
         self.store.seed_by_host(contact_id="contact_2", tenant_id="tenant-a", engagement_level=5)
         self.store.seed_by_host(contact_id="contact_3", tenant_id="tenant-b", engagement_level=2)
         self.store.seed_by_host(contact_id="contact_4", tenant_id="tenant-a", engagement_level=4)
-        self.broker = PermissionBroker(Path(self.temp.name) / "plugin_grants.sqlite")
         info = subprocess.run(
             [RUNNER_BIN, "--fixture-info"],
             capture_output=True, text=True, timeout=8,
@@ -252,7 +252,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
             return self.store.commit_proposal(
                 caller=caller, contact_id=args["target"],
                 expected_revision=args["expected_revision"],
-                candidate=candidate, pre_effect=pre_effect,
+                candidate=candidate, artifact=entry.identity, pre_effect=pre_effect,
             )
 
         catalog = self.host_catalog(transport=deferred)
@@ -281,7 +281,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
             return self.store.commit_proposal(
                 caller=caller, contact_id=args["target"],
                 expected_revision=args["expected_revision"],
-                candidate=candidate, pre_effect=pre_effect,
+                candidate=candidate, artifact=entry.identity, pre_effect=pre_effect,
             )
 
         catalog = self.host_catalog(transport=deferred)

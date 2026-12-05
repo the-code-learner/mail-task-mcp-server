@@ -1,0 +1,41 @@
+name: v10 transactional grant revocation fence (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_atomic_permission_v10.py'
+      - 'src/postmaster/plugin_crm_wit_adapter_v10.py'
+      - 'tests/test_v10_atomic_permission_fence.py'
+      - 'tests/test_v10_crm_wit_vertical.py'
+      - '.github/workflows/v10-atomic-grant-fence-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite-fence:
+    name: Independent SQLite concurrent revoke/commit regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run real separate-connection SQLite concurrency/security tests
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_atomic_permission_fence.py' -v
+      - name: Existing permission and metadata regression tests
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_plugin_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_brokered_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_tool_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_extension_surfaces.py' -v
+      - name: Compile v10 isolated Python modules
+        run: |
+          python -m py_compile src/postmaster/plugin_atomic_permission_v10.py src/postmaster/plugin_crm_wit_adapter_v10.py
