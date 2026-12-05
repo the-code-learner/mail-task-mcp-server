@@ -73,9 +73,9 @@ class NativeTenantExtensionTests(unittest.TestCase):
                 self.published.append((tenant, art.plugin_id, surface.name)) or True,
             can_view=lambda caller, surface:
                 isinstance(caller, TrustedCaller)
-                and caller.principal_id in {
+                and caller.principal_id == {
                     "tenant-a": "alice", "tenant-b": "bob",
-                }.get(caller.tenant_id, ()),
+                }.get(caller.tenant_id),
             installation_active=active,
             multi_tenant=True,
         )
@@ -128,7 +128,7 @@ class NativeTenantExtensionTests(unittest.TestCase):
                 self.registry.surface(caller, "crm.contact_lookup")
         for tenant in (None, "", "../x"):
             with self.subTest(tenant=tenant), self.assertRaises(SurfaceError):
-                self.registry.install(ART_A, CONTRIB := CONTRIB_LIST(), tenant_id=tenant)
+                self.registry.install(ART_A, CONTRIB_LIST(), tenant_id=tenant)
         self.assertEqual(self.registry.revision, 0)
 
     def test_strict_registration_needs_persisted_gate_and_tenant_publish_policy(self):
