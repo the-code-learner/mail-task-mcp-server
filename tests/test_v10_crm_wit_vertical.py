@@ -190,7 +190,10 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
 
     async def call(self, catalog, *, contact="contact_1", revision=1, caller=None):
         user = caller or self.caller
-        visible = catalog.search(self.caller, "prioritize")["results"][0]
+        visible = catalog.search(self.caller, "prioritize")["results"]
+        if not visible:
+            raise CatalogDenied("plugin unavailable under persisted installation authority")
+        visible = visible[0]
         return await catalog.invoke(
             user, visible["tool_id"],
             {"target": contact, "expected_revision": revision},
