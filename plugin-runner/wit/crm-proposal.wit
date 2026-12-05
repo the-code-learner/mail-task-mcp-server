@@ -1,0 +1,9 @@
+// v10 development ABI (synthetic): Wasmtime Component Model world.
+// The guest is *not* passed contact data, Core ACLs, credentials or resource IDs.
+// Its u32 result is only an untrusted proposal and MUST be validated by Core.
+package postmaster:crm-proposal@0.1.0;
+
+world crm-proposal {
+    // Candidate priority is untrusted. Core owns all modifications.
+    export propose-priority: func(engagement-level: u32) -> u32;
+}
