@@ -27,6 +27,13 @@ jobs:
         shell: bash
         run: |
           version="$(cat VERSION)"
+          # Legacy v9 GitHub Releases feed MUST never publish a v10 artifact:
+          # already deployed v9 "latest" bootstraps do not cap major versions.
+          if [[ "$version" != 9.* ]]; then
+            echo 'is_stable=false' >> "$GITHUB_OUTPUT"
+            echo "Skipping legacy v9 release workflow for non-v9 VERSION: $version"
+            exit 0
+          fi
           if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo 'is_stable=true' >> "$GITHUB_OUTPUT"
           elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
