@@ -380,8 +380,11 @@ class CoreAuthorityLedger:
     def disable_installation_by_host(
         self, artifact: VerifiedArtifact, *, tenant_id: str,
         authorized_actor: str, user_confirmed: bool,
+        event: str = "disable",
     ) -> None:
         _host(authorized_actor, user_confirmed)
+        if event not in {"disable", "remove"}:
+            raise AuthorityDenied("unsupported lifecycle action")
         if not isinstance(artifact, VerifiedArtifact) or not _valid(tenant_id, _SUBJECT):
             raise AuthorityDenied("invalid installation identity")
         with self._broker._lock, self._broker._connect() as db:
@@ -407,7 +410,7 @@ class CoreAuthorityLedger:
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (artifact.installation_id, tenant_id, artifact.plugin_id,
                  artifact.artifact_sha256, int(installed["generation"]),
-                 int(installed["revision"]), "disable", authorized_actor,
+                 int(installed["revision"]), event, authorized_actor,
                  int(time.time())),
             )
 
