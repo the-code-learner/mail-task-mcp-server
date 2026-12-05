@@ -9,6 +9,7 @@ on:
       - '.dockerignore'
       - 'requirements.txt'
       - 'src/**'
+      - 'scripts/v10_container_mcp_smoke.py'
       - '.github/workflows/v10-oci-candidate.yml'
   workflow_dispatch:
 
@@ -49,3 +50,35 @@ jobs:
           set -eu
           docker run --rm --entrypoint python postmaster-v10-candidate:ci \
             -c "import os; from pathlib import Path; assert os.geteuid() != 0; assert not Path('/var/run/docker.sock').exists(); assert not Path('/opt/postmaster').exists(); print('candidate image security baseline OK')"
+      - name: Run real MCP Streamable HTTP protocol test in disposable container
+        run: |
+          set -eu
+          # Never mount the live /data volume or a production credentials file.
+          # /data is a fresh tmpfs owned by the non-root runtime user.
+          docker run --rm -d --name postmaster-v10-mcp-ci \
+            -p 127.0.0.1:18887:8000 \
+            --tmpfs /data:rw,mode=0700,uid=10001,gid=10001 \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            -e MAIL_EMAIL=postmaster-ci@example.invalid \
+            -e MAIL_PASSWORD=ci-dummy-do-not-use \
+            -e IMAP_HOST=imap.example.invalid \
+            -e SMTP_HOST=smtp.example.invalid \
+            -e ENABLE_SEND=false \
+            -e CONTEXT_SEMANTIC_ENABLED=false \
+            -e CONTEXT_MODEL_AUTO_PREPARE=false \
+            -e CONTEXT_DB_PATH=/data/knowledge.db \
+            -e SCHEDULER_DB_PATH=/data/scheduler.db \
+            -e MAIL_ACCOUNTS_DB_PATH=/data/mail_accounts.db \
+            -e MAIL_ACCOUNTS_KEY_PATH=/data/mail_accounts.key \
+            -e EMAIL_ANALYTICS_DB_PATH=/data/email_analytics.db \
+            -e EMAIL_ANALYTICS_KEY_PATH=/data/email_analytics.key \
+            -e RECIPIENT_POLICY_DB_PATH=/data/recipient_policy.db \
+            -e FILE_STORE_DB_PATH=/data/files.db \
+            -e FILE_STORE_ROOT=/data/files \
+            postmaster-v10-candidate:ci
+          python scripts/v10_container_mcp_smoke.py --url http://127.0.0.1:18887 --wait-seconds 90
+      - name: Destroy disposable MCP container
+        if: always()
+        run: |
+          docker stop postmaster-v10-mcp-ci >/dev/null 2>&1 || true
