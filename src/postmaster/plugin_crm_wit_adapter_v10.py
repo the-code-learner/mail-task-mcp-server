@@ -40,7 +40,7 @@ class ContactStore:
 
     def __init__(
         self, path: Path, *, broker: PermissionBroker,
-        authority_required: bool = False,
+        authority_required: bool = True,
     ) -> None:
         if type(authority_required) is not bool:
             raise TypeError("authority_required must be a boolean")
