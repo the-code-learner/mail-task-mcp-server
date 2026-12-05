@@ -95,7 +95,7 @@ class DockerWorkerController:
                 "--memory", "128m",
                 "--cpus", "0.5",
                 "--tmpfs", f"/tmp:rw,mode=0700,uid={spec.uid},gid={spec.uid},size=8m",
-                "--", spec.image_id,
+                spec.image_id,
             )
             if not re.fullmatch(r"[a-f0-9]{64}", cid):
                 raise LifecycleError("unexpected container identifier")
