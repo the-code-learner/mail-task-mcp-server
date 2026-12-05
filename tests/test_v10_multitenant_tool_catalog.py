@@ -232,7 +232,10 @@ class NativeTenantToolCatalogTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(CatalogError):
                     self.catalog.search(principal, query, cursor=token, **kwargs)
         with self.assertRaises(CatalogError):
-            self.catalog.search(A, "CRM", limit=1, cursor=token[:-1] + "0")
+            self.catalog.search(
+                A, "CRM", limit=1,
+                cursor=token[:-1] + ("0" if token[-1] != "0" else "1"),
+            )
 
     def test_anonymous_or_malformed_tenant_rejected_before_metadata(self):
         self.register_pair()
