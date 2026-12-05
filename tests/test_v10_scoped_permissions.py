@@ -67,12 +67,13 @@ class ScopedGrantIsolationTests(unittest.TestCase):
     def approve(self, identity=None, resources=("same_contact",), *,
                 scope="selected", expires_at=None):
         target = identity or self.ia
+        approver = self.tenant_a if target.tenant_id == "tenant-a" else self.tenant_b
         return self.scoped.grant_by_host(
             target, PermissionRequest("contacts", "edit"),
             scope=scope, allowed_resources=resources if scope == "selected" else (),
             visibility="none",
-            authorized_actor="alice", user_confirmed=True,
-            expires_at=expires_at,
+            authorized_actor=approver.principal_id, user_confirmed=True,
+            approver=approver, expires_at=expires_at,
         )
 
     def authenticate(self, caller: TrustedCaller, artifact: VerifiedArtifact, resource: str):
@@ -132,16 +133,28 @@ class ScopedGrantIsolationTests(unittest.TestCase):
              ("tenant-b", self.b.installation_id)],
         )
 
+    def test_scoped_host_approval_cannot_cross_tenant(self):
+        with self.assertRaises(PluginPermissionDenied):
+            self.scoped.grant_by_host(
+                self.ib, PermissionRequest("contacts", "edit"),
+                scope="selected", allowed_resources=("same_contact",),
+                authorized_actor="alice", user_confirmed=True,
+                approver=self.tenant_a,
+            )
+        self.assertEqual(self.broker._connect().execute(
+            "SELECT count(*) FROM v10_scoped_plugin_grants",
+        ).fetchone()[0], 0)
+
     def test_cross_tenant_revoke_cannot_target_other_installation(self):
         a_id = self.approve(self.ia)
         b_id = self.approve(self.ib)
         with self.assertRaises(PluginPermissionDenied):
             self.scoped.revoke_by_host(
-                self.ia, b_id, authorized_actor="alice", user_confirmed=True,
+                self.ia, b_id, authorized_actor="alice", user_confirmed=True, approver=self.tenant_a,
             )
         self.assertEqual(self.scoped.authorize(self.ib, self.request).grant_id, b_id)
         self.scoped.revoke_by_host(
-            self.ia, a_id, authorized_actor="alice", user_confirmed=True,
+            self.ia, a_id, authorized_actor="alice", user_confirmed=True, approver=self.tenant_a,
         )
         with self.assertRaises(PluginPermissionDenied):
             self.scoped.authorize(self.ia, self.request)
@@ -242,7 +255,7 @@ class ScopedGrantIsolationTests(unittest.TestCase):
                 self.ia, PermissionRequest("contacts", "edit", "contact_a"),
             ),)
             self.scoped.revoke_by_host(
-                self.ia, id, authorized_actor="alice", user_confirmed=True,
+                self.ia, id, authorized_actor="alice", user_confirmed=True, approver=self.tenant_a,
             )
             return original
         with self.assertRaises(CatalogDenied):
@@ -316,11 +329,13 @@ class ScopedGrantIsolationTests(unittest.TestCase):
                 self.ia, self.request, scope="selected",
                 allowed_resources=("same_contact",),
                 authorized_actor="plugin:com.postmaster.crm", user_confirmed=True,
+                approver=self.tenant_a,
             )
         with self.assertRaises(InvalidPluginPermission):
             self.scoped.grant_by_host(
                 self.ia, self.request, scope="plugin_only", allowed_resources=(),
                 authorized_actor="alice", user_confirmed=True,
+                approver=self.tenant_a,
             )
         with self.assertRaises(InvalidPluginPermission):
             ScopedInstallation("tenant-a", self.a.installation_id,
@@ -383,6 +398,7 @@ class ScopedGrantIsolationTests(unittest.TestCase):
             self.scoped.revoke_by_host(
                 self.ia, decision.grant_id,
                 authorized_actor="alice", user_confirmed=True,
+                approver=self.tenant_a,
             )
             sequence.append("revoke")
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -477,6 +493,7 @@ class ScopedTenantCatalogTests(unittest.IsolatedAsyncioTestCase):
             PermissionRequest("contacts", "edit"),
             scope="selected", allowed_resources=("shared_1",),
             authorized_actor=self.callers[tenant_id].principal_id, user_confirmed=True,
+            approver=self.callers[tenant_id],
         )
 
     async def invoke(self, tenant_id):
