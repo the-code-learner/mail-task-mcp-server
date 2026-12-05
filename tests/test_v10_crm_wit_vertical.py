@@ -281,7 +281,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
             return self.store.commit_proposal(
                 caller=caller, contact_id=args["target"],
                 expected_revision=args["expected_revision"],
-                candidate=candidate, pre_effect=pre_effect,
+                candidate=candidate, artifact=entry.identity, pre_effect=pre_effect,
             )
 
         catalog = self.host_catalog(transport=deferred)
