@@ -16,6 +16,7 @@ import unittest
 
 from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
 from postmaster.plugin_crm_wit_adapter_v10 import ContactStore
+from postmaster.plugin_brokered_catalog_v10 import BrokeredToolHost
 from postmaster.plugin_permissions_v10 import (
     PermissionBroker, PermissionRequest, PluginIdentity,
     PluginPermissionDenied, InvalidPluginPermission,
@@ -24,7 +25,7 @@ from postmaster.plugin_scoped_permissions_v10 import (
     ScopedPermissionBroker, ScopedInstallation, ScopedPermissionDecision,
 )
 from postmaster.plugin_tool_catalog_v10 import (
-    CatalogDenied, TrustedCaller, VerifiedArtifact,
+    CatalogDenied, TrustedCaller, VerifiedArtifact, ToolDeclaration,
 )
 
 
@@ -401,6 +402,116 @@ class ScopedGrantIsolationTests(unittest.TestCase):
             self.scoped.authorize(
                 self.ia, PermissionRequest("contacts", "edit", "contact_a"),
             )
+
+
+class ScopedTenantCatalogTests(unittest.IsolatedAsyncioTestCase):
+    """Two per-tenant progressive catalogs use ONE scoped grant ledger."""
+
+    async def asyncSetUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.broker = PermissionBroker(Path(temp.name) / "grants.sqlite")
+        self.authority = CoreAuthorityLedger(self.broker)
+        self.scoped = ScopedPermissionBroker(self.broker)
+        self.artifacts = {
+            "tenant-a": VerifiedArtifact("com.postmaster.crm", "inst_tenantA123", "a" * 64),
+            "tenant-b": VerifiedArtifact("com.postmaster.crm", "inst_tenantB123", "a" * 64),
+        }
+        self.callers = {
+            "tenant-a": TrustedCaller("alice", "tenant-a"),
+            "tenant-b": TrustedCaller("bob", "tenant-b"),
+        }
+        self.calls = []
+        declarations = [ToolDeclaration(
+            export_name="propose_priority",
+            title="CRM prioritize",
+            purpose="Isolated contact proposal by tenant",
+            category="crm", risk="write",
+            required_capabilities=("contacts.edit",),
+            input_schema={
+                "type": "object",
+                "properties": {"target": {"type": "string", "minLength": 3}},
+                "required": ["target"], "additionalProperties": False,
+            },
+        )]
+        self.catalogs = {}
+        for tenant_id, artifact in self.artifacts.items():
+            caller = self.callers[tenant_id]
+            self.authority.activate_installation_by_host(
+                artifact, tenant_id=tenant_id, generation=1,
+                authorized_actor=caller.principal_id, user_confirmed=True,
+            )
+
+            async def dispatch(actor, entry, args, pre_effect):
+                pre_effect()
+                self.calls.append((actor.tenant_id, entry.identity.installation_id))
+                return {"tenant": actor.tenant_id, "installation": entry.identity.installation_id}
+
+            host = BrokeredToolHost(
+                broker=self.broker,
+                tenant_of_installation=lambda entry, tenant=tenant_id: tenant,
+                can_discover=lambda actor, entry, principal=caller.principal_id:
+                    actor.principal_id == principal,
+                actor_may_invoke=lambda actor, entry: True,
+                resource_for_capability=lambda actor, entry, request, args: args.get("target"),
+                actor_resource_acl=lambda actor, entry, request, decision:
+                    request.resource_id == "shared_1",
+                audit=lambda event, actor, entry: None,
+                dispatch_to_runner=dispatch,
+                scoped_broker=self.scoped,
+                installation_generation=lambda entry: 1,
+                installation_active=lambda actor, entry:
+                    self.authority.is_active_installation(
+                        entry.identity, tenant_id=actor.tenant_id, generation=1,
+                    ),
+            )
+            catalog = host.catalog()
+            catalog.register(artifact, declarations)
+            self.catalogs[tenant_id] = catalog
+
+    def grant(self, tenant_id):
+        return self.scoped.grant_by_host(
+            ScopedInstallation.from_host(
+                tenant_id, self.artifacts[tenant_id], 1,
+            ),
+            PermissionRequest("contacts", "edit"),
+            scope="selected", allowed_resources=("shared_1",),
+            authorized_actor=self.callers[tenant_id].principal_id, user_confirmed=True,
+        )
+
+    async def invoke(self, tenant_id):
+        caller = self.callers[tenant_id]
+        catalog = self.catalogs[tenant_id]
+        item = catalog.search(caller, "CRM")["results"][0]
+        return await catalog.invoke(
+            caller, item["tool_id"], {"target": "shared_1"}, item["schema_digest"],
+        )
+
+    async def test_identical_code_two_tenant_catalogs_different_grants(self):
+        self.grant("tenant-a")
+        self.assertEqual((await self.invoke("tenant-a"))["tenant"], "tenant-a")
+        with self.assertRaises(CatalogDenied):
+            await self.invoke("tenant-b")
+        self.assertEqual(self.calls, [("tenant-a", "inst_tenantA123")])
+        self.assertEqual(
+            self.catalogs["tenant-a"].search(self.callers["tenant-b"], "CRM")["results"], [],
+        )
+        self.grant("tenant-b")
+        self.assertEqual((await self.invoke("tenant-b"))["tenant"], "tenant-b")
+        self.assertEqual(len(self.calls), 2)
+
+    async def test_disabling_tenant_a_hides_stale_metadata_not_tenant_b(self):
+        self.grant("tenant-a")
+        self.grant("tenant-b")
+        self.authority.disable_installation_by_host(
+            self.artifacts["tenant-a"], tenant_id="tenant-a",
+            authorized_actor="alice", user_confirmed=True,
+        )
+        self.assertEqual(
+            self.catalogs["tenant-a"].search(self.callers["tenant-a"], "CRM")["results"], [],
+        )
+        self.assertEqual((await self.invoke("tenant-b"))["tenant"], "tenant-b")
+        self.assertEqual(self.calls, [("tenant-b", "inst_tenantB123")])
 
 
 if __name__ == "__main__":
