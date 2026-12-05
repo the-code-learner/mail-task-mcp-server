@@ -154,7 +154,7 @@ class ToolCatalogV10Tests(unittest.TestCase):
              "properties": {"data": {"type": "string", "pattern": "(a+)+"}}},
             {"type": "array", "items": {"type": "string"}},
         ):
-            with self.subTest(schema=bad), self.assertRaises((CatalogError, TypeError)):
+            with self.subTest(schema=bad), self.assertRaises(CatalogError):
                 self.catalog.register(self.identity, [declaration(schema=bad)])
             self.assertEqual(self.catalog.revision, 0)
 
@@ -263,6 +263,16 @@ class ToolCatalogV10Tests(unittest.TestCase):
         ))
         self.assertTrue(result["ok"])
         self.assertEqual(len(self.audit), 1)
+
+    def test_malformed_tool_ids_and_schema_digest_are_safe_denials(self):
+        self.register()
+        for bad in (None, 42, [], {}, True):
+            with self.subTest(tool_id=bad), self.assertRaises(CatalogDenied):
+                self.catalog.describe(self.caller, bad)
+            with self.subTest(digest=bad), self.assertRaises(CatalogError):
+                asyncio.run(self.catalog.invoke(
+                    self.caller, "inst_abc12345678:update_lead", {"lead_id": "ok"}, bad
+                ))
 
     def test_background_or_unverified_tools_are_not_implicitly_approved(self):
         # The registry has no default wildcard policy and no self-approving
