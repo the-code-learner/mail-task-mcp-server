@@ -68,7 +68,7 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
             installation_generation=lambda entry:
                 self.prepared.get(entry.identity.artifact_sha256, 1),
         )
-        self.catalog = host.catalog()
+        self.catalog = host.catalog(multi_tenant=True)
         self.surfaces = SurfaceRegistry(
             [Surface(
                 name="crm.contact.updated", kind="event", version=1,
@@ -293,7 +293,7 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
             installation_generation=lambda entry:
                 self.prepared.get(entry.identity.artifact_sha256, 1),
         )
-        self.catalog = host.catalog()
+        self.catalog = host.catalog(multi_tenant=True)
         self.manager.catalog = self.catalog
         self.publish()
         self.grant(self.old)

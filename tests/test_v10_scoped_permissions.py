@@ -483,8 +483,8 @@ class ScopedTenantCatalogTests(unittest.IsolatedAsyncioTestCase):
                         entry.identity, tenant_id=actor.tenant_id, generation=1,
                     ),
             )
-            catalog = host.catalog()
-            catalog.register(artifact, declarations)
+            catalog = host.catalog(multi_tenant=True)
+            catalog.register(artifact, declarations, tenant_id=tenant_id)
             self.catalogs[tenant_id] = catalog
 
     def grant(self, tenant_id):
