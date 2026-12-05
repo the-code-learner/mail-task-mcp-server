@@ -1,0 +1,33 @@
+# DESIGN-ONLY EXAMPLE — DO NOT DEPLOY / IMAGE AND DIGEST ARE PLACEHOLDERS.
+# Follow docs/v10-migration-safety-draft.md. Exact volume name must be found
+# on the RUNNING latest-beta Portainer stack before substituting anything.
+# Compose x- keys are extensions; there is no deployable version: root key.
+x-postmaster-deployment:
+  schema: 2
+  status: "architecture-draft-not-for-production"
+  required_migration: "v9-state-inventory-verified-backup-dry-run-and-explicit-cutover-approval"
+
+services:
+  postmaster:
+    # Must be replaced with a REAL, published, verified immutable digest.
+    image: "ghcr.io/OWNER/postmaster-mcp@sha256:REPLACE_WITH_VERIFIED_IMAGE_DIGEST"
+    restart: unless-stopped
+    ports:
+      - "8787:8000"
+    environment:
+      TZ: Europe/Rome
+      # Real v10 configuration/credentials are NOT specified here.
+      # Old v9 runtime-control preferences may be stored in mcp_code:
+      # migration must relocate them to persistent v10 data/config.
+    volumes:
+      - existing_postmaster_data:/data
+    security_opt:
+      - no-new-privileges:true
+    # Intentionally no Docker socket and no in-container source downloader.
+    # Plugin runtime design and secure update controller are separate tasks.
+
+volumes:
+  existing_postmaster_data:
+    external: true
+    # Replace ONLY after inspecting actual stack/container mounts.
+    name: "REPLACE_WITH_INSPECTED_ACTUAL_MCP_DATA_VOLUME_NAME"
