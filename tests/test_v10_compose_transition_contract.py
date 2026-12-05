@@ -27,8 +27,8 @@ class ComposeTransitionTests(unittest.TestCase):
         old = LEGACY.read_text(encoding="utf-8")
         self.assertIn("DEPRECATED", old.splitlines()[0])
         self.assertIn("v9.x", old.splitlines()[0])
-        self.assertEqual(_v9_payload(old), PRIMARY.read_text(encoding="utf-8")
-                         if self._major() < 10 else _v9_payload(old))
+        if self._major() < 10:
+            self.assertEqual(_v9_payload(old), PRIMARY.read_text(encoding="utf-8"))
         self.assertIn("POSTMASTER_VERSION: latest", old)
         self.assertIn("mcp_data:", old)
         self.assertIn("mcp_code:", old)
