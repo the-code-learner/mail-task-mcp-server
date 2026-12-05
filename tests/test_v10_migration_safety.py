@@ -106,6 +106,21 @@ class V10MigrationFoundationTests(unittest.TestCase):
         with self.assertRaises(MigrationSafetyError):
             inventory(self.roots)
 
+    def test_v9_current_release_symlink_is_preserved_safely(self):
+        releases = self.code / "releases" / "v9.8.12-beta.3"
+        releases.mkdir(parents=True)
+        (releases / "VERSION").write_text("9.8.12-beta.3", encoding="utf-8")
+        (self.code / "current").symlink_to(releases, target_is_directory=True)
+        records, counts = inventory(self.roots)
+        self.assertTrue(any(x["path"] == "current" and x["kind"] == "symlink"
+                            for x in records))
+        dest = self.root / "backup"
+        create_offline_backup(self.roots, dest, stopped_confirmed=True)
+        current = dest / "code" / "current"
+        self.assertTrue(current.is_symlink())
+        self.assertEqual((current / "VERSION").read_text(), "9.8.12-beta.3")
+        self.assertTrue(verify_backup(dest)["ok"])
+
     def test_json_inventory_output_does_not_leak_names_or_secrets(self):
         from contextlib import redirect_stdout
         from io import StringIO
