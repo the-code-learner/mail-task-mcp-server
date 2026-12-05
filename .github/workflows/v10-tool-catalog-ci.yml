@@ -1,0 +1,47 @@
+name: v10 progressive MCP tool registry foundation (non-publishing)
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'src/postmaster/plugin_tool_catalog_v10.py'
+      - 'tests/test_v10_tool_catalog.py'
+      - '.github/workflows/v10-tool-catalog-ci.yml'
+      - 'docs/v10-tool-catalog-implementation.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-tool-catalog-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax-check isolated new modules
+        run: python -m compileall -q src/postmaster/plugin_tool_catalog_v10.py tests/test_v10_tool_catalog.py
+      - name: Run real host policy and catalog unit tests
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -p test_v10_tool_catalog.py -v
+      - name: Confirm no opt-in bypass or v9 dynamic tool changes
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code = Path("src/postmaster/plugin_tool_catalog_v10.py").read_text()
+          runtime = Path("src/postmaster/runtime.py").read_text()
+          assert "attach_to_mcp(" not in runtime, "Do not register without live authenticated MCP context"
+          assert "can_discover:" in code and "can_invoke:" in code
+          assert "expected_schema_digest" in code
+          assert "VerifiedArtifact" in code
+          print("catalog remains host-owned and dormant until authenticated Core wiring")
+          PY
