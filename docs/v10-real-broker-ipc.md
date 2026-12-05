@@ -6,7 +6,9 @@ Parent: permission policy PR #135, security gate #136, container boundary PR #13
 
 This branch starts from the draft Permission Broker branch and adds `plugin_ipc_gateway_v10.py` — a **trusted host-side** Unix socket gateway. It reads Linux `SO_PEERCRED` to map a dedicated plugin UID to supervisor-configured `PluginIdentity` (ID + exact artifact SHA-256). A plugin request contains only `service`, `operation` and an opaque resource selector. The gateway rejects extra fields such as caller-supplied plugin IDs, never allows grant/revoke over IPC, and only dispatches host-registered typed adapters after checking the actual SQLite-backed `PermissionBroker`.
 
-CI creates a fresh synthetic SQLite permission ledger; its host fixture grants **only** `knowledge.memories.read` for `memory-allowed` (no user data). A fake plugin runs in a Docker container with `--network none`, read-only rootfs, dropped capabilities, no core `/data` or Docker socket. It verifies selected memory read succeeds, another memory is denied, editing and outbound networking are not exposed, raw SQLite operations are invalid, a forged identity is rejected, and an unregistered OS UID is denied. No real mail, phone, Modal API or production credentials are used.
+CI creates a fresh synthetic SQLite permission ledger; its host fixture grants **only** `knowledge.memories.read` for `memory-allowed` (no user data). The host mock adapter **revokes the grant immediately after the first allowed response**, so the next request for the *same* resource is denied by the real ledger. Grants also remain pinned to the exact artifact hash by the underlying Permission Broker tests.
+
+A fake plugin runs in a Docker container with `--network none`, read-only rootfs, dropped capabilities, no core `/data` or Docker socket. It verifies selected memory read succeeds, another memory is denied, editing and outbound networking are not exposed, raw SQLite operations are invalid, a forged identity is rejected, and an unregistered OS UID is denied. No real mail, phone, Modal API or production credentials are used.
 
 ## Security limitations blocking production
 
