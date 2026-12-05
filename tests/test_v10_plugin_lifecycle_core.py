@@ -114,7 +114,10 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
     def publish(self, artifact=None, previous=None, generation=None, contributions=None):
         target = artifact or self.old
         return self.manager.publish(
-            target, generation=generation or self.prepared[target.artifact_sha256],
+            target, generation=(
+                generation if generation is not None
+                else self.prepared.get(target.artifact_sha256, 1)
+            ),
             tools=self.tools,
             contributions=self.contributions if contributions is None else contributions,
             previous=previous,
