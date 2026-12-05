@@ -37,6 +37,22 @@ SOCKET = "unix:///run/user/1000/docker.sock"
 def command(argv: list[str], timeout: int = 70) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
 
+def diagnostic_lines(output: str) -> None:
+    """Only print safe, bounded runtime failure diagnostics from CI fixtures."""
+    triggers = ("error", "failed", "denied", "permitted", "rootlesskit",
+                "cannot clone", "unshare", "mount:", "namespace", "writable")
+    allowed = []
+    for line in output.splitlines():
+        if any(word in line.lower() for word in triggers):
+            # No real secrets are passed to this workflow, but avoid echoing
+            # any URI/password text emitted by a third-party image anyway.
+            if any(word in line.lower() for word in ("password", "token=", "authorization:")):
+                continue
+            allowed.append(line[:220])
+    for item in allowed[-6:]:
+        print("CI_RUNTIME_DIAGNOSTIC:", item, flush=True)
+
+
 def diagnostic(output: str) -> str:
     """Bounded, standardized error categories; no untrusted verbose logs."""
     s = output.lower()
@@ -102,6 +118,7 @@ def check_nested_docker(name: str) -> tuple[str, str]:
         time.sleep(0.75)
     if not ready:
         logs = command(["docker", "logs", "--tail", "35", name], 8)
+        diagnostic_lines(logs.stdout + logs.stderr)
         return "daemon_unavailable", diagnostic(last + logs.stdout + logs.stderr)
 
     # Run two distinct nested containers to test no shared writable /tmp marker
@@ -111,6 +128,7 @@ def check_nested_docker(name: str) -> tuple[str, str]:
     for script in (INNER_SENTINEL, INNER_VERIFY):
         attempt = command(inner + [script], 100)
         if attempt.returncode != 0:
+            diagnostic_lines(attempt.stdout + attempt.stderr)
             return "nested_launch_failed", diagnostic(attempt.stdout + attempt.stderr)
     return "nested_verified", "two_inner_containers_separate_and_no_host_mounts"
 
@@ -134,9 +152,12 @@ def probe_docker_rootless(profile: str) -> dict:
         try:
             launch = command(
                 ["docker", "run", *options, "docker:29-dind-rootless",
-                 "--host=" + SOCKET, "--storage-driver=vfs"], 45
+                 # Explicit dockerd bypasses image entrypoint's default TCP
+                 # listener on 2375/2376. Only a private Unix socket is used.
+                 "dockerd", "--host=" + SOCKET, "--storage-driver=vfs"], 45
             )
             if launch.returncode:
+                diagnostic_lines(launch.stdout + launch.stderr)
                 return result("docker-rootless", profile, "outer_launch_failed",
                               diagnostic(launch.stdout + launch.stderr))
             status, reason = check_nested_docker(name)
@@ -181,6 +202,7 @@ def probe_podman_rootless(profile: str) -> dict:
                   for script in (INNER_SENTINEL, INNER_VERIFY)]
         attempt = command([*base, "-lc", " && ".join(checks)], 220)
         if attempt.returncode:
+            diagnostic_lines(attempt.stdout + attempt.stderr)
             return result("podman-rootless", profile, "nested_launch_failed",
                           diagnostic(attempt.stdout + attempt.stderr))
         return result("podman-rootless", profile, "nested_verified",
