@@ -56,6 +56,8 @@ python scripts/v10_migration_safety.py \
   --stopped-confirmed
 ```
 
+The original v9 YAML creates `/opt/postmaster/current` as a symlink into `/opt/postmaster/releases`. The backup tool preserves **internal-volume symlinks** as relocated relative symlinks and refuses links that escape source volumes. Never follow the old absolute symlink into the live source after restoring.
+
 4. **Independently verify** the offline backup (with the same secured offline access) before migrating:
 
 ```bash
