@@ -142,7 +142,12 @@ class ContactStore:
         # Host policy checks actual caller, resource ACL and catalog incarnation.
         # This is deliberately BEFORE SQLite write-reservation: broker grant
         # operations hold a Python lock while waiting for a SQLite write lock.
-        decisions = pre_effect()
+        try:
+            decisions = pre_effect()
+        except PluginPermissionDenied as exc:
+            # Lifecycle disable/remove/replace atomically revokes grants.
+            # Do not expose internal PermissionBroker exceptions to Core users.
+            raise CatalogDenied("Core plugin grant revoked before mutation") from exc
         if (
             not isinstance(decisions, tuple) or len(decisions) != 1
             or decisions[0].service != "contacts"
