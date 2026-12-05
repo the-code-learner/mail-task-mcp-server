@@ -10,6 +10,10 @@ The controller can start Docker containers with read-only rootfs, no network, dr
 
 GitHub Actions exercises this with a signal-handling synthetic worker, starting alpha and beta with distinct UIDs, stopping beta while alpha stays active, then stopping alpha and replacing its artifact identity only after verified exit. Unit tests include failure injection for refused/failed stop and unconfirmed process exit. CI uses ephemeral runner Docker, no production data or Modal tokens.
 
+## GitHub Actions evidence
+
+Workflow `v10-docker-lifecycle-ci.yml` has passed on real Docker runner (run **47559662745**). Five lifecycle unit tests passed; the integration launched three real worker containers, verified three process exits, kept distinct Linux UIDs and confirmed the UID could be used for a changed artifact only after verified retirement. The test additionally reads each *running container's* Docker `inspect` configuration to confirm network mode `none`, read-only rootfs, dropped capabilities, no-new-privileges, nonroot UID, RAM/PID quotas, and absence of privileged host mounts.
+
 ## Security / architecture limitations — do NOT ship
 
 This controller has **Docker daemon administrator powers**. It is not part of Postmaster's unprivileged OCI image, nor exposed through MCP. **Never mount /var/run/docker.sock into Postmaster core or any plugin**, and never let untrusted extensions submit their own Docker arguments, image IDs, shell commands or registration requests.
