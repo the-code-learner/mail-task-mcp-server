@@ -1,0 +1,78 @@
+name: v10 multi-plugin supervisor container isolation (no publish)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - feat/v10-plugin-real-broker-ipc
+    paths:
+      - 'src/postmaster/plugin_supervisor_registry_v10.py'
+      - 'src/postmaster/plugin_ipc_gateway_v10.py'
+      - 'tests/v10_multi_plugin_*'
+      - 'docker/Dockerfile.multi-plugin-ci'
+      - '.github/workflows/v10-multi-plugin-supervisor-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  multi-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run supervisor unit tests
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -p test_v10_supervisor_registry.py -v
+      - name: Build unprivileged fake-worker image
+        run: docker build -f docker/Dockerfile.multi-plugin-ci -t postmaster-multi-worker-probe:ci .
+      - name: Prove two isolated workers and host-driven disable with actual broker
+        run: |
+          set -euo pipefail
+          TEST_DIR="$RUNNER_TEMP/postmaster-multi-worker"
+          mkdir -p "$TEST_DIR"
+          chmod 0755 "$TEST_DIR"
+          python tests/v10_multi_plugin_host_fixture.py \
+            --socket "$TEST_DIR/broker.sock" \
+            --ledger "$TEST_DIR/permissions.db" \
+            > "$TEST_DIR/host.log" 2>&1 &
+          HOST_PID=$!
+          trap 'kill "$HOST_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 50); do
+            test -S "$TEST_DIR/broker.sock" && break
+            sleep 0.2
+          done
+          test -S "$TEST_DIR/broker.sock"
+          for entry in "10002 alpha" "10003 beta" "10002 alpha-after-beta-disabled"; do
+            read -r uid role <<< "$entry"
+            docker run --rm \
+              --user "$uid:$uid" \
+              --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges \
+              --pids-limit 64 --memory 128m --cpus 0.5 \
+              --tmpfs "/tmp:rw,mode=0700,uid=$uid,gid=$uid,size=8m" \
+              --mount "type=bind,src=$TEST_DIR,dst=/run/postmaster-broker,readonly" \
+              -e "TEST_ROLE=$role" \
+              postmaster-multi-worker-probe:ci
+          done
+          # A third UID cannot impersonate an installed plugin.
+          python - "$TEST_DIR/broker.sock" <<'PY'
+          import json, os, socket, sys
+          assert os.geteuid() not in (10002,10003)
+          with socket.socket(socket.AF_UNIX) as conn:
+              conn.settimeout(4)
+              conn.connect(sys.argv[1])
+              conn.sendall(json.dumps({"service":"knowledge.memories",
+                  "operation":"read","resource_id":"memory-alpha"}).encode()+b"\n")
+              reply=json.loads(conn.makefile("rb").readline(65536))
+          assert reply=={"ok":False,"error":"unauthorized_peer"},reply
+          print("Unregistered UID refused")
+          PY
+          wait "$HOST_PID"
+          echo "Two independent worker identities validated, synthetic only"
+      - name: Print synthetic host startup diagnostics on failure
+        if: failure()
+        run: |
+          test ! -f "$RUNNER_TEMP/postmaster-multi-worker/host.log" || tail -50 "$RUNNER_TEMP/postmaster-multi-worker/host.log"
