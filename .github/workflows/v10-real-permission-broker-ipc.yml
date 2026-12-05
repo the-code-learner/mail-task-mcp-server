@@ -62,3 +62,9 @@ jobs:
           PY
           wait "$HOST_PID"
           echo "Real broker IPC regression passed (synthetic only)"
+      - name: Synthetic gateway diagnostic on failure
+        if: failure()
+        run: |
+          echo "Synthetic broker startup diagnostic only:"
+          test ! -f "$RUNNER_TEMP/postmaster-v10-real-broker/host.log" || tail -70 "$RUNNER_TEMP/postmaster-v10-real-broker/host.log"
+          echo "No repository secrets or production state accessed by this fixture."
