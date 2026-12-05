@@ -9,6 +9,9 @@ on:
       - 'src/postmaster/plugin_crm_wit_adapter_v10.py'
       - 'src/postmaster/plugin_runner_ipc_v10.py'
       - 'tests/test_v10_crm_wit_vertical.py'
+      - 'src/postmaster/plugin_extension_surfaces_v10.py'
+      - 'src/postmaster/plugin_lifecycle_core_v10.py'
+      - 'tests/test_v10_multitenant_extension_surfaces.py'
       - '.github/workflows/v10-crm-wit-vertical-ci.yml'
   workflow_dispatch:
 
@@ -65,6 +68,8 @@ jobs:
         run: cargo run --manifest-path plugin-runner/Cargo.toml -- --self-test
       - name: Tenant/installation scoped grant regression
         run: python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+      - name: Native shared extension registry and tenant/Core lifecycle regression
+        run: python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
       - name: Real Python Core + WIT CRM + permission broker integration
         env:
           POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
