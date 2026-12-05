@@ -76,8 +76,11 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 required_capability="contacts.edit",
             )],
             can_publish=lambda identity, surface: True,
-            can_view=lambda caller, surface: True,
+            can_view=lambda caller, surface:
+                isinstance(caller, TrustedCaller) and caller.tenant_id == "tenant-a",
             installation_active=lambda entry: self.holder["manager"].surface_gate(entry),
+            can_publish_tenant=lambda tenant, identity, surface: tenant == "tenant-a",
+            multi_tenant=True,
         )
 
         def retire_runner(artifact):

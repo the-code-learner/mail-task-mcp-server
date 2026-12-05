@@ -80,7 +80,11 @@ class CorePluginLifecycle:
     def surface_gate(self, entry: object) -> bool:
         """Pass to SurfaceRegistry(installation_active=...)."""
         from .plugin_extension_surfaces_v10 import ActiveContribution
-        return isinstance(entry, ActiveContribution) and self.is_active(entry.identity)
+        return (
+            isinstance(entry, ActiveContribution)
+            and (entry.tenant_id is None or entry.tenant_id == self.tenant_id)
+            and self.is_active(entry.identity)
+        )
 
     def publish(
         self, artifact: VerifiedArtifact, *,
@@ -130,7 +134,10 @@ class CorePluginLifecycle:
                     tenant_id=self.tenant_id if self.catalog.multi_tenant else None,
                 )
                 if self.surfaces is not None and contributions:
-                    self.surfaces.install(artifact, contributions)
+                    self.surfaces.install(
+                        artifact, contributions,
+                        tenant_id=self.tenant_id if self.surfaces.multi_tenant else None,
+                    )
             except Exception as exc:
                 # The installation may be partially published. Durable disable
                 # is the first safety-critical compensation.
@@ -147,7 +154,9 @@ class CorePluginLifecycle:
                     artifact, tenant_id=self.tenant_id if self.catalog.multi_tenant else None,
                 )
                 if self.surfaces is not None:
-                    self.surfaces.retire(artifact)
+                    self.surfaces.retire(
+                        artifact, tenant_id=self.tenant_id if self.surfaces.multi_tenant else None,
+                    )
                 raise LifecycleProjectionError(
                     "installation disabled because metadata publication failed"
                 ) from exc
@@ -184,7 +193,9 @@ class CorePluginLifecycle:
                     artifact, tenant_id=self.tenant_id if self.catalog.multi_tenant else None,
                 )
             if self.surfaces is not None:
-                self.surfaces.retire(artifact)
+                self.surfaces.retire(
+                        artifact, tenant_id=self.tenant_id if self.surfaces.multi_tenant else None,
+                    )
             try:
                 self._runner_retire(artifact)
             except Exception as exc:

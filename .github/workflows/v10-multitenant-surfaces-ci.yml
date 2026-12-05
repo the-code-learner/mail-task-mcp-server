@@ -1,0 +1,51 @@
+name: v10 native multi-tenant extension surfaces (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_extension_surfaces_v10.py'
+      - 'src/postmaster/plugin_lifecycle_core_v10.py'
+      - 'tests/test_v10_multitenant_extension_surfaces.py'
+      - 'tests/test_v10_plugin_lifecycle_core.py'
+      - '.github/workflows/v10-multitenant-surfaces-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-native-tenant-surfaces-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  surfaces:
+    name: Shared tenant event/filter/guard/service/UI metadata + durable lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native tenant-keyed extension and Core lifecycle security
+        run: python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
+      - name: Existing extension registry and plugin lifecycle regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_extension_surfaces.py' -v
+          python -m unittest discover -s tests -p 'test_v10_plugin_lifecycle_core.py' -v
+          python -m unittest discover -s tests -p 'test_v10_multitenant_tool_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Static guard v9 remains untouched and no guest code loads
+        run: |
+          python -m py_compile src/postmaster/plugin_extension_surfaces_v10.py src/postmaster/plugin_lifecycle_core_v10.py tests/test_v10_multitenant_extension_surfaces.py
+          python - <<'PY'
+          from pathlib import Path
+          code = Path("src/postmaster/plugin_extension_surfaces_v10.py").read_text()
+          assert "multi_tenant" in code and "authorize_dispatch" in code
+          assert "plugin_extension_surfaces_v10" not in Path("src/postmaster/server.py").read_text()
+          assert "plugin_extension_surfaces_v10" not in Path("src/postmaster/runtime.py").read_text()
+          print("v10 metadata-only extension registry remains opt-in")
+          PY
