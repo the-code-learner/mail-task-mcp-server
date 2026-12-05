@@ -9,12 +9,12 @@
 //! guest Wasm resources; a separate container-wide cgroup and host I/O
 //! resource budgets are still required for production.
 
-use anyhow::{Context, Result, bail};
+use wasmtime::error::Context as _;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{Config, Engine, Error, Result, Store, StoreLimits, StoreLimitsBuilder};
 
 pub const DEFAULT_LINEAR_MEMORY_BYTES: usize = 32 * 1024 * 1024;
 pub const DEFAULT_FUEL: u64 = 10_000_000;
@@ -59,7 +59,7 @@ impl SandboxLimits {
             || self.max_tables == 0
             || self.max_tables > 128
         {
-            bail!("invalid sandbox limits");
+            return Err(Error::msg("invalid sandbox limits"));
         }
         Ok(())
     }
@@ -127,12 +127,12 @@ impl RunnerEngine {
         if !valid_plugin_id(artifact.plugin_id)
             || !valid_installation_id(artifact.installation_id)
         {
-            bail!("invalid plugin/installation identity");
+            return Err(Error::msg("invalid plugin/installation identity"));
         }
         if artifact.component_bytes.is_empty()
             || artifact.component_bytes.len() > MAX_COMPONENT_BYTES
         {
-            bail!("invalid component size");
+            return Err(Error::msg("invalid component size"));
         }
         if artifact.expected_sha256.len() != 64
             || !artifact
@@ -140,16 +140,16 @@ impl RunnerEngine {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
-            bail!("invalid expected artifact digest");
+            return Err(Error::msg("invalid expected artifact digest"));
         }
         let calculated = format!("{:x}", Sha256::digest(artifact.component_bytes));
         if calculated != artifact.expected_sha256 {
-            bail!("component digest mismatch");
+            return Err(Error::msg("component digest mismatch"));
         }
         if self.plugins.iter().any(|(id, entry)| {
             id != artifact.installation_id && entry.identity.plugin_id == artifact.plugin_id
         }) {
-            bail!("plugin already registered under another installation");
+            return Err(Error::msg("plugin already registered under another installation"));
         }
         let component = Component::from_binary(&self.engine, artifact.component_bytes)
             .context("artifact is not a valid Wasm component")?;
@@ -199,7 +199,7 @@ impl RunnerEngine {
             .get(installation_id)
             .context("plugin is not installed")?;
         if entry.identity.artifact_sha256 != digest {
-            bail!("stale plugin artifact");
+            return Err(Error::msg("stale plugin artifact"));
         }
         let limits = StoreLimitsBuilder::new()
             .memory_size(self.limits.linear_memory_bytes)
