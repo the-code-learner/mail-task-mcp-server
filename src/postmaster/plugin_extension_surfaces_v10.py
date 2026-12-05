@@ -120,7 +120,7 @@ class SurfaceRegistry:
     def install(self, identity: VerifiedArtifact, declarations: Sequence[Contribution]) -> int:
         if not isinstance(identity, VerifiedArtifact):
             raise SurfaceError("verified artifact required")
-        if not isinstance(declarations, (list, tuple)) or len(declarations) > 256:
+        if not isinstance(declarations, (list, tuple)) or not 1 <= len(declarations) <= 256:
             raise SurfaceError("invalid contribution count")
         names: set[str] = set()
         prepared: list[tuple[Surface, Contribution]] = []
