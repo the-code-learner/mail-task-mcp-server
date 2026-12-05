@@ -16,7 +16,7 @@ from postmaster.plugin_permissions_v10 import (
     PermissionBroker, PermissionRequest, PluginIdentity,
 )
 
-WORKER = PluginIdentity("com.postmaster.ci_probe", "c" * 64)
+WORKER = PluginIdentity("com.postmaster.ci-probe", "c" * 64)
 
 
 def main() -> None:
