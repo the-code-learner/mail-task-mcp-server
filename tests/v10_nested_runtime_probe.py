@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -161,26 +162,29 @@ def podman_base(profile: str) -> list[str]:
             "--tmpfs", "/run/user/10002:rw,mode=0700,uid=10002,gid=10002,size=64m",
             "--tmpfs", "/home/pmprobe:rw,mode=0700,uid=10002,gid=10002,size=512m",
         ]
-    return options + ["postmaster-nested-podman:ci"]
+    return options + ["--entrypoint", "/bin/sh", "postmaster-nested-podman:ci"]
 
 def probe_podman_rootless(profile: str) -> dict:
     name = "pm-v10-nest-podman-" + profile
     base = podman_base(profile)
     try:
-        # Podman is daemonless, so test actual nested execution directly.
-        for script in (INNER_SENTINEL, INNER_VERIFY):
-            attempt = command(
-                [*base, "--storage-driver=vfs",
-                 "--root=/home/pmprobe/.local/share/containers/storage",
-                 "--runroot=/run/user/10002/containers", "run", "--rm",
-                 "--network", "none", ALPINE, "sh", "-c", script],
-                130
-            )
-            if attempt.returncode:
-                return result("podman-rootless", profile, "nested_launch_failed",
-                              diagnostic(attempt.stdout + attempt.stderr))
+        # A single outer container invokes two inner workers sequentially.
+        # This proves their ephemeral filesystems are separate on one
+        # shared Podman storage namespace, rather than across new outers.
+        podman_prefix = [
+            "podman", "--storage-driver=vfs",
+            "--root=/home/pmprobe/.local/share/containers/storage",
+            "--runroot=/run/user/10002/containers",
+            "run", "--rm", "--network", "none", ALPINE, "sh", "-c"
+        ]
+        checks = [shlex.join(podman_prefix + [script])
+                  for script in (INNER_SENTINEL, INNER_VERIFY)]
+        attempt = command([*base, "-lc", " && ".join(checks)], 220)
+        if attempt.returncode:
+            return result("podman-rootless", profile, "nested_launch_failed",
+                          diagnostic(attempt.stdout + attempt.stderr))
         return result("podman-rootless", profile, "nested_verified",
-                      "two_inner_containers_separate_and_no_host_mounts")
+                      "two_inner_containers_in_same_outer_and_no_host_mounts")
     except subprocess.TimeoutExpired:
         return result("podman-rootless", profile, "timed_out", "deadline_exceeded")
     finally:
@@ -261,7 +265,7 @@ def main() -> None:
             fh.write("### Nested runtime compatibility — " + args.engine + " / " + args.profile + "\n\n")
             fh.write("| Test | Value |\n|---|---|\n")
             for key, value in verdict.items():
-                fh.write("| " + key + " | \`" + str(value) + "\` |\n")
+                fh.write("| " + key + " | `" + str(value) + "` |\n")
             fh.write("\n**Important:** a passing GitHub Actions job means only that "
                      "this compatibility probe completed; it does not mean nested "
                      "containers ran successfully. Use \`nested_containers_verified\`.\n")
