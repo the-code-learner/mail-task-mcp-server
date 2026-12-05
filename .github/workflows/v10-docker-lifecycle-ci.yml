@@ -1,0 +1,46 @@
+name: v10 Docker worker verified-stop lifecycle proof (no publish)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - feat/v10-multi-plugin-supervisor-foundation
+    paths:
+      - 'src/postmaster/plugin_docker_lifecycle_v10.py'
+      - 'tests/test_v10_docker_lifecycle.py'
+      - 'tests/v10_docker_lifecycle_ci.py'
+      - 'tests/v10_lifecycle_worker_service.py'
+      - 'docker/Dockerfile.lifecycle-ci'
+      - '.github/workflows/v10-docker-lifecycle-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run trusted controller lifecycle unit tests
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -p test_v10_docker_lifecycle.py -v
+      - name: Build unprivileged short-lived worker
+        run: docker build -f docker/Dockerfile.lifecycle-ci -t postmaster-v10-lifecycle:ci .
+      - name: Launch, stop and verify actual worker process exits
+        run: |
+          set -euo pipefail
+          IMAGE_ID="$(docker image inspect postmaster-v10-lifecycle:ci --format '{{.Id}}')"
+          python tests/v10_docker_lifecycle_ci.py --image-id "$IMAGE_ID"
+      - name: Ensure no synthetic worker was left behind
+        if: always()
+        run: |
+          for name in pm-v10-ci-alpha pm-v10-ci-beta pm-v10-ci-alpha-new; do
+            if docker inspect "$name" >/dev/null 2>&1; then
+              echo "Leaked synthetic worker container: $name" >&2
+              docker rm -f "$name" >/dev/null 2>&1 || true
+              exit 1
+            fi
+          done

@@ -1,0 +1,5 @@
+# Test-only disposable, unprivileged process; no Postmaster sources or credentials.
+FROM python:3.12-slim-bookworm
+COPY tests/v10_lifecycle_worker_service.py /opt/service.py
+WORKDIR /tmp
+ENTRYPOINT ["python", "/opt/service.py"]
