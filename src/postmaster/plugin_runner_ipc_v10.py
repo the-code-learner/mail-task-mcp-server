@@ -1,14 +1,13 @@
-"""Authenticated Linux Unix-socket client for the v10 Runner development probe.
+"""Core-only authenticated local IPC for bounded v10 WASM/WIT smoke.
 
-This adapter ONLY probes import-free Wasmtime Component instantiation.
-It cannot install plugins, invoke plugin exports, or authorize Core resource
-mutations. The expected Runner UID must come from trusted deployment config,
-not a tool parameter or guest payload. No v9 runtime imports this module.
+The Runner exposes only the preloaded import-free test component. The
+`propose_priority` method returns UNTRUSTED data, not permission to write.
+Core must validate the candidate and recheck authorization at its commit.
+No v9 production code imports or starts this module.
 """
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import socket
 import struct
@@ -26,39 +25,52 @@ class RunnerIPCError(RuntimeError):
 
 
 class RunnerIPCRejected(PermissionError):
-    """Runner rejected the probe or found a stale incarnation."""
+    """Runner rejected the request or found a stale incarnation."""
 
 
 class RunnerProbeClient:
-    """Trusted Core-only transport; never expose this object to plugin code."""
+    """Trusted Core-only transport. Name retained for draft compatibility."""
 
     def __init__(self, path: Path, *, expected_runner_uid: int) -> None:
         self.path = Path(path)
-        if not self.path.is_absolute() or not isinstance(expected_runner_uid, int) or isinstance(expected_runner_uid, bool):
-            raise ValueError("absolute socket path and trusted Runner UID required")
-        if expected_runner_uid <= 0:
-            raise ValueError("Runner must not use root identity for smoke IPC")
+        if (
+            not self.path.is_absolute()
+            or type(expected_runner_uid) is not int
+            or expected_runner_uid <= 0
+        ):
+            raise ValueError("absolute socket path and trusted nonroot Runner UID required")
         self.expected_runner_uid = expected_runner_uid
 
-    def probe(self, identity: VerifiedArtifact, *, runner_generation: int) -> int:
-        """Check exact installed component digest and generation with real Wasmtime.
-
-        Caller must already be authorized at Core catalog/broker boundaries.
-        A successful probe is NOT authorization for a plugin side effect.
-        """
+    def _exchange(
+        self, identity: VerifiedArtifact, *,
+        runner_generation: int, operation: str,
+        engagement_level: int | None = None,
+    ) -> dict:
         if not isinstance(identity, VerifiedArtifact):
             raise ValueError("verified host artifact identity required")
         if type(runner_generation) is not int or runner_generation <= 0:
             raise ValueError("positive runner generation required")
+        if operation not in {"probe", "propose"}:
+            raise ValueError("unsupported development IPC operation")
+        if operation == "propose":
+            if type(engagement_level) is not int or not 0 <= engagement_level <= 5:
+                raise ValueError("engagement level must be an integer in [0,5]")
+        elif engagement_level is not None:
+            raise ValueError("probe does not take engagement input")
+
         message = {
             "v": PROTOCOL_VERSION,
-            "op": "probe",
+            "op": operation,
             "plugin_id": identity.plugin_id,
             "installation_id": identity.installation_id,
             "artifact_sha256": identity.artifact_sha256,
             "generation": runner_generation,
         }
-        request = json.dumps(message, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
+        if operation == "propose":
+            message["engagement_level"] = engagement_level
+        request = json.dumps(
+            message, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8") + b"\n"
         if len(request) > MAX_REQUEST_BYTES:
             raise RunnerIPCError("request exceeds protocol limit")
         if not hasattr(socket, "SO_PEERCRED"):
@@ -67,7 +79,9 @@ class RunnerProbeClient:
             channel.settimeout(4.0)
             try:
                 channel.connect(str(self.path))
-                creds = channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                creds = channel.getsockopt(
+                    socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+                )
                 _, uid, _ = struct.unpack("3i", creds)
                 if uid != self.expected_runner_uid:
                     raise RunnerIPCRejected("unauthenticated Runner peer")
@@ -95,18 +109,46 @@ class RunnerProbeClient:
                 "unauthorized_peer", "invalid_request", "stale_or_unavailable", "component_failed",
             }:
                 raise RunnerIPCError("unexpected Runner refusal")
-            raise RunnerIPCRejected("Runner probe denied or stale")
+            raise RunnerIPCRejected("Runner operation denied or stale")
+        if (
+            type(result.get("generation")) is not int
+            or result["generation"] != runner_generation
+            or result.get("capabilities") != "none"
+        ):
+            raise RunnerIPCError("invalid Runner success envelope")
+        return result
+
+    def probe(self, identity: VerifiedArtifact, *, runner_generation: int) -> int:
+        """Check exact installed component digest and generation with Wasmtime."""
+        result = self._exchange(identity, runner_generation=runner_generation, operation="probe")
         if (
             set(result) != {"ok", "generation", "engine_revision", "capabilities"}
             or result["ok"] is not True
-            or type(result["generation"]) is not int
-            or result["generation"] != runner_generation
             or type(result["engine_revision"]) is not int
             or result["engine_revision"] < runner_generation
-            or result["capabilities"] != "none"
         ):
-            raise RunnerIPCError("Runner returned invalid success envelope")
+            raise RunnerIPCError("invalid Runner probe response")
         return result["generation"]
+
+    def propose_priority(
+        self, identity: VerifiedArtifact, *,
+        runner_generation: int, engagement_level: int,
+    ) -> int:
+        """Execute real typed WIT export. Returned number is UNTRUSTED."""
+        result = self._exchange(
+            identity, runner_generation=runner_generation, operation="propose",
+            engagement_level=engagement_level,
+        )
+        if (
+            set(result) != {"ok", "generation", "proposed_priority", "capabilities"}
+            or result["ok"] is not True
+            or type(result["proposed_priority"]) is not int
+            or not 0 <= result["proposed_priority"] <= 0xFFFFFFFF
+        ):
+            raise RunnerIPCError("invalid WIT proposal response")
+        # Do not silently clamp or accept domain-invalid values: the Core
+        # service owns priority validation and permission-gated mutations.
+        return result["proposed_priority"]
 
 
 __all__ = ["RunnerProbeClient", "RunnerIPCError", "RunnerIPCRejected"]
