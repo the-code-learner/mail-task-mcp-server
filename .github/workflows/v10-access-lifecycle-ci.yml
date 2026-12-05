@@ -54,7 +54,7 @@ jobs:
           from pathlib import Path
           code = Path("src/postmaster/plugin_access_jwt_v10.py").read_text()
           assert "PKCS1v15()" in code and '"RS256"' in code
-          assert "Cf-Access-Jwt-Assertion" in code
+          assert '"cf-access-jwt-assertion"' in code
           assert 'cryptography' in Path("requirements.txt").read_text()
           assert 'plugin_access_jwt_v10' not in Path("src/postmaster/runtime.py").read_text()
           assert 'plugin_access_jwt_v10' not in Path("src/postmaster/server.py").read_text()
