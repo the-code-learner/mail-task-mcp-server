@@ -1,0 +1,27 @@
+# Postmaster v10 — authenticated Python Core ↔ Rust/Wasmtime IPC smoke
+
+**Draft development only. No production Runner daemon, actual plugin tool invocation, deployment, release or change to v9.** This implementation stacks the independent Rust/Wasmtime engine foundation from PR #145 on top of the brokered MCP/catalog integration branch PR #147 (itself stacked on #146/#144 and reusing Permission Broker #135).
+
+## Concrete integration now present
+
+- `plugin-runner/src/ipc.rs` opens a **Linux AF_UNIX Unix-domain socket** only in the explicit bounded `--ipc-smoke` mode, gated by `POSTMASTER_V10_DEV_ONLY=1`. There is no production serve command. The directory must be owned by the Runner UID with no group/other access; the socket is mode `0600`, refuses an existing pathname/symlink, and is removed after the bounded test.
+- The Runner obtains immutable OS-provided `SO_PEERCRED` and verifies the connecting Core UID **before** parsing JSON. It never authenticates through a caller-supplied `plugin_id`, tenant or bearer token. A shared Linux UID is insufficient for a production security boundary: production needs physically isolated Runner/Core service accounts and socket ACL/mount policy.
+- Request framing is strict, one JSON-line (max 16 KiB) and fixed version `v=1`. Only `op=probe` is exposed; **`install`, `send`, `invoke` and arbitrary host API requests are not supported**. The Runner matches the requested ID, installation, SHA-256 and exact generation against its *already loaded* metadata and performs an **actual Wasmtime Component Model instantiation** with the empty linker and resource/fuel limits from PR #145. This is not a WIT tool call and must not be described as one.
+- `src/postmaster/plugin_runner_ipc_v10.py` is a Core-only socket client. It independently authenticates the Runner's UID with the kernel's `SO_PEERCRED`, bounds response size, rejects malformed replies, mismatched digest/generation and unsupported response envelopes.
+- `tests/test_v10_runner_real_ipc.py` exercises the **real Python Core catalog and SQLite Permission Broker**, with a trusted host fixture that checks a grant/actor ACL at the pre-effect gate before contacting a separate Rust Runner process. Other tests check cross-tenant restrictions, grant revocation while queued, stale Runner generation/digest, forbidden mutation RPCs, strict socket permissions and disabled default startup.
+- The development CI compiles and tests the actual Rust crate, executes the cross-language smoke and repeats the earlier Python permission/catalog/surface regression suites. Tests skip locally unless an explicitly built Runner binary and nonroot Linux execution environment are provided.
+
+## Trust boundaries and outstanding production gaps
+
+1. **This RPC transports an instantiation probe, not plugin tools or host mutations.** The Runner contains a hard-coded import-free synthetic Component and no dynamic installer. It cannot yet execute a CRM plugin, access Core data, handle events, use egress, access OAuth, publish UI contributions, or call WIT exports.
+2. **No production authorization credential is conveyed inside the probe.** Core's trusted catalog/broker gate is exercised by the Python test harness, but the Rust IPC endpoint only knows the verified OS peer UID and previously installed artifact. A production protocol must bind the authenticated Core service, installation, exact artifact, caller/request correlation, grant generation, deadline and cancellation/fencing state; plugin-supplied wire identity is never authority.
+3. **Revocation is not transactionally atomic across processes.** The Core pre-effect check rejects queued calls when a grant is revoked before the check. This smoke operation is read-only and has no Core side effect. Production Core host APIs must re-authorize under a transaction/fencing strategy at the actual resource commit point. The Rust guest never receives a Core write database handle.
+4. **No real WIT host imports.** The Wasmtime linker remains empty; this intentionally blocks all filesystem, HTTP/WSS, secrets, timers, storage and cross-plugin services until explicitly approved broker adapters are implemented.
+5. The smoke socket does not have a production readiness/lifecycle policy, persistent plugin registry, rate limits, long-running worker scheduling, credential vault, monitored epoch timer or cgroup/container limits. There is no Portainer YAML or data migration.
+6. Reconcile stacked draft PRs before merging: #135 permission broker, #144 catalog, #146 extension surfaces, #147 broker integration, #145 Rust engine and this IPC proof. Avoid copying divergent code into `main` without integration tests.
+
+## Recommended next vertical slice
+
+Use a versioned WIT interface exposing one minimal typed plugin method (e.g. `crm.link-contact` proposal with no direct database writes), marshalled over an authenticated Core-to-Runner RPC. The Runner would execute a real WASM export with no ambient imports, while the Core validates the returned proposal and performs an authorized mutation through its existing service adapter. Add real multiple-plugin incarnation/restart tests, proper deployment IPC isolation and transactional revoke/commit fences. Only after these pass should MCP integration be enabled in the v10 runtime.
+
+**Do not install or activate this smoke server for users.** All current production v9 tools/Portainer/data remain unchanged.
