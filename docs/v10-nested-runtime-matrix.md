@@ -25,6 +25,12 @@ The test deliberately **does not** use `--privileged`, `--security-opt seccomp=u
 
 **Interpreting results:** A GitHub Actions job can be green while `status: daemon_unavailable`, `nested_launch_failed`, `host_runtime_missing`, etc. Green means the *test harness completed*, NOT that the nested engine works. ONLY `nested_containers_verified: true` means the runtime really started both inner containers on that runner. A missing external image or registry issue is an inconclusive environment failure, not proof of intrinsic incompatibility.
 
+### Important: Docker official DinD entrypoint can add a TCP listener
+
+The stock `dockerd-entrypoint.sh` automatically inserts `tcp://0.0.0.0:2375` (when TLS is off), even if the command begins with `--host=unix:///...`. A daemon listening on an outer container's network may be accessible to **other containers on the same Compose network**, bypassing the intended privileged API boundary.
+
+**The CI probe explicitly invokes `dockerd` as its first command**, which bypasses those added default listeners; it supplies **only** `--host=unix:///run/user/1000/docker.sock`. The resulting private Docker API Unix socket is not mounted into any inner plugin. In production, the Runner must similarly ensure it does not expose a TCP Docker API.
+
 ## What an inner container CAN and CANNOT do
 
 The nested container **shares the host Linux kernel**; a container is not a VM. Rules differ by the privileges of BOTH outer and inner layers.
