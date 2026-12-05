@@ -67,6 +67,7 @@ class CoreAuthorityFenceTests(unittest.TestCase):
             PermissionRequest("contacts", "edit"),
             scope="selected", allowed_resources=("contact_1",),
             authorized_actor="alice", user_confirmed=True,
+            approver=self.caller,
         )
 
     def ticket(self):
