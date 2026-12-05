@@ -1,0 +1,23 @@
+name: v10 extension surfaces foundation
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_extension_surfaces_v10.py'
+      - 'src/postmaster/plugin_tool_catalog_v10.py'
+      - 'tests/test_v10_extension_surfaces.py'
+      - '.github/workflows/v10-extension-surfaces-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate registry and catalog without optional runtime dependencies
+        run: PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_*surfaces.py' -v
+      - name: Compile extension surface module
+        run: python -m py_compile src/postmaster/plugin_extension_surfaces_v10.py
