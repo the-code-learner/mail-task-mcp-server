@@ -96,6 +96,12 @@ class SurfaceTests(unittest.TestCase):
         with self.assertRaises(SurfaceError):
             r.install(ident("example.crm", "inst_23456789"), [Contribution("x", "mail.received", 1)])
 
+    def test_empty_installation_rejected(self):
+        r = self.registry()
+        with self.assertRaises(SurfaceError):
+            r.install(ident(), [])
+        self.assertEqual(r.revision, 0)
+
     def test_fail_closed_surface_definitions(self):
         with self.assertRaises(SurfaceError):
             SurfaceRegistry([Surface("mail.guard", "guard", 1, "before_commit", DIGEST, "mail.send.guard", "skip_optional")], can_publish=lambda *a: True, can_view=lambda *a: True)
