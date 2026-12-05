@@ -339,6 +339,13 @@ class ToolCatalog:
                 schema_digest, 0, tenant_id,
             )
         with self._lock:
+            same_install = [
+                e for e in self._by_id.values()
+                if e.tenant_id == tenant_id
+                and e.identity.installation_id == identity.installation_id
+            ]
+            if any(e.identity.plugin_id != identity.plugin_id for e in same_install):
+                raise CatalogError("installation ID already belongs to another plugin")
             peers = [
                 e for e in self._by_id.values()
                 if not (
