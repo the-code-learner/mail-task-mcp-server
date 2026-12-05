@@ -1,14 +1,16 @@
 //! Test-only entrypoint. A production Runner must only start after Core
 //! authentication, WIT capability APIs, persistence and revocation exist.
 //! This executable intentionally refuses to launch a network listener.
-use anyhow::{Result, bail};
+use wasmtime::{Error, Result};
 use postmaster_plugin_runner::{RunnerEngine, SandboxLimits, VerifiedWasm};
 use sha2::{Digest, Sha256};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() != Some("--self-test") {
-        bail!("Runner is a development proof only; no production IPC server is available");
+        return Err(Error::msg(
+            "Runner is a development proof only; no production IPC server is available",
+        ));
     }
 
     // Canonical empty Component Model binary header; no imported host functions.
