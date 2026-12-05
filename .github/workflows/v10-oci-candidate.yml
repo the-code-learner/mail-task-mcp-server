@@ -78,6 +78,13 @@ jobs:
             -e FILE_STORE_ROOT=/data/files \
             postmaster-v10-candidate:ci
           python scripts/v10_container_mcp_smoke.py --url http://127.0.0.1:18887 --wait-seconds 90
+      - name: Debug disposable MCP startup on failure (synthetic data only)
+        if: failure()
+        run: |
+          echo "Container status (no env):"
+          docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' postmaster-v10-mcp-ci || true
+          echo "Recent application startup logs (CI dummy credentials only):"
+          docker logs --tail 70 postmaster-v10-mcp-ci 2>&1 || true
       - name: Destroy disposable MCP container
         if: always()
         run: |
