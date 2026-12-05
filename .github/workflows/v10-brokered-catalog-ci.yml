@@ -1,0 +1,30 @@
+name: v10 brokered catalog integration
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_brokered_catalog_v10.py'
+      - 'src/postmaster/plugin_permissions_v10.py'
+      - 'src/postmaster/plugin_tool_catalog_v10.py'
+      - 'src/postmaster/plugin_extension_surfaces_v10.py'
+      - 'tests/test_v10_brokered_catalog.py'
+      - 'tests/test_v10_plugin_permissions.py'
+      - '.github/workflows/v10-brokered-catalog-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  brokered-dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run real SQLite broker and catalog integration/security tests
+        run: |
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_brokered_catalog.py' -v
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_plugin_permissions.py' -v
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_tool_catalog.py' -v
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_extension_surfaces.py' -v
+      - name: Validate new module compiles
+        run: python -m py_compile src/postmaster/plugin_brokered_catalog_v10.py
