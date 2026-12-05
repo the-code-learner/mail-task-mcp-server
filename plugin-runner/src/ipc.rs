@@ -1,8 +1,8 @@
 //! Development-only authenticated Linux Unix-domain IPC for the Runner.
 //!
-//! The wire protocol exposes ONLY a fixed, read-only Wasmtime instantiate
-//! probe for an already loaded component. It does NOT install components,
-//! execute plugin tools, broker Core resources, or expose host capabilities.
+//! The wire protocol exposes a fixed instantiate probe and a fixed typed WIT
+//! CRM proposal export for already loaded test fixtures. It does NOT install
+//! arbitrary components, broker Core resources, or expose host capabilities.
 //! Every connecting peer is checked with kernel SO_PEERCRED before reading
 //! any untrusted JSON. Directory/socket permissions are restrictive.
 //!
@@ -94,9 +94,18 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
     let Some(o) = request.as_object() else {
         return reject("invalid_request");
     };
-    if o.len() != 6
+    let operation = o.get("op").and_then(Value::as_str);
+    let is_probe = operation == Some("probe");
+    let is_proposal = operation == Some("propose");
+    if (!is_probe && !is_proposal)
+        || o.len() != (if is_proposal { 7 } else { 6 })
         || o.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
-        || o.get("op").and_then(Value::as_str) != Some("probe")
+        || o.keys().any(|key| !matches!(
+            key.as_str(),
+            "v" | "op" | "plugin_id" | "installation_id"
+            | "artifact_sha256" | "generation" | "engagement_level"
+        ))
+        || (is_probe && o.contains_key("engagement_level"))
     {
         return reject("invalid_request");
     }
@@ -113,14 +122,8 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
     ) else {
         return reject("invalid_request");
     };
-    if o.keys().any(|key| !matches!(
-        key.as_str(),
-        "v" | "op" | "plugin_id" | "installation_id" | "artifact_sha256" | "generation"
-    )) {
-        return reject("invalid_request");
-    }
-    // Never use guest/request-supplied identity as authority. Only the
-    // pinned host-installer identity already stored in the Runner counts.
+    // These are selectors, NEVER an authority source. The installed
+    // identity came exclusively from the trusted runner/installer.
     let Some(installed) = runner.lookup(installation_id) else {
         return reject("stale_or_unavailable");
     };
@@ -129,6 +132,26 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
         || installed.generation != generation
     {
         return reject("stale_or_unavailable");
+    }
+    if is_proposal {
+        let Some(level) = o.get("engagement_level").and_then(Value::as_u64) else {
+            return reject("invalid_request");
+        };
+        if level > 5 {
+            return reject("invalid_request");
+        }
+        // Only a pure, typed WIT proposal; NEVER commit Core changes here.
+        return match runner.invoke_proposal(
+            installation_id, artifact_sha256, generation, level as u32
+        ) {
+            Ok(candidate) => json!({
+                "ok": true,
+                "generation": installed.generation,
+                "proposed_priority": candidate,
+                "capabilities": "none"
+            }),
+            Err(_) => reject("component_failed"),
+        };
     }
     if runner.probe_instantiate(installation_id, artifact_sha256).is_err() {
         return reject("component_failed");
@@ -203,6 +226,41 @@ mod tests {
     use super::*;
     use crate::{SandboxLimits, VerifiedWasm};
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn typed_wit_ipc_is_pure_and_strictly_bounded() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let data = wat::parse_str(include_str!("../fixtures/crm-proposal.wat")).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let identity = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.crm", installation_id: "inst_crm12345",
+            expected_sha256: &digest, component_bytes: &data,
+        }).unwrap();
+        let base = json!({
+            "v":1, "op":"propose", "plugin_id":identity.plugin_id,
+            "installation_id":identity.installation_id,
+            "artifact_sha256":digest, "generation":identity.generation,
+            "engagement_level":2
+        });
+        assert_eq!(handle(&base, &runner)["proposed_priority"], 3);
+        assert_eq!(handle(&base, &runner)["capabilities"], "none");
+        let mut bad_arg = base.clone();
+        bad_arg["engagement_level"] = json!(6);
+        assert_eq!(handle(&bad_arg, &runner)["error"], "invalid_request");
+        let mut obsolete = base.clone();
+        obsolete["generation"] = json!(999);
+        assert_eq!(handle(&obsolete, &runner)["error"], "stale_or_unavailable");
+        let mut forbidden = base.clone();
+        forbidden["effect"] = json!("write");
+        assert_eq!(handle(&forbidden, &runner)["error"], "invalid_request");
+        let mut role = base.clone();
+        role["op"] = json!("send");
+        assert_eq!(handle(&role, &runner)["error"], "invalid_request");
+        // Guest may return 99; Rust forwards it as untrusted proposal only.
+        let mut wrong_candidate = base.clone();
+        wrong_candidate["engagement_level"] = json!(5);
+        assert_eq!(handle(&wrong_candidate, &runner)["proposed_priority"], 99);
+    }
 
     #[test]
     fn exact_generation_required_and_no_mutating_rpc() {

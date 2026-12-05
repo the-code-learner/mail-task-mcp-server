@@ -1,0 +1,311 @@
+"""End-to-end typed WIT guest -> Core domain change with independently checked ACLs.
+
+All fixtures are synthetic, use a real Rust/Wasmtime child and real SQLite
+Permission Broker, but do not touch live mail/contacts. No production wiring.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import unittest
+
+from postmaster.plugin_brokered_catalog_v10 import BrokeredToolHost
+from postmaster.plugin_crm_wit_adapter_v10 import ContactStore, CrmWitProposalDispatcher, ProposalRejected
+from postmaster.plugin_permissions_v10 import PermissionBroker, PermissionRequest, PluginIdentity
+from postmaster.plugin_runner_ipc_v10 import RunnerProbeClient, RunnerIPCRejected
+from postmaster.plugin_tool_catalog_v10 import CatalogDenied, ToolDeclaration, TrustedCaller, VerifiedArtifact
+
+RUNNER_BIN = os.environ.get("POSTMASTER_V10_RUNNER_BIN", "")
+LINUX_NONROOT = (
+    bool(RUNNER_BIN)
+    and os.name == "posix"
+    and hasattr(socket, "SO_PEERCRED")
+    and hasattr(os, "getuid")
+    and os.getuid() != 0
+)
+
+
+@unittest.skipUnless(LINUX_NONROOT, "compiled Rust Runner and nonroot Linux required")
+class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.socket = Path(self.temp.name) / "runner.sock"
+        self.proc = None
+        self.caller = TrustedCaller("alice", "tenant-a")
+        self.foreign = TrustedCaller("mallory", "tenant-b")
+        self.store = ContactStore(Path(self.temp.name) / "core_contacts.sqlite")
+        self.store.seed_by_host(contact_id="contact_1", tenant_id="tenant-a", engagement_level=2)
+        self.store.seed_by_host(contact_id="contact_2", tenant_id="tenant-a", engagement_level=5)
+        self.store.seed_by_host(contact_id="contact_3", tenant_id="tenant-b", engagement_level=2)
+        self.store.seed_by_host(contact_id="contact_4", tenant_id="tenant-a", engagement_level=4)
+        self.broker = PermissionBroker(Path(self.temp.name) / "plugin_grants.sqlite")
+        info = subprocess.run(
+            [RUNNER_BIN, "--fixture-info"],
+            capture_output=True, text=True, timeout=8,
+            env=dict(os.environ, POSTMASTER_V10_DEV_ONLY="1"),
+            check=True,
+        )
+        self.fixture = json.loads(info.stdout)
+        self.identity = VerifiedArtifact(
+            self.fixture["plugin_id"], self.fixture["installation_id"],
+            self.fixture["artifact_sha256"],
+        )
+        self.assertEqual(self.identity.plugin_id, "com.postmaster.crm")
+        self.assertEqual(self.fixture["generation"], 2)
+        self.client = RunnerProbeClient(self.socket, expected_runner_uid=os.getuid())
+        self.allowed = {"contact_1", "contact_2", "contact_4"}
+        self.actor_allowed = True
+        self.tenant = "tenant-a"
+        self.audit = []
+        self.runner_dispatches = 0
+
+    async def asyncTearDown(self):
+        if self.proc is not None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=5)
+        self.socket.unlink(missing_ok=True)
+
+    async def start_runner(self, connections=1):
+        self.proc = subprocess.Popen(
+            [RUNNER_BIN, "--ipc-smoke", str(self.socket), str(os.getuid()), str(connections)],
+            env=dict(os.environ, POSTMASTER_V10_DEV_ONLY="1"),
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        for _ in range(120):
+            if self.socket.exists():
+                break
+            if self.proc.poll() is not None:
+                raise AssertionError("runner failed: " + self.proc.stderr.read().decode("utf-8", "replace")[:2000])
+            await asyncio.sleep(.025)
+        else:
+            raise AssertionError("Runner socket startup failed")
+
+    def grant(self, *, scope="selected", resources=("contact_1", "contact_2", "contact_4"), identity=None):
+        target = identity or self.identity
+        return self.broker.grant_by_host(
+            PluginIdentity(target.plugin_id, target.artifact_sha256),
+            PermissionRequest("contacts", "edit"),
+            scope=scope, allowed_resources=resources if scope == "selected" else (),
+            visibility="none", authorized_actor="alice", user_confirmed=True,
+        )
+
+    def host_catalog(self, *, transport=None):
+        dispatcher = CrmWitProposalDispatcher(
+            runner=self.client, runner_generation=self.fixture["generation"], contacts=self.store,
+        )
+
+        def allowed_resource(caller, entry, request, decision):
+            if request.resource_id not in self.allowed:
+                return False
+            try:
+                self.store.read_for(caller, request.resource_id)
+            except CatalogDenied:
+                return False
+            return True
+
+        async def counted(caller, entry, args, pre_effect):
+            self.runner_dispatches += 1
+            return await (transport or dispatcher)(caller, entry, args, pre_effect)
+
+        host = BrokeredToolHost(
+            broker=self.broker,
+            tenant_of_installation=lambda entry: self.tenant,
+            can_discover=lambda caller, entry: caller.principal_id == "alice",
+            actor_may_invoke=lambda caller, entry: self.actor_allowed,
+            resource_for_capability=lambda caller, entry, request, args: args.get("target"),
+            actor_resource_acl=allowed_resource,
+            audit=lambda event, caller, entry: self.audit.append(event),
+            dispatch_to_runner=counted,
+        )
+        catalog = host.catalog()
+        self.declare(catalog)
+        return catalog
+
+    def declare(self, catalog, identity=None):
+        catalog.register(identity or self.identity, [
+            ToolDeclaration(
+                export_name="propose_priority",
+                title="CRM prioritize contact",
+                purpose="Propose contact priority via sandboxed WIT then Core validates and writes",
+                category="crm", risk="write", required_capabilities=("contacts.edit",),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "target": {"type": "string", "minLength": 3, "maxLength": 64},
+                        "expected_revision": {"type": "integer", "minimum": 1, "maximum": 2000000000},
+                    },
+                    "required": ["target", "expected_revision"], "additionalProperties": False,
+                },
+            )
+        ])
+
+    async def call(self, catalog, *, contact="contact_1", revision=1, caller=None):
+        user = caller or self.caller
+        visible = catalog.search(self.caller, "prioritize")["results"][0]
+        return await catalog.invoke(
+            user, visible["tool_id"],
+            {"target": contact, "expected_revision": revision},
+            visible["schema_digest"],
+        )
+
+    def record(self, contact="contact_1"):
+        return self.store.read_for(self.caller, contact)
+
+    async def test_real_wit_executes_then_core_validates_and_commits(self):
+        self.grant()
+        await self.start_runner()
+        catalog = self.host_catalog()
+        result = await self.call(catalog)
+        self.assertEqual(result, {"contact_id": "contact_1", "priority": 3, "revision": 2})
+        self.assertEqual(self.record()["priority"], 3)
+        events = self.store.outbox_for(self.caller)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_type"], "crm.priority.updated.v1")
+        self.assertEqual(events[0]["proposed_priority"], 3)
+        self.assertEqual(self.audit, ["attempt", "authorized", "pre_effect", "completed"])
+
+    async def test_guest_returns_invalid_priority_core_rejects_without_write(self):
+        self.grant()
+        await self.start_runner()
+        catalog = self.host_catalog()
+        with self.assertRaises(ProposalRejected):
+            await self.call(catalog, contact="contact_2")
+        self.assertEqual(self.record("contact_2")["priority"], 0)
+        self.assertEqual(self.record("contact_2")["revision"], 1)
+        self.assertEqual(self.store.outbox_for(self.caller), [])
+
+    async def test_no_grant_never_contacts_runner_or_db(self):
+        catalog = self.host_catalog()
+        with self.assertRaises(CatalogDenied):
+            await self.call(catalog)
+        self.assertEqual(self.runner_dispatches, 0)
+        self.assertEqual(self.record()["priority"], 0)
+        self.assertEqual(self.store.outbox_for(self.caller), [])
+
+    async def test_broad_grant_does_not_override_core_resource_acl(self):
+        self.grant(scope="all_authorized")
+        self.allowed.discard("contact_1")
+        catalog = self.host_catalog()
+        with self.assertRaises(CatalogDenied):
+            await self.call(catalog)
+        self.assertEqual(self.runner_dispatches, 0)
+        self.assertEqual(self.record()["revision"], 1)
+
+    async def test_cross_tenant_records_never_disclosed_or_written(self):
+        self.grant(scope="all_authorized")
+        catalog = self.host_catalog()
+        self.assertEqual(catalog.search(self.foreign, "priority")["results"], [])
+        with self.assertRaises(CatalogDenied):
+            await self.call(catalog, contact="contact_3")
+        with self.assertRaises(CatalogDenied):
+            await self.call(catalog, caller=self.foreign)
+        self.assertEqual(self.runner_dispatches, 0)
+
+    async def test_selected_scope_does_not_expand_on_new_contacts(self):
+        self.grant(resources=("contact_1",))
+        catalog = self.host_catalog()
+        with self.assertRaises(CatalogDenied):
+            await self.call(catalog, contact="contact_4")
+        self.assertEqual(self.runner_dispatches, 0)
+
+    async def test_stale_revision_refused_before_wasm_execution(self):
+        self.grant()
+        catalog = self.host_catalog()
+        with self.assertRaises(ProposalRejected):
+            await self.call(catalog, revision=3)
+        self.assertEqual(self.store.outbox_for(self.caller), [])
+
+    async def test_replay_does_not_double_mutate_or_duplicate_outbox(self):
+        self.grant()
+        await self.start_runner()
+        catalog = self.host_catalog()
+        await self.call(catalog)
+        with self.assertRaises(ProposalRejected):
+            await self.call(catalog, revision=1)
+        self.assertEqual(self.record()["revision"], 2)
+        self.assertEqual(len(self.store.outbox_for(self.caller)), 1)
+
+    async def test_revocation_after_real_wasm_call_prevents_core_write(self):
+        grant = self.grant()
+        await self.start_runner()
+        proposed, resume = asyncio.Event(), asyncio.Event()
+
+        async def deferred(caller, entry, args, pre_effect):
+            row = self.store.read_for(caller, args["target"])
+            candidate = await asyncio.to_thread(
+                self.client.propose_priority, entry.identity,
+                runner_generation=self.fixture["generation"],
+                engagement_level=row["engagement_level"],
+            )
+            proposed.set()
+            await resume.wait()
+            return self.store.commit_proposal(
+                caller=caller, contact_id=args["target"],
+                expected_revision=args["expected_revision"],
+                candidate=candidate, pre_effect=pre_effect,
+            )
+
+        catalog = self.host_catalog(transport=deferred)
+        task = asyncio.create_task(self.call(catalog))
+        await asyncio.wait_for(proposed.wait(), 3)
+        self.broker.revoke_by_host(grant, authorized_actor="alice", user_confirmed=True)
+        resume.set()
+        with self.assertRaises(CatalogDenied):
+            await task
+        self.assertEqual(self.record()["priority"], 0)
+        self.assertEqual(self.store.outbox_for(self.caller), [])
+
+    async def test_plugin_retirement_after_wasm_prevents_core_write(self):
+        self.grant()
+        await self.start_runner()
+        proposed, resume = asyncio.Event(), asyncio.Event()
+
+        async def deferred(caller, entry, args, pre_effect):
+            level = self.store.read_for(caller, args["target"])["engagement_level"]
+            candidate = await asyncio.to_thread(
+                self.client.propose_priority, entry.identity,
+                runner_generation=self.fixture["generation"], engagement_level=level,
+            )
+            proposed.set()
+            await resume.wait()
+            return self.store.commit_proposal(
+                caller=caller, contact_id=args["target"],
+                expected_revision=args["expected_revision"],
+                candidate=candidate, pre_effect=pre_effect,
+            )
+
+        catalog = self.host_catalog(transport=deferred)
+        task = asyncio.create_task(self.call(catalog))
+        await asyncio.wait_for(proposed.wait(), 3)
+        self.assertTrue(catalog.retire(self.identity))
+        resume.set()
+        with self.assertRaises(CatalogDenied):
+            await task
+        self.assertEqual(self.record()["priority"], 0)
+        self.assertEqual(self.store.outbox_for(self.caller), [])
+
+    async def test_stale_runner_artifact_denies_effect_even_if_broker_approved(self):
+        self.grant()
+        await self.start_runner()
+        catalog = self.host_catalog()
+        bad = VerifiedArtifact("com.postmaster.crm", "inst_crm12345", "b"*64)
+        self.declare(catalog, bad)
+        self.grant(identity=bad)
+        with self.assertRaises(RunnerIPCRejected):
+            await self.call(catalog)
+        self.assertEqual(self.record()["priority"], 0)
+        self.assertEqual(self.store.outbox_for(self.caller), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

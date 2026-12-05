@@ -223,6 +223,51 @@ impl RunnerEngine {
         Ok(())
     }
 
+
+    /// Call the fixed v0.1.0 WIT CRM proposal export in a NEW isolated Store.
+    ///
+    /// The result is untrusted data and conveys NO authority to write Core
+    /// contacts. It is intentionally limited to a small numeric ABI. The
+    /// brokered Core host must validate both proposal and grant at commit.
+    pub fn invoke_proposal(
+        &self,
+        installation_id: &str,
+        digest: &str,
+        generation: u64,
+        engagement_level: u32,
+    ) -> Result<u32> {
+        if engagement_level > 5 {
+            return Err(Error::msg("engagement level out of bounds"));
+        }
+        let entry = self.plugins.get(installation_id)
+            .context("plugin is not installed")?;
+        if entry.identity.artifact_sha256 != digest || entry.identity.generation != generation {
+            return Err(Error::msg("stale plugin incarnation"));
+        }
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.limits.linear_memory_bytes)
+            .memories(self.limits.max_memories)
+            .tables(self.limits.max_tables)
+            .instances(16)
+            .build();
+        let mut store = Store::new(&self.engine, PluginStore { limits });
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(self.limits.fuel_per_call)?;
+        store.set_epoch_deadline(1);
+        // No WASI, filesystem, HTTP, secrets or Core service imports.
+        let linker = Linker::<PluginStore>::new(&self.engine);
+        let instance = linker.instantiate(&mut store, &entry.component)
+            .context("guest requires forbidden host capability")?;
+        let guest = instance.get_typed_func::<(u32,), (u32,)>(
+            &mut store, "propose-priority"
+        ).context("required WIT export missing or type mismatched")?;
+        let (candidate,) = guest.call(&mut store, (engagement_level,))
+            .context("guest execution failed or exhausted budget")?;
+        guest.post_return(&mut store)
+            .context("guest post-return cleanup failed")?;
+        Ok(candidate)
+    }
+
     pub fn tick_epoch(&self) {
         // Production lifecycle will call this from a bounded Tokio timer.
         self.engine.increment_epoch();
@@ -349,6 +394,38 @@ mod tests {
         assert_eq!(runner.count(), 0);
     }
 
+
+    #[test]
+    fn actual_wit_typed_guest_proposal_returns_untrusted_data() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let component_bytes = wat::parse_str(include_str!("../fixtures/crm-proposal.wat"))
+            .expect("fixture must be valid Component WAT");
+        let digest = digest(&component_bytes);
+        let identity = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.crm",
+            installation_id: "inst_crm12345",
+            expected_sha256: &digest,
+            component_bytes: &component_bytes,
+        }).unwrap();
+        // This is a genuine call into component exported function, not probe.
+        assert_eq!(runner.invoke_proposal(
+            &identity.installation_id, &digest, identity.generation, 2
+        ).unwrap(), 3);
+        // An untrusted guest can return a forbidden value: Core must reject.
+        assert_eq!(runner.invoke_proposal(
+            &identity.installation_id, &digest, identity.generation, 5
+        ).unwrap(), 99);
+        assert!(runner.invoke_proposal(
+            &identity.installation_id, &digest, identity.generation + 1, 2
+        ).is_err());
+        assert!(runner.invoke_proposal(
+            &identity.installation_id, &"a".repeat(64), identity.generation, 2
+        ).is_err());
+        assert!(runner.invoke_proposal(
+            &identity.installation_id, &digest, identity.generation, 6
+        ).is_err());
+        assert_eq!(runner.count(), 1);
+    }
     #[test]
     fn invalid_limits_rejected_before_startup() {
         let limits = SandboxLimits {

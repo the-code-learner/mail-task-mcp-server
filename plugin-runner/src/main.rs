@@ -1,8 +1,8 @@
-//! Development-only Runner executable. Production startup is refused.
-//! The guarded --ipc-smoke mode accepts a bounded number of local Unix
-//! connections with kernel peer authentication and a fixed empty component.
-//! It provides no plugin tool execution, installer or Core host APIs.
-use postmaster_plugin_runner::{RunnerEngine, SandboxLimits, VerifiedWasm, ipc};
+//! Test-only Runner: explicit guarded socket smoke, no production daemon.
+//! Two fixed *synthetic* components are compiled from local trusted fixtures:
+//! an import-free instantiate probe and a WIT CRM proposal export.
+//! Neither can access host files, network, Core data, grants or secrets.
+use postmaster_plugin_runner::{LoadedPlugin, RunnerEngine, SandboxLimits, VerifiedWasm, ipc};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use wasmtime::{Error, Result};
@@ -21,6 +21,25 @@ fn loaded_runner() -> Result<(RunnerEngine, String)> {
     Ok((runner, digest))
 }
 
+fn load_crm_fixture(runner: &mut RunnerEngine) -> Result<LoadedPlugin> {
+    let bytes = wat::parse_str(include_str!("../fixtures/crm-proposal.wat"))
+        .map_err(|_| Error::msg("invalid trusted development WIT component fixture"))?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    runner.load(VerifiedWasm {
+        plugin_id: "com.postmaster.crm",
+        installation_id: "inst_crm12345",
+        expected_sha256: &digest,
+        component_bytes: &bytes,
+    })
+}
+
+fn development_opt_in() -> Result<()> {
+    if std::env::var("POSTMASTER_V10_DEV_ONLY").as_deref() != Ok("1") {
+        return Err(Error::msg("IPC/WIT smoke requires explicit development-only opt-in"));
+    }
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,24 +47,41 @@ async fn main() -> Result<()> {
         [cmd] if cmd == "--self-test" => {
             let (mut runner, digest) = loaded_runner()?;
             runner.probe_instantiate("inst_smoke123", &digest)?;
+            let crm = load_crm_fixture(&mut runner)?;
+            assert_eq!(runner.invoke_proposal(
+                &crm.installation_id, &crm.artifact_sha256, crm.generation, 2
+            )?, 3);
             runner.tick_epoch();
             assert!(runner.unload_exact("inst_smoke123", &digest));
-            println!("Postmaster Rust/Wasmtime foundation: self-test succeeded");
+            println!("Postmaster Rust/Wasmtime foundation: typed WIT self-test succeeded");
+            Ok(())
+        }
+        [cmd] if cmd == "--fixture-info" => {
+            development_opt_in()?;
+            let (mut runner, _) = loaded_runner()?;
+            let crm = load_crm_fixture(&mut runner)?;
+            // Read-only local fixture metadata for trusted test bootstrap.
+            // This is NOT a plugin installation nor a remote attestation API.
+            println!("{}", serde_json::json!({
+                "plugin_id": crm.plugin_id,
+                "installation_id": crm.installation_id,
+                "artifact_sha256": crm.artifact_sha256,
+                "generation": crm.generation
+            }));
             Ok(())
         }
         [cmd, socket, uid, connections] if cmd == "--ipc-smoke" => {
-            if std::env::var("POSTMASTER_V10_DEV_ONLY").as_deref() != Ok("1") {
-                return Err(Error::msg("IPC smoke requires explicit development-only opt-in"));
-            }
+            development_opt_in()?;
             let allowed_uid: u32 = uid.parse().map_err(|_| Error::msg("invalid Core peer UID"))?;
             let count: usize = connections.parse().map_err(|_| Error::msg("invalid smoke connection count"))?;
-            let (runner, _) = loaded_runner()?;
+            let (mut runner, _) = loaded_runner()?;
+            load_crm_fixture(&mut runner)?;
             ipc::serve_smoke_n(Path::new(socket), allowed_uid, count, &runner)?;
-            println!("Development-only local IPC probe completed");
+            println!("Development-only local IPC/WIT smoke completed");
             Ok(())
         }
         _ => Err(Error::msg(
-            "Runner is not production-ready; only --self-test or guarded --ipc-smoke is available",
+            "Runner is not production-ready; only --self-test or gated --fixture-info / --ipc-smoke are available",
         )),
     }
 }
