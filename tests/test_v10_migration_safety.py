@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from v10_migration_safety import (
-    MigrationSafetyError, create_offline_backup, inventory, main,
+    MigrationSafetyError, create_offline_backup, inventory, main, verify_backup,
 )
 
 
@@ -67,6 +67,22 @@ class V10MigrationFoundationTests(unittest.TestCase):
                              "scheduled")
         manifest = json.loads((dest / "postmaster-v9-backup-manifest.json").read_text())
         self.assertEqual(manifest["source_counts"]["sqlite_databases"], 2)
+
+    def test_independent_backup_verification(self):
+        dest = self.root / "backup"
+        create_offline_backup(self.roots, dest, stopped_confirmed=True)
+        result = verify_backup(dest)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["verified_databases"], 2)
+
+    def test_verifier_rejects_tampered_files_and_wrong_snapshot(self):
+        dest = self.root / "backup"
+        create_offline_backup(self.roots, dest, stopped_confirmed=True)
+        (dest / "data" / "files" / "asset.bin").write_bytes(b"tampered")
+        with self.assertRaises(MigrationSafetyError):
+            verify_backup(dest)
+        with self.assertRaises((MigrationSafetyError, OSError)):
+            verify_backup(self.root / "unknown")
 
     def test_requires_offline_operator_confirmation(self):
         dest = self.root / "backup"
