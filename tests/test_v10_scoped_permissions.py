@@ -141,9 +141,10 @@ class ScopedGrantIsolationTests(unittest.TestCase):
                 authorized_actor="alice", user_confirmed=True,
                 approver=self.tenant_a,
             )
-        self.assertEqual(self.broker._connect().execute(
-            "SELECT count(*) FROM v10_scoped_plugin_grants",
-        ).fetchone()[0], 0)
+        with self.broker._connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT count(*) FROM v10_scoped_plugin_grants",
+            ).fetchone()[0], 0)
 
     def test_cross_tenant_revoke_cannot_target_other_installation(self):
         a_id = self.approve(self.ia)
@@ -349,6 +350,7 @@ class ScopedGrantIsolationTests(unittest.TestCase):
         b_id = self.approve(self.ib)
         self.scoped.revoke_by_host(
             self.ia, a_id, authorized_actor="alice", user_confirmed=True,
+            approver=self.tenant_a,
         )
         with self.broker._connect() as db:
             rows = db.execute(
