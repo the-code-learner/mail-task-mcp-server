@@ -101,6 +101,9 @@ def result(engine: str, profile: str, status: str, reason: str) -> dict:
 
 def check_nested_docker(name: str) -> tuple[str, str]:
     # The outer daemon is reachable ONLY through its container-local Unix socket.
+    # Do NOT use Docker's --rm for this disposable probe: if startup fails,
+    # retained stdout/stderr is essential for distinguishing configuration
+    # mistakes from actual kernel/LSM security denials. Cleanup is in finally.
     ready = False
     last = ""
     for _ in range(24):
@@ -135,7 +138,7 @@ def check_nested_docker(name: str) -> tuple[str, str]:
 def probe_docker_rootless(profile: str) -> dict:
     name = "pm-v10-nest-docker-" + profile
     options = [
-        "--name", name, "--detach", "--rm", "--network", "bridge",
+        "--name", name, "--detach", "--network", "bridge",
         "--pids-limit", "256", "--memory", "1024m", "--cpus", "1",
         "--env", "DOCKER_TLS_CERTDIR=",
         "--env", "DOCKER_HOST=" + SOCKET,
