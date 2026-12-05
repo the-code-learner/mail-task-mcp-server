@@ -174,7 +174,7 @@ class CoreAuthorityFenceTests(unittest.TestCase):
                 resource_id="contact_1", capability="contacts.edit",
             )
         ticket = self.ticket()
-        with self.assertRaises(AuthorityDenied):
+        with self.assertRaises(CatalogDenied):
             self.commit(ticket=ticket, caller=self.other)
         self.unchanged()
 
