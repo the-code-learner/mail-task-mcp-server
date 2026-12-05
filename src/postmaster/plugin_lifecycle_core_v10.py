@@ -125,7 +125,10 @@ class CorePluginLifecycle:
             except (AuthorityDenied, sqlite3.IntegrityError) as exc:
                 raise LifecycleDenied("installation activation denied") from exc
             try:
-                self.catalog.register(artifact, tools)
+                self.catalog.register(
+                    artifact, tools,
+                    tenant_id=self.tenant_id if self.catalog.multi_tenant else None,
+                )
                 if self.surfaces is not None and contributions:
                     self.surfaces.install(artifact, contributions)
             except Exception as exc:
@@ -140,7 +143,9 @@ class CorePluginLifecycle:
                     raise LifecycleProjectionError(
                         "publication failed and durable disable could not be confirmed"
                     ) from disable_error
-                self.catalog.retire(artifact)
+                self.catalog.retire(
+                    artifact, tenant_id=self.tenant_id if self.catalog.multi_tenant else None,
+                )
                 if self.surfaces is not None:
                     self.surfaces.retire(artifact)
                 raise LifecycleProjectionError(
@@ -175,7 +180,9 @@ class CorePluginLifecycle:
                 raise LifecycleDenied("installation disable denied or stale") from exc
             # At this point no guarded tool/surface/committer can use it even
             # if process crashes before removal of metadata/guest code.
-            self.catalog.retire(artifact)
+            self.catalog.retire(
+                    artifact, tenant_id=self.tenant_id if self.catalog.multi_tenant else None,
+                )
             if self.surfaces is not None:
                 self.surfaces.retire(artifact)
             try:
