@@ -9,6 +9,8 @@
 //! guest Wasm resources; a separate container-wide cgroup and host I/O
 //! resource budgets are still required for production.
 
+pub mod ipc;
+
 use wasmtime::error::Context as _;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
