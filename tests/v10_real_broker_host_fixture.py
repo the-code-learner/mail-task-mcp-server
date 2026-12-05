@@ -26,7 +26,7 @@ def main() -> None:
     parser.add_argument("--uid", type=int, default=10002)
     args = parser.parse_args()
     broker = PermissionBroker(args.ledger)
-    broker.grant_by_host(
+    grant_id = broker.grant_by_host(
         WORKER, PermissionRequest("knowledge.memories", "read", "memory-allowed"),
         scope="selected", visibility="none",
         allowed_resources=("memory-allowed",),
@@ -37,6 +37,10 @@ def main() -> None:
         # Even with a valid grant, host service applies its own ACL.
         if decision.resource_id != "memory-allowed" or decision.scope != "selected":
             raise PermissionError("host adapter ACL rejection")
+        # Simulate authenticated host-initiated revocation as the first call
+        # completes. Subsequent requests must hit the ledger again.
+        broker.revoke_by_host(grant_id, authorized_actor="ci_test_host_fixture",
+                              user_confirmed=True)
         return {"id": "memory-allowed", "data": "synthetic-only"}
 
     gateway = HostPluginGateway(
@@ -45,7 +49,7 @@ def main() -> None:
         {("knowledge.memories", "read"): scoped_memory_fixture},
     )
     print("real broker test gateway starting", flush=True)
-    gateway.serve_n(args.socket, connections=7)
+    gateway.serve_n(args.socket, connections=8)
 
 
 if __name__ == "__main__":
