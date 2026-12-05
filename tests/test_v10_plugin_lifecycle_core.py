@@ -119,6 +119,7 @@ class PersistedPluginLifecycleTests(unittest.IsolatedAsyncioTestCase):
             PermissionRequest("contacts", "edit"),
             scope="selected", allowed_resources=("contact_1",),
             authorized_actor="alice", user_confirmed=True,
+            approver=self.caller,
         )
 
     def publish(self, artifact=None, previous=None, generation=None, contributions=None):
