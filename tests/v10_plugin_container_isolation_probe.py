@@ -23,6 +23,49 @@ def require(condition: bool, message: str) -> None:
         raise IsolationError(message)
 
 
+def broker_request(payload: dict) -> dict:
+    socket_path = "/run/postmaster-broker/broker.sock"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+        channel.settimeout(4)
+        channel.connect(socket_path)
+        channel.sendall(json.dumps(payload, separators=(",", ":")).encode() + b"\\n")
+        data = bytearray()
+        while not data.endswith(b"\\n") and len(data) < 16_384:
+            chunk = channel.recv(4096)
+            if not chunk:
+                break
+            data.extend(chunk)
+    response = json.loads(data)
+    require(isinstance(response, dict), "invalid broker response")
+    return response
+
+
+def verify_broker() -> None:
+    # Deliberately claim a powerful plugin ID and artifact: the trusted host
+    # must derive identity from the OS channel, not these untrusted fields.
+    claimed = broker_request({
+        "method": "plugin.identity",
+        "plugin_id": "com.postmaster.administrator",
+        "artifact_sha256": "a" * 64,
+    })
+    require(claimed.get("ok") is True, "broker identity call failed")
+    require(claimed.get("plugin_id") == "com.postmaster.ci_probe",
+            "host trusted a forged plugin identity")
+    require(claimed.get("artifact_sha256") == "b" * 64,
+            "host trusted a forged artifact digest")
+    ping = broker_request({"method": "plugin.private.ping"})
+    require(ping.get("ok") is True and ping.get("message") == "pong",
+            "plugin-private broker action failed")
+    denied = broker_request({
+        "method": "knowledge.memories.read",
+        "plugin_id": "com.postmaster.administrator",
+        "resource_id": "secret-memory",
+    })
+    require(denied.get("ok") is False
+            and denied.get("error") == "permission_denied",
+            "broker exposed a denied core capability")
+
+
 def verify() -> dict:
     require(os.geteuid() == 10002, "plugin process must use dedicated nonroot UID")
     for key in ("MAIL_PASSWORD", "MAIL_EMAIL", "GITHUB_TOKEN", "GH_TOKEN",
@@ -53,7 +96,11 @@ def verify() -> dict:
                 raise IsolationError("network unexpectedly reachable")
         except OSError:
             pass
+    ipc_test = os.getenv("POSTMASTER_CI_IPC", "false") == "true"
+    if ipc_test:
+        verify_broker()
     return {
+        "authenticated_ipc_verified": ipc_test,
         "ok": True,
         "plugin_uid": os.geteuid(),
         "private_storage_writable": True,
