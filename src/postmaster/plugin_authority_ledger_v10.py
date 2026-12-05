@@ -155,6 +155,43 @@ def verify_authority_under_fence(
     _fetch_verified(db, "pm_permission", ticket)
 
 
+
+def verify_authority_under_broker_fence(
+    db: sqlite3.Connection,
+    ticket: AuthorityTicket,
+    *,
+    caller: TrustedCaller,
+    artifact: VerifiedArtifact,
+    resource_id: str,
+    capability: str,
+) -> None:
+    """Verify a Core-issued ticket under BEGIN IMMEDIATE of the BROKER DB.
+
+    For a *pure* WIT proposal, the trusted Core may fence revocation just
+    before returning data without opening a Core domain DB. Unlike
+    verify_authority_under_fence(), the authority tables are in main, not
+    the pm_permission attached alias. No remote effect or streaming response
+    is made transactional by this check.
+    """
+    if (
+        not isinstance(db, sqlite3.Connection)
+        or not db.in_transaction
+        or not isinstance(caller, TrustedCaller)
+        or not isinstance(artifact, VerifiedArtifact)
+        or not isinstance(ticket, AuthorityTicket)
+        or ticket.principal_id != caller.principal_id
+        or ticket.tenant_id != caller.tenant_id
+        or ticket.plugin_id != artifact.plugin_id
+        or ticket.installation_id != artifact.installation_id
+        or ticket.artifact_sha256 != artifact.artifact_sha256
+        or ticket.resource_id != resource_id
+        or ticket.capability != capability
+    ):
+        raise AuthorityDenied("Core authority context mismatch")
+    _fetch_verified(db, "main", ticket)
+
+
+
 def _revoke_digest_grants(
     db: sqlite3.Connection, plugin_id: str,
     artifact_sha256: str, *, actor: str,
