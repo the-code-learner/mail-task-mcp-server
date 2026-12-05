@@ -129,6 +129,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
             PermissionRequest("contacts", "edit"),
             scope=scope, allowed_resources=resources if scope == "selected" else (),
             visibility="none", authorized_actor="alice", user_confirmed=True,
+            approver=self.caller,
         )
 
     def host_catalog(self, *, transport=None):
@@ -308,6 +309,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         self.scoped.revoke_by_host(
             ScopedInstallation.from_host(self.tenant, self.identity, self.fixture["generation"]),
             grant, authorized_actor="alice", user_confirmed=True,
+            approver=self.caller,
         )
         resume.set()
         with self.assertRaises(CatalogDenied):
