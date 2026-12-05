@@ -47,9 +47,17 @@ python scripts/v10_migration_safety.py \
   --stopped-confirmed
 ```
 
-4. Operator confirmation is NOT an automatic lock/stop mechanism. The tool refuses backup without `--stopped-confirmed`; it cannot itself detect external writers. For SQLite databases it creates consistent logical backups through `sqlite3.Connection.backup`, runs `PRAGMA quick_check`, and includes ordinary files and crypto keys byte-for-byte, guarding against modification while copied. It does not copy transient SQLite WAL/SHM/journal files as if they were standalone recoverable database snapshots.
-5. The backup manifest is **sensitive** and stored privately in the backup directory: contains file paths, hashes and DB counts, not plaintext DB rows. The CLI outputs only summary counts. Backup dir and manifest must not be uploaded as GitHub/CI artifacts.
-6. Verify restoration on another isolated copy. Compare file set, file hashes, SQLite table counts and application-level invariants, then prove cryptographic keys can still decrypt relevant records. A successful copy is **not** by itself a verified restore.
+4. **Independently verify** the offline backup (with the same secured offline access) before migrating:
+
+```bash
+python scripts/v10_migration_safety.py \\
+  --verify-backup /backup/postmaster-v9-before-v10
+```
+
+This re-hashes every backed-up regular file, runs SQLite integrity checks, compares the full recorded file set and structural database metadata with the private backup manifest. It fails on missing/modified content and does not print file paths or sensitive values. This verification is necessary but **not sufficient**: an isolated application-level restore test must also pass.
+5. Operator confirmation is NOT an automatic lock/stop mechanism. The tool refuses backup without `--stopped-confirmed`; it cannot itself detect external writers. For SQLite databases it creates consistent logical backups through `sqlite3.Connection.backup`, runs `PRAGMA quick_check`, and includes ordinary files and crypto keys byte-for-byte, guarding against modification while copied. It does not copy transient SQLite WAL/SHM/journal files as if they were standalone recoverable database snapshots.
+6. The backup manifest is **sensitive** and stored privately in the backup directory: contains file paths, hashes and DB counts, not plaintext DB rows. The CLI outputs only summary counts. Backup dir and manifest must not be uploaded as GitHub/CI artifacts.
+7. Verify restoration on another isolated copy. Compare file set, file hashes, SQLite table counts and application-level invariants, then prove cryptographic keys can still decrypt relevant records. A successful copy is **not** by itself a verified restore.
 
 The current script implements stages 0/1 **only**. A complete application-aware v9→v10 migrator and restore-verification harness remain follow-up work.
 
