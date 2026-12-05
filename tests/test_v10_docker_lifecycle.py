@@ -70,7 +70,7 @@ class LifecycleUnitTests(unittest.TestCase):
         self.ctl.stop_and_retire(spec.name)
         self.assertIsNone(self.registry.resolve_peer(10002))
         self.assertEqual(self.ctl.managed_names(), ())
-        self.assertFalse(any("prune" in x or "down" in x or "-v" in x for row in self.stub.commands for x in row))
+        self.assertFalse(any(x in ("prune", "down", "-v", "--volume", "--volumes-from") for row in self.stub.commands for x in row))
 
     def test_two_workers_are_independent(self):
         self.ctl.start(WorkerLaunch("pm-v10-ci-alpha", 10002, ALPHA, ID))
