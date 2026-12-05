@@ -1,0 +1,70 @@
+name: v10 real broker IPC isolated plugin smoke (no publish)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - feat/v10-plugin-permission-broker-v1
+    paths:
+      - 'src/postmaster/plugin_permissions_v10.py'
+      - 'src/postmaster/plugin_ipc_gateway_v10.py'
+      - 'tests/v10_real_broker_*'
+      - 'docker/Dockerfile.plugin-real-broker-ci'
+      - '.github/workflows/v10-real-permission-broker-ipc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-broker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build synthetic isolated worker image
+        run: docker build -f docker/Dockerfile.plugin-real-broker-ci -t postmaster-real-broker-probe:ci .
+      - name: Exercise actual SQLite PermissionBroker over peer-authenticated Unix socket
+        run: |
+          set -euo pipefail
+          SOCKET_DIR="$RUNNER_TEMP/postmaster-v10-real-broker"
+          mkdir -p "$SOCKET_DIR"
+          chmod 0755 "$SOCKET_DIR"
+          python tests/v10_real_broker_host_fixture.py \
+            --socket "$SOCKET_DIR/broker.sock" \
+            --ledger "$SOCKET_DIR/permissions.db" --uid 10002 \
+            > "$SOCKET_DIR/host.log" 2>&1 &
+          HOST_PID=$!
+          trap 'kill "$HOST_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 50); do
+            test -S "$SOCKET_DIR/broker.sock" && break
+            sleep 0.2
+          done
+          test -S "$SOCKET_DIR/broker.sock"
+          docker run --rm \
+            --user 10002:10002 --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --pids-limit 64 --memory 128m --cpus 0.5 \
+            --tmpfs /tmp:rw,mode=0700,uid=10002,gid=10002,size=8m \
+            --mount "type=bind,src=$SOCKET_DIR,dst=/run/postmaster-broker,readonly" \
+            postmaster-real-broker-probe:ci
+          python - "$SOCKET_DIR/broker.sock" <<'PY'
+          import json, os, socket, sys
+          assert os.geteuid() != 10002
+          with socket.socket(socket.AF_UNIX) as conn:
+              conn.settimeout(4)
+              conn.connect(sys.argv[1])
+              conn.sendall(json.dumps({"service":"knowledge.memories",
+                  "operation":"read","resource_id":"memory-allowed"}).encode()+b"\n")
+              reply=json.loads(conn.makefile("rb").readline(65536))
+          assert reply=={"ok":False,"error":"unauthorized_peer"},reply
+          print("different OS UID denied")
+          PY
+          wait "$HOST_PID"
+          echo "Real broker IPC regression passed (synthetic only)"
+      - name: Synthetic gateway diagnostic on failure
+        if: failure()
+        run: |
+          echo "Synthetic broker startup diagnostic only:"
+          test ! -f "$RUNNER_TEMP/postmaster-v10-real-broker/host.log" || tail -70 "$RUNNER_TEMP/postmaster-v10-real-broker/host.log"
+          echo "No repository secrets or production state accessed by this fixture."
