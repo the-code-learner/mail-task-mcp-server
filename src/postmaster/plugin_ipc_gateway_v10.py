@@ -19,6 +19,8 @@ import struct
 import threading
 from typing import Any, Callable, Mapping
 
+from .plugin_supervisor_registry_v10 import WorkerSupervisorRegistry
+
 from .plugin_permissions_v10 import (
     InvalidPluginPermission,
     PermissionBroker,
@@ -52,6 +54,8 @@ class HostPluginGateway:
         broker: PermissionBroker,
         registrations: tuple[WorkerRegistration, ...],
         handlers: Mapping[tuple[str, str], Callable[[PermissionDecision], Any]],
+        *,
+        supervisor: WorkerSupervisorRegistry | None = None,
     ) -> None:
         if not hasattr(socket, "SO_PEERCRED"):
             raise RuntimeError("Linux SO_PEERCRED required")
@@ -61,6 +65,12 @@ class HostPluginGateway:
         if not registrations:
             raise ValueError("must configure a supervisor-approved worker")
         self._workers = {worker.uid: worker.identity for worker in registrations}
+        self._supervisor = supervisor
+        if supervisor is not None:
+            for worker in registrations:
+                record_identity = supervisor.resolve_peer(worker.uid)
+                if record_identity != worker.identity:
+                    raise ValueError("registration differs from supervisor worker identity")
         self._broker = broker
         self._handlers = dict(handlers)
 
@@ -70,7 +80,9 @@ class HostPluginGateway:
         try:
             packed = channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
             _pid, peer_uid, _gid = struct.unpack("3i", packed)
-            identity = self._workers.get(peer_uid)
+            identity = (self._supervisor.resolve_peer(peer_uid)
+                        if self._supervisor is not None
+                        else self._workers.get(peer_uid))
             if identity is None:
                 self._reply(channel, {"ok": False, "error": "unauthorized_peer"})
                 return
