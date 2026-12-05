@@ -24,3 +24,15 @@ The candidate in `docker/Dockerfile.v10.candidate` builds an application image c
 During v10 development, `postmaster-mcp.yml` remains the unchanged v9 primary and PR #131 stages the deprecated v9 YAML as `postmaster-mcp-v9-legacy.yml`. Only the actual v10 cutover replaces `postmaster-mcp.yml` with the final image-based version. The development `postmaster-mcp-v10.candidate.yml` remains **not deployable**.
 
 No images are pushed by this prototype workflow and nothing changes on the maintainer's live Portainer stack.
+
+## Real MCP protocol integration testing in GitHub Actions
+
+This repository now includes `scripts/v10_container_mcp_smoke.py`. The OCI candidate workflow builds the image, launches it in a **disposable Docker container**, mounts a fresh `/data` tmpfs owned by UID 10001, uses only synthetic `example.invalid` IMAP/SMTP settings, sets `ENABLE_SEND=false`, disables semantic-model auto-prepare and binds the test endpoint **only to runner loopback** (`127.0.0.1:18887`). It grants no Docker socket, drops Linux capabilities and uses `no-new-privileges`.
+
+The stdlib-only client performs actual MCP Streamable HTTP protocol calls on `/mcp`: `initialize`, paginated `tools/list`, and `tools/call` for the **read-only** `build_status` tool. It verifies the returned protocol version, server identity, tool registry and structured build status. It never uses a real email account or writes into the maintainer's running deployment. Container removal occurs even if the test fails.
+
+**This smoke does not prove complete mail/HTTP security or v10 plugin execution.** In particular it uses the host runner's normal isolated CI Docker network, not yet a production plugin egress firewall. Negative permission/privilege and full v9→v10 data preservation tests remain separate gates.
+
+### Should we use Modal instead?
+
+GitHub-hosted Ubuntu runners can build and run local Docker containers, so a separate Modal API token is **not required** for this deterministic CI protocol smoke. Modal could later host optional on-demand, long-running or resource-intensive staging scenarios using a dedicated limited token stored as a GitHub Actions secret; it is unnecessary for current tests and should never receive production Postmaster volumes/credentials.
