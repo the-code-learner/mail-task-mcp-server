@@ -8,7 +8,6 @@ publish = false
 description = "Postmaster v10 unified, capability-deny-by-default WASM plugin runner (development)"
 
 [dependencies]
-anyhow = "1"
 sha2 = "0.10"
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "time"] }
 # Recent security maintenance update as of 2026-12-05; no default Wasmtime
