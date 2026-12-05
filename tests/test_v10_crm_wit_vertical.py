@@ -15,6 +15,7 @@ import tempfile
 import unittest
 
 from postmaster.plugin_brokered_catalog_v10 import BrokeredToolHost
+from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
 from postmaster.plugin_crm_wit_adapter_v10 import ContactStore, CrmWitProposalDispatcher, ProposalRejected
 from postmaster.plugin_permissions_v10 import PermissionBroker, PermissionRequest, PluginIdentity
 from postmaster.plugin_runner_ipc_v10 import RunnerProbeClient, RunnerIPCRejected
@@ -40,7 +41,8 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         self.caller = TrustedCaller("alice", "tenant-a")
         self.foreign = TrustedCaller("mallory", "tenant-b")
         self.broker = PermissionBroker(Path(self.temp.name) / "plugin_grants.sqlite")
-        self.store = ContactStore(Path(self.temp.name) / "core_contacts.sqlite", broker=self.broker)
+        self.authority = CoreAuthorityLedger(self.broker)
+        self.store = ContactStore(Path(self.temp.name) / "core_contacts.sqlite", broker=self.broker, authority_required=True)
         self.store.seed_by_host(contact_id="contact_1", tenant_id="tenant-a", engagement_level=2)
         self.store.seed_by_host(contact_id="contact_2", tenant_id="tenant-a", engagement_level=5)
         self.store.seed_by_host(contact_id="contact_3", tenant_id="tenant-b", engagement_level=2)
@@ -58,6 +60,21 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.identity.plugin_id, "com.postmaster.crm")
         self.assertEqual(self.fixture["generation"], 2)
+        self.session = self.authority.start_session_by_host(
+            self.caller, ttl_seconds=3600, authenticated_actor="alice",
+            verified_login=True,
+        )
+        self.authority.activate_installation_by_host(
+            self.identity, tenant_id="tenant-a",
+            generation=self.fixture["generation"],
+            authorized_actor="alice", user_confirmed=True,
+        )
+        for contact_id in ("contact_1", "contact_2", "contact_4"):
+            self.authority.set_actor_access_by_host(
+                self.caller, resource_id=contact_id,
+                capability="contacts.edit", allowed=True,
+                authorized_actor="alice", user_confirmed=True,
+            )
         self.client = RunnerProbeClient(self.socket, expected_runner_uid=os.getuid())
         self.allowed = {"contact_1", "contact_2", "contact_4"}
         self.actor_allowed = True
@@ -102,6 +119,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
     def host_catalog(self, *, transport=None):
         dispatcher = CrmWitProposalDispatcher(
             runner=self.client, runner_generation=self.fixture["generation"], contacts=self.store,
+            authority=self.authority, host_session_for=lambda caller: self.session,
         )
 
         def allowed_resource(caller, entry, request, decision):
@@ -241,6 +259,10 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         proposed, resume = asyncio.Event(), asyncio.Event()
 
         async def deferred(caller, entry, args, pre_effect):
+            ticket = self.authority.issue_ticket(
+                caller, entry.identity, host_session_id=self.session,
+                resource_id=args["target"], capability="contacts.edit",
+            )
             row = self.store.read_for(caller, args["target"])
             candidate = await asyncio.to_thread(
                 self.client.propose_priority, entry.identity,
@@ -253,6 +275,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
                 caller=caller, contact_id=args["target"],
                 expected_revision=args["expected_revision"],
                 candidate=candidate, artifact=entry.identity, pre_effect=pre_effect,
+                authority_ticket=ticket,
             )
 
         catalog = self.host_catalog(transport=deferred)
@@ -271,6 +294,10 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         proposed, resume = asyncio.Event(), asyncio.Event()
 
         async def deferred(caller, entry, args, pre_effect):
+            ticket = self.authority.issue_ticket(
+                caller, entry.identity, host_session_id=self.session,
+                resource_id=args["target"], capability="contacts.edit",
+            )
             level = self.store.read_for(caller, args["target"])["engagement_level"]
             candidate = await asyncio.to_thread(
                 self.client.propose_priority, entry.identity,
@@ -282,6 +309,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
                 caller=caller, contact_id=args["target"],
                 expected_revision=args["expected_revision"],
                 candidate=candidate, artifact=entry.identity, pre_effect=pre_effect,
+                authority_ticket=ticket,
             )
 
         catalog = self.host_catalog(transport=deferred)
@@ -301,7 +329,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         bad = VerifiedArtifact("com.postmaster.crm", "inst_crm12345", "b"*64)
         self.declare(catalog, bad)
         self.grant(identity=bad)
-        with self.assertRaises(RunnerIPCRejected):
+        with self.assertRaises(CatalogDenied):
             await self.call(catalog)
         self.assertEqual(self.record()["priority"], 0)
         self.assertEqual(self.store.outbox_for(self.caller), [])
