@@ -180,11 +180,11 @@ class CoreAuthorityFenceTests(unittest.TestCase):
 
     def test_ticket_resource_and_scope_substitution_refused(self):
         ticket = self.ticket()
-        with self.assertRaises(AuthorityDenied):
+        with self.assertRaises(CatalogDenied):
             self.commit(ticket=replace(ticket, resource_id="contact_2"))
-        with self.assertRaises(AuthorityDenied):
+        with self.assertRaises(CatalogDenied):
             self.commit(ticket=replace(ticket, capability="mail.messages.send"))
-        with self.assertRaises(AuthorityDenied):
+        with self.assertRaises(CatalogDenied):
             self.commit(ticket=replace(ticket, tenant_id="tenant-b"))
         self.unchanged()
 
