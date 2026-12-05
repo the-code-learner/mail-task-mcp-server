@@ -67,6 +67,14 @@ Every hook is registered from a signed/validated manifest, validated against its
 
 **Background hooks:** there may be no user in the live chat. Use a distinct explicitly granted service principal/automation context, not imaginary permission to act as the last user. Foreground operations require caller role/account/project intersection. Escalations needing a human are queued/pending, not silently approved or fail-open.
 
+### Binding rule: pervasive extensibility of Core features
+
+**A plugin must be able to behave like a deeply integrated native subsystem across backend, WebGUI and MCP**, not merely add a settings page or exported tool. This is now a **coverage-gated architectural requirement** with a detailed, concrete CRM reference workflow in [Pervasive Extension Surface Contract](v10-pervasive-extension-surfaces-crm-contract.md).
+
+Core domains must provide intentionally versioned data/command services, event lifecycles, typed filter/guard/provider points, schema/custom-field extension, contextual UI slots on native pages and discoverable MCP projections. An email→contact→deal→tracking CRM workflow must be usable from all three planes with the *same* identifiers, ACLs and audit. New Core features must publish an Extension Surface Declaration; CI will eventually reject missing coverage or require an explicit justified exception.
+
+This does **not** allow plugins to execute arbitrary Core Python, patch the Core DOM, directly edit internal SQLite or override user approval/privacy checks. Broad authorized read/write actions must remain possible through complete, typed, audited APIs. Plugins remain dormant for registry searches; lazy event handling protects RAM and Core latency.
+
 ## 4. Android-like permission model
 
 [Android runtime permission patterns](https://developer.android.com/training/permissions/requesting) motivate **manifest declaration + permission request at use time**. The design is stronger than a one-time installer checkbox:
