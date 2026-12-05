@@ -3,6 +3,8 @@ name: v10 real WIT proposal through Rust Runner and Core (draft)
 on:
   pull_request:
     paths:
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'tests/test_v10_scoped_permissions.py'
       - 'plugin-runner/**'
       - 'src/postmaster/plugin_crm_wit_adapter_v10.py'
       - 'src/postmaster/plugin_runner_ipc_v10.py'
@@ -61,6 +63,8 @@ jobs:
         run: cargo build --manifest-path plugin-runner/Cargo.toml
       - name: Self-test actual typed WIT export
         run: cargo run --manifest-path plugin-runner/Cargo.toml -- --self-test
+      - name: Tenant/installation scoped grant regression
+        run: python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
       - name: Real Python Core + WIT CRM + permission broker integration
         env:
           POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
