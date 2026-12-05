@@ -27,6 +27,8 @@ def main():
     assert permitted == {"ok": True, "result": {
         "id": "memory-allowed", "data": "synthetic-only"
     }}, permitted
+    revoked = call("knowledge.memories", "read", "memory-allowed")
+    assert revoked == {"ok": False, "error": "permission_denied"}, revoked
     for op, resource in [
         ("read", "memory-unapproved"),
         ("edit", "memory-allowed"),
@@ -44,6 +46,7 @@ def main():
     print(json.dumps({"ok": True, "real_permission_broker": True,
                       "selected_memory_read": "allowed",
                       "unapproved_memory": "denied",
+                      "same_resource_after_revocation": "denied",
                       "memory_edit": "denied",
                       "network": "denied",
                       "identity_forgery": "denied",
