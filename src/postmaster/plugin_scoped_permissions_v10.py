@@ -3,7 +3,7 @@
 No legacy grants are migrated or grandfathered: two installations of the
 same SHA256 in different tenants have independent approvals, audit, resource
 lists and revocations. This module cannot be accessed by WASM guest code.
-Host must derive ScopedInstallation from a verified installer + trusted tenant
+Host must derive ScopedInstallation and approver from a verified installer, authenticated caller + trusted tenant
 and current Runner generation, not user/plugin-supplied JSON.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from .plugin_permissions_v10 import (
     InvalidPluginPermission, _validate_grant,
 )
 from .plugin_tool_catalog_v10 import (
-    VerifiedArtifact, INSTALL_RE, PLUGIN_RE, DIGEST_RE,
+    VerifiedArtifact, TrustedCaller, INSTALL_RE, PLUGIN_RE, DIGEST_RE,
 )
 
 _TENANT = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
@@ -110,12 +110,16 @@ class ScopedPermissionBroker:
         scope: str, visibility: str = "none",
         allowed_resources: tuple[str, ...] = (),
         authorized_actor: str, user_confirmed: bool,
+        approver: TrustedCaller,
         expires_at: int | None = None,
     ) -> int:
         if not isinstance(identity, ScopedInstallation) or not isinstance(request, PermissionRequest):
             raise InvalidPluginPermission("host verified scoped identity/request required")
         if (
             user_confirmed is not True
+            or not isinstance(approver, TrustedCaller)
+            or approver.tenant_id != identity.tenant_id
+            or approver.principal_id != authorized_actor
             or not isinstance(authorized_actor, str)
             or not authorized_actor
             or authorized_actor.startswith("plugin:")
@@ -167,11 +171,15 @@ class ScopedPermissionBroker:
     def revoke_by_host(
         self, identity: ScopedInstallation, grant_id: int, *,
         authorized_actor: str, user_confirmed: bool,
+        approver: TrustedCaller,
     ) -> None:
         if (
             not isinstance(identity, ScopedInstallation)
             or type(grant_id) is not int or grant_id <= 0
             or user_confirmed is not True
+            or not isinstance(approver, TrustedCaller)
+            or approver.tenant_id != identity.tenant_id
+            or approver.principal_id != authorized_actor
             or not isinstance(authorized_actor, str)
             or not authorized_actor or authorized_actor.startswith("plugin:")
         ):
