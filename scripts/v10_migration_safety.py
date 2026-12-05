@@ -201,29 +201,77 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
         raise MigrationSafetyError("backup aborted; target is PARTIAL and must not be used for migration") from None
 
 
+def verify_backup(destination: Path) -> dict:
+    """Verify an offline snapshot without exposing filenames or source records."""
+    root = destination.resolve(strict=True)
+    metadata_path = root / "postmaster-v9-backup-manifest.json"
+    if metadata_path.is_symlink() or not metadata_path.is_file():
+        raise MigrationSafetyError("missing or unsafe backup manifest")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if metadata.get("format_version") != 1:
+        raise MigrationSafetyError("unsupported backup format")
+    manifest = metadata.get("backup_manifest")
+    if not isinstance(manifest, list):
+        raise MigrationSafetyError("invalid backup manifest")
+    scopes = {r["scope"] for r in manifest}
+    if not scopes or not all(isinstance(x, str) and x in {"data", "code"} for x in scopes):
+        raise MigrationSafetyError("unexpected backup scope")
+    # Inventory performs independent hashes + SQLite consistency checks.
+    current, counts = inventory({scope: root / scope for scope in scopes})
+    original = {(r["scope"], r["path"]): r for r in manifest}
+    observed = {(r["scope"], r["path"]): r for r in current}
+    if len(original) != len(manifest) or original != observed:
+        raise MigrationSafetyError("backup verification failed")
+    if metadata.get("backup_counts") != counts:
+        raise MigrationSafetyError("backup count mismatch")
+    # Compare byte-for-byte non-DB source files. SQLite snapshots can have
+    # different file digests due to WAL/format internals, but are valid
+    # separately through quick_check plus retained table counts.
+    source = {
+        (r["scope"], r["path"]): r
+        for r in metadata.get("source_manifest", [])
+        if r.get("kind") != "sqlite_sidecar"
+    }
+    if source.keys() != original.keys():
+        raise MigrationSafetyError("original source files missing")
+    for key, entry in original.items():
+        prev = source[key]
+        if entry["kind"] != "sqlite" and entry["sha256"] != prev["sha256"]:
+            raise MigrationSafetyError("non-DB backup mismatch")
+        if entry["kind"] == "sqlite" and entry["table_count"] != prev["table_count"]:
+            raise MigrationSafetyError("database table count mismatch")
+    return {"ok": True, "verified_files": counts["files"],
+            "verified_databases": counts["sqlite_databases"],
+            "verified_bytes": counts["bytes"],
+            "warning": "File and SQLite snapshot validation does not replace full application-level restore testing"}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=Path("/data"))
     parser.add_argument("--code-root", type=Path, default=Path("/opt/postmaster"))
     parser.add_argument("--inventory", action="store_true", help="read-only summary (no paths, keys or contents printed)")
+    parser.add_argument("--verify-backup", type=Path, help="verify a previously created offline backup")
     parser.add_argument("--offline-backup", type=Path, help="new target outside all source volumes")
     parser.add_argument("--stopped-confirmed", action="store_true", help="operator certifies all Postmaster writers are stopped")
     args = parser.parse_args(argv)
     roots = {"data": args.data_root, "code": args.code_root}
-    if bool(args.inventory) == bool(args.offline_backup):
-        parser.error("select exactly one of --inventory or --offline-backup")
+    if sum(bool(x) for x in (args.inventory, args.offline_backup, args.verify_backup)) != 1:
+        parser.error("select exactly one of --inventory, --offline-backup, or --verify-backup")
     try:
         if args.inventory:
             _, counts = inventory(roots)
             result = {"ok": True, "inventory_counts": counts,
                       "warning": "Source path identities, keys and file contents omitted from output"}
+        elif args.verify_backup:
+            result = verify_backup(args.verify_backup)
         else:
             result = create_offline_backup(
                 roots, args.offline_backup, stopped_confirmed=args.stopped_confirmed
             )
         print(json.dumps(result, sort_keys=True))
         return 0
-    except (MigrationSafetyError, OSError, sqlite3.Error) as exc:
+    except (MigrationSafetyError, OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
         # No raw file paths or values in CLI errors.
         print(json.dumps({"ok": False, "error_type": type(exc).__name__,
                           "message": "Inventory/backup refused; check operator prerequisites and logs safely"}))
