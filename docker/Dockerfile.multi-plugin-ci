@@ -1,0 +1,5 @@
+# Test-only fake worker image. No Postmaster core, secrets, database or credentials.
+FROM python:3.12-slim-bookworm
+COPY tests/v10_multi_plugin_worker_probe.py /opt/probe.py
+WORKDIR /tmp
+ENTRYPOINT ["python", "/opt/probe.py"]
