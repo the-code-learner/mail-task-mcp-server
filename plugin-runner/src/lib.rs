@@ -268,6 +268,58 @@ impl RunnerEngine {
         Ok(candidate)
     }
 
+    /// Invoke an IMPORT-FREE typed WIT extension proposal in a fresh Store.
+    ///
+    /// Surface kinds are fixed by the Core host:
+    /// event=0, filter=1, guard=2, service=3, provider=4, ui_slot=5.
+    /// Input is intentionally a small host-sanitized u32, NOT guest-controlled
+    /// Core data. The return is an untrusted proposal, never a Core action.
+    ///
+    /// Every call gets bounded Wasm fuel and linear memory. Epoch interruption
+    /// is configured; the smoke IPC is serial and does NOT yet provide a
+    /// hard worker kill / container cgroup boundary for production.
+    pub fn invoke_extension(
+        &self,
+        installation_id: &str,
+        digest: &str,
+        generation: u64,
+        surface_kind: u32,
+        scalar_input: u32,
+    ) -> Result<u32> {
+        if surface_kind > 5 || scalar_input > 7 {
+            return Err(Error::msg("unrecognized extension kind or input budget"));
+        }
+        let entry = self.plugins.get(installation_id)
+            .context("plugin is not installed")?;
+        if entry.identity.artifact_sha256 != digest || entry.identity.generation != generation {
+            return Err(Error::msg("stale extension plugin incarnation"));
+        }
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.limits.linear_memory_bytes)
+            .memories(self.limits.max_memories)
+            .tables(self.limits.max_tables)
+            .instances(16)
+            .build();
+        let mut store = Store::new(&self.engine, PluginStore { limits });
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(self.limits.fuel_per_call)?;
+        store.set_epoch_deadline(1);
+
+        // Absolutely no WASI, filesystem, HTTP, contacts, Core service
+        // imports or cross-plugin capabilities are exposed to this fixture.
+        let linker = Linker::<PluginStore>::new(&self.engine);
+        let instance = linker.instantiate(&mut store, &entry.component)
+            .context("extension requests unavailable host imports")?;
+        let guest = instance.get_typed_func::<(u32, u32), (u32,)>(
+            &mut store, "evaluate-extension"
+        ).context("typed extension WIT export unavailable or mismatched")?;
+        let (proposal,) = guest.call(&mut store, (surface_kind, scalar_input))
+            .context("extension guest trapped or exhausted fuel")?;
+        guest.post_return(&mut store)
+            .context("extension guest cleanup failed")?;
+        Ok(proposal)
+    }
+
     pub fn tick_epoch(&self) {
         // Production lifecycle will call this from a bounded Tokio timer.
         self.engine.increment_epoch();
@@ -426,6 +478,98 @@ mod tests {
         ).is_err());
         assert_eq!(runner.count(), 1);
     }
+    #[test]
+    fn six_real_wit_extension_kinds_are_typed_and_import_free() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = wat::parse_str(include_str!("../fixtures/extension-proposal.wat"))
+            .expect("valid WIT extension Component Model fixture");
+        let digest = digest(&bytes);
+        let loaded = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.extensions",
+            installation_id: "inst_extensions123",
+            expected_sha256: &digest,
+            component_bytes: &bytes,
+        }).unwrap();
+        assert_eq!(loaded.generation, 1);
+        for kind in 0..=5 {
+            assert_eq!(runner.invoke_extension(
+                &loaded.installation_id, &digest, loaded.generation, kind, 3,
+            ).unwrap(), 16 * kind + 3);
+        }
+        assert_eq!(runner.count(), 1);
+    }
+
+    #[test]
+    fn extension_runner_rejects_stale_identity_wrong_input_and_untyped_export() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = wat::parse_str(include_str!("../fixtures/extension-proposal.wat")).unwrap();
+        let digest = digest(&bytes);
+        let loaded = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.extensions",
+            installation_id: "inst_extensions123",
+            expected_sha256: &digest,
+            component_bytes: &bytes,
+        }).unwrap();
+        for (sha, gen, kind, value) in [
+            (digest.as_str(), loaded.generation + 1, 0, 3),
+            ("bad", loaded.generation, 0, 3),
+            (digest.as_str(), loaded.generation, 6, 3),
+            (digest.as_str(), loaded.generation, 0, 8),
+        ] {
+            assert!(runner.invoke_extension(
+                &loaded.installation_id, sha, gen, kind, value
+            ).is_err());
+        }
+        let wrong_wit = wat::parse_str(include_str!("../fixtures/crm-proposal.wat")).unwrap();
+        let wrong_digest = digest(&wrong_wit);
+        runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.crm",
+            installation_id: "inst_crm12345",
+            expected_sha256: &wrong_digest,
+            component_bytes: &wrong_wit,
+        }).unwrap();
+        assert!(runner.invoke_extension(
+            "inst_crm12345", &wrong_digest, 2, 0, 3,
+        ).is_err());
+        assert_eq!(runner.count(), 2);
+    }
+
+    #[test]
+    fn extension_infinite_loop_exhausts_fuel_without_host_imports() {
+        let limits = SandboxLimits {
+            fuel_per_call: 100_000,
+            ..SandboxLimits::default()
+        };
+        let mut runner = RunnerEngine::new(limits).unwrap();
+        let malicious_wat = r#"
+          (component
+            (core module $loop
+              (func (export "evaluate-extension") (param i32 i32) (result i32)
+                (loop $again (br $again))
+                (i32.const 0)
+              )
+            )
+            (core instance $instance (instantiate $loop))
+            (func (export "evaluate-extension")
+              (param "surface-kind" u32)
+              (param "scalar-input" u32)
+              (result u32)
+              (canon lift (core func $instance "evaluate-extension"))
+            )
+          )"#;
+        let bytes = wat::parse_str(malicious_wat).unwrap();
+        let digest = digest(&bytes);
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.extensions",
+            installation_id: "inst_extensions123",
+            expected_sha256: &digest,
+            component_bytes: &bytes,
+        }).unwrap();
+        assert!(runner.invoke_extension(
+            &id.installation_id, &digest, id.generation, 2, 1,
+        ).is_err());
+    }
+
     #[test]
     fn invalid_limits_rejected_before_startup() {
         let limits = SandboxLimits {
