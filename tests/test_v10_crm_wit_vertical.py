@@ -6,8 +6,16 @@ Permission Broker, but do not touch live mail/contacts. No production wiring.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
+import time
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from postmaster.plugin_access_jwt_v10 import (
+    AccessAuthenticationDenied, CloudflareAccessVerifier, CoreAccessSessionBridge,
+)
 from pathlib import Path
 import socket
 import subprocess
@@ -64,6 +72,8 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
             self.caller, ttl_seconds=3600, authenticated_actor="alice",
             verified_login=True,
         )
+        self.verified_core_sessions = {"alice": self.session}
+        self.verified_principals = {"alice"}
         self.authority.activate_installation_by_host(
             self.identity, tenant_id="tenant-a",
             generation=self.fixture["generation"],
@@ -119,7 +129,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
     def host_catalog(self, *, transport=None):
         dispatcher = CrmWitProposalDispatcher(
             runner=self.client, runner_generation=self.fixture["generation"], contacts=self.store,
-            authority=self.authority, host_session_for=lambda caller: self.session,
+            authority=self.authority, host_session_for=lambda caller: self.verified_core_sessions[caller.principal_id],
         )
 
         def allowed_resource(caller, entry, request, decision):
@@ -138,7 +148,7 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
         host = BrokeredToolHost(
             broker=self.broker,
             tenant_of_installation=lambda entry: self.tenant,
-            can_discover=lambda caller, entry: caller.principal_id == "alice",
+            can_discover=lambda caller, entry: caller.principal_id in self.verified_principals,
             actor_may_invoke=lambda caller, entry: self.actor_allowed,
             resource_for_capability=lambda caller, entry, request, args: args.get("target"),
             actor_resource_acl=allowed_resource,
@@ -333,6 +343,69 @@ class CrmWitVerticalSlice(unittest.IsolatedAsyncioTestCase):
             await self.call(catalog)
         self.assertEqual(self.record()["priority"], 0)
         self.assertEqual(self.store.outbox_for(self.caller), [])
+
+
+    async def test_real_signed_access_jwt_auth_to_rust_wit_core_commit(self):
+        """Real RSA signed Access JWT -> Core session -> broker -> WASM -> DB."""
+        def enc(data):
+            return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public = key.public_key().public_numbers()
+        jwks = {"keys": [{
+            "kid": "test-key-0001", "kty": "RSA", "alg": "RS256",
+            "use": "sig", "n": enc(public.n.to_bytes(
+                (public.n.bit_length() + 7) // 8, "big"
+            )), "e": enc(public.e.to_bytes(3, "big")),
+        }]}
+        issuer = "https://sample-team.cloudflareaccess.com"
+        aud = "a" * 64
+        now = int(time.time())
+        first = enc(json.dumps(
+            {"alg": "RS256", "kid": "test-key-0001", "typ": "JWT"},
+            separators=(",", ":"),
+        ).encode())
+        second = enc(json.dumps({
+            "iss": issuer, "aud": [aud], "type": "app",
+            "sub": "access-user-01", "iat": now - 60,
+            "exp": now + 1200, "nbf": now - 60,
+        }, separators=(",", ":")).encode())
+        signature = enc(key.sign(
+            (first + "." + second).encode(),
+            padding.PKCS1v15(), hashes.SHA256(),
+        ))
+        token = first + "." + second + "." + signature
+        auth = CoreAccessSessionBridge(
+            verifier=CloudflareAccessVerifier(
+                issuer=issuer, audience=aud, jwks=jwks,
+            ),
+            authority=self.authority,
+            tenant_for_subject=lambda principal:
+                "tenant-a" if principal.provider_subject == "access-user-01" else None,
+        )
+        with self.assertRaises(AccessAuthenticationDenied):
+            auth.authenticate_headers({"Cf-Access-Jwt-Assertion": token[:-3] + "AAA"})
+        self.assertEqual(self.runner_dispatches, 0)
+        verified = auth.authenticate_headers({"Cf-Access-Jwt-Assertion": token})
+        self.assertEqual(
+            auth.authenticate_headers({"cf-access-jwt-assertion": token}),
+            verified,
+        )
+        self.assertNotEqual(verified.caller.principal_id, "alice")
+        self.verified_principals.add(verified.caller.principal_id)
+        self.verified_core_sessions[verified.caller.principal_id] = verified.host_session_id
+        self.authority.set_actor_access_by_host(
+            verified.caller, resource_id="contact_1", capability="contacts.edit",
+            allowed=True, authorized_actor="alice", user_confirmed=True,
+        )
+        self.grant()
+        await self.start_runner()
+        catalog = self.host_catalog()
+        result = await self.call(catalog, caller=verified.caller)
+        self.assertEqual(result["priority"], 3)
+        self.assertEqual(self.record()["revision"], 2)
+        self.assertEqual(len(self.store.outbox_for(self.caller)), 1)
+        self.assertEqual(self.runner_dispatches, 1)
 
 
     async def _change_authority_after_real_wasm(self, revoke):
