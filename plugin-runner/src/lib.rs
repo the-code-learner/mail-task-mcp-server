@@ -510,14 +510,14 @@ mod tests {
             expected_sha256: &digest,
             component_bytes: &bytes,
         }).unwrap();
-        for (sha, gen, kind, value) in [
+        for (sha, test_generation, kind, value) in [
             (digest.as_str(), loaded.generation + 1, 0, 3),
             ("bad", loaded.generation, 0, 3),
             (digest.as_str(), loaded.generation, 6, 3),
             (digest.as_str(), loaded.generation, 0, 8),
         ] {
             assert!(runner.invoke_extension(
-                &loaded.installation_id, sha, gen, kind, value
+                &loaded.installation_id, sha, test_generation, kind, value
             ).is_err());
         }
         let wrong_wit = wat::parse_str(include_str!("../fixtures/crm-proposal.wat")).unwrap();
