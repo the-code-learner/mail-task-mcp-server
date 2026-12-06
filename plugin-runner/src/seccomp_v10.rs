@@ -19,6 +19,7 @@ mod native {
     use std::io;
 
     const LD_W_ABS: u16 = 0x20;
+    const ALU_AND_K: u16 = 0x54;
     const JMP_JEQ_K: u16 = 0x15;
     const JMP_JGE_K: u16 = 0x35;
     const RET_K: u16 = 0x06;
@@ -27,6 +28,12 @@ mod native {
     // blocked syscall numbers rather than killing a legitimate host test.
     const KILL: u32 = 0x8000_0000;
     const DENY: u32 = 0x0005_0000 | libc::EPERM as u32;
+    // glibc pthread_create first tries clone3 on some Linux systems.
+    // ENOSYS here forces a fallback to legacy clone, which is checked
+    // below for the CLONE_THREAD bit. Returning EPERM may break JIT
+    // worker threading, while allowing clone3 would permit fork-like
+    // child creation because seccomp cannot dereference clone_args.
+    const CLONE3_FALLBACK: u32 = 0x0005_0000 | libc::ENOSYS as u32;
     const ALLOW: u32 = 0x7fff_0000;
 
     fn ins(code: u16, jt: u8, jf: u8, k: u32) -> libc::sock_filter {
@@ -70,6 +77,26 @@ mod native {
             deny_syscall(&mut f, libc::SYS_fork);
             deny_syscall(&mut f, libc::SYS_vfork);
         }
+
+        // clone3's flags reside BEHIND a userspace pointer, so seccomp BPF
+        // cannot inspect them. Return ENOSYS rather than allowing a fork-like
+        // child or disrupting libc's safe pthread legacy-clone fallback.
+        f.push(ins(JMP_JEQ_K, 0, 1, libc::SYS_clone3 as u32));
+        f.push(ins(RET_K, 0, 0, CLONE3_FALLBACK));
+
+        // Legacy clone(2) flags are the first scalar syscall argument on
+        // both x86_64 and aarch64. Allow ONLY CLONE_THREAD (same thread
+        // group); plain SIGCHLD fork-style clone and another PID/process
+        // are denied BEFORE they can run or escape into another namespace.
+        //
+        // JF=5 skips the exact five instructions which handle SYS_clone.
+        f.push(ins(JMP_JEQ_K, 0, 5, libc::SYS_clone as u32));
+        f.push(ins(LD_W_ABS, 0, 0, 16)); // low32 seccomp_data.args[0]
+        f.push(ins(ALU_AND_K, 0, 0, libc::CLONE_THREAD as u32));
+        f.push(ins(JMP_JEQ_K, 1, 0, libc::CLONE_THREAD as u32));
+        f.push(ins(RET_K, 0, 0, DENY));
+        f.push(ins(RET_K, 0, 0, ALLOW));
+
         // A plugin must not establish an outbound socket connection even if
         // a future host function supplies a descriptor.
         deny_syscall(&mut f, libc::SYS_connect);
@@ -127,6 +154,23 @@ mod native {
             assert_eq!(f[pos + 2].k, libc::AF_UNIX as u32);
             assert_eq!(f[pos + 3].k, DENY);
             assert_eq!(f[pos + 4].k, ALLOW);
+        }
+
+        #[test]
+        fn clone3_must_not_spawn_processes_and_clone_requires_thread_group() {
+            let f = program();
+            let idx = f.iter().position(|x| x.k == libc::SYS_clone3 as u32
+                && x.code == JMP_JEQ_K).unwrap();
+            assert_eq!(f[idx + 1].k, CLONE3_FALLBACK);
+            let legacy = f.iter().position(|x| x.k == libc::SYS_clone as u32
+                && x.code == JMP_JEQ_K).unwrap();
+            assert_eq!(f[legacy].jf, 5);
+            assert_eq!(f[legacy + 1].k, 16);
+            assert_eq!(f[legacy + 2].code, ALU_AND_K);
+            assert_eq!(f[legacy + 2].k, libc::CLONE_THREAD as u32);
+            assert_eq!(f[legacy + 3].k, libc::CLONE_THREAD as u32);
+            assert_eq!(f[legacy + 4].k, DENY);
+            assert_eq!(f[legacy + 5].k, ALLOW);
         }
 
         #[test]
