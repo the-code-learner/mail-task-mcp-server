@@ -34,6 +34,7 @@ from .plugin_core_wit_import_catalog_v10 import (
     contact_fixture_manifest, signed_mixed_provider_read_manifest,
     bounded_three_slot_manifest,
 )
+from .plugin_core_reviewed_wit_policy_v10 import CoreReviewedSignedWitPolicy
 from .plugin_extension_surfaces_v10 import SurfaceDenied
 from .plugin_runner_multiservice_ipc_v10 import RunnerMultiServiceClient
 from .plugin_signed_wasm_package_v10 import (
@@ -126,7 +127,13 @@ class CoreSignedExternalRunnerLauncher:
         cgroup_admission: CoreLinuxCgroupV2Admission | None = None,
         require_network_namespace: bool = False,
         require_landlock: bool = False,
+        reviewed_policy: CoreReviewedSignedWitPolicy | None = None,
     ) -> None:
+        if reviewed_policy is not None and not isinstance(
+            reviewed_policy,CoreReviewedSignedWitPolicy,
+        ):
+            raise TypeError("trusted Core reviewed WIT policy required")
+        self._reviewed_policy=reviewed_policy
         self._binary = Path(runner_binary)
         self._directory = Path(private_socket_dir)
         if cgroup_admission is not None and not isinstance(cgroup_admission,CoreLinuxCgroupV2Admission):
@@ -149,6 +156,7 @@ class CoreSignedExternalRunnerLauncher:
         verifier: CoreSignedWasmPackageVerifier,
         connections: int = 1,
         generation: int = 1,
+        tenant_id: str | None = None,
     ) -> SignedExternalRunnerSession:
         if (
             not isinstance(verified, VerifiedSignedWasm)
@@ -163,15 +171,26 @@ class CoreSignedExternalRunnerLauncher:
             raise SignedWasmPackageDenied(
                 "nonroot verified local Rust Runner and bounded development connection count required",
             )
-        # The current Rust v10 fixture is intentionally one fixed plugin ABI.
-        if (
-            verified.artifact.plugin_id != "com.postmaster.multi-service"
-            or verified.wit_contract not in (
-                contact_fixture_manifest(),signed_mixed_provider_read_manifest(),
-                bounded_three_slot_manifest(),
+        # A reviewed signed v2 manifest may be enabled for one tenant by
+        # trusted host policy. Existing three fixture contracts work unchanged.
+        fixture_contracts=(
+            contact_fixture_manifest(),signed_mixed_provider_read_manifest(),
+            bounded_three_slot_manifest(),
+        )
+        reviewed=None
+        if verified.artifact.plugin_id!="com.postmaster.multi-service":
+            raise SignedWasmPackageDenied("external signed WIT plugin ABI unsupported")
+        if verified.wit_contract not in fixture_contracts:
+            if (
+                self._reviewed_policy is None
+                or type(tenant_id) is not str
+                or not TENANT_RE.fullmatch(tenant_id)
+                or verified.wit_contract.contract_version != 2
+            ):
+                raise SignedWasmPackageDenied("signed WIT contract not approved by Core")
+            reviewed=self._reviewed_policy.match_signed_package_by_host(
+                tenant_id=tenant_id,verified=verified,
             )
-        ):
-            raise SignedWasmPackageDenied("external dev Runner WIT fixture contract unsupported")
         verifier.assert_verified_current(verified)
         meta = self._directory.lstat()
         if (
@@ -193,7 +212,10 @@ class CoreSignedExternalRunnerLauncher:
             # Trusted Core chooses the fixed process confinement policy.
             # No plugin manifest, guest WIT or MCP argument may set it.
             env["POSTMASTER_V10_REQUIRE_LANDLOCK"] = "1"
-        bounded_contract=verified.wit_contract == bounded_three_slot_manifest()
+        bounded_contract=(
+            verified.wit_contract == bounded_three_slot_manifest()
+            or reviewed is not None
+        )
         command = [
             str(self._binary),
             ("--external-flex-component-ipc-smoke"
@@ -203,6 +225,10 @@ class CoreSignedExternalRunnerLauncher:
             verified.artifact.installation_id,
             verified.artifact.artifact_sha256,
         ]
+        if reviewed is not None:
+            self._reviewed_policy.assert_current_by_host(
+                reviewed,tenant_id=tenant_id,verified=verified,
+            )
         if bounded_contract:
             # The signed WIT contract, NOT plugin arguments, determines
             # exactly which scalar slots and upper bounds Rust may invoke.
@@ -357,6 +383,7 @@ class CoreSignedWasmInstaller:
         launcher: CoreSignedExternalRunnerLauncher,
         authority: CoreAuthorityLedger,
         catalog: CoreWitImportCatalog,
+        reviewed_policy: CoreReviewedSignedWitPolicy | None = None,
     ) -> None:
         if (
             not isinstance(verifier, CoreSignedWasmPackageVerifier)
@@ -364,8 +391,15 @@ class CoreSignedWasmInstaller:
             or not isinstance(authority, CoreAuthorityLedger)
             or not isinstance(catalog, CoreWitImportCatalog)
             or catalog._authority is not authority
+            or (reviewed_policy is not None and (
+                not isinstance(reviewed_policy,CoreReviewedSignedWitPolicy)
+                or reviewed_policy._verifier is not verifier
+                or reviewed_policy._catalog is not catalog
+                or launcher._reviewed_policy is not reviewed_policy
+            ))
         ):
             raise TypeError("paired Core signed verifier, authority, WIT catalog and Runner required")
+        self._reviewed_policy=reviewed_policy
         self._verifier = verifier
         self._launcher = launcher
         self._authority = authority
@@ -394,13 +428,20 @@ class CoreSignedWasmInstaller:
             verified = self._verifier.verify(
                 package, installation_id=installation_id,
             )
-            # Only exact manually reviewed dev fixture manifests; merely
-            # signing a custom WIT import must NOT add new Core authority.
-            if verified.wit_contract not in (
+            # Signed package alone NEVER grants additional WIT imports.
+            # A different v2 manifest must have an explicit per-tenant
+            # Core-host review and be checked again after Runner boot.
+            allowed_fixture=verified.wit_contract in (
                 contact_fixture_manifest(), signed_mixed_provider_read_manifest(),
                 bounded_three_slot_manifest(),
-            ):
-                raise SignedWasmPackageDenied("unsupported externally signed WIT contract")
+            )
+            review=None
+            if not allowed_fixture:
+                if self._reviewed_policy is None:
+                    raise SignedWasmPackageDenied("unreviewed signed WIT contract")
+                review=self._reviewed_policy.match_signed_package_by_host(
+                    tenant_id=tenant_id,verified=verified,
+                )
             self._catalog._check_services(verified.wit_contract)
             # Reject attempts to replace/upgrade an existing installation
             # through this fresh-process generation-1 smoke pathway.
@@ -415,6 +456,7 @@ class CoreSignedWasmInstaller:
                     )
             runner = self._launcher.launch_verified(
                 verified, verifier=self._verifier, connections=connections,
+                tenant_id=tenant_id,
             )
             activated = False
             try:
@@ -422,6 +464,10 @@ class CoreSignedWasmInstaller:
                 # revoke with Core activation and WIT contract pinning.
                 with self._verifier.trust._lock:
                     self._verifier.assert_verified_current(verified)
+                    if review is not None:
+                        self._reviewed_policy.assert_current_by_host(
+                            review,tenant_id=tenant_id,verified=verified,
+                        )
                     self._authority.activate_installation_by_host(
                         verified.artifact, tenant_id=tenant_id,
                         generation=runner.generation,
@@ -438,6 +484,11 @@ class CoreSignedWasmInstaller:
                         snapshot=snapshot, verifier=self._verifier,
                         verified=verified,
                     )
+                    if review is not None:
+                        self._catalog.bind_reviewed_policy_by_host(
+                            snapshot=snapshot,policy=self._reviewed_policy,
+                            review=review,verified=verified,
+                        )
                 return CoreSignedInstallation(
                     verified.artifact, tenant_id, runner.generation,
                     verified.manifest.publisher_id, snapshot, runner,

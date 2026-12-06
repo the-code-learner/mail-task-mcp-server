@@ -25,6 +25,9 @@ from .plugin_core_wit_import_catalog_v10 import (
     bounded_three_slot_manifest,
 )
 from .plugin_extension_surfaces_v10 import SurfaceDenied
+from .plugin_core_reviewed_wit_policy_v10 import (
+    CoreReviewedSignedWitPolicy,ReviewedSignedWitContract,
+)
 from .plugin_permissions_v10 import RESOURCE_ID
 from .plugin_signed_wasm_package_v10 import (
     CoreSignedWasmPackageVerifier,VerifiedSignedWasm,
@@ -86,6 +89,12 @@ class SignedWitPermissionReview:
     _destinations:tuple[tuple[str,CoreHttpsDestination],...]=field(
         repr=False,compare=False,default=(),
     )
+    _reviewed_policy:CoreReviewedSignedWitPolicy|None=field(
+        repr=False,compare=False,default=None,
+    )
+    _reviewed_witness:ReviewedSignedWitContract|None=field(
+        repr=False,compare=False,default=None,
+    )
 
 
 class CoreSignedWitPermissionReviewer:
@@ -100,6 +109,7 @@ class CoreSignedWitPermissionReviewer:
         self,*,verifier:CoreSignedWasmPackageVerifier,
         catalog:CoreWitImportCatalog,
         egress:CoreEgressPolicyPlanner,
+        reviewed_policy:CoreReviewedSignedWitPolicy|None=None,
     ):
         if (
             not isinstance(verifier,CoreSignedWasmPackageVerifier)
@@ -107,11 +117,17 @@ class CoreSignedWitPermissionReviewer:
             or not isinstance(egress,CoreEgressPolicyPlanner)
             or catalog._authority is not egress._authority
             or catalog._services._scoped is not egress._scoped
+            or (reviewed_policy is not None and (
+                not isinstance(reviewed_policy,CoreReviewedSignedWitPolicy)
+                or reviewed_policy._verifier is not verifier
+                or reviewed_policy._catalog is not catalog
+            ))
         ):
             raise TypeError("paired Core signed verifier/WIT catalog/HTTPS authority required")
         self._verifier=verifier
         self._catalog=catalog
         self._egress=egress
+        self._reviewed_policy=reviewed_policy
 
     def _requirements(
         self,*,tenant_id:str,contract,resources:tuple[str,...],
@@ -183,8 +199,15 @@ class CoreSignedWitPermissionReviewer:
         ):
             raise SurfaceDenied("authenticated administrator and signed host package required")
         self._verifier.assert_verified_current(verified)
+        policy_witness=None
         if verified.wit_contract not in _REVIEWED_MANIFESTS:
-            raise SurfaceDenied("unreviewed WIT import contract cannot be previewed as grantable")
+            if self._reviewed_policy is None:
+                raise SurfaceDenied(
+                    "unreviewed WIT import contract cannot be previewed as grantable",
+                )
+            policy_witness=self._reviewed_policy.match_signed_package_by_host(
+                tenant_id=tenant_id,verified=verified,
+            )
         # A publisher can request a capability, but only a separate trusted
         # host service registration makes the declaration reviewable.
         self._catalog._check_services(verified.wit_contract)
@@ -291,6 +314,8 @@ class CoreSignedWitPermissionReviewer:
             prior_generation=prior_generation,_verified=verified,
             _prior=previous,
             _destinations=tuple(approved_endpoints),
+            _reviewed_policy=self._reviewed_policy if policy_witness is not None else None,
+            _reviewed_witness=policy_witness,
         )
 
     def assert_current_by_host(self,plan:SignedWitPermissionReview)->None:
@@ -301,6 +326,13 @@ class CoreSignedWitPermissionReviewer:
             raise SurfaceDenied("invalid current Core permission review")
         self._verifier.assert_verified_current(plan._verified)
         self._catalog._check_services(plan._verified.wit_contract)
+        if plan._reviewed_witness is not None:
+            if plan._reviewed_policy is not self._reviewed_policy or self._reviewed_policy is None:
+                raise SurfaceDenied("original signed WIT policy review not valid")
+            self._reviewed_policy.assert_current_by_host(
+                plan._reviewed_witness,tenant_id=plan.tenant_id,
+                verified=plan._verified,
+            )
         if plan._prior is not None:
             self._catalog.assert_current(plan._prior)
         with self._egress._lock:
