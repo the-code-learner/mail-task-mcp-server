@@ -344,6 +344,27 @@ class CoreSignedWitAdminReviewFlow:
                 host_is_administrator=True,user_confirmed=True,
             )
 
+    def block_publisher_key_for_tenant_by_host(
+        self,*,caller:TrustedCaller,session_id:str,
+        verified:VerifiedSignedWasm,user_confirmed:bool,
+    )->bool:
+        """Explicit authenticated administrative publisher-key retirement.
+
+        A key is fenced for only this tenant; even a different Core worker
+        with an unrevoked local signing key sees the shared HMAC tombstone.
+        No user-grant, Core installation or WebUI login state is created.
+        """
+        if user_confirmed is not True:
+            raise AdminWitReviewDenied(
+                "explicit signed publisher-key blocking confirmation required"
+            )
+        with self._authenticated(caller,session_id):
+            return self._policy.block_publisher_key_for_tenant_by_host(
+                caller=caller,verified=verified,
+                host_authenticated=True,host_is_administrator=True,
+                user_confirmed=True,
+            )
+
     def pending_count_by_host(self)->int:
         with self._lock:
             return sum(
