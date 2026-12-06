@@ -49,11 +49,11 @@ pub fn enter_if_requested() -> Result<bool> {
         // setgroups=deny must precede writing gid_map for an unprivileged user.
         std::fs::write("/proc/self/setgroups", "deny\n")
             .map_err(|_| Error::msg("cannot deny namespaced setgroups"))?;
-        std::fs::write("/proc/self/uid_map", format!("0 {} 1\n", uid))
+        std::fs::write("/proc/self/uid_map", format!("{0} {0} 1\n", uid))
             .map_err(|_| Error::msg("cannot pin signed namespace host UID mapping"))?;
-        std::fs::write("/proc/self/gid_map", format!("0 {} 1\n", gid))
+        std::fs::write("/proc/self/gid_map", format!("{0} {0} 1\n", gid))
             .map_err(|_| Error::msg("cannot pin signed namespace host GID mapping"))?;
-        let current_net = std::fs::metadata("/proc/self/ns/net")?.ino();
+        // Preserve the same nonroot UID/GID visible from both sides of the\n        // Unix IPC socket: a namespace UID zero mapping would break the\n        // exact SO_PEERCRED check and complicate IPC directory ownership.\n        if unsafe {libc::getuid()} != uid || unsafe {libc::geteuid()} != uid\n           || unsafe {libc::getgid()} != gid || unsafe {libc::getegid()} != gid {\n            return Err(Error::msg("unprivileged namespaced identity changed"));\n        }\n        let current_net = std::fs::metadata("/proc/self/ns/net")?.ino();
         if current_net == original_net {
             return Err(Error::msg("kernel did not isolate signed Runner network"));
         }
