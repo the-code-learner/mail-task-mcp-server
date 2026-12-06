@@ -6,6 +6,7 @@ on:
       - 'src/postmaster/plugin_core_broker_witness_v10.py'
       - 'src/postmaster/plugin_atomic_permission_v10.py'
       - 'tests/test_v10_broker_external_snapshot_witness.py'
+      - 'tests/test_v10_broker_witness_real_wasmtime_e2e.py'
       - 'docs/v10-broker-external-snapshot-witness.md'
       - '.github/workflows/v10-broker-snapshot-witness-ci.yml'
   workflow_dispatch:
@@ -43,6 +44,24 @@ jobs:
           python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
           python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_atomic_permission_fence.py' -v
           python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Compile real Wasmtime Component Model plugin runner
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C debuginfo=0"
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Install only ephemeral test JWT crypto
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Signed admin owner WebUI + five Core grants + four actual Rust imports under witnessed full broker
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m py_compile tests/test_v10_broker_witness_real_wasmtime_e2e.py
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_broker_witness_real_wasmtime_e2e.py' -v
       - name: Explicitly keep v9 production unmodified
         run: |
           python - <<'PY'
