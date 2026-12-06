@@ -820,6 +820,42 @@ mod tests {
     }
 
     #[test]
+    fn externally_loaded_component_requires_exact_dev_wit_abi_before_activation() {
+        let data = wat::parse_str(include_str!("../fixtures/core-multi-service.wat")).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let loaded = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.multi-service",
+            installation_id: "inst_extsigned123",
+            expected_sha256: &digest, component_bytes: &data,
+        }).unwrap();
+        assert_eq!(loaded.generation, 1);
+        assert!(runner.validate_multi_service_abi(
+            &loaded.installation_id, &digest, 1,
+        ).is_ok());
+        assert!(runner.validate_multi_service_abi(
+            &loaded.installation_id, &digest, 2,
+        ).is_err());
+        assert!(runner.validate_multi_service_abi(
+            &loaded.installation_id, &"f".repeat(64), 1,
+        ).is_err());
+        // Valid WASM Component Model but not this required import/export ABI:
+        // loading alone is NOT sufficient to activate the installed plugin.
+        let empty = b"\\0asm\\r\\0\\x01\\0";
+        let empty_digest = format!("{:x}", Sha256::digest(empty));
+        let mut isolated = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let plain = isolated.load(VerifiedWasm {
+            plugin_id: "com.postmaster.multi-service",
+            installation_id: "inst_emptycomponent",
+            expected_sha256: &empty_digest,
+            component_bytes: empty,
+        }).unwrap();
+        assert!(isolated.validate_multi_service_abi(
+            &plain.installation_id, &empty_digest, 1,
+        ).is_err());
+    }
+
+    #[test]
     fn genuine_component_guest_selects_two_independently_mediated_core_services() {
         use std::sync::Mutex;
         let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
