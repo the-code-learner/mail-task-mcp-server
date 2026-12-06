@@ -1,0 +1,77 @@
+name: v10 progressive MCP tool catalog backed by reviewed signed WIT (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_reviewed_wit_progressive_tools_v10.py'
+      - 'tests/test_v10_reviewed_wit_progressive_tools.py'
+      - '.github/workflows/v10-reviewed-wit-progressive-tools-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-reviewed-wit-progressive-tools-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-progressive-mcp:
+    name: Stable 3 tool catalog, permission guarded signed WIT and no agent secret leak
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Ephemeral signature/test CA package
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Static syntax, opt-in Core-only attachment and no full-plugin tool flood
+        run: |
+          python -m py_compile src/postmaster/plugin_reviewed_wit_progressive_tools_v10.py tests/test_v10_reviewed_wit_progressive_tools.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_reviewed_wit_progressive_tools_v10.py").read_text()
+          for value in ("ToolCatalog(", "attach_to_mcp(",
+                        "can_discover=self._can_discover",
+                        "can_invoke=self._can_invoke",
+                        "execute=self._execute",
+                        "multi_tenant=True",
+                        "self._wit.assert_current(",
+                        "self._can_invoke(caller,entry)",
+                        "self._surfaces.discover(",
+                        "self.catalog.current(entry)"):
+              assert value in code,value
+          for forbidden in ("grant_by_host(", "http.client",
+                            "socket.create_connection(", "subprocess.Popen(",
+                            "requests.get("):
+              assert forbidden not in code,forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_reviewed_wit_progressive_tools_v10" not in Path(production).read_text()
+          PY
+      - name: Real Core selected-grant and progressive MCP discovery, safety, revoke tests
+        run: python -m unittest discover -s tests -p 'test_v10_reviewed_wit_progressive_tools.py' -v
+      - name: Previous ToolCatalog pagination, schema fingerprints and MCP proxy regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_tool_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_reviewed_wit_policy.py' -v
+      - name: Build signed Rust Wasmtime Worker
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: REAL signed four-slot host-approved WIT, historical 2/3 slot and TLS regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_reviewed_wit_dispatch.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_bounded_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_real_tls.py' -v
