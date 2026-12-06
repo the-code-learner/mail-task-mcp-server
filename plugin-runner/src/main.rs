@@ -182,6 +182,11 @@ async fn main() -> Result<()> {
             if loaded.generation != 1 {
                 return Err(Error::msg("unexpected external component generation"));
             }
+            // WIT imports/exports must match the pinned development contract
+            // BEFORE creating a socket or allowing Core to activate an install.
+            runner.validate_multi_service_abi(
+                installation_id, digest, loaded.generation,
+            )?;
             ipc::serve_smoke_n(Path::new(socket), allowed_uid, count, &runner)?;
             Ok(())
         }
