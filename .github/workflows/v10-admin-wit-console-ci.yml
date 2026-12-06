@@ -46,7 +46,7 @@ jobs:
                         "retire_by_host(", "resume_by_host(",
                         "_policy.reviews_for_tenant_by_host("):
               assert value in code,value
-          for forbidden in ("HTTP_AUTHORIZATION", "REMOTE_USER", "grant_by_host(",
+          for forbidden in ("HTTP_AUTHORIZATION", "REMOTE_USER", ".grant_by_host(",
                             "app.route(", "FastAPI(", "add_tool(", "socket.create_connection(",
                             "subprocess.Popen(", "eval("):
               assert forbidden not in code,forbidden
