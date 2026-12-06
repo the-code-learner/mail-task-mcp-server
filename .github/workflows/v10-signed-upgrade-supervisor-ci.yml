@@ -7,6 +7,9 @@ on:
       - 'src/postmaster/plugin_signed_upgrade_coordinator_v10.py'
       - 'src/postmaster/plugin_signed_runner_supervisor_v10.py'
       - 'src/postmaster/plugin_signed_runner_watchdog_v10.py'
+      - 'src/postmaster/plugin_linux_cgroup_v10.py'
+      - 'tests/test_v10_linux_cgroup_admission.py'
+      - 'tests/test_v10_linux_cgroup_kernel_optin.py'
       - 'src/postmaster/plugin_authority_ledger_v10.py'
       - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
       - 'src/postmaster/plugin_durable_signed_installer_v10.py'
@@ -45,7 +48,7 @@ jobs:
         run: python -m pip install "cryptography>=45,<51"
       - name: Static atomic upgrade, isolation, trust and process hard limit controls
         run: |
-          python -m py_compile src/postmaster/plugin_signed_upgrade_coordinator_v10.py src/postmaster/plugin_signed_runner_supervisor_v10.py src/postmaster/plugin_signed_runner_watchdog_v10.py src/postmaster/plugin_authority_ledger_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py src/postmaster/plugin_durable_signed_installer_v10.py src/postmaster/plugin_signed_package_journal_v10.py tests/test_v10_signed_upgrade_supervised_runner.py
+          python -m py_compile src/postmaster/plugin_signed_upgrade_coordinator_v10.py src/postmaster/plugin_signed_runner_supervisor_v10.py src/postmaster/plugin_signed_runner_watchdog_v10.py src/postmaster/plugin_linux_cgroup_v10.py src/postmaster/plugin_authority_ledger_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py src/postmaster/plugin_durable_signed_installer_v10.py src/postmaster/plugin_signed_package_journal_v10.py tests/test_v10_signed_upgrade_supervised_runner.py tests/test_v10_linux_cgroup_admission.py tests/test_v10_linux_cgroup_kernel_optin.py
           python - <<'PY'
           from pathlib import Path
           code=Path("src/postmaster/plugin_signed_upgrade_coordinator_v10.py").read_text()
@@ -66,6 +69,10 @@ jobs:
               assert "plugin_signed_runner_supervisor_v10" not in runtime
           print("Atomic signing cutover and kernel hard limits are isolated from deployed runtime")
           PY
+      - name: Cgroup v2 policy and fail-closed synthetic admission checks
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_linux_cgroup_admission.py' -v
+          python -m unittest discover -s tests -p 'test_v10_linux_cgroup_kernel_optin.py' -v
       - name: Preliminary new suite without compiled real Runner
         run: python -m unittest discover -s tests -p 'test_v10_signed_upgrade_supervised_runner.py' -v
       - name: Compile Rust Wasmtime and new signed generation isolation
