@@ -531,10 +531,53 @@ class CoreSignedWitHostResourceInventory:
                 "host-selected signed WIT generation no longer active"
             ) from exc
 
+    def assert_live_resources_by_host(
+        self,plan:SignedWitPermissionReview,
+    )->None:
+        """Check the original host resource catalogs BEFORE broker locking.
+
+        The contact domain DB may acquire the broker grant fence for
+        mutations: never invert domain->broker ordering by looking up
+        contacts while holding the broker BEGIN IMMEDIATE transaction.
+        The real Core domain independently rechecks resource existence
+        for each effect, so this is not a cross-DB snapshot guarantee.
+        """
+        if (
+            not isinstance(plan,SignedWitPermissionReview)
+            or not isinstance(plan._verified,VerifiedSignedWasm)
+            or plan.manifest_sha256!=plan._verified.wit_contract.digest
+        ):
+            raise CoreHostWitInventoryDenied(
+                "original reviewed host resource inventory required"
+            )
+        for import_def in plan._verified.wit_contract.imports:
+            matching=[
+                item.resource_id for item in plan.requirements
+                if item.slot==import_def.slot
+                and item.capability==import_def.required_capability
+            ]
+            if len(matching)!=1:
+                raise CoreHostWitInventoryDenied(
+                    "signed WIT requirement and host selected resource mismatch"
+                )
+            try:
+                allowed=self._resource_exists(
+                    plan.tenant_id,import_def.required_capability,matching[0],
+                )
+            except Exception as exc:
+                raise CoreHostWitInventoryDenied(
+                    "Core resource catalog unavailable during signed selection check"
+                ) from exc
+            if allowed is not True:
+                raise CoreHostWitInventoryDenied(
+                    "previously selected signed WIT resource no longer exists in Core"
+                )
+
     def assert_current_by_host(
         self,plan:SignedWitPermissionReview,
     )->None:
         self._reviewer.assert_current_by_host(plan)
+        self.assert_live_resources_by_host(plan)
         with self._scoped._broker._lock,self._scoped._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self.assert_current_under_broker_fence(db,plan)
