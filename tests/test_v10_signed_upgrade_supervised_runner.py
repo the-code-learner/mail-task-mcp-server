@@ -12,6 +12,7 @@ from pathlib import Path
 import resource
 import subprocess
 import unittest
+import asyncio
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -475,6 +476,92 @@ class RealSignedUpgradeAndRollbackTests(PublisherFixture, unittest.IsolatedAsync
         self.assertFalse(self.authority.is_active_installation(
             self.installed.artifact,tenant_id="tenant-a",generation=1,
         ))
+
+
+
+    async def test_exact_generation_sql_disable_fence_survives_same_digest_rollback(self):
+        # A previous generation can have exactly the SAME WASM SHA after a
+        # signed rollback. Checking only the SHA can disable the new worker.
+        self.upgrade()
+        rolled=self.upgrader.rollback_by_host(
+            current=self.installed,target_generation=1,
+            actor="alice",user_confirmed=True,connections=8,
+        )
+        self.bind_new_runtime(rolled)
+        self.assertEqual(rolled.generation,3)
+        with self.assertRaises(Exception):
+            self.authority.disable_installation_by_host(
+                rolled.artifact,tenant_id="tenant-a",
+                authorized_actor="host-runner-supervisor",
+                user_confirmed=True,expected_generation=1,
+            )
+        self.assertTrue(self.authority.is_active_installation(
+            rolled.artifact,tenant_id="tenant-a",generation=3,
+        ))
+        self.assertEqual(self.journal.current_by_host(
+            tenant_id="tenant-a",installation_id=INSTALL,
+        ).status,"active")
+        # A correctly fenced disable of the current gen still works.
+        self.authority.disable_installation_by_host(
+            rolled.artifact,tenant_id="tenant-a",
+            authorized_actor="host-runner-supervisor",
+            user_confirmed=True,expected_generation=3,
+        )
+        self.assertFalse(self.authority.is_active_installation(
+            rolled.artifact,tenant_id="tenant-a",generation=3,
+        ))
+
+    async def test_opt_in_watchdog_detects_crash_without_restarting_or_granting(self):
+        from postmaster.plugin_signed_runner_watchdog_v10 import (
+            CoreSignedRunnerWatchdog,
+        )
+        watcher=CoreSignedRunnerWatchdog(supervisor=CoreSignedRunnerSupervisor(
+            authority=self.authority,catalog=self.adapter.catalog,
+            journal=self.journal,
+        ),interval_seconds=0.1)
+        with self.assertRaises(SignedWasmPackageDenied):
+            watcher.enroll_by_host(self.installed,
+                authorized_actor="alice",user_confirmed=False)
+        watcher.enroll_by_host(self.installed,
+            authorized_actor="alice",user_confirmed=True)
+        self.assertEqual(watcher.status_by_host()[0].state,"watching")
+        self.assertEqual(watcher.status_by_host()[0].checks,0)
+        watcher.poll_once_by_host()
+        self.assertEqual(watcher.status_by_host()[0].checks,1)
+        watcher.start_by_host(authorized_actor="alice",user_confirmed=True)
+        try:
+            self.installed.runner.process.kill()
+            self.installed.runner.process.wait(timeout=5)
+            import time
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline and watcher.status_by_host()[0].state=="watching":
+                await asyncio.sleep(0.05)
+            self.assertEqual(watcher.status_by_host()[0].state,"quarantined")
+            self.assertFalse(self.authority.is_active_installation(
+                self.installed.artifact,tenant_id="tenant-a",generation=1))
+            self.assertEqual(self.journal.current_by_host(
+                tenant_id="tenant-a",installation_id=INSTALL).status,"disabled")
+            self.assertFalse(watcher.unenroll_by_host(self.installed))
+        finally:
+            watcher.stop_by_host()
+        self.assertEqual(self.services._leases,{})
+
+    async def test_watchdog_stop_does_not_stop_healthy_worker(self):
+        from postmaster.plugin_signed_runner_watchdog_v10 import (
+            CoreSignedRunnerWatchdog,
+        )
+        watcher=CoreSignedRunnerWatchdog(supervisor=CoreSignedRunnerSupervisor(
+            authority=self.authority,catalog=self.adapter.catalog,
+            journal=self.journal,
+        ),interval_seconds=0.1)
+        watcher.enroll_by_host(self.installed,
+            authorized_actor="alice",user_confirmed=True)
+        watcher.start_by_host(authorized_actor="alice",user_confirmed=True)
+        watcher.stop_by_host()
+        self.assertIsNone(self.installed.runner.process.poll())
+        self.assertTrue(self.authority.is_active_installation(
+            self.installed.artifact,tenant_id="tenant-a",generation=1))
+        self.assertEqual(watcher.status_by_host()[0].state,"watching")
 
 
 if __name__=="__main__":

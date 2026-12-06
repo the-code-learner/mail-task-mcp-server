@@ -102,6 +102,7 @@ class CoreSignedRunnerSupervisor:
                     install.artifact,tenant_id=install.tenant_id,
                     authorized_actor="host-runner-supervisor",
                     user_confirmed=True,
+                    expected_generation=install.generation,
                 )
                 self.journal.disable_exact_by_host(
                     tenant_id=install.tenant_id,

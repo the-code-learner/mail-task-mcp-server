@@ -457,20 +457,24 @@ class CoreAuthorityLedger:
         self, artifact: VerifiedArtifact, *, tenant_id: str,
         authorized_actor: str, user_confirmed: bool,
         event: str = "disable",
+        expected_generation: int | None = None,
     ) -> None:
         _host(authorized_actor, user_confirmed)
         if event not in {"disable", "remove"}:
             raise AuthorityDenied("unsupported lifecycle action")
         if not isinstance(artifact, VerifiedArtifact) or not _valid(tenant_id, _SUBJECT):
             raise AuthorityDenied("invalid installation identity")
+        if expected_generation is not None and (type(expected_generation) is not int or expected_generation < 1):
+            raise AuthorityDenied("invalid exact expected installation generation")
         with self._broker._lock, self._broker._connect() as db:
             changed = db.execute(
                 """UPDATE v10_plugin_installations
                    SET enabled=0, revision=revision+1
                    WHERE installation_id=? AND tenant_id=? AND plugin_id=?
-                     AND artifact_sha256=? AND enabled=1""",
+                     AND artifact_sha256=? AND enabled=1
+                     AND (? IS NULL OR generation=?)""",
                 (artifact.installation_id, tenant_id, artifact.plugin_id,
-                 artifact.artifact_sha256),
+                 artifact.artifact_sha256, expected_generation, expected_generation),
             ).rowcount
             if changed != 1:
                 raise AuthorityDenied("exact plugin installation unavailable")
