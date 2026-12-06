@@ -45,6 +45,10 @@ _ACTION_KEYS={
     "/resume": frozenset({"csrf","installation_id","artifact_sha256","confirm"}),
     "/block-publisher": frozenset({"csrf","installation_id","artifact_sha256","confirm"}),
     "/permissions": frozenset({"csrf","installation_id","artifact_sha256"}),
+    "/select-resources": frozenset({"csrf","installation_id","artifact_sha256"}),
+    "/save-resources": frozenset({
+        "csrf","installation_id","artifact_sha256","review_digest","confirm",
+    }),
 }
 
 
@@ -124,7 +128,24 @@ class CoreWitAdminConsoleWSGI:
         trusted_resource_selection:Callable[
             [TrustedCaller,VerifiedSignedWasm],HostSelectedWitResourcePlan,
         ]|None=None,
+        selected_inventory:object|None=None,
     )->None:
+        if selected_inventory is not None:
+            # Local import deliberately avoids a cycle: the host selection
+            # inventory reuses the original HostSelectedWitResourcePlan type.
+            from .plugin_signed_wit_host_resource_inventory_v10 import (
+                CoreSignedWitHostResourceInventory,
+            )
+            if (
+                not isinstance(selected_inventory,CoreSignedWitHostResourceInventory)
+                or selected_inventory._flow is not flow
+                or selected_inventory._reviewer is not permission_reviewer
+                or selected_inventory._select is not trusted_resource_selection
+                or selected_inventory._verified_inventory is not verified_inventory
+            ):
+                raise TypeError(
+                    "original signed host resource selection inventory must share admin/core trust"
+                )
         if (
             not isinstance(flow,CoreSignedWitAdminReviewFlow)
             or not isinstance(policy,CoreSqliteReviewedWitPolicy)
@@ -151,6 +172,7 @@ class CoreWitAdminConsoleWSGI:
         self._csrf_key=csrf_host_key
         self._permission_reviewer=permission_reviewer
         self._trusted_resources=trusted_resource_selection
+        self._selected_inventory=selected_inventory
 
     def _auth(self,environ:Mapping)->AuthenticatedCoreAdmin:
         try:
@@ -242,7 +264,7 @@ class CoreWitAdminConsoleWSGI:
         fields={k:v[0] for k,v in parsed.items()}
         if not hmac.compare_digest(fields["csrf"],self._csrf(identity)):
             raise CoreWitAdminConsoleDenied("stale or cross-session Core admin CSRF token")
-        if suffix in ("/approve","/retire","/resume","/block-publisher") and fields.get("confirm")!="yes":
+        if suffix in ("/approve","/retire","/resume","/block-publisher","/save-resources") and fields.get("confirm")!="yes":
             raise CoreWitAdminConsoleDenied("explicit administrative checkbox confirmation required")
         return fields
 
@@ -368,6 +390,12 @@ class CoreWitAdminConsoleWSGI:
                         suffix="/permissions",csrf=csrf,
                         fields=selected,
                         button_label="Compare selected resource permissions",
+                    ))
+                if self._selected_inventory is not None:
+                    parts.append(self._action_form(
+                        suffix="/select-resources",csrf=csrf,
+                        fields=selected,
+                        button_label="Review and save installed resource selection",
                     ))
                 parts.append(self._action_form(
                     suffix="/resume",csrf=csrf,fields=selected,
@@ -530,6 +558,93 @@ class CoreWitAdminConsoleWSGI:
             '</article></section>'
         )
 
+    def _preview_selected_resource_commit(
+        self,identity:AuthenticatedCoreAdmin,form:dict,
+    )->str:
+        """Show the exact selected resources BEFORE host-policy commit.
+
+        A signed publisher admin approval is still not a resource grant.
+        The browser may not choose any contact, endpoint or wildcard: this
+        view resolves only the Core's original trusted resource selector.
+        """
+        if self._selected_inventory is None:
+            raise CoreWitAdminConsoleDenied(
+                "durable selected-resource inventory not enabled"
+            )
+        verified=self._resolve(identity,form)
+        plan=self._selected_inventory.host_preview_by_host(
+            caller=identity.caller,session_id=identity.session_id,
+            verified=verified,
+        )
+        view=self._permission_reviewer.human_view_by_host(
+            plan,caller=identity.caller,
+            host_authenticated=True,host_is_administrator=True,
+        )
+        rows="".join(
+            '<tr><td><code>'+_e(row["capability"])+'</code></td>'
+            '<td><code>'+_e(row["resource_id"])+'</code></td>'
+            '<td>'+_e(row["visibility"])+'</td>'
+            '<td>'+_e(row["change"])+'</td></tr>'
+            for row in view["requirements"]
+        )
+        return (
+            '<section><h2>Confirm host-selected resources</h2>'
+            '<div class="warning-panel">'
+            '<strong>This is an installation resource policy change, NOT a user data grant.</strong> '
+            'Changing the saved selection revokes all older scoped plugin permissions. '
+            'Each owner must approve every new selected resource separately.</div>'
+            '<article class="card"><h3>'+_e(view["plugin_id"])+'</h3>'
+            '<p>Installed generation: '+str(view["generation"])+'</p>'
+            '<p>Signed WIT: <code>'+_e(view["signed_wit_sha256"])+'</code></p>'
+            '<table><thead><tr><th>Requested capability</th>'
+            '<th>Host-selected resource</th><th>Visibility</th>'
+            '<th>Upgrade status</th></tr></thead><tbody>'
+            +rows+'</tbody></table>'
+            '<p class="note">Exact selected-scope review fingerprint: '
+            '<code>'+_e(plan.review_digest)+'</code></p>'
+            +self._action_form(
+                suffix="/save-resources",
+                csrf=self._csrf(identity),
+                fields={
+                    "installation_id":verified.artifact.installation_id,
+                    "artifact_sha256":verified.artifact.artifact_sha256,
+                    "review_digest":plan.review_digest,
+                },
+                button_label="Save this exact installed resource selection",
+                danger=True,confirm=True,
+            )+'</article></section>'
+        )
+
+    def _save_selected_resources(
+        self,identity:AuthenticatedCoreAdmin,form:dict,
+    )->str:
+        if self._selected_inventory is None:
+            raise CoreWitAdminConsoleDenied(
+                "host-selected resource persistence not enabled"
+            )
+        verified=self._resolve(identity,form)
+        receipt=self._selected_inventory.commit_by_host(
+            caller=identity.caller,
+            session_id=identity.session_id,
+            verified=verified,
+            displayed_review_digest=form["review_digest"],
+            user_confirmed=True,
+        )
+        return (
+            '<section><article class="card">'
+            '<h2>Host-selected resources saved</h2>'
+            '<p>Installation: <code>'+_e(receipt.installation_id)+'</code></p>'
+            '<p>Generation: '+str(receipt.generation)+'</p>'
+            '<p>Host selection revision: '+str(receipt.revision)+'</p>'
+            '<p>Independent requirements: '
+            +str(receipt.selected_requirement_count)+'</p>'
+            '<p class="note">HMAC-signed selected scope: <code>'
+            +_e(receipt.signed_review_digest)+'</code></p>'
+            '<p><strong>No user permissions have been issued.</strong> '
+            'An authenticated resource owner must separately confirm '
+            'each selected capability.</p></article></section>'
+        )
+
     def _retire(self,identity:AuthenticatedCoreAdmin,form:dict)->str:
         verified=self._resolve(identity,form)
         with self._policy._lock:
@@ -633,6 +748,12 @@ class CoreWitAdminConsoleWSGI:
                 elif suffix=="/permissions":
                     title="Selected resource grant comparison"
                     body=self._permission_preview(identity,form)
+                elif suffix=="/select-resources":
+                    title="Review installed resource selection"
+                    body=self._preview_selected_resource_commit(identity,form)
+                elif suffix=="/save-resources":
+                    title="Host resource selection saved"
+                    body=self._save_selected_resources(identity,form)
                 elif suffix=="/block-publisher":
                     verified=self._resolve(identity,form)
                     if not self._flow.block_publisher_key_for_tenant_by_host(
