@@ -668,5 +668,69 @@ class SignedJwtOwnerRealWasmtimeFullChainTests(unittest.IsolatedAsyncioTestCase)
         self.assertEqual(self.base.quota.status_by_host().in_flight,0)
 
 
+    async def test_real_Core_contact_deleted_after_Rust_guest_before_final_receipt_is_denied(self):
+        self.grant_owner_management()
+        self.grant_all_five()
+        original=self.base.adapter._runner.invoke_signed
+        def delete_after_four_real_guest_imports(*args,**kwargs):
+            result=original(*args,**kwargs)
+            # All four real WIT callbacks, including the provider GET,
+            # finished, but no Core final service receipt was accepted.
+            self.remove_real_core_contact()
+            return result
+        self.base.adapter._runner.invoke_signed=delete_after_four_real_guest_imports
+        with self.assertRaises((
+            SurfaceDenied,PluginPermissionDenied,EgressDenied,
+        )):
+            await self.older.fixture.evaluate()
+        self.base.adapter._runner.invoke_signed=original
+        self.assertEqual(len([
+            e for e in FakeConnection.events if e[0]=="send"
+        ]),1)
+        self.assertEqual(self.base.services._leases,{})
+        self.assertEqual(self.base.quota.status_by_host().in_flight,0)
+        # Now even a new attempt has no available Core contact.
+        with self.assertRaises((
+            SurfaceDenied,PluginPermissionDenied,EgressDenied,
+        )):
+            await self.older.fixture.evaluate()
+        self.assertEqual(len([
+            e for e in FakeConnection.events if e[0]=="send"
+        ]),1)
+
+    async def test_real_provider_retired_after_Rust_guest_before_final_receipt_is_denied(self):
+        self.grant_owner_management()
+        self.grant_all_five()
+        original=self.base.adapter._runner.invoke_signed
+        def retire_after_four_real_guest_imports(*args,**kwargs):
+            result=original(*args,**kwargs)
+            self.assertTrue(self.base.planner.retire_by_host(
+                tenant_id="tenant-a",destination_id="linkedin_api",
+                authorized_actor="alice",user_confirmed=True,
+            ))
+            return result
+        self.base.adapter._runner.invoke_signed=retire_after_four_real_guest_imports
+        with self.assertRaises((
+            SurfaceDenied,PluginPermissionDenied,EgressDenied,
+        )):
+            await self.older.fixture.evaluate()
+        self.base.adapter._runner.invoke_signed=original
+        self.assertFalse(self.source_exists(
+            "tenant-a","provider.read_scalar","linkedin_api",
+        ))
+        self.assertEqual(len([
+            e for e in FakeConnection.events if e[0]=="send"
+        ]),1)
+        self.assertEqual(self.base.services._leases,{})
+        self.assertEqual(self.base.quota.status_by_host().in_flight,0)
+        with self.assertRaises((
+            SurfaceDenied,PluginPermissionDenied,EgressDenied,
+        )):
+            await self.older.fixture.evaluate()
+        self.assertEqual(len([
+            e for e in FakeConnection.events if e[0]=="send"
+        ]),1)
+
+
 if __name__=="__main__":
     unittest.main()
