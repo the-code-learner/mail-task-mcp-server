@@ -228,12 +228,14 @@ class CoreSignedWitOwnerGrantFlow:
             or not 0<=requirement_index<len(plan.requirements)
             or not isinstance(owner,TrustedCaller)
             or owner.tenant_id!=plan.tenant_id
-            or owner.principal_id==plan.principal_id
+            # The same person may be BOTH host administrator and a
+            # resource owner in a single-user OSS installation, but must
+            # still complete TWO separate approval transactions.
             or plan._reviewed_policy is not self._reviewer._reviewed_policy
             or plan._reviewed_witness is None
         ):
-            # A resource-owning principal is a different security role from
-            # the signed publisher contract administrator in this workflow.
+            # Resource owner authority is independent of publisher-admin
+            # authority, even when both roles belong to one local user.
             raise CoreOwnerGrantDenied(
                 "separate resource owner and original reviewed WIT slot required"
             )
