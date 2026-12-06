@@ -35,6 +35,7 @@ from .plugin_permissions_v10 import (
 )
 from .plugin_scoped_permissions_v10 import (
     ScopedPermissionBroker,ScopedInstallation,_assert_active,
+    _owner_consent_still_valid,
 )
 from .plugin_tool_catalog_v10 import TrustedCaller
 from .plugin_wit_permission_review_v10 import (
@@ -228,6 +229,8 @@ class CoreSignedWitOwnerGrantFlow:
             or not isinstance(owner,TrustedCaller)
             or owner.tenant_id!=plan.tenant_id
             or owner.principal_id==plan.principal_id
+            or plan._reviewed_policy is not self._reviewer._reviewed_policy
+            or plan._reviewed_witness is None
         ):
             # A resource-owning principal is a different security role from
             # the signed publisher contract administrator in this workflow.
@@ -364,7 +367,7 @@ class CoreSignedWitOwnerGrantFlow:
                     )
                     _assert_active(db,identity)
                     rows=db.execute(
-                        "SELECT scope,allowed_resources FROM v10_scoped_plugin_grants "
+                        "SELECT id,scope,allowed_resources FROM v10_scoped_plugin_grants "
                         "WHERE tenant_id=? AND installation_id=? "
                         "AND plugin_id=? AND artifact_sha256=? AND generation=? "
                         "AND service=? AND operation=? "
@@ -383,15 +386,40 @@ class CoreSignedWitOwnerGrantFlow:
                             raise CoreOwnerGrantDenied(
                                 "existing scoped grants are malformed"
                             ) from exc
-                        if (
+                        overlaps=(
                             row["scope"]=="all_authorized"
                             or (row["scope"]=="selected"
                                 and isinstance(resources,list)
                                 and requirement.resource_id in resources)
-                        ):
+                        )
+                        if not overlaps:
+                            continue
+                        if _owner_consent_still_valid(db,int(row["id"])):
                             raise CoreOwnerGrantDenied(
                                 "selected resource already authorized for installed plugin"
                             )
+                        # The earlier consent is no longer valid because
+                        # its owner ACL revision was revoked/replaced. Make
+                        # that old grant an explicit audited tombstone in the
+                        # SAME transaction, never revive it on reapproval.
+                        db.execute(
+                            "UPDATE v10_scoped_plugin_grants SET revoked_at=? "
+                            "WHERE id=? AND revoked_at IS NULL",
+                            (int(time.time()),int(row["id"])),
+                        )
+                        db.execute(
+                            "INSERT INTO v10_scoped_permission_audit "
+                            "(grant_id,tenant_id,installation_id,plugin_id,"
+                            "artifact_sha256,generation,event,actor,created_at) "
+                            "VALUES(?,?,?,?,?,?,?,?,?)",
+                            (
+                                int(row["id"]),identity.tenant_id,
+                                identity.installation_id,identity.plugin_id,
+                                identity.artifact_sha256,identity.generation,
+                                "stale_owner_consent_retired",owner.principal_id,
+                                int(time.time()),
+                            ),
+                        )
                     now=int(time.time())
                     expiry=now+self._grant_ttl
                     inserted=db.execute(
