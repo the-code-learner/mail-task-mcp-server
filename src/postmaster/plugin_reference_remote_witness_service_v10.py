@@ -22,6 +22,7 @@ import sqlite3
 import ssl
 import stat
 from typing import Mapping
+from urllib.parse import urlsplit
 
 from .plugin_core_broker_witness_v10 import (
     BrokerSnapshotState, BrokerWitnessDenied,
@@ -294,6 +295,7 @@ class ReferenceMutualTLSWitnessServer:
         server_cert_file: Path, server_key_file: Path,
         client_ca_file: Path,
         authorized_clients: Mapping[str, frozenset[str]],
+        expected_host_header: str | None = None,
     ) -> None:
         if not isinstance(store, ReferenceWitnessStore):
             raise TypeError("trusted remote witness store required")
@@ -304,6 +306,36 @@ class ReferenceMutualTLSWitnessServer:
             or not authorized_clients
         ):
             raise ValueError("explicit remote witness server configuration required")
+        # The TCP bind address and authenticated public HTTPS authority are
+        # independent. A real separate host often listens on 0.0.0.0 while
+        # its CA-verified TLS DNS name is witness.example:8443. Never infer
+        # public Host from 0.0.0.0 or a resolved interface IP.
+        if expected_host_header is None:
+            if bind_host not in {"127.0.0.1", "::1", "localhost"}:
+                raise ValueError(
+                    "non-loopback witness listener requires explicit public TLS authority"
+                )
+        else:
+            if (
+                type(expected_host_header) is not str
+                or not expected_host_header.isascii()
+                or len(expected_host_header) > 253
+                or any(c.isspace() for c in expected_host_header)
+            ):
+                raise ValueError("invalid pinned HTTPS Host authority")
+            try:
+                parsed = urlsplit("https://" + expected_host_header)
+                port = parsed.port
+                if (
+                    not parsed.hostname or parsed.username is not None
+                    or parsed.password is not None or parsed.query
+                    or parsed.fragment or parsed.path
+                    or parsed.netloc != expected_host_header
+                    or (port is not None and port <= 0)
+                ):
+                    raise ValueError("untrusted HTTPS Host authority")
+            except ValueError as exc:
+                raise ValueError("invalid pinned HTTPS Host authority") from exc
         allowed = {}
         for ledger_id, fingerprints in authorized_clients.items():
             ReferenceWitnessStore._check_ledger(ledger_id)
@@ -332,14 +364,18 @@ class ReferenceMutualTLSWitnessServer:
         listener.store = store
         listener.authorized_clients = allowed
         actual_host, actual_port = listener.server_address[:2]
-        # Host header must pin the exact configured bind address and port.
-        # A reverse proxy must not be trusted as an authentication boundary.
-        literal = actual_host
-        if ":" in literal:
-            literal = "[" + literal + "]"
-        listener.expected_host = (
-            literal if actual_port == 443 else literal + ":" + str(actual_port)
-        )
+        # Host is a fixed host-provisioned authority, never a request-supplied
+        # tenant URL or proxy header. TLS itself separately authenticates the
+        # true server certificate to every Core client.
+        if expected_host_header is not None:
+            listener.expected_host = expected_host_header
+        else:
+            literal = bind_host
+            if ":" in literal:
+                literal = "[" + literal + "]"
+            listener.expected_host = (
+                literal if actual_port == 443 else literal + ":" + str(actual_port)
+            )
         listener.socket = tls.wrap_socket(listener.socket, server_side=True)
         self._server = listener
 
