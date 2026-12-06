@@ -5,6 +5,8 @@
 use postmaster_plugin_runner::{LoadedPlugin, RunnerEngine, SandboxLimits, VerifiedWasm, ipc};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::io::{self, Read, Write};
+use postmaster_plugin_runner::MAX_COMPONENT_BYTES;
 use wasmtime::{Error, Result};
 
 const MINIMAL_COMPONENT: &[u8] = b"\0asm\r\0\x01\0";
@@ -136,6 +138,51 @@ async fn main() -> Result<()> {
                 "generation": brokered.generation,
                 "import": "postmaster:brokered-contact/contact-read@0.1.0#read-engagement",
             }));
+            Ok(())
+        }
+        [cmd] if cmd == "--emit-multi-service-component" => {
+            // Developer-controlled fixture byte producer for Ed25519
+            // integration tests. Never a plugin signing endpoint.
+            development_opt_in()?;
+            let component = wat::parse_str(include_str!("../fixtures/core-multi-service.wat"))
+                .map_err(|_| Error::msg("invalid fixture component bytes"))?;
+            io::stdout().write_all(&component)?;
+            Ok(())
+        }
+        [cmd, socket, uid, connections, plugin_id, installation_id, digest]
+            if cmd == "--external-component-ipc-smoke" =>
+        {
+            // EXPLICIT development-only host entry. A trusted Core caller
+            // must verify the Ed25519 publisher signature AND manifest
+            // before piping component bytes here; the Runner rechecks SHA,
+            // bounded size and Wasmtime Component Model validity. The
+            // Runner does not accept a bundle signing key from guest code.
+            development_opt_in()?;
+            if plugin_id != "com.postmaster.multi-service" {
+                return Err(Error::msg("external development WIT plugin unsupported"));
+            }
+            let allowed_uid: u32 = uid.parse()
+                .map_err(|_| Error::msg("invalid expected Core peer UID"))?;
+            let count: usize = connections.parse()
+                .map_err(|_| Error::msg("invalid development IPC connection budget"))?;
+            // No filesystem path crosses the verification-to-load boundary.
+            // A bounded pipe transfers only the previously verified bytes.
+            let mut input = Vec::new();
+            io::stdin()
+                .take((MAX_COMPONENT_BYTES + 1) as u64)
+                .read_to_end(&mut input)?;
+            if input.len() < 8 || input.len() > MAX_COMPONENT_BYTES {
+                return Err(Error::msg("invalid external Wasmtime component byte count"));
+            }
+            let mut runner = RunnerEngine::new(SandboxLimits::default())?;
+            let loaded = runner.load(VerifiedWasm {
+                plugin_id, installation_id, expected_sha256: digest,
+                component_bytes: &input,
+            })?;
+            if loaded.generation != 1 {
+                return Err(Error::msg("unexpected external component generation"));
+            }
+            ipc::serve_smoke_n(Path::new(socket), allowed_uid, count, &runner)?;
             Ok(())
         }
         [cmd] if cmd == "--multi-service-fixture-info" => {
