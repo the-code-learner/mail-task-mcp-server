@@ -360,6 +360,7 @@ class RealWitExtensionRunnerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM v10_scoped_permission_audit WHERE event='granted'"
             ).fetchone()[0], 1)
+        await asyncio.to_thread(self.proc.wait, 5)
         self.assertFalse(self.socket.exists(), "bounded six-connection Runner completed")
 
     async def test_no_grant_denies_before_real_runner_transport(self):
