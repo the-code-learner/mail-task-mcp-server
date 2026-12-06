@@ -51,6 +51,9 @@ from test_v10_core_pinned_https import (
 
 def install_mixed_service_bindings(stack,*,generation,fixture_client):
     """Trusted Core-only registration, not a guest API."""
+    # The signed installer owns the generation; synthetic and real fixtures
+    # retain the same exact incarnation for independent grant approvals.
+    stack.generation=generation
     services=stack.services
     for name in ("read_engagement","read_priority"):
         services.retire_by_host("contacts",name)
