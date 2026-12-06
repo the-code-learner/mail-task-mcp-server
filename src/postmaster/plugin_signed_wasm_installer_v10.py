@@ -83,6 +83,9 @@ class SignedExternalRunnerSession:
                 self.process.wait(timeout=3)
         self.path.unlink(missing_ok=True)
         if self.cgroup_admission is not None and self.cgroup_directory is not None:
+            # The worker may have created descendants in other sessions.
+            # cgroup.kill targets every remaining descendant, not only PGID.
+            self.cgroup_admission.kill_by_host(self.cgroup_directory)
             self.cgroup_admission.retire_by_host(self.cgroup_directory)
         if self.process.stderr is not None:
             self.process.stderr.close()
@@ -245,6 +248,7 @@ class CoreSignedExternalRunnerLauncher:
                     proc.wait(timeout=3)
             socket_path.unlink(missing_ok=True)
             if self._cgroup_admission is not None and cgroup_directory is not None:
+                self._cgroup_admission.kill_by_host(cgroup_directory)
                 self._cgroup_admission.retire_by_host(cgroup_directory)
             if proc.stderr is not None:
                 proc.stderr.close()
