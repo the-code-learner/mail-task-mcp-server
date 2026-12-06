@@ -56,6 +56,8 @@ class SignedExternalRunnerSession:
     process: subprocess.Popen = field(repr=False)
     cgroup_admission: CoreLinuxCgroupV2Admission | None = field(default=None,repr=False)
     cgroup_directory: Path | None = field(default=None,repr=False)
+    _stop_lock: threading.RLock = field(default_factory=threading.RLock,repr=False)
+    _closed: bool = field(default=False,repr=False)
 
     def client(self) -> RunnerMultiServiceClient:
         if self.process.poll() is not None:
@@ -65,40 +67,46 @@ class SignedExternalRunnerSession:
         )
 
     def stop(self) -> None:
-        if self.process.poll() is None:
-            # The signed Runner owns a newly created OS session; terminate
-            # its entire private process group, not only the initial PID.
-            # This dev supervisor does not yet allocate a cgroup namespace.
-            try:
-                os.killpg(self.process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                self.process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
+        # Host lifecycle callbacks may race or retry cleanup. Never repeat a
+        # completed cgroup.kill after its cgroup has been retired/reallocated.
+        with self._stop_lock:
+            if self._closed:
+                return
+            if self.process.poll() is None:
+                # The signed Runner owns a newly created OS session; terminate
+                # its entire private process group, not only the initial PID.
+                # This dev supervisor does not yet allocate a cgroup namespace.
                 try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
+                    os.killpg(self.process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-                self.process.wait(timeout=3)
-        self.path.unlink(missing_ok=True)
-        try:
-            if self.cgroup_admission is not None and self.cgroup_directory is not None:
-                # Process-group death is NOT enough if a child escaped setsid.
-                # cgroup.kill is kernel-wide for the exact owned cgroup.
-                self.cgroup_admission.kill_by_host(self.cgroup_directory)
-                for attempt in range(20):
-                    if self.cgroup_admission.retire_by_host(self.cgroup_directory):
-                        break
-                    time.sleep(.05)
-                else:
-                    raise SignedWasmPackageDenied(
-                        "signed Runner cgroup remained occupied after kernel kill"
-                    )
-        finally:
-            if self.process.stderr is not None:
-                self.process.stderr.close()
+                try:
+                    self.process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(self.process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    self.process.wait(timeout=3)
+            self.path.unlink(missing_ok=True)
+            try:
+                if self.cgroup_admission is not None and self.cgroup_directory is not None:
+                    # Process-group death is NOT enough if a child escaped setsid.
+                    # cgroup.kill is kernel-wide for the exact owned cgroup.
+                    self.cgroup_admission.kill_by_host(self.cgroup_directory)
+                    for attempt in range(20):
+                        if self.cgroup_admission.retire_by_host(self.cgroup_directory):
+                            break
+                        time.sleep(.05)
+                    else:
+                        raise SignedWasmPackageDenied(
+                            "signed Runner cgroup remained occupied after kernel kill"
+                        )
+            finally:
+                if self.process.stderr is not None:
+                    self.process.stderr.close()
 
+            self._closed = True
 
 class CoreSignedExternalRunnerLauncher:
     """Owned path and verified-bytes subprocess launch; not a guest API."""
