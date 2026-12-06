@@ -168,6 +168,7 @@ class ResourceOwnerWsgiConsentTests(unittest.TestCase):
         status,html,_=self.request()
         self.assertEqual(status,"200 OK")
         self.assertIn("Previously approved grants",html)
+        self.assertEqual(html.count("Review this one permission"),0)
         self.assertEqual(html.count("Revoke my permission"),5)
         status,body,_=self.revoke(grant_ids[3])
         self.assertEqual(status,"200 OK")
