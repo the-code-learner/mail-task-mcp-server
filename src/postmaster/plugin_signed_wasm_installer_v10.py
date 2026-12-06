@@ -28,6 +28,7 @@ import threading
 import time
 
 from .plugin_authority_ledger_v10 import CoreAuthorityLedger
+from .plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
 from .plugin_core_wit_import_catalog_v10 import (
     CoreWitImportCatalog, PinnedWitImportContract,
     contact_fixture_manifest,
@@ -53,6 +54,8 @@ class SignedExternalRunnerSession:
     path: Path
     uid: int
     process: subprocess.Popen = field(repr=False)
+    cgroup_admission: CoreLinuxCgroupV2Admission | None = field(default=None,repr=False)
+    cgroup_directory: Path | None = field(default=None,repr=False)
 
     def client(self) -> RunnerMultiServiceClient:
         if self.process.poll() is not None:
@@ -79,6 +82,8 @@ class SignedExternalRunnerSession:
                     pass
                 self.process.wait(timeout=3)
         self.path.unlink(missing_ok=True)
+        if self.cgroup_admission is not None and self.cgroup_directory is not None:
+            self.cgroup_admission.retire_by_host(self.cgroup_directory)
         if self.process.stderr is not None:
             self.process.stderr.close()
 
@@ -88,9 +93,13 @@ class CoreSignedExternalRunnerLauncher:
 
     def __init__(
         self, *, runner_binary: Path, private_socket_dir: Path,
+        cgroup_admission: CoreLinuxCgroupV2Admission | None = None,
     ) -> None:
         self._binary = Path(runner_binary)
         self._directory = Path(private_socket_dir)
+        if cgroup_admission is not None and not isinstance(cgroup_admission,CoreLinuxCgroupV2Admission):
+            raise TypeError("explicit Core Linux cgroup admission required")
+        self._cgroup_admission = cgroup_admission
         if (
             not self._binary.is_absolute()
             or not self._directory.is_absolute()
@@ -147,8 +156,15 @@ class CoreSignedExternalRunnerLauncher:
             stderr=subprocess.PIPE, env=env, close_fds=True,
             start_new_session=True,
         )
+        cgroup_directory = None
         try:
             assert proc.stdin is not None
+            if self._cgroup_admission is not None:
+                # No guest WASM bytes are sent until the exact child PID has
+                # accepted the delegated kernel memory, PID and CPU limits.
+                cgroup_directory = self._cgroup_admission.admit_before_wasm(
+                    child_pid=proc.pid, token=secrets.token_hex(12),
+                )
             proc.stdin.write(verified.component_bytes)
             proc.stdin.close()
             deadline = time.monotonic() + _BOOT_SECONDS
@@ -211,6 +227,7 @@ class CoreSignedExternalRunnerLauncher:
             verifier.assert_verified_current(verified)
             return SignedExternalRunnerSession(
                 verified.artifact, generation, socket_path, uid, proc,
+                self._cgroup_admission, cgroup_directory,
             )
         except Exception as exc:
             if proc.poll() is None:
@@ -227,6 +244,8 @@ class CoreSignedExternalRunnerLauncher:
                         pass
                     proc.wait(timeout=3)
             socket_path.unlink(missing_ok=True)
+            if self._cgroup_admission is not None and cgroup_directory is not None:
+                self._cgroup_admission.retire_by_host(cgroup_directory)
             if proc.stderr is not None:
                 proc.stderr.close()
             if isinstance(exc, SignedWasmPackageDenied):
