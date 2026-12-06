@@ -96,7 +96,7 @@ class LinuxCgroupV2AdmissionTests(unittest.TestCase):
         with self.assertRaises(SignedWasmPackageDenied):
             self.gate.kill_by_host(self.root/("signed-" + "a"*24))
         with self.assertRaises(SignedWasmPackageDenied):
-            self.gate.kill_by_host(self.root/("signed-" + "a"*24))
+            self.gate.kill_by_host(self.root/"elsewhere")
 
     def test_cleanup_rejects_foreign_or_parent_paths(self):
         with self.assertRaises(SignedWasmPackageDenied):
