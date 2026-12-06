@@ -32,7 +32,7 @@ from test_v10_core_pinned_https import (
     A,ART,CorePinnedHttpsTests,FakeConnection,FakeResponse,dns,
 )
 
-OUTER="provider.status"
+OUTER="provider.read_scalar"
 
 
 class TypedProviderWitBridgeTests(unittest.TestCase):
@@ -55,7 +55,7 @@ class TypedProviderWitBridgeTests(unittest.TestCase):
             transport=self.transport,quota_gate=self.quota,
         )
         self.definition=CoreTypedProviderDefinition(
-            CoreServiceDefinition("provider","status",OUTER,0,7),
+            CoreServiceDefinition("provider","read_scalar",OUTER,0,7),
             "linkedin_api",
             CoreJsonScalarProjection(("ok",),"boolean"),
         )
@@ -86,7 +86,7 @@ class TypedProviderWitBridgeTests(unittest.TestCase):
         )
         self.outer_grant=self.scoped.grant_by_host(
             ScopedInstallation.from_host("tenant-a",ART,4),
-            PermissionRequest("provider","status"),
+            PermissionRequest("provider","read_scalar"),
             scope="selected",visibility="full",
             allowed_resources=("linkedin_api",),
             authorized_actor="alice",approver=A,user_confirmed=True,
@@ -97,14 +97,14 @@ class TypedProviderWitBridgeTests(unittest.TestCase):
             caller=A,artifact=ART,runner_generation=4,
             resource_id="linkedin_api",capability=OUTER,
             host_session_id=self.session,service="provider",
-            operation="status",
+            operation="read_scalar",
         )
 
     def invoke(self,context=None):
         context=context or self.ctx()
         return self.registry.call_from_runner(
             context,invocation_id=context.invocation_id,
-            service="provider",operation="status",
+            service="provider",operation="read_scalar",
         )
 
     def finish(self,context,value):
@@ -263,7 +263,7 @@ class TypedProviderWitBridgeTests(unittest.TestCase):
             CoreJsonScalarProjection(("ok","__private"),"boolean")
         with self.assertRaises(ValueError):
             CoreTypedProviderDefinition(
-                CoreServiceDefinition("provider","status",OUTER,0,7),
+                CoreServiceDefinition("provider","read_scalar",OUTER,0,7),
                 "https://api.linkedin.com",
                 CoreJsonScalarProjection(("ok",),"boolean"),
             )
