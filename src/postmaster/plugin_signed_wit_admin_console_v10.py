@@ -39,6 +39,7 @@ _ACTION_KEYS={
     "/approve": frozenset({"csrf","request_id","review_digest","confirm"}),
     "/retire": frozenset({"csrf","installation_id","artifact_sha256","review_id","confirm"}),
     "/resume": frozenset({"csrf","installation_id","artifact_sha256","confirm"}),
+    "/block-publisher": frozenset({"csrf","installation_id","artifact_sha256","confirm"}),
 }
 
 
@@ -255,6 +256,10 @@ class CoreWitAdminConsoleWSGI:
     def _list(self,identity:AuthenticatedCoreAdmin)->str:
         csrf=self._csrf(identity)
         reviews=self._policy.reviews_for_tenant_by_host(identity.caller.tenant_id)
+        revoked_keys=self._policy.blocked_publisher_keys_for_tenant_by_host(
+            identity.caller.tenant_id,
+        )
+        blocked={(x["publisher_id"],x["publisher_key_id"]) for x in revoked_keys}
         inventory=self._inventory_for(identity)
         status=self._policy.audit_status_by_host()
         parts=[
@@ -273,12 +278,30 @@ class CoreWitAdminConsoleWSGI:
                 '<p class="note">WIT: <span class="mono">'
                 +_e(item.wit_contract.digest)+'</span></p>'
                 '<p class="note">Declared imports: '+str(len(item.wit_contract.imports))+'</p>'
-                +self._action_form(
-                    suffix="/stage",csrf=csrf,
-                    fields={
-                        "installation_id":artifact.installation_id,
-                        "artifact_sha256":artifact.artifact_sha256,
-                    },button_label="Review requested capabilities",
+                +(
+                    '<p class="warning-panel">Publisher key blocked for this tenant. '
+                    'This package cannot be reviewed or installed.</p>'
+                    if (
+                        item.manifest.publisher_id,
+                        item.manifest.publisher_key_id,
+                    ) in blocked else
+                    '<div class="actions">'
+                    +self._action_form(
+                        suffix="/stage",csrf=csrf,
+                        fields={
+                            "installation_id":artifact.installation_id,
+                            "artifact_sha256":artifact.artifact_sha256,
+                        },button_label="Review requested capabilities",
+                    )
+                    +self._action_form(
+                        suffix="/block-publisher",csrf=csrf,
+                        fields={
+                            "installation_id":artifact.installation_id,
+                            "artifact_sha256":artifact.artifact_sha256,
+                        },
+                        button_label="Permanently block this publisher key in this tenant",
+                        danger=True,confirm=True,
+                    )+'</div>'
                 )+'</article>'
             )
             parts.append(row)
@@ -327,6 +350,17 @@ class CoreWitAdminConsoleWSGI:
             parts.append('</article>')
         if not reviews:
             parts.append('<p class="card">No active reviewed contracts for this tenant.</p>')
+        if revoked_keys:
+            parts.append('</section><section><h2>Blocked publisher keys</h2>')
+            for blocked_key in revoked_keys:
+                parts.append(
+                    '<article class="card"><span class="tag warning">Irreversibly blocked</span>'
+                    '<h3>'+_e(blocked_key["publisher_id"])+'</h3>'
+                    '<p class="note">Signing key: <span class="mono">'
+                    +_e(blocked_key["publisher_key_id"])+'</span></p>'
+                    '<p class="note">Blocked by: '
+                    +_e(blocked_key["authorized_actor"])+'</p></article>'
+                )
         parts.append(
             '</section><section><h2>Audit integrity</h2><div class="card">'
             '<p>Authenticated review events: <strong>'+str(status["events"])+'</strong></p>'
@@ -483,6 +517,23 @@ class CoreWitAdminConsoleWSGI:
                 elif suffix=="/resume":
                     title="Contract re-attested"
                     body=self._resume(identity,form)
+                elif suffix=="/block-publisher":
+                    verified=self._resolve(identity,form)
+                    if not self._flow.block_publisher_key_for_tenant_by_host(
+                        caller=identity.caller,session_id=identity.session_id,
+                        verified=verified,user_confirmed=True,
+                    ):
+                        raise CoreWitAdminConsoleDenied(
+                            "publisher signing key already blocked for tenant"
+                        )
+                    title="Publisher signing key blocked"
+                    body=(
+                        '<section><article class="card">'
+                        '<h2>Publisher key permanently blocked for this tenant</h2>'
+                        '<p>The shared Core review registry now rejects all '
+                        'contracts from this signing key for the selected tenant.</p>'
+                        '<p>No user grants were issued.</p></article></section>'
+                    )
                 else:
                     raise CoreWitAdminConsoleDenied("unrecognized admin action")
             else:
