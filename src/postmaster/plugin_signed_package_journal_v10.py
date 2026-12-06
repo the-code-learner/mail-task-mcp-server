@@ -317,6 +317,53 @@ class CoreSignedPackageJournal:
             raise SignedWasmPackageDenied("persisted package does not match active Core installation")
         return record,verified
 
+    def disable_exact_by_host(
+        self, *, tenant_id: str,installation_id: str,
+        artifact_sha256: str,generation: int,actor: str,
+    ) -> bool:
+        """Fail closed on exact crashed worker; never disable a newer upgrade.
+
+        The trusted Core supervisor is authorized to disable a crashed worker
+        without asking a plugin for permission. This method cannot activate.
+        """
+        if (
+            type(actor) is not str or actor!="host-runner-supervisor"
+            or type(tenant_id) is not str
+            or not TENANT_RE.fullmatch(tenant_id)
+            or type(installation_id) is not str
+            or type(artifact_sha256) is not str
+            or type(generation) is not int or generation<1
+        ):
+            raise SignedWasmPackageDenied("trusted exact worker failure context required")
+        with self._broker._lock,self._broker._connect() as db:
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                row=db.execute(
+                    """SELECT * FROM v10_signed_packages
+                       WHERE tenant_id=? AND installation_id=?""",
+                    (tenant_id,installation_id),
+                ).fetchone()
+                if (
+                    row is None or row["status"]!="active"
+                    or row["artifact_sha256"]!=artifact_sha256
+                    or row["generation"]!=generation
+                ):
+                    db.rollback()
+                    return False
+                record=self._entry(row)
+                db.execute(
+                    """UPDATE v10_signed_packages
+                       SET status='disabled',revision=revision+1
+                       WHERE tenant_id=? AND installation_id=?""",
+                    (tenant_id,installation_id),
+                )
+                self._audit(db,record,"worker_failed",actor)
+                db.commit()
+                return True
+            except Exception:
+                db.rollback()
+                raise
+
     def audit_by_host(
         self, *, tenant_id: str,installation_id: str,limit: int=100,
     ) -> tuple[dict,...]:

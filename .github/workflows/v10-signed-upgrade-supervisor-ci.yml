@@ -1,0 +1,93 @@
+name: v10 transactional signed WASM upgrade rollback and supervised Rust Runner (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_signed_upgrade_coordinator_v10.py'
+      - 'src/postmaster/plugin_signed_runner_supervisor_v10.py'
+      - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
+      - 'src/postmaster/plugin_durable_signed_installer_v10.py'
+      - 'src/postmaster/plugin_signed_package_journal_v10.py'
+      - 'tests/test_v10_signed_upgrade_supervised_runner.py'
+      - '.github/workflows/v10-signed-upgrade-supervisor-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-upgrade-supervisor-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-upgrade:
+    name: Distinct signed Component Model SHA/gen, atomic Core grant revoke, rollback and kernel worker limits
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Install existing Ed25519 verification library
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Static atomic upgrade, isolation, trust and process hard limit controls
+        run: |
+          python -m py_compile src/postmaster/plugin_signed_upgrade_coordinator_v10.py src/postmaster/plugin_signed_runner_supervisor_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py src/postmaster/plugin_durable_signed_installer_v10.py src/postmaster/plugin_signed_package_journal_v10.py tests/test_v10_signed_upgrade_supervised_runner.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_signed_upgrade_coordinator_v10.py").read_text()
+          for exact in ("BEGIN IMMEDIATE", "_revoke_digest_grants", "revoke_installation_scoped_grants", "UPDATE v10_plugin_installations", "UPDATE v10_signed_packages", "rollback_by_host", "signed"):
+              assert exact in code
+          src=Path("plugin-runner/src/main.rs").read_text()
+          for exact in ("RLIMIT_AS", "RLIMIT_CPU", "RLIMIT_NOFILE", "RLIMIT_CORE", "PR_SET_NO_NEW_PRIVS", "load_external_at_generation"):
+              assert exact in src
+          host=Path("src/postmaster/plugin_signed_wasm_installer_v10.py").read_text()
+          assert "start_new_session=True" in host and "os.killpg" in host
+          for p in ("src/postmaster/server.py", "src/postmaster/runtime.py"):
+              runtime=Path(p).read_text()
+              assert "plugin_signed_upgrade_coordinator_v10" not in runtime
+              assert "plugin_signed_runner_supervisor_v10" not in runtime
+          print("Atomic signing cutover and kernel hard limits are isolated from deployed runtime")
+          PY
+      - name: Preliminary new suite without compiled real Runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_upgrade_supervised_runner.py' -v
+      - name: Compile Rust Wasmtime and new signed generation isolation
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build nonroot development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Real signed upgrade/rollback, grant revoke, signer rotation and process-crash end-to-end
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_upgrade_supervised_runner.py' -v
+      - name: Durable trust, signed external installer, versioned WIT and Core grant regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_durable_signed_plugin_lifecycle.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
+          python -m unittest discover -s tests -p 'test_v10_versioned_wit_import_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_wit_typed_multiservice.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_service_registry_bound_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_guest_wit_core_import.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_contact_read_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Runner production startup remains disabled
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0
