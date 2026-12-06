@@ -97,12 +97,16 @@ class CoreSignedExternalRunnerLauncher:
     def __init__(
         self, *, runner_binary: Path, private_socket_dir: Path,
         cgroup_admission: CoreLinuxCgroupV2Admission | None = None,
+        require_network_namespace: bool = False,
     ) -> None:
         self._binary = Path(runner_binary)
         self._directory = Path(private_socket_dir)
         if cgroup_admission is not None and not isinstance(cgroup_admission,CoreLinuxCgroupV2Admission):
             raise TypeError("explicit Core Linux cgroup admission required")
         self._cgroup_admission = cgroup_admission
+        if type(require_network_namespace) is not bool:
+            raise TypeError("explicit boolean host network namespace requirement expected")
+        self._require_network_namespace = require_network_namespace
         if (
             not self._binary.is_absolute()
             or not self._directory.is_absolute()
@@ -146,6 +150,11 @@ class CoreSignedExternalRunnerLauncher:
         # Never pass the Core host environment (SMTP/API keys, tokens, etc.)
         # into the Rust plugin worker. No guest WASI environment is exposed.
         env = {"POSTMASTER_V10_DEV_ONLY":"1", "LANG":"C.UTF-8"}
+        if self._require_network_namespace:
+            # This exact marker is set only by trusted Core host policy.
+            # Rust enters private user/network/IPC/UTS namespaces BEFORE
+            # reading the verified WASM component bytes from the stdin pipe.
+            env["POSTMASTER_V10_REQUIRE_NETWORK_NAMESPACE"] = "1"
         command = [
             str(self._binary),
             "--external-component-ipc-smoke",
@@ -228,6 +237,20 @@ class CoreSignedExternalRunnerLauncher:
                 ):
                     raise SignedWasmPackageDenied(
                         "external Runner did not confirm exact compiled WASM incarnation"
+                    )
+            if self._require_network_namespace:
+                # Independently verify the child is in a DIFFERENT kernel
+                # network namespace before the Core activates the plugin.
+                try:
+                    worker_net = os.stat(f"/proc/{proc.pid}/ns/net").st_ino
+                    host_net = os.stat("/proc/self/ns/net").st_ino
+                except OSError as exc:
+                    raise SignedWasmPackageDenied(
+                        "cannot verify required isolated Runner network namespace"
+                    ) from exc
+                if worker_net == host_net or proc.poll() is not None:
+                    raise SignedWasmPackageDenied(
+                        "signed Runner did not enter isolated network namespace"
                     )
             verifier.assert_verified_current(verified)
             return SignedExternalRunnerSession(
