@@ -11,6 +11,7 @@ on:
       - 'plugin-runner/src/namespaces_v10.rs'
       - 'tests/test_v10_signed_upgrade_supervised_runner.py'
       - 'tests/test_v10_linux_cgroup_*.py'
+      - 'tests/test_v10_cgroup_stage_abort.py'
       - '.github/workflows/v10-signed-seccomp-ci.yml'
   workflow_dispatch:
 
@@ -44,8 +45,9 @@ jobs:
         run: python -m pip install "cryptography>=45,<51"
       - name: Python static compile and delegated cgroup fail-closed checks
         run: |
-          python -m py_compile src/postmaster/plugin_linux_cgroup_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py tests/test_v10_signed_worker_seccomp.py tests/test_v10_linux_cgroup_admission.py
+          python -m py_compile src/postmaster/plugin_linux_cgroup_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py tests/test_v10_signed_worker_seccomp.py tests/test_v10_linux_cgroup_admission.py tests/test_v10_cgroup_stage_abort.py
           python -m unittest discover -s tests -p 'test_v10_linux_cgroup_admission.py' -v
+          python -m unittest discover -s tests -p 'test_v10_cgroup_stage_abort.py' -v
       - name: Rust seccomp BPF verification and Wasmtime tests
         run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
       - name: Build signed Rust Runner
