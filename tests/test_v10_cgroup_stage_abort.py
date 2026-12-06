@@ -6,6 +6,9 @@ real kernel containment; optional real-kernel tests cover actual cgroup v2.
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+import threading
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,6 +16,7 @@ from unittest import mock
 
 from postmaster.plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
 from postmaster.plugin_signed_wasm_package_v10 import SignedWasmPackageDenied
+from postmaster.plugin_signed_wasm_installer_v10 import SignedExternalRunnerSession
 
 
 class IncompleteCgroupAdmissionTests(unittest.TestCase):
@@ -79,6 +83,42 @@ class IncompleteCgroupAdmissionTests(unittest.TestCase):
         self.assertLess(src.index("proc.wait(timeout=3)"),
                         src.index("abort_admission_by_host("))
         self.assertIn("cleanup_ok = self._cgroup_admission.abort_admission_by_host",src)
+
+
+    def test_signed_worker_stop_is_idempotent_under_concurrent_host_calls(self):
+        path=self.root/"test-signed.sock"
+        path.write_text("")
+        proc=subprocess.Popen(
+            [sys.executable,"-c","import time; time.sleep(20)"],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,start_new_session=True,
+        )
+        session=SignedExternalRunnerSession(
+            artifact=None,generation=1,path=path,uid=os.getuid(),
+            process=proc,
+        )
+        errors=[]
+        try:
+            def stop_once():
+                try:
+                    session.stop()
+                except Exception as exc:
+                    errors.append(exc)
+            workers=[threading.Thread(target=stop_once) for _ in range(4)]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join(timeout=8)
+                self.assertFalse(worker.is_alive())
+            self.assertEqual(errors,[])
+            self.assertIsNotNone(proc.poll())
+            self.assertFalse(path.exists())
+            self.assertTrue(session._closed)
+            session.stop()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
 
 
 if __name__=="__main__":
