@@ -12,7 +12,7 @@ The Core's signed external WASM launcher stages a new trusted Rust subprocess an
 
 The abort operation only touches directories created by **the same** Core admission instance. An absent/foreign token does nothing. For a tracked token it issues Linux `cgroup.kill`, verifies `cgroup.procs` is empty, then removes the cgroup and its pending/active ownership record. If cleanup is incomplete, it returns false and the caller reports a **separate fail-closed error** instead of silently claiming successful cleanup. No future guest or plugin can request this host-only cleanup.
 
-The normal successful Runner shutdown also uses a bounded 20-check teardown loop after kernel `cgroup.kill`, and reports a hard failure if the exact owned cgroup remains occupied instead of silently ignoring failed `rmdir`. The Runner stderr pipe is closed even when cgroup teardown fails.
+The normal successful Runner shutdown also uses a bounded 20-check teardown loop after kernel `cgroup.kill`, and reports a hard failure if the exact owned cgroup remains occupied instead of silently ignoring failed `rmdir`. Signed worker shutdown is also serialized with a per-session host lock, marks successful cleanup as complete, and is idempotent under repeated or concurrent supervisor/installer calls. If cgroup cleanup fails, the session remains retryable instead of incorrectly marking cleanup complete. The Runner stderr pipe is closed even when cgroup teardown fails.
 
 This is an exception safety and resource ownership improvement, not a distributed crash recovery facility: if the Core process itself crashes before cleanup, the in-memory token registry is lost, and operator-supervised stale cgroup reconciliation remains a production blocker.
 
