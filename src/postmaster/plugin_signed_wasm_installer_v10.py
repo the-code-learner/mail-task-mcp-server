@@ -171,13 +171,14 @@ class CoreSignedExternalRunnerLauncher:
             start_new_session=True,
         )
         cgroup_directory = None
+        cgroup_token = secrets.token_hex(12) if self._cgroup_admission is not None else None
         try:
             assert proc.stdin is not None
             if self._cgroup_admission is not None:
                 # No guest WASM bytes are sent until the exact child PID has
                 # accepted the delegated kernel memory, PID and CPU limits.
                 cgroup_directory = self._cgroup_admission.admit_before_wasm(
-                    child_pid=proc.pid, token=secrets.token_hex(12),
+                    child_pid=proc.pid, token=cgroup_token,
                 )
             proc.stdin.write(verified.component_bytes)
             proc.stdin.close()
@@ -272,11 +273,19 @@ class CoreSignedExternalRunnerLauncher:
                         pass
                     proc.wait(timeout=3)
             socket_path.unlink(missing_ok=True)
-            if self._cgroup_admission is not None and cgroup_directory is not None:
-                self._cgroup_admission.kill_by_host(cgroup_directory)
-                self._cgroup_admission.retire_by_host(cgroup_directory)
+            cleanup_ok = True
+            if self._cgroup_admission is not None and cgroup_token is not None:
+                # A partially configured group may have already accepted PID
+                # before its read-back failed; never lose that cgroup path.
+                cleanup_ok = self._cgroup_admission.abort_admission_by_host(
+                    token=cgroup_token,
+                )
             if proc.stderr is not None:
                 proc.stderr.close()
+            if not cleanup_ok:
+                raise SignedWasmPackageDenied(
+                    "failed signed Runner left a cgroup requiring host cleanup"
+                ) from exc
             if isinstance(exc, SignedWasmPackageDenied):
                 raise
             raise SignedWasmPackageDenied("verified external Runner startup failed") from exc
