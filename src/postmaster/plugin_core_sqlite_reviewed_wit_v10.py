@@ -686,6 +686,134 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
             self._approved.pop(scope,None)
         return True
 
+    def block_publisher_key_for_tenant_by_host(
+        self,*,caller:TrustedCaller,verified:VerifiedSignedWasm,
+        host_authenticated:bool,host_is_administrator:bool,
+        user_confirmed:bool,
+    )->bool:
+        """Permanently tombstone one signing key for a tenant, cross-Core.
+
+        One irreversible host action fences EVERY installed/reviewed WIT
+        contract under that key, including future reapproval after a
+        compromised local process re-trusts the same public key. It is
+        tenant-scoped: an administrator of one project group cannot
+        silently revoke another tenant's signing authority.
+
+        Correct operational order: commit this shared tombstone BEFORE
+        revoking the publisher in any local Core in-memory keyring.
+        """
+        if (
+            not isinstance(caller,TrustedCaller)
+            or not caller.principal_id
+            or caller.principal_id.startswith("plugin:")
+            or type(caller.tenant_id) is not str
+            or not TENANT_RE.fullmatch(caller.tenant_id)
+            or host_authenticated is not True
+            or host_is_administrator is not True
+            or user_confirmed is not True
+            or not isinstance(verified,VerifiedSignedWasm)
+        ):
+            raise DurableWitReviewDenied(
+                "explicit authenticated tenant Core publisher-key block required"
+            )
+        # Validate original publisher identity before signing-key review
+        # storage; raw browser strings or WIT guest data are NEVER accepted.
+        self._verifier.assert_verified_current(verified)
+        key=(
+            caller.tenant_id,verified.manifest.publisher_id,
+            verified.manifest.publisher_key_id,
+        )
+        with self._verifier.trust._lock,self._lock:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self._verify_database(db)
+                if self._publisher_fenced(db,*key):
+                    return False
+                current=db.execute(
+                    "SELECT COUNT(*) FROM v10_wit_publisher_tombstone"
+                ).fetchone()[0]
+                if current>=self._MAX_SCOPES:
+                    raise DurableWitReviewDenied(
+                        "trusted Core publisher tombstone capacity exceeded"
+                    )
+                rows=db.execute(
+                    "SELECT * FROM v10_wit_policy_review "
+                    "WHERE tenant_id=? AND publisher_id=? "
+                    "AND publisher_key_id=? AND active=1",
+                    key,
+                ).fetchall()
+                for row in rows:
+                    scope=tuple(row[x] for x in (
+                        "tenant_id","plugin_id","publisher_id",
+                        "publisher_key_id","manifest_sha256",
+                    ))
+                    values=(
+                        *scope,row["review_id"],row["reviewer_id"],
+                        row["builds_json"],0,row["revision"]+1,
+                        row["created_ns"],time.time_ns(),
+                    )
+                    changed=db.execute(
+                        "UPDATE v10_wit_policy_review SET active=0,revision=?,"
+                        "modified_ns=?,mac=? WHERE "
+                        "tenant_id=? AND plugin_id=? AND publisher_id=? "
+                        "AND publisher_key_id=? AND manifest_sha256=? "
+                        "AND review_id=? AND active=1",
+                        (
+                            values[9],values[11],self._row_mac(values),
+                            *scope,row["review_id"],
+                        ),
+                    ).rowcount
+                    if changed!=1:
+                        raise DurableWitReviewDenied(
+                            "publisher block original review CAS mismatch"
+                        )
+                timestamp=time.time_ns()
+                db.execute(
+                    "INSERT INTO v10_wit_publisher_tombstone"
+                    "(tenant_id,publisher_id,publisher_key_id,actor,created_ns,mac)"
+                    " VALUES(?,?,?,?,?,?)",
+                    (*key,caller.principal_id,timestamp,
+                     self._publisher_mac(
+                        *key,caller.principal_id,timestamp,
+                     )),
+                )
+                self._audit_append(
+                    db,action="retire_publisher_key",scope=key,
+                    review_id=verified.manifest.publisher_key_id,
+                    actor=caller.principal_id,
+                )
+                db.commit()
+            for review_key in tuple(self._approved):
+                if (
+                    review_key[0]==key[0]
+                    and review_key[2]==key[1]
+                    and review_key[3]==key[2]
+                ):
+                    del self._approved[review_key]
+        return True
+
+    def blocked_publisher_keys_for_tenant_by_host(
+        self,tenant_id:str,
+    )->tuple[dict,...]:
+        """Trusted admin-only read; no guest/MCP publishing of policy rows."""
+        if type(tenant_id) is not str or not TENANT_RE.fullmatch(tenant_id):
+            raise DurableWitReviewDenied("invalid tenant publisher review")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._verify_database(db)
+            rows=db.execute(
+                "SELECT publisher_id,publisher_key_id,actor,created_ns "
+                "FROM v10_wit_publisher_tombstone WHERE tenant_id=? "
+                "ORDER BY publisher_id,publisher_key_id",
+                (tenant_id,),
+            ).fetchall()
+            return tuple({
+                "publisher_id":row["publisher_id"],
+                "publisher_key_id":row["publisher_key_id"],
+                "authorized_actor":row["actor"],
+                "created_ns":row["created_ns"],
+            } for row in rows)
+
     def reviewed_count_by_host(self)->int:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
