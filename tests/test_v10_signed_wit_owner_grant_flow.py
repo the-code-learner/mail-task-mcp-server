@@ -169,6 +169,27 @@ class SignedResourceOwnerGrantTests(unittest.TestCase):
         self.assertEqual(self.flow.pending_count_by_host(),0)
         self.assertNotEqual(self.plan.principal_id,OWNER.principal_id)
 
+    def test_single_user_OSS_host_admin_can_also_be_owner_with_separate_confirmation(self):
+        # The same Alice may administer the OSS Core AND own a contact,
+        # but the existing signed publisher approval does not grant data
+        # access: explicit host owner ACL plus second HMAC consent required.
+        self.give_owner(A,resources=("contact_1",))
+        with self.assertRaises(PluginPermissionDenied):
+            self.scoped.authorize(self.identity,self.request(0))
+        staged=self.stage(0,owner=A,session=self.browser.fixture.session)
+        view=self.preview(staged,owner=A,session=self.browser.fixture.session)
+        self.assertEqual(view["owner_id"],"alice")
+        self.assertEqual(view["grant_issued"],False)
+        grant=self.approve(
+            staged,owner=A,session=self.browser.fixture.session,
+            digest=view["review_digest"],
+        )
+        self.assertEqual(
+            self.scoped.authorize(self.identity,self.request(0)).grant_id,
+            grant,
+        )
+        self.assertEqual(self.base.policy.audit_status_by_host()["events"],1)
+
     def test_no_explicit_owner_authority_no_grant_and_no_HTTPS_permission(self):
         self.give_owner(resources=("contact_1",))
         self.assertIsNotNone(self.approve(self.stage(0)))
