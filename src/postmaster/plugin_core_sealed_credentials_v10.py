@@ -29,6 +29,7 @@ from .plugin_authority_ledger_v10 import CoreAuthorityLedger
 from .plugin_core_egress_credentials_v10 import (
     CoreBearerCredentialVault, EgressCredentialDenied,
 )
+from .plugin_core_egress_policy_v10 import _Pending
 from .plugin_scoped_permissions_v10 import ScopedInstallation
 from .plugin_tool_catalog_v10 import VerifiedArtifact
 
@@ -236,7 +237,8 @@ class CoreAeadSealedCredentialStore:
             # The AES GCM tag already binds the exact record fields. The
             # textual Bearer grammar is separately checked after decrypt.
             token=decoded.decode("ascii")
-            CoreBearerCredentialVault._validate_token(token)
+            verified=CoreBearerCredentialVault._validate_token(token)
+            CoreBearerCredentialVault._wipe(verified)
         except (UnicodeDecodeError,EgressCredentialDenied) as exc:
             CoreBearerCredentialVault._wipe(decoded)
             raise SealedCredentialDenied("decrypted credential is invalid") from exc
@@ -330,48 +332,83 @@ class CoreAeadSealedCredentialStore:
                 raise SealedCredentialDenied("sealed credential already retired or rotated")
             self._audit(db,meta,"revoked")
 
-    def restore_to_volatile_by_host(
-        self, *,tenant_id:str,artifact:VerifiedArtifact,generation:int,
-        destination_id:str,volatile_vault:CoreBearerCredentialVault,
-        authorized_actor:str,user_confirmed:bool,
-    )->int:
-        """Trusted Core recovery only, never a WIT / MCP return path.
+    def _checked_pending_by_host(
+        self, pending: _Pending, db:sqlite3.Connection,
+    ) -> tuple[CoreSealedCredentialMetadata,bytearray]:
+        """Validate one exact Core authenticated service invocation.
 
-        The decrypted Bearer string is transiently copied into a Core-only
-        in-memory vault. This is not secure zeroization of Python strings.
+        Decrypt only inside the trusted Core, with the original signed scope.
+        AAD covers every bound field and rejects moved/altered records.
         """
-        self._approved(authorized_actor,user_confirmed)
-        identity=self._scope(tenant_id,artifact,generation,destination_id)
+        if not isinstance(pending,_Pending) or pending.endpoint.auth_mode!="bearer":
+            raise SealedCredentialDenied("reviewed Core Bearer endpoint required")
+        identity=self._scope(
+            pending.caller.tenant_id,pending.artifact,
+            pending.generation,pending.endpoint.resource_id,
+        )
         self._active(identity)
-        if (not isinstance(volatile_vault,CoreBearerCredentialVault)
-            or volatile_vault._authority is not self._authority):
-            raise SealedCredentialDenied("paired trusted Core volatile vault required")
-        meta=self._metadata(identity,destination_id,1,0)
+        template=self._metadata(identity,pending.endpoint.resource_id,1,0)
+        row=db.execute("""
+            SELECT revision,expires_at,nonce,ciphertext
+            FROM v10_core_sealed_bearer
+            WHERE tenant_id=? AND plugin_id=? AND installation_id=?
+              AND artifact_sha256=? AND generation=? AND destination_id=?
+        """,self._where(template)).fetchone()
+        if row is None or row["expires_at"]<=int(time.time()):
+            raise SealedCredentialDenied("missing or expired sealed Core credential")
+        metadata=self._metadata(
+            identity,pending.endpoint.resource_id,
+            row["revision"],row["expires_at"],
+        )
+        return metadata,self._open(row,metadata)
+
+    def _preflight_by_host(self,pending:_Pending)->int:
+        """Gate DNS on current ciphertext integrity and exact signed scope."""
         with self._lock,self._connect() as db:
-            row=db.execute("""
-                SELECT revision,expires_at,nonce,ciphertext
-                FROM v10_core_sealed_bearer
-                WHERE tenant_id=? AND plugin_id=? AND installation_id=?
-                  AND artifact_sha256=? AND generation=? AND destination_id=?
-            """,self._where(meta)).fetchone()
-            if row is None or row["expires_at"]<=int(time.time()):
-                raise SealedCredentialDenied("missing or expired sealed Core credential")
-            original=self._metadata(
-                identity,destination_id,row["revision"],row["expires_at"],
-            )
-            plaintext=self._open(row,original)
+            metadata,plaintext=self._checked_pending_by_host(pending,db)
             try:
-                revision=volatile_vault.bind_by_host(
-                    tenant_id=tenant_id,artifact=artifact,generation=generation,
-                    destination_id=destination_id,
-                    bearer_token=plaintext.decode("ascii"),
-                    expires_at=original.expires_at,
-                    authorized_actor=authorized_actor,user_confirmed=user_confirmed,
-                )
+                return metadata.revision
             finally:
                 CoreBearerCredentialVault._wipe(plaintext)
-            self._audit(db,original,"restored")
-            return revision
+
+    def _assert_current_by_host(
+        self,pending:_Pending,expected_revision:int,
+    )->None:
+        """Recheck DB revocation/rotation after DNS but before TCP."""
+        if type(expected_revision) is not int:
+            raise SealedCredentialDenied("sealed credential revision required")
+        with self._lock,self._connect() as db:
+            metadata,plaintext=self._checked_pending_by_host(pending,db)
+            try:
+                if metadata.revision!=expected_revision:
+                    raise SealedCredentialDenied("sealed credential rotated during DNS")
+            finally:
+                CoreBearerCredentialVault._wipe(plaintext)
+
+    def _send_with_current_by_host(
+        self,pending:_Pending,expected_revision:int,send,
+    ):
+        """Serialize concurrent DB revocation with exactly ONE HTTP send.
+
+        This host-only operation holds SQLite BEGIN IMMEDIATE while headers
+        are sent; no plaintext is returned to the caller. Future remote
+        effect idempotency and total deadlines remain mandatory before prod.
+        """
+        if type(expected_revision) is not int or not callable(send):
+            raise SealedCredentialDenied("trusted Core sealed send boundary required")
+        with self._lock,self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            metadata,plaintext=self._checked_pending_by_host(pending,db)
+            try:
+                if metadata.revision!=expected_revision:
+                    raise SealedCredentialDenied("sealed credential changed before send")
+                # Python immutable strings cannot be fully zeroized. This
+                # header is owned solely by the Core transport for one send.
+                outcome=send("Bearer "+plaintext.decode("ascii"))
+                self._audit(db,metadata,"used")
+                return outcome
+            finally:
+                CoreBearerCredentialVault._wipe(plaintext)
 
     def retire_generation_by_host(
         self, *,tenant_id:str,artifact:VerifiedArtifact,generation:int,
