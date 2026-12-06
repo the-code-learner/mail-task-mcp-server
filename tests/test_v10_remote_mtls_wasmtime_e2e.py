@@ -17,12 +17,10 @@ from postmaster.plugin_core_broker_witness_v10 import (
 from postmaster.plugin_extension_surfaces_v10 import SurfaceDenied
 from postmaster.plugin_core_egress_policy_v10 import EgressDenied
 from postmaster.plugin_permissions_v10 import PluginPermissionDenied
-from test_v10_remote_mtls_broker_witness import (
-    RealMutualTLSRemoteWitnessTests,
-)
-from test_v10_signed_access_owner_wasmtime_full_chain import (
-    SignedJwtOwnerRealWasmtimeFullChainTests,
-)
+# Import fixture modules rather than TestCase classes: unittest discovery
+# must run only THIS file's three network/Rust regressions here.
+import test_v10_remote_mtls_broker_witness as remote_fixture
+import test_v10_signed_access_owner_wasmtime_full_chain as signed_fixture
 from test_v10_signed_external_wasm_installer import REAL_RUNNER
 from test_v10_core_pinned_https import FakeConnection
 
@@ -32,13 +30,13 @@ from test_v10_core_pinned_https import FakeConnection
 )
 class RealTLSWitnessSignedGuestTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        remote = RealMutualTLSRemoteWitnessTests(
+        remote = remote_fixture.RealMutualTLSRemoteWitnessTests(
             "test_tls13_two_way_cert_auth_no_ledger_cross_access_or_redirect",
         )
         remote.setUp()
         self.remote = remote
         self.addCleanup(remote.doCleanups)
-        signed = SignedJwtOwnerRealWasmtimeFullChainTests(
+        signed = signed_fixture.SignedJwtOwnerRealWasmtimeFullChainTests(
             "test_real_four_import_Rust_guest_denied_until_both_owner_ACLs_and_all_five_consents",
         )
         created = []
