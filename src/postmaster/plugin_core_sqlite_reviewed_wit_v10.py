@@ -172,6 +172,15 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
                     prev_mac TEXT NOT NULL,
                     mac TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS v10_wit_publisher_tombstone (
+                    tenant_id TEXT NOT NULL,
+                    publisher_id TEXT NOT NULL,
+                    publisher_key_id TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    created_ns INTEGER NOT NULL,
+                    mac TEXT NOT NULL,
+                    PRIMARY KEY(tenant_id,publisher_id,publisher_key_id)
+                );
             """)
             db.execute("BEGIN IMMEDIATE")
             guard=db.execute(
@@ -184,7 +193,10 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
                 audit=db.execute(
                     "SELECT COUNT(*) FROM v10_wit_policy_audit"
                 ).fetchone()[0]
-                if rows or audit:
+                fences=db.execute(
+                    "SELECT COUNT(*) FROM v10_wit_publisher_tombstone"
+                ).fetchone()[0]
+                if rows or audit or fences:
                     raise DurableWitReviewDenied(
                         "missing sealed Core WIT key guard for nonempty database"
                     )
@@ -206,6 +218,25 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
 
     def _row_mac(self,row:tuple)->str:
         return self._mac(b"review",dict(zip(_COLUMNS,row)))
+
+    def _publisher_mac(
+        self,tenant_id:str,publisher_id:str,publisher_key_id:str,
+        actor:str,created_ns:int,
+    )->str:
+        return self._mac(b"publisher-tombstone",{
+            "tenant":tenant_id,"publisher":publisher_id,
+            "key":publisher_key_id,"actor":actor,"created_ns":created_ns,
+        })
+
+    def _publisher_fenced(
+        self,db:sqlite3.Connection,tenant_id:str,
+        publisher_id:str,publisher_key_id:str,
+    )->bool:
+        return db.execute(
+            "SELECT 1 FROM v10_wit_publisher_tombstone "
+            "WHERE tenant_id=? AND publisher_id=? AND publisher_key_id=?",
+            (tenant_id,publisher_id,publisher_key_id),
+        ).fetchone() is not None
 
     def _audit_mac(self,seq:int,action:str,scope:str,review_id:str,
                    actor:str,event_ns:int,prev:str)->str:
@@ -270,6 +301,7 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
             raise DurableWitReviewDenied("WIT policy key mismatch or guard tamper")
         previous=_ZERO
         expected_seq=0
+        publisher_audit_keys=set()
         for audit in db.execute(
             "SELECT * FROM v10_wit_policy_audit ORDER BY seq"
         ):
@@ -286,6 +318,22 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
                 )
             ):
                 raise DurableWitReviewDenied("signed WIT review audit chain tampered")
+            if audit["action"]=="retire_publisher_key":
+                try:
+                    key=tuple(json.loads(audit["scope"]))
+                except (ValueError,TypeError) as exc:
+                    raise DurableWitReviewDenied(
+                        "malformed HMAC publisher retirement audit scope"
+                    ) from exc
+                if (
+                    len(key)!=3
+                    or any(type(v) is not str for v in key)
+                    or key in publisher_audit_keys
+                ):
+                    raise DurableWitReviewDenied(
+                        "duplicated or malformed signed publisher revocation"
+                    )
+                publisher_audit_keys.add(key)
             previous=audit["mac"]
         if guard["seq"]!=expected_seq or guard["head"]!=previous:
             raise DurableWitReviewDenied("signed WIT review audit head mismatch")
@@ -297,6 +345,29 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
             "SELECT * FROM v10_wit_policy_review"
         ):
             self._checked_review_row(row)
+        publisher_rows=db.execute(
+            "SELECT * FROM v10_wit_publisher_tombstone"
+        ).fetchall()
+        if len(publisher_rows)>self._MAX_SCOPES:
+            raise DurableWitReviewDenied(
+                "Core publisher tombstone capacity exceeded"
+            )
+        publisher_row_keys=set()
+        for row in publisher_rows:
+            key=(row["tenant_id"],row["publisher_id"],row["publisher_key_id"])
+            publisher_row_keys.add(key)
+            if not hmac.compare_digest(
+                row["mac"],self._publisher_mac(
+                    *key,row["actor"],row["created_ns"],
+                ),
+            ):
+                raise DurableWitReviewDenied(
+                    "signed publisher tombstone authentication failed"
+                )
+        if publisher_row_keys!=publisher_audit_keys:
+            raise DurableWitReviewDenied(
+                "Core publisher tombstone/audit history mismatch"
+            )
 
     def _checked_review_row(self,row:sqlite3.Row)->None:
         if (
@@ -392,6 +463,13 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
                 with self._connect() as db:
                     db.execute("BEGIN IMMEDIATE")
                     self._verify_database(db)
+                    if self._publisher_fenced(
+                        db,tenant_id,verified.manifest.publisher_id,
+                        verified.manifest.publisher_key_id,
+                    ):
+                        raise DurableWitReviewDenied(
+                            "publisher signing key permanently blocked for this tenant"
+                        )
                     existing=self._stored_row(db,scope)
                     if existing is not None and existing["active"]==1:
                         raise DurableWitReviewDenied(
@@ -485,6 +563,13 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
             with self._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 self._verify_database(db)
+                if self._publisher_fenced(
+                    db,tenant_id,verified.manifest.publisher_id,
+                    verified.manifest.publisher_key_id,
+                ):
+                    raise DurableWitReviewDenied(
+                        "publisher key revoked in shared Core policy"
+                    )
                 row=self._stored_row(db,scope)
                 if (
                     row is None or row["active"]!=1
@@ -527,6 +612,13 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
                 # a concurrent retire must serialize before/after this fence.
                 db.execute("BEGIN IMMEDIATE")
                 self._verify_database(db)
+                if self._publisher_fenced(
+                    db,tenant_id,verified.manifest.publisher_id,
+                    verified.manifest.publisher_key_id,
+                ):
+                    raise DurableWitReviewDenied(
+                        "publisher key revoked by another Core process"
+                    )
                 row=self._stored_row(db,self._scope(review))
                 if (
                     row is None or row["active"]!=1
