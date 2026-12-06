@@ -68,5 +68,32 @@ class RealLinuxCgroupKernelTests(unittest.TestCase):
                 self.assertTrue(gate.retire_by_host(group))
 
 
+    def test_abort_of_real_admitted_pid_after_reap_cleans_kernel_cgroup(self):
+        token=secrets.token_hex(12)
+        gate=CoreLinuxCgroupV2Admission(
+            delegated_root=Path(CGROUP_ROOT),
+            budget=CoreCgroupBudget(
+                memory_max_bytes=128*1024*1024,pids_max=8,
+                cpu_quota_us=25_000,cpu_period_us=100_000,
+            ),
+        )
+        proc=subprocess.Popen(
+            [sys.executable,"-c","import sys; sys.stdin.buffer.read()"],
+            stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,start_new_session=True,
+        )
+        try:
+            directory=gate.admit_before_wasm(child_pid=proc.pid,token=token)
+            self.assertTrue(directory.is_dir())
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid,signal.SIGKILL)
+            proc.wait(timeout=5)
+            if proc.stdin is not None:
+                proc.stdin.close()
+        self.assertTrue(gate.abort_admission_by_host(token=token))
+        self.assertFalse(directory.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -73,6 +73,9 @@ class CoreLinuxCgroupV2Admission:
         self.budget = budget
         self._lock = threading.RLock()
         self._active: set[Path] = set()
+        # Includes partially configured groups; never lose a kernel cgroup
+        # between mkdir, cgroup.procs placement, and Core acceptance.
+        self._pending: set[Path] = set()
 
     def _verify_root(self) -> None:
         if os.name != "posix" or not Path("/proc/self/mountinfo").is_file():
@@ -106,6 +109,7 @@ class CoreLinuxCgroupV2Admission:
             # Unique, exclusive creation: never join a stale/foreign cgroup.
             try:
                 directory.mkdir(mode=0o700)
+                self._pending.add(directory)
                 try:
                     (directory / "memory.max").write_text(str(self.budget.memory_max_bytes))
                     (directory / "pids.max").write_text(str(self.budget.pids_max))
@@ -128,15 +132,42 @@ class CoreLinuxCgroupV2Admission:
                     if str(child_pid) not in members:
                         raise SignedWasmPackageDenied("kernel did not admit exact Runner PID")
                     self._active.add(directory)
+                    self._pending.remove(directory)
                     return directory
                 except Exception:
-                    try:
-                        directory.rmdir()
-                    except OSError:
-                        pass
+                    # Even if the kernel moved the PID before reporting a
+                    # read-back error, keep this exact cgroup registered for
+                    # post-reap abort. Never lose it by premature rmdir.
                     raise
             except OSError as exc:
                 raise SignedWasmPackageDenied("cannot safely admit signed Runner to cgroup") from exc
+
+    def abort_admission_by_host(self, *, token: str) -> bool:
+        """Retire an incomplete OR active exact cgroup after caller reaps child.
+
+        Return True for clean or absent stages. False means cleanup is still
+        incomplete and must be treated as a security/resource failure.
+        Only groups created by THIS admission object are ever touched.
+        """
+        if type(token) is not str or not re.fullmatch(r"[a-f0-9]{24}",token):
+            raise SignedWasmPackageDenied("invalid cgroup admission abort token")
+        directory = self.root / ("signed-" + token)
+        with self._lock:
+            if directory not in self._pending and directory not in self._active:
+                return True
+            self._verify_root()
+            try:
+                # Terminate any child that escaped its process group, even
+                # when the admission failed immediately after cgroup.procs.
+                (directory / "cgroup.kill").write_text("1")
+                if (directory / "cgroup.procs").read_text().strip():
+                    return False
+                directory.rmdir()
+            except OSError:
+                return False
+            self._pending.discard(directory)
+            self._active.discard(directory)
+            return True
 
     def kill_by_host(self, directory: Path) -> bool:
         """Kill ALL processes in one Core-created cgroup, including setsid children.

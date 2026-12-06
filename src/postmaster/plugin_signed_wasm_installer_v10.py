@@ -56,6 +56,8 @@ class SignedExternalRunnerSession:
     process: subprocess.Popen = field(repr=False)
     cgroup_admission: CoreLinuxCgroupV2Admission | None = field(default=None,repr=False)
     cgroup_directory: Path | None = field(default=None,repr=False)
+    _stop_lock: threading.RLock = field(default_factory=threading.RLock,repr=False)
+    _closed: bool = field(default=False,repr=False)
 
     def client(self) -> RunnerMultiServiceClient:
         if self.process.poll() is not None:
@@ -65,31 +67,46 @@ class SignedExternalRunnerSession:
         )
 
     def stop(self) -> None:
-        if self.process.poll() is None:
-            # The signed Runner owns a newly created OS session; terminate
-            # its entire private process group, not only the initial PID.
-            # This dev supervisor does not yet allocate a cgroup namespace.
-            try:
-                os.killpg(self.process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                self.process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
+        # Host lifecycle callbacks may race or retry cleanup. Never repeat a
+        # completed cgroup.kill after its cgroup has been retired/reallocated.
+        with self._stop_lock:
+            if self._closed:
+                return
+            if self.process.poll() is None:
+                # The signed Runner owns a newly created OS session; terminate
+                # its entire private process group, not only the initial PID.
+                # This dev supervisor does not yet allocate a cgroup namespace.
                 try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
+                    os.killpg(self.process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-                self.process.wait(timeout=3)
-        self.path.unlink(missing_ok=True)
-        if self.cgroup_admission is not None and self.cgroup_directory is not None:
-            # The worker may have created descendants in other sessions.
-            # cgroup.kill targets every remaining descendant, not only PGID.
-            self.cgroup_admission.kill_by_host(self.cgroup_directory)
-            self.cgroup_admission.retire_by_host(self.cgroup_directory)
-        if self.process.stderr is not None:
-            self.process.stderr.close()
+                try:
+                    self.process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(self.process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    self.process.wait(timeout=3)
+            self.path.unlink(missing_ok=True)
+            try:
+                if self.cgroup_admission is not None and self.cgroup_directory is not None:
+                    # Process-group death is NOT enough if a child escaped setsid.
+                    # cgroup.kill is kernel-wide for the exact owned cgroup.
+                    self.cgroup_admission.kill_by_host(self.cgroup_directory)
+                    for attempt in range(20):
+                        if self.cgroup_admission.retire_by_host(self.cgroup_directory):
+                            break
+                        time.sleep(.05)
+                    else:
+                        raise SignedWasmPackageDenied(
+                            "signed Runner cgroup remained occupied after kernel kill"
+                        )
+            finally:
+                if self.process.stderr is not None:
+                    self.process.stderr.close()
 
+            self._closed = True
 
 class CoreSignedExternalRunnerLauncher:
     """Owned path and verified-bytes subprocess launch; not a guest API."""
@@ -171,13 +188,14 @@ class CoreSignedExternalRunnerLauncher:
             start_new_session=True,
         )
         cgroup_directory = None
+        cgroup_token = secrets.token_hex(12) if self._cgroup_admission is not None else None
         try:
             assert proc.stdin is not None
             if self._cgroup_admission is not None:
                 # No guest WASM bytes are sent until the exact child PID has
                 # accepted the delegated kernel memory, PID and CPU limits.
                 cgroup_directory = self._cgroup_admission.admit_before_wasm(
-                    child_pid=proc.pid, token=secrets.token_hex(12),
+                    child_pid=proc.pid, token=cgroup_token,
                 )
             proc.stdin.write(verified.component_bytes)
             proc.stdin.close()
@@ -272,11 +290,19 @@ class CoreSignedExternalRunnerLauncher:
                         pass
                     proc.wait(timeout=3)
             socket_path.unlink(missing_ok=True)
-            if self._cgroup_admission is not None and cgroup_directory is not None:
-                self._cgroup_admission.kill_by_host(cgroup_directory)
-                self._cgroup_admission.retire_by_host(cgroup_directory)
+            cleanup_ok = True
+            if self._cgroup_admission is not None and cgroup_token is not None:
+                # A partially configured group may have already accepted PID
+                # before its read-back failed; never lose that cgroup path.
+                cleanup_ok = self._cgroup_admission.abort_admission_by_host(
+                    token=cgroup_token,
+                )
             if proc.stderr is not None:
                 proc.stderr.close()
+            if not cleanup_ok:
+                raise SignedWasmPackageDenied(
+                    "failed signed Runner left a cgroup requiring host cleanup"
+                ) from exc
             if isinstance(exc, SignedWasmPackageDenied):
                 raise
             raise SignedWasmPackageDenied("verified external Runner startup failed") from exc

@@ -112,8 +112,9 @@ class LinuxCgroupV2AdmissionTests(unittest.TestCase):
         block=src[src.index("        cgroup_directory = None"):src.index("            proc.stdin.close()")]
         self.assertLess(block.index("admit_before_wasm("),
                         block.index("proc.stdin.write(verified.component_bytes)"))
-        self.assertIn("kill_by_host(cgroup_directory)",src)
-        self.assertIn("retire_by_host(cgroup_directory)",src)
+        self.assertIn("kill_by_host(self.cgroup_directory)",src)
+        self.assertIn("abort_admission_by_host(",src)
+        self.assertIn("retire_by_host(self.cgroup_directory)",src)
         self.assertIn('env = {"POSTMASTER_V10_DEV_ONLY":"1", "LANG":"C.UTF-8"}',src)
         self.assertNotIn("dict(os.environ, POSTMASTER_V10_DEV_ONLY",src)
 
