@@ -366,9 +366,15 @@ class WitnessedPermissionBroker(PermissionBroker):
             # Verify FIRST, before the parent schema initializer can mutate
             # an older snapshot or create dropped tables.
             try:
-                uri = target.resolve(strict=True).as_uri() + "?mode=ro"
-                with sqlite3.connect(uri, uri=True) as db:
-                    db.execute("BEGIN")
+                # Obtain a broker WRITE reservation while reading BOTH
+                # SQLite and the independently committed remote witness.
+                # A deferred/read-only startup snapshot could be old while
+                # another Core process advances the witness before our TLS
+                # read, spuriously refusing a legitimate concurrent worker.
+                # mode=rw refuses missing files without creating a new one.
+                uri = target.resolve(strict=True).as_uri() + "?mode=rw"
+                with sqlite3.connect(uri, uri=True, timeout=10.0) as db:
+                    db.execute("BEGIN IMMEDIATE")
                     _verify(db, witness)
             except (OSError, sqlite3.Error) as exc:
                 raise BrokerWitnessDenied(
@@ -403,8 +409,10 @@ class WitnessedPermissionBroker(PermissionBroker):
                 if success is not True or _read_witness(witness) != first:
                     raise BrokerWitnessDenied("permission witness bootstrap rejected")
         else:
-            with sqlite3.connect(str(target)) as db:
-                db.execute("BEGIN")
+            with sqlite3.connect(str(target), timeout=10.0) as db:
+                # The post-schema handshake must also be coherent across
+                # simultaneous authenticated Core worker startups/updates.
+                db.execute("BEGIN IMMEDIATE")
                 _verify(db, witness)
         self._witness_active = True
 
