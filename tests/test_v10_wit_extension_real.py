@@ -370,7 +370,14 @@ class RealWitExtensionRunnerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_other_tenant_does_not_discover_or_dispatch(self):
         for kind in KINDS:
-            self.assertEqual(self.registry.discover(self.foreign, "crm." + kind), ())
+            with self.assertRaises(SurfaceDenied):
+                self.registry.discover(self.foreign, "crm." + kind)
+            entry = self.registry.discover(self.caller, "crm." + kind)[0]
+            with self.assertRaises(SurfaceDenied):
+                await self.dispatcher.propose(
+                    self.foreign, entry, surface_kind=kind,
+                    resource_id="contact_1", scalar_input=3,
+                )
         self.assertFalse(self.socket.exists())
 
     async def test_broad_grant_does_not_override_actor_acl(self):
