@@ -10,6 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import os
+import select
+import subprocess
+import sys
+import textwrap
 import sqlite3
 import tempfile
 import threading
@@ -170,6 +174,81 @@ class SharedSqliteQuotaTests(unittest.TestCase):
                 "SELECT retired_permits,actor FROM v10_core_quota_retirement_audit"
             ).fetchall()
         self.assertEqual(audit,[(1,"alice")])
+
+    def test_actual_second_python_process_crash_keeps_exact_slot_reserved(self):
+        """Independent interpreter opens SAME SQLite DB; SIGKILL cannot release."""
+        pending=self.granted_pending()
+        script=textwrap.dedent("""
+            import sys
+            from pathlib import Path
+            from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
+            from postmaster.plugin_core_egress_policy_v10 import _Pending,CoreHttpsDestination
+            from postmaster.plugin_core_egress_quota_v10 import CoreEgressQuotaPolicy
+            from postmaster.plugin_core_shared_egress_quota_v10 import CoreSqliteSharedEgressQuotaGate
+            from postmaster.plugin_permissions_v10 import PermissionBroker
+            from postmaster.plugin_tool_catalog_v10 import TrustedCaller,VerifiedArtifact
+            broker=PermissionBroker(Path(sys.argv[2]))
+            authority=CoreAuthorityLedger(broker)
+            gate=CoreSqliteSharedEgressQuotaGate(
+                db_path=Path(sys.argv[1]),authority=authority,
+                policy=CoreEgressQuotaPolicy(
+                    max_attempts=3,window_seconds=60,max_inflight=1,
+                ),
+            )
+            pending=_Pending(
+                caller=TrustedCaller("alice","tenant-a"),
+                artifact=VerifiedArtifact(
+                    "com.postmaster.egress","inst_egressdemo1","b"*64,
+                ),
+                generation=4,
+                endpoint=CoreHttpsDestination(
+                    "linkedin_api","https://api.linkedin.com","/v2/me",
+                ),
+                ticket=None,decision=None,body_json=b"",
+            )
+            print(gate.acquire_by_host(pending),flush=True)
+            sys.stdin.buffer.read()
+        """)
+        code_root=Path(__file__).parents[1]/"src"
+        child=subprocess.Popen(
+            [sys.executable,"-c",script,str(self.db),
+             str(self.broker._path)],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,text=True,
+            env={"PYTHONPATH":str(code_root),"LANG":"C.UTF-8"},
+        )
+        try:
+            readable,_,_=select.select([child.stdout],[],[],8)
+            if not readable:
+                child.kill()
+                _,err=child.communicate(timeout=3)
+                self.fail("independent Core quota child unavailable: "+err[-400:])
+            permit=child.stdout.readline().strip()
+            self.assertRegex(permit,r"^[a-f0-9]{32}$")
+            self.assertIsNone(child.poll())
+            self.assertEqual(self.gate.status_by_host().in_flight,1)
+            with self.assertRaises(EgressQuotaDenied):
+                self.gate.acquire_by_host(pending)
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=5)
+        # A dead OS process did NOT silently free its durable permit.
+        restarted=self.open_gate()
+        self.assertEqual(restarted.status_by_host().in_flight,1)
+        with self.assertRaises(EgressQuotaDenied):
+            restarted.acquire_by_host(pending)
+        # Only the trusted host may disable the exact plugin incarnation
+        # and reconcile the orphaned reservation.
+        self.auth.disable_installation_by_host(
+            ART,tenant_id="tenant-a",expected_generation=4,
+            authorized_actor="alice",user_confirmed=True,
+        )
+        self.assertEqual(restarted.retire_generation_by_host(
+            tenant_id="tenant-a",artifact=ART,generation=4,
+            authorized_actor="alice",user_confirmed=True,
+        ),1)
+        self.assertEqual(restarted.status_by_host().in_flight,0)
 
     def test_exact_tenant_destination_sha_and_generation_isolated(self):
         pending=self.granted_pending()
