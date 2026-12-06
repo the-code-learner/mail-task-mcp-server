@@ -1,0 +1,67 @@
+name: v10 external monotonic signed WIT witness and full-SQLite rollback rejection (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_external_wit_witness_v10.py'
+      - 'src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py'
+      - 'tests/test_v10_core_external_wit_witness.py'
+      - 'docs/v10-external-wit-antirollback-witness.md'
+      - '.github/workflows/v10-external-wit-witness-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-external-wit-witness-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  external-witness:
+    name: Genuine old HMAC-valid SQLite snapshot rollback blocked by independent CAS witness
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install only ephemeral publisher signing test library
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Static security checks, no misleading same-host production witness
+        run: |
+          python -m py_compile src/postmaster/plugin_core_external_wit_witness_v10.py src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py tests/test_v10_core_external_wit_witness.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_external_wit_witness_v10.py").read_text()
+          for value in ("CoreExternalMonotonicWitWitness",
+                        "CoreExternallyWitnessedWitPolicy",
+                        "compare_and_set_by_host(",
+                        "self._read_external()!=next_state",
+                        "super()._verify_database(db)",
+                        "external WIT audit witness",
+                        "BEFORE SQLite COMMIT",
+                        "WitnessWitDenied",
+                        "strongly consistent"):
+              assert value in code,value
+          for forbidden in ("SQLiteWitness", "LocalFileWitness", "socket.create_connection(", "requests.get(",
+                            "app.route(", "grant_by_host(", "subprocess.Popen("):
+              assert forbidden not in code,forbidden
+          base=Path("src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py").read_text()
+          assert "self._witness_prepare_by_host(" in base
+          assert "previous_seq=seq-1" in base
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_external_wit_witness_v10" not in Path(production).read_text()
+          PY
+      - name: Real HMAC-valid SQLite snapshot restored into original inode, external witness refuses old grant
+        run: python -m unittest discover -s tests -p 'test_v10_core_external_wit_witness.py' -v
+      - name: Previous shared publisher tombstones, HMAC SQLite admin review and original signed grant regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_shared_publisher_key_fence.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_admin_console.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_admin_flow.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_sqlite_reviewed_wit.py' -v
