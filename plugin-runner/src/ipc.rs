@@ -329,17 +329,38 @@ fn multi_service_import(
     let Some(o) = request.as_object() else {
         return reject("invalid_request");
     };
-    if o.len() != 7
-        || o.get("op").and_then(Value::as_str) != Some("multi_service")
+    // Versioned ABI metadata is a Core-issued contract correlation check,
+    // NOT a permission or a guest-supplied capability declaration.
+    let versioned = o.get("op").and_then(Value::as_str)
+        == Some("multi_service_versioned");
+    if o.len() != (if versioned { 9 } else { 7 })
+        || (!versioned
+            && o.get("op").and_then(Value::as_str) != Some("multi_service"))
         || o.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
         || o.keys().any(|key| !matches!(
             key.as_str(), "v" | "op" | "plugin_id"
             | "installation_id" | "artifact_sha256" | "generation"
-            | "invocation_id"
+            | "invocation_id" | "abi" | "manifest_sha256"
         ))
     {
         return reject("invalid_request");
     }
+    let contract_digest = if versioned {
+        if o.get("abi").and_then(Value::as_str)
+            != Some("postmaster:core-services/scalar-services@0.1.0")
+        {
+            return reject("invalid_request");
+        }
+        match o.get("manifest_sha256").and_then(Value::as_str) {
+            Some(digest) if digest.len() == 64
+                && digest.bytes().all(|c|
+                    c.is_ascii_digit() || (b'a'..=b'f').contains(&c)
+                ) => Some(digest.to_owned()),
+            _ => return reject("invalid_request"),
+        }
+    } else {
+        None
+    };
     let (Some(plugin_id), Some(installation_id), Some(digest), Some(generation), Some(id)) = (
         o.get("plugin_id").and_then(Value::as_str),
         o.get("installation_id").and_then(Value::as_str),
@@ -370,16 +391,22 @@ fn multi_service_import(
     };
     let invocation = id.to_owned();
     let callback_id = invocation.clone();
+    let callback_digest = contract_digest.clone();
     let read = move |slot: u32| -> Result<u32> {
         if slot > 1 {
             return Err(Error::msg("unrecognized WIT Core service slot"));
         }
         let mut channel = bridge.lock()
             .map_err(|_| Error::msg("multi-service IPC unavailable"))?;
-        reply(&mut channel, &json!({
+        let mut frame = json!({
             "v": PROTOCOL_VERSION, "type":"host_import",
             "invocation_id": callback_id, "slot": slot,
-        }))?;
+        });
+        if let Some(ref digest) = callback_digest {
+            frame["abi"] = json!("postmaster:core-services/scalar-services@0.1.0");
+            frame["manifest_sha256"] = json!(digest);
+        }
+        reply(&mut channel, &frame)?;
         let mut reader = BufReader::new(channel.try_clone()?)
             .take((MAX_REQUEST_BYTES + 1) as u64);
         let mut frame = Vec::new();
@@ -400,8 +427,17 @@ fn multi_service_import(
         {
             return Err(Error::msg("mismatched Core multi-service request correlation"));
         }
+        if let Some(ref digest) = callback_digest {
+            if o.get("abi").and_then(Value::as_str)
+                != Some("postmaster:core-services/scalar-services@0.1.0")
+                || o.get("manifest_sha256").and_then(Value::as_str)
+                    != Some(digest.as_str())
+            {
+                return Err(Error::msg("Core WIT manifest digest/version mismatch"));
+            }
+        }
         if o.get("ok").and_then(Value::as_bool) != Some(true)
-            || o.len() != 6
+            || o.len() != (if callback_digest.is_some() { 8 } else { 6 })
         {
             return Err(Error::msg("Core service import denied"));
         }
@@ -416,11 +452,18 @@ fn multi_service_import(
     match runner.invoke_multi_service(
         installation_id, digest, generation, read,
     ) {
-        Ok(candidate) => json!({
-            "ok": true, "generation": installed.generation,
-            "invocation_id": invocation, "proposed_scalar": candidate,
-            "capabilities":"core-selected-services-only",
-        }),
+        Ok(candidate) => {
+            let mut answer = json!({
+                "ok": true, "generation": installed.generation,
+                "invocation_id": invocation, "proposed_scalar": candidate,
+                "capabilities":"core-selected-services-only",
+            });
+            if let Some(ref digest) = contract_digest {
+                answer["abi"] = json!("postmaster:core-services/scalar-services@0.1.0");
+                answer["manifest_sha256"] = json!(digest);
+            }
+            answer
+        },
         Err(_) => reject("component_failed"),
     }
 }
@@ -453,9 +496,10 @@ fn serve_connection(mut stream: UnixStream, runner: &RunnerEngine, allowed_uid: 
         return Ok(());
     }
     let answer = match serde_json::from_slice::<Value>(&bytes) {
-        Ok(request) if request.get("op").and_then(Value::as_str)
-            == Some("multi_service") =>
-                multi_service_import(&request, runner, &mut stream),
+        Ok(request) if matches!(
+            request.get("op").and_then(Value::as_str),
+            Some("multi_service" | "multi_service_versioned")
+        ) => multi_service_import(&request, runner, &mut stream),
         Ok(request) if matches!(
             request.get("op").and_then(Value::as_str),
             Some("brokered_contact" | "brokered_contact_bound")
@@ -696,6 +740,50 @@ mod tests {
         }
         let mut stale = base.clone();
         stale["generation"] = json!(id.generation+1);
+        assert_eq!(multi_service_import(&stale, &runner, &mut client)["error"], "stale_or_unavailable");
+        assert_eq!(handle(&base, &runner)["error"], "invalid_request");
+    }
+
+    #[test]
+    fn versioned_wit_manifest_identity_and_abi_are_strict_wire_contracts() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let data = wat::parse_str(include_str!("../fixtures/core-multi-service.wat")).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.multi-service",
+            installation_id: "inst_multi1234",
+            expected_sha256: &digest, component_bytes: &data,
+        }).unwrap();
+        let base = json!({
+            "v": 1, "op":"multi_service_versioned",
+            "plugin_id":id.plugin_id, "installation_id":id.installation_id,
+            "artifact_sha256":digest, "generation":id.generation,
+            "invocation_id":"a".repeat(32),
+            "abi":"postmaster:core-services/scalar-services@0.1.0",
+            "manifest_sha256":"b".repeat(64),
+        });
+        let (mut client, _peer) = UnixStream::pair().unwrap();
+        for (field, value) in [
+            ("abi", json!("postmaster:core-services/scalar-services@0.2.0")),
+            ("abi", json!(null)),
+            ("manifest_sha256", json!("A".repeat(64))),
+            ("manifest_sha256", json!("b".repeat(63))),
+            ("manifest_sha256", json!(false)),
+        ] {
+            let mut invalid = base.clone();
+            invalid[field] = value;
+            assert_eq!(multi_service_import(&invalid, &runner, &mut client)["error"], "invalid_request");
+        }
+        for extra in ["tenant_id", "capability", "resource", "grant", "slot", "session_id"] {
+            let mut injected = base.clone();
+            injected[extra] = json!("cannot-escalate");
+            assert_eq!(multi_service_import(&injected, &runner, &mut client)["error"], "invalid_request");
+        }
+        let mut old = base.clone();
+        old["op"] = json!("multi_service");
+        assert_eq!(multi_service_import(&old, &runner, &mut client)["error"], "invalid_request");
+        let mut stale = base.clone();
+        stale["generation"] = json!(id.generation + 1);
         assert_eq!(multi_service_import(&stale, &runner, &mut client)["error"], "stale_or_unavailable");
         assert_eq!(handle(&base, &runner)["error"], "invalid_request");
     }
