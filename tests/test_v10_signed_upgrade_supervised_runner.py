@@ -394,6 +394,8 @@ class RealSignedUpgradeAndRollbackTests(PublisherFixture, unittest.IsolatedAsync
         self.assertLessEqual(max_fds[0],64)
         status=Path(f"/proc/{proc.pid}/status").read_text()
         self.assertIn("NoNewPrivs:\t1",status)
+        self.assertIn("Seccomp:\t2",status)
+        self.assertRegex(status,r"(?m)^Seccomp_filters:\s*[1-9][0-9]*$")
 
     async def test_real_crashed_worker_disables_exact_core_install_and_audits(self):
         supervisor=CoreSignedRunnerSupervisor(
