@@ -237,9 +237,22 @@ class RealBrokerSnapshotWitnessTests(unittest.TestCase):
             conn.execute("CREATE TABLE untracked(a)")
         with self.assertRaises(BrokerWitnessDenied):
             conn.commit()
+        before=self.witness.state
         with conn as db:
             with self.assertRaises(sqlite3.DatabaseError):
                 db.execute("PRAGMA writable_schema=ON")
+            # Bare SQL or a raw Cursor must never COMMIT the SQLite file
+            # before our independent monotonic witness CAS.
+            for statement in ("COMMIT", "ROLLBACK", "END", "BEGIN"):
+                with self.subTest(sql=statement):
+                    with self.assertRaises((BrokerWitnessDenied,sqlite3.DatabaseError)):
+                        db.execute(statement)
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        db.cursor().execute(statement)
+            db.execute("INSERT INTO plugin_permission_audit "
+                       "(grant_id,plugin_id,event,actor,created_at) "
+                       "VALUES(NULL,'example.crm','test','alice',1)")
+        self.assertEqual(self.witness.state.sequence,before.sequence+1)
         with self.assertRaises(sqlite3.DatabaseError):
             conn.cursor().execute("SELECT * FROM plugin_grants")
 
