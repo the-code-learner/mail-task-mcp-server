@@ -31,8 +31,8 @@ from test_v10_core_reviewed_wit_policy import (
 from test_v10_signed_wit_permission_review import A
 
 
-HOST_KEY=b"v10-durable-review-host-key-only!0"
-assert len(HOST_KEY)==32
+# Test-only fixed external host key; never committed as production config.
+HOST_KEY=b"K"*32
 
 
 def build_inventory(manifest):
