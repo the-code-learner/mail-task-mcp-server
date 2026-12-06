@@ -20,12 +20,12 @@ from postmaster.plugin_core_witness_recovery_preview_v10 import (
     CoreWitnessRecoveryPreview,
 )
 from postmaster.plugin_permissions_v10 import PluginIdentity, PermissionRequest
-from test_v10_remote_mtls_broker_witness import RealMutualTLSRemoteWitnessTests
+import test_v10_remote_mtls_broker_witness as remote_fixture
 
 
 class OriginalCoreRecoveryPreviewTests(unittest.TestCase):
     def setUp(self):
-        suite = RealMutualTLSRemoteWitnessTests(
+        suite = remote_fixture.RealMutualTLSRemoteWitnessTests(
             "test_tls13_two_way_cert_auth_no_ledger_cross_access_or_redirect",
         )
         suite.setUp()
