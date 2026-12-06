@@ -64,6 +64,7 @@ class RealLinuxCgroupKernelTests(unittest.TestCase):
             if proc.stdin is not None:
                 proc.stdin.close()
             if group is not None:
+                self.assertTrue(gate.kill_by_host(group))
                 self.assertTrue(gate.retire_by_host(group))
 
 
