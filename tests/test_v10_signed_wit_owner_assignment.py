@@ -312,8 +312,20 @@ class CoreSignedWitOwnerAssignmentTests(unittest.TestCase):
         )
         # The other tenant owns contact_2; Core rejects the new host
         # selection, so old pending ownership is still from current plan.
-        with self.assertRaises(SurfaceDenied):
-            self.ui.stage_admin_selection()
+        # The admin page refuses the newly selected foreign-tenant contact
+        # without writing a replacement plan. Check the real WSGI status,
+        # not the old test helper which expects every stage to succeed.
+        package=self.ui.fixture.base.verified.artifact
+        status,body,_=self.ui.base.request(
+            ADMIN+"/select-resources","POST",
+            fields={
+                "csrf":self.ui.base.csrf(ADMIN),
+                "installation_id":package.installation_id,
+                "artifact_sha256":package.artifact_sha256,
+            },
+        )
+        self.assertEqual(status,"403 Forbidden")
+        self.assertNotIn("contact_2",body)
         # Removing the actual contact from tenant-a prevents stage commit.
         with self.base.contacts._lock,self.base.contacts._db() as db:
             db.execute(
@@ -321,7 +333,7 @@ class CoreSignedWitOwnerAssignmentTests(unittest.TestCase):
                 "AND contact_id=?",
                 ("tenant-a","contact_1"),
             )
-        with self.assertRaises(CoreWitOwnershipDenied):
+        with self.assertRaises(SurfaceDenied):
             self.flow.commit_by_host(
                 caller=self.caller,session_id=self.session,
                 request_id=request,displayed_review_digest=old,
