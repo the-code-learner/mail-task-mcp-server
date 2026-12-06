@@ -122,7 +122,8 @@ class SignedResourceOwnerGrantTests(unittest.TestCase):
 
     def request(self,index):
         req=self.plan.requirements[index]
-        return PermissionRequest(req.service,req.operation,req.resource_id)
+        service,_,operation=req.capability.rpartition(".")
+        return PermissionRequest(service,operation,req.resource_id)
 
     def test_resource_owner_not_signed_contract_admin_must_approve_individually(self):
         self.assertEqual(len(self.plan.requirements),5)
