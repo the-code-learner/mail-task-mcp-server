@@ -213,21 +213,25 @@ def t4_tests():
         print("CUDA verified: " + ", ".join(names), flush=True)
     except ImportError as exc:
         raise RuntimeError("Kaggle T4 requires its preinstalled torch") from exc
-    gpu_file = CHECKOUT / "tests/test_v10_cuda_acceleration.py"
+    gpu_file = CHECKOUT / "ci/kaggle/gpu_fuzz.py"
     if not gpu_file.is_file():
-        # No GPU-specific Postmaster suite presently exists. Do not mask
-        # missing coverage as a successful security test.
-        print("GPU smoke only: Postmaster has no CUDA suite at this revision.",
-              flush=True)
-        STEPS.append({"name": "Postmaster CUDA suite absent",
-                      "status": "NOT_TESTED", "elapsed_s": 0})
-    else:
-        command(
-            "Approved Postmaster CUDA workload",
-            [sys.executable, "-m", "unittest", "discover",
-             "-s", "tests", "-p", "test_v10_cuda_acceleration.py", "-v"],
-            cwd=CHECKOUT, maximum=600,
-        )
+        raise RuntimeError("pinned Postmaster source lacks GPU fuzz workload")
+    env = {"PYTHONPATH": str(CHECKOUT / "src"),
+           "POSTMASTER_V10_GPU_FUZZ_SAMPLES": "200000"}
+    command(
+        "Both NVIDIA T4s generate digest mutations, original Core validates",
+        [sys.executable, str(gpu_file)],
+        cwd=CHECKOUT, env=env, maximum=600,
+    )
+    result_path = OUTPUT / "postmaster-v10-t4-fuzz-result.json"
+    if not result_path.is_file():
+        raise RuntimeError("GPU workload produced no verified result")
+    verification = json.loads(result_path.read_text(encoding="utf-8"))
+    if (verification.get("status") != "PASSED"
+        or verification.get("valid_cases") != 200000
+        or verification.get("rejected_mutations", 0) < 600000
+        or len(verification.get("gpu_names", [])) != 2):
+        raise RuntimeError("incomplete dual T4 security-boundary fuzzing")
 
 
 def main():
@@ -241,10 +245,7 @@ def main():
             cpu_tests()
         else:
             t4_tests()
-        status = "PASSED" if MODE == "cpu" or any(
-            x.get("name") == "Approved Postmaster CUDA workload"
-            for x in STEPS
-        ) else "GPU_SMOKE_ONLY"
+        status = "PASSED"
     except BaseException as exc:
         error = type(exc).__name__ + ": " + str(exc)
         print(error, flush=True)

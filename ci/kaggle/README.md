@@ -12,8 +12,8 @@ Prepare the **exact approved commit SHA** and branch:
 
 ```bash
 python ci/kaggle/prepare.py --owner YOUR_KAGGLE_USERNAME --mode cpu \
-  --branch security/v10-signed-runner-clone-seccomp-hardening \
-  --sha 0442da985c7577506afdc8ee2bf385e3a7b77eb3
+  --branch ci/v10-kaggle-cpu-t4-offload-manual-only \
+  --sha REPLACE_WITH_LATEST_EXACT_BRANCH_SHA
 
 # Safe save: DOES NOT run a Kaggle session
 kaggle kernels push -p ci/kaggle/generated/cpu --no-run
@@ -36,11 +36,11 @@ python ci/kaggle/prepare.py --owner YOUR_KAGGLE_USERNAME --mode t4 \
   --branch security/v10-signed-runner-clone-seccomp-hardening \
   --sha 0442da985c7577506afdc8ee2bf385e3a7b77eb3
 kaggle kernels push -p ci/kaggle/generated/t4 --no-run
-# RUN ONLY after a Postmaster CUDA workload exists:
+# Performs real dual-T4 witness digest mutation fuzzing:
 kaggle kernels push -p ci/kaggle/generated/t4 --accelerator NvidiaTeslaT4
 ```
 
-**Important:** Wasmtime, SQLite, signature verification, seccomp and ordinary Rust builds are CPU workloads. A T4 GPU **does not speed them up** and consumes a separate Kaggle GPU quota. The optional profile verifies CUDA and will report `GPU_SMOKE_ONLY`, **not** `PASSED`, if `tests/test_v10_cuda_acceleration.py` is absent. Do not spend GPU quota just to reproduce CPU tests.
+**GPU-specific real workload:** `ci/kaggle/gpu_fuzz.py` now uses **both T4 CUDA devices** for randomized full 64-hex digest generation and then checks **200,000 genuine original Core witness states** plus **over 600,000 mutated invalid witness payloads** through the unmodified Python `_state` and `_decode_json` validators. It writes `postmaster-v10-t4-fuzz-result.json` and refuses to mark a GPU job passed unless both devices and all checks complete. This tests the real v10 witness parsing boundary but does **not** replace actual signed Rust/Wasmtime execution, sandbox isolation or remote anti-rollback acceptance; keep those on Kaggle CPU. Rust and SQLite themselves are not GPU-accelerated.
 
 ## No silent remote execution or GitHub minutes
 
