@@ -38,6 +38,9 @@ from .plugin_scoped_permissions_v10 import (
     _owner_consent_still_valid,
 )
 from .plugin_tool_catalog_v10 import TrustedCaller
+from .plugin_signed_wit_host_resource_inventory_v10 import (
+    CoreSignedWitHostResourceInventory,
+)
 from .plugin_wit_permission_review_v10 import (
     CoreSignedWitPermissionReviewer,SignedWitPermissionReview,
     SignedWitRequirement,
@@ -78,6 +81,7 @@ class CoreSignedWitOwnerGrantFlow:
         review_key:bytes,ttl_seconds:int=180,
         grant_ttl_seconds:int=3600,
         monotonic_clock:Callable[[],float]=time.monotonic,
+        selected_inventory:CoreSignedWitHostResourceInventory|None=None,
     )->None:
         if (
             not isinstance(authority,CoreAuthorityLedger)
@@ -92,6 +96,11 @@ class CoreSignedWitOwnerGrantFlow:
             or type(grant_ttl_seconds) is not int
             or not 60<=grant_ttl_seconds<=30*24*3600
             or not callable(monotonic_clock)
+            or (selected_inventory is not None and (
+                not isinstance(selected_inventory,CoreSignedWitHostResourceInventory)
+                or selected_inventory._scoped is not scoped
+                or selected_inventory._reviewer is not reviewer
+            ))
         ):
             raise TypeError(
                 "Core authority, original selected-grant broker, signed review and private consent key required"
@@ -99,6 +108,7 @@ class CoreSignedWitOwnerGrantFlow:
         self._authority=authority
         self._scoped=scoped
         self._reviewer=reviewer
+        self._selected_inventory=selected_inventory
         self._key=review_key
         self._ttl=ttl_seconds
         self._grant_ttl=grant_ttl_seconds
@@ -247,6 +257,10 @@ class CoreSignedWitOwnerGrantFlow:
             self._reviewer.assert_current_by_host(plan)
             with self._scoped._broker._lock,self._scoped._broker._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
+                if self._selected_inventory is not None:
+                    self._selected_inventory.assert_current_under_broker_fence(
+                        db,plan,
+                    )
                 revs=self._checked_owner_under_fence(
                     db,owner=owner,session_id=session_id,
                     identity=identity,requirement=requirement,
@@ -294,6 +308,10 @@ class CoreSignedWitOwnerGrantFlow:
         identity=self._identity(pending.plan)
         with self._scoped._broker._lock,self._scoped._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if self._selected_inventory is not None:
+                self._selected_inventory.assert_current_under_broker_fence(
+                    db,pending.plan,
+                )
             self._checked_owner_under_fence(
                 db,owner=owner,session_id=session_id,
                 identity=identity,requirement=pending.requirement,
@@ -346,6 +364,10 @@ class CoreSignedWitOwnerGrantFlow:
                 self._reviewer.assert_current_by_host(pending.plan)
                 with self._scoped._broker._lock,self._scoped._broker._connect() as db:
                     db.execute("BEGIN IMMEDIATE")
+                    if self._selected_inventory is not None:
+                        self._selected_inventory.assert_current_under_broker_fence(
+                            db,pending.plan,
+                        )
                     self._checked_owner_under_fence(
                         db,owner=owner,session_id=session_id,
                         identity=identity,requirement=requirement,
@@ -611,6 +633,10 @@ class CoreSignedWitOwnerGrantFlow:
             visible=[]
             with self._scoped._broker._lock,self._scoped._broker._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
+                if self._selected_inventory is not None:
+                    self._selected_inventory.assert_current_under_broker_fence(
+                        db,plan,
+                    )
                 self._active_owner_session_under_fence(
                     db,owner=owner,session_id=session_id,
                 )
