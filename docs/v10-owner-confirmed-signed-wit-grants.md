@@ -7,10 +7,10 @@
 A signed plugin has three independent security boundaries:
 
 1. **Publisher/signing contract host administrator**: explicitly approves an exact verified Ed25519 publisher, original reviewed Core WIT service implementation and signed import manifest through the existing two-phase admin flow. This approval never creates a user grant.
-2. **Resource owner**: a separately authenticated principal who has an **original host-provisioned Core owner approval ACL** for one exact resource (`resources.approve_plugin_access`). This owner approves **each selected capability** with a distinct one-time consent digest. For a signed four-slot contacts+provider plugin there are FIVE independent approvals: engagement contact, priority contact, typed provider read, Core HTTPS provider destination, masked contact.
+2. **Resource owner**: a separately authorized role backed by an authenticated principal and an **original host-provisioned Core owner approval ACL** for one exact resource (`resources.approve_plugin_access`). This owner approves **each selected capability** with a distinct one-time consent digest. For a signed four-slot contacts+provider plugin there are FIVE independent approvals: engagement contact, priority contact, typed provider read, Core HTTPS provider destination, masked contact.
 3. **Runtime requester**: each real WIT invocation still needs a current Core actor session, actor resource access ACL, original installation generation, scoped grant and approved HTTPS destination. Permission to *grant* resource access does not confer permission to *read* contact data via MCP, and vice versa.
 
-There is **no SaaS-specific user hierarchy** in this OSS repository. An owner approval ACL is explicitly provisioned by trusted Core host resource management (using the existing `CoreAuthorityLedger.set_actor_access_by_host`). A user cannot assign it to themselves by entering a name, plugin manifest field or HTTP form parameter.
+There is **no SaaS-specific user hierarchy** in this OSS repository. An owner approval ACL is explicitly provisioned by trusted Core host resource management (using the existing `CoreAuthorityLedger.set_actor_access_by_host`). In single-user open-source installations the administrator and resource owner may be the **same authenticated person**; the two decisions still require independent host review and explicit per-resource consent. A user cannot assign it to themselves by entering a name, plugin manifest field or HTTP form parameter.
 
 ## Actual approval flow
 
