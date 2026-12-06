@@ -90,7 +90,29 @@ class CoreSignedWitAccessGateway:
         admin_csrf_host_key:bytes,
         owner_csrf_host_key:bytes,
         explicit_development_opt_in:bool=False,
+        selected_inventory:object|None=None,
     )->None:
+        if selected_inventory is not None:
+            from .plugin_signed_wit_host_resource_inventory_v10 import (
+                CoreSignedWitHostResourceInventory,
+            )
+            # Prevent a host configuration bug from secretly supplying an
+            # unpersisted in-memory WIT plan to the owner browser. Both
+            # pages must read the SAME stored binding and actual broker.
+            if (
+                not isinstance(selected_inventory,CoreSignedWitHostResourceInventory)
+                or selected_inventory._flow is not admin_flow
+                or selected_inventory._reviewer is not permission_reviewer
+                or selected_inventory._select is not trusted_resource_selection
+                or selected_inventory._verified_inventory is not verified_inventory
+                or owner_flow._selected_inventory is not selected_inventory
+                or getattr(trusted_signed_plans,"__self__",None) is not selected_inventory
+                or getattr(trusted_signed_plans,"__func__",None)
+                    is not CoreSignedWitHostResourceInventory.plans_for_owner_by_host
+            ):
+                raise TypeError(
+                    "both signed WIT pages must use the same persistent host selection inventory"
+                )
         parsed=urlsplit(allowed_origin) if type(allowed_origin) is str else None
         if (
             explicit_development_opt_in is not True
@@ -133,6 +155,7 @@ class CoreSignedWitAccessGateway:
             trusted_resource_selection=trusted_resource_selection,
             allowed_origin=allowed_origin,
             csrf_host_key=admin_csrf_host_key,
+            selected_inventory=selected_inventory,
         )
         self._owner=CoreSignedWitOwnerConsentWSGI(
             flow=owner_flow,
