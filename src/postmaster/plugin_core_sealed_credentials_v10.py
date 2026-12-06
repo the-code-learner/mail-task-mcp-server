@@ -36,6 +36,8 @@ from .plugin_tool_catalog_v10 import VerifiedArtifact
 _SCHEMA = 1
 _NONCE_BYTES = 12
 _MAX_ROWS = 1024
+_GUARD_PAYLOAD = b"PMCORE-V10-AEAD-KEY-GUARD-V1"
+_GUARD_AAD = b"postmaster-v10-aead-core-host-master-key-epoch:"
 
 
 class SealedCredentialDenied(EgressCredentialDenied):
@@ -121,6 +123,7 @@ class CoreAeadSealedCredentialStore:
         self._authority=authority
         self._lock=threading.RLock()
         self._key=AESGCM(host_key)
+        self._guard_ready=False
         with self._connect() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS v10_core_sealed_bearer (
@@ -139,6 +142,18 @@ class CoreAeadSealedCredentialStore:
                         artifact_sha256, generation, destination_id
                     )
                 );
+                CREATE TABLE IF NOT EXISTS v10_core_sealed_key_guard (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    key_epoch INTEGER NOT NULL CHECK(key_epoch>=1),
+                    nonce BLOB NOT NULL CHECK(length(nonce)=12),
+                    ciphertext BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS v10_core_sealed_key_rotation_audit (
+                    epoch INTEGER PRIMARY KEY,
+                    rewrapped_count INTEGER NOT NULL,
+                    actor TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS v10_core_sealed_audit (
                     id INTEGER PRIMARY KEY,
                     tenant_id TEXT NOT NULL,
@@ -150,6 +165,62 @@ class CoreAeadSealedCredentialStore:
                     created_at INTEGER NOT NULL
                 );
             """)
+            db.execute("BEGIN IMMEDIATE")
+            existing=db.execute(
+                "SELECT key_epoch FROM v10_core_sealed_key_guard WHERE id=1"
+            ).fetchone()
+            if existing is None:
+                count=db.execute(
+                    "SELECT COUNT(*) FROM v10_core_sealed_bearer"
+                ).fetchone()[0]
+                if count:
+                    # No silent legacy migration: a partially adopted DB
+                    # must not be rekeyed without proving EVERY ciphertext.
+                    raise SealedCredentialDenied(
+                        "legacy unguarded Core credential DB requires explicit migration"
+                    )
+                nonce,cipher=self._make_key_guard(self._key,1)
+                db.execute(
+                    "INSERT INTO v10_core_sealed_key_guard VALUES (1,?,?,?)",
+                    (1,nonce,cipher),
+                )
+            self._check_guard(db)
+        self._guard_ready=True
+
+    @staticmethod
+    def _make_key_guard(aead:AESGCM,epoch:int) -> tuple[bytes,bytes]:
+        if type(epoch) is not int or epoch<1:
+            raise SealedCredentialDenied("invalid Core master key epoch")
+        nonce=secrets.token_bytes(_NONCE_BYTES)
+        return nonce,aead.encrypt(
+            nonce,_GUARD_PAYLOAD,_GUARD_AAD+str(epoch).encode("ascii"),
+        )
+
+    def _check_guard(self,db:sqlite3.Connection) -> int:
+        try:
+            row=db.execute(
+                "SELECT key_epoch,nonce,ciphertext "
+                "FROM v10_core_sealed_key_guard WHERE id=1"
+            ).fetchone()
+            if row is None or type(row["key_epoch"]) is not int or row["key_epoch"]<1:
+                raise SealedCredentialDenied("Core master key guard unavailable")
+            epoch=row["key_epoch"]
+            decoded=self._key.decrypt(
+                row["nonce"],row["ciphertext"],
+                _GUARD_AAD+str(epoch).encode("ascii"),
+            )
+            if decoded!=_GUARD_PAYLOAD:
+                raise SealedCredentialDenied("Core master key guard invalid")
+            return epoch
+        except (InvalidTag,ValueError,TypeError,sqlite3.Error) as exc:
+            raise SealedCredentialDenied(
+                "Core master key wrong, rotated, or guard tampered"
+            ) from exc
+
+    def key_epoch_by_host(self) -> int:
+        """A non-secret epoch; cannot be used to read or rotate a token."""
+        with self._lock,self._connect() as db:
+            return self._check_guard(db)
 
     def _connect(self):
         db=sqlite3.connect(str(self._path),timeout=2,isolation_level=None)
@@ -157,6 +228,8 @@ class CoreAeadSealedCredentialStore:
         db.execute("PRAGMA busy_timeout=2000")
         db.execute("PRAGMA secure_delete=ON")
         db.execute("PRAGMA journal_mode=DELETE")
+        if getattr(self,"_guard_ready",False):
+            self._check_guard(db)
         return db
 
     @staticmethod
