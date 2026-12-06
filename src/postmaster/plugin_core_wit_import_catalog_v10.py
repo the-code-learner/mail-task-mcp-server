@@ -28,7 +28,7 @@ from .plugin_permissions_v10 import PermissionRequest
 from .plugin_tool_catalog_v10 import VerifiedArtifact, TENANT_RE
 
 WIT_ABI: Final = "postmaster:core-services/scalar-services@0.1.0"
-_CONTRACT_VERSION: Final = 1
+_CONTRACT_VERSIONS: Final = frozenset({1, 2})
 _MAX_IMPORTS: Final = 16
 _IDENT = re.compile(r"[a-z][a-z0-9_]{0,47}\Z")
 
@@ -77,7 +77,7 @@ class WitImportManifest:
         if (
             type(self.abi) is not str or self.abi != WIT_ABI
             or type(self.contract_version) is not int
-            or self.contract_version != _CONTRACT_VERSION
+            or self.contract_version not in _CONTRACT_VERSIONS
             or type(self.imports) is not tuple
             or not 1 <= len(self.imports) <= _MAX_IMPORTS
             or any(not isinstance(e, WitImportDefinition) for e in self.imports)
@@ -86,6 +86,12 @@ class WitImportManifest:
             or len({e.slot for e in self.imports}) != len(self.imports)
             or len({(e.service, e.operation) for e in self.imports})
                 != len(self.imports)
+            # v2 adds a *contiguous, small* bounded slot table, not a way
+            # to grant custom WIT imports or arbitrary socket operations.
+            or (self.contract_version == 2 and (
+                not 3 <= len(self.imports) <= 8
+                or tuple(e.slot for e in self.imports) != tuple(range(len(self.imports)))
+            ))
         ):
             raise ValueError("unsupported, unordered or duplicate WIT import contract")
 
@@ -336,8 +342,29 @@ def signed_mixed_provider_read_manifest() -> WitImportManifest:
     ))
 
 
+def bounded_three_slot_manifest() -> WitImportManifest:
+    """Reviewed v2 WIT contract for one real 3-slot signed Component Model.
+
+    Slot 0/1 require independently approved selected Core contacts grants;
+    slot 2 uses a separately approved typed provider scalar WIT grant AND
+    an independent network.http.request Core grant during the actual GET.
+    """
+    return WitImportManifest(WIT_ABI, 2, (
+        WitImportDefinition(
+            0, "contacts", "read_engagement", "contacts.list_full", 0, 5,
+        ),
+        WitImportDefinition(
+            1, "contacts", "read_priority", "contacts.priority_view", 0, 3,
+        ),
+        WitImportDefinition(
+            2, "provider", "read_scalar", "provider.read_scalar", 0, 1,
+        ),
+    ))
+
+
 __all__ = [
     "WIT_ABI", "WitImportDefinition", "WitImportManifest",
     "PinnedWitImportContract", "CoreWitImportCatalog",
     "contact_fixture_manifest", "signed_mixed_provider_read_manifest",
+    "bounded_three_slot_manifest",
 ]

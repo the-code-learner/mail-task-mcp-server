@@ -24,7 +24,7 @@ pub const MAX_REQUEST_BYTES: usize = 16_384;
 pub const MAX_RESPONSE_BYTES: usize = 65_536;
 pub const MAX_TEST_CONNECTIONS: usize = 16;
 
-struct SocketCleanup(PathBuf);
+pub(crate) struct SocketCleanup(pub(crate) PathBuf);
 
 impl Drop for SocketCleanup {
     fn drop(&mut self) {
@@ -36,7 +36,7 @@ impl Drop for SocketCleanup {
     }
 }
 
-fn private_listener(path: &Path) -> Result<UnixListener> {
+pub(crate) fn private_listener(path: &Path) -> Result<UnixListener> {
     let dir = path.parent().ok_or_else(|| Error::msg("socket parent required"))?;
     let meta = fs::symlink_metadata(dir)?;
     // Refuse shared parent directories and symlink parents. For production
@@ -58,7 +58,7 @@ fn private_listener(path: &Path) -> Result<UnixListener> {
 }
 
 #[cfg(target_os = "linux")]
-fn peer_uid(stream: &UnixStream) -> Result<u32> {
+pub(crate) fn peer_uid(stream: &UnixStream) -> Result<u32> {
     let mut credentials = std::mem::MaybeUninit::<libc::ucred>::uninit();
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let rc = unsafe {
@@ -85,7 +85,7 @@ fn peer_uid(_stream: &UnixStream) -> Result<u32> {
     Err(Error::msg("Linux SO_PEERCRED required"))
 }
 
-fn reject(code: &str) -> Value {
+pub(crate) fn reject(code: &str) -> Value {
     json!({"ok":false, "error":code})
 }
 
@@ -103,7 +103,7 @@ fn surface_kind_id(value: &str) -> Option<u32> {
 
 /// Strict, bounded Core-request handler. Caller UID is authenticated outside
 /// this function, and this function never loads or changes plugin state.
-fn handle(request: &Value, runner: &RunnerEngine) -> Value {
+pub(crate) fn handle(request: &Value, runner: &RunnerEngine) -> Value {
     let Some(o) = request.as_object() else {
         return reject("invalid_request");
     };
@@ -475,7 +475,7 @@ fn multi_service_import(
     }
 }
 
-fn reply(stream: &mut UnixStream, value: &Value) -> Result<()> {
+pub(crate) fn reply(stream: &mut UnixStream, value: &Value) -> Result<()> {
     let mut bytes = serde_json::to_vec(value)?;
     bytes.push(b'\n');
     if bytes.len() > MAX_RESPONSE_BYTES {
