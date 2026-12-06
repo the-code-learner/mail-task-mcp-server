@@ -265,7 +265,27 @@ class CorePinnedHttpsTransport:
         credential_vault:CoreBearerCredentialVault | CoreAeadSealedCredentialStore | None,
         credential_revision:int | None,
     ) -> CoreHttpsResponse:
-        """Trusted execution after single-use auth and optional quota."""
+        """Trusted single use; reserve total network deadline only if enabled."""
+        if self.total_deadline_seconds is None:
+            return self._perform_verified_https_by_host(
+                planner=planner,pending=pending,
+                credential_vault=credential_vault,
+                credential_revision=credential_revision,deadline=None,
+            )
+        with CoreMonotonicHttpDeadline(self.total_deadline_seconds) as deadline:
+            return self._perform_verified_https_by_host(
+                planner=planner,pending=pending,
+                credential_vault=credential_vault,
+                credential_revision=credential_revision,deadline=deadline,
+            )
+
+    def _perform_verified_https_by_host(
+        self, *,planner:CoreEgressPolicyPlanner,pending:_Pending,
+        credential_vault:CoreBearerCredentialVault | CoreAeadSealedCredentialStore | None,
+        credential_revision:int | None,
+        deadline:CoreMonotonicHttpDeadline | None,
+    ) -> CoreHttpsResponse:
+        """Verified destination and signed grant; no automatic retry."""
         endpoint=pending.endpoint
         # The schema was host-validated at registration; never use arbitrary
         # guest URLs or an externally supplied plan struct.
