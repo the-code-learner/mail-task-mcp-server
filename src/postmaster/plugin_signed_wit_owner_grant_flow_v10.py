@@ -622,6 +622,49 @@ class CoreSignedWitOwnerGrantFlow:
                         )
                     except CoreOwnerGrantDenied:
                         continue
+                    capability_service,_,capability_operation=(
+                        requirement.capability.rpartition(".")
+                    )
+                    grants=db.execute(
+                        "SELECT id,scope,allowed_resources "
+                        "FROM v10_scoped_plugin_grants WHERE tenant_id=? "
+                        "AND installation_id=? AND plugin_id=? "
+                        "AND artifact_sha256=? AND generation=? "
+                        "AND service=? AND operation=? AND revoked_at IS NULL "
+                        "AND (expires_at IS NULL OR expires_at>?)",
+                        (
+                            identity.tenant_id,identity.installation_id,
+                            identity.plugin_id,identity.artifact_sha256,
+                            identity.generation,capability_service,
+                            capability_operation,int(time.time()),
+                        ),
+                    ).fetchall()
+                    already_authorized=False
+                    for grant in grants:
+                        try:
+                            resources=json.loads(grant["allowed_resources"])
+                        except (TypeError,ValueError):
+                            raise CoreOwnerGrantDenied(
+                                "existing Core selected grant scope invalid"
+                            )
+                        covers=(
+                            grant["scope"]=="all_authorized"
+                            or (grant["scope"]=="selected"
+                                and isinstance(resources,list)
+                                and requirement.resource_id in resources)
+                        )
+                        if (
+                            covers and _owner_consent_still_valid(
+                                db,int(grant["id"]),
+                            )
+                        ):
+                            already_authorized=True
+                            break
+                    # An already authorized requirement belongs in the
+                    # previous-grants section; do not offer a redundant
+                    # consent button that will necessarily be rejected.
+                    if already_authorized:
+                        continue
                     visible.append({
                         "index":idx,"capability":requirement.capability,
                         "resource_id":requirement.resource_id,
