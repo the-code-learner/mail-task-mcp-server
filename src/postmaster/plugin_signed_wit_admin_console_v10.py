@@ -339,7 +339,15 @@ class CoreWitAdminConsoleWSGI:
             identity.caller.tenant_id,
         )
         blocked={(x["publisher_id"],x["publisher_key_id"]) for x in revoked_keys}
-        inventory=self._inventory_for(identity)
+        try:
+            inventory=self._inventory_for(identity)
+        except SurfaceDenied:
+            if self._owner_assignment is None:
+                raise
+            # Revoking old owner ACL must remain available when a
+            # previously installed publisher is no longer trusted.
+            # Do NOT render an unverified former package.
+            inventory=()
         status=self._policy.audit_status_by_host()
         parts=[
             '<section><h2>Signed packages</h2>'
@@ -546,7 +554,6 @@ class CoreWitAdminConsoleWSGI:
                         '<div class="actions">'+"".join(available)+'</div>'
                         '</article>'
                     )
-        result.append('</section>')
         return "".join(result)
 
     def _owner_acl_stage(
@@ -558,24 +565,43 @@ class CoreWitAdminConsoleWSGI:
             raise CoreWitAdminConsoleDenied(
                 "original owner-ACL administration not enabled"
             )
-        candidates=flow.verified_owners_by_host(
-            caller=identity.caller,session_id=identity.session_id,
-        )
-        selected=[
-            owner for owner in candidates
-            if owner.principal_id==form["owner_principal_id"]
-        ]
-        if len(selected)!=1:
-            raise CoreWitAdminConsoleDenied(
-                "original Core verified resource owner unavailable"
-            )
-        owner=selected[0]
         if revoke:
+            # Historical reductions remain possible after the original
+            # owner was DELETED from the trusted owner directory or the
+            # WIT publisher signing key was blocked. The browser may
+            # select only a CURRENT original Core ACL row, never invent
+            # a new user/resource pair from HTTP fields.
+            existing=[
+                row for row in flow.active_assignments_by_host(
+                    caller=identity.caller,session_id=identity.session_id,
+                )
+                if row["owner_principal_id"]==form["owner_principal_id"]
+                and row["resource_id"]==form["resource_id"]
+            ]
+            if len(existing)!=1:
+                raise CoreWitAdminConsoleDenied(
+                    "original existing resource owner ACL unavailable"
+                )
+            owner=TrustedCaller(
+                existing[0]["owner_principal_id"],identity.caller.tenant_id,
+            )
             request=flow.stage_revoke_by_host(
                 caller=identity.caller,session_id=identity.session_id,
                 owner=owner,resource_id=form["resource_id"],
             )
         else:
+            candidates=flow.verified_owners_by_host(
+                caller=identity.caller,session_id=identity.session_id,
+            )
+            selected=[
+                owner for owner in candidates
+                if owner.principal_id==form["owner_principal_id"]
+            ]
+            if len(selected)!=1:
+                raise CoreWitAdminConsoleDenied(
+                    "original Core verified resource owner unavailable"
+                )
+            owner=selected[0]
             verified=self._resolve(identity,form)
             try:
                 index=int(form["requirement_index"])
