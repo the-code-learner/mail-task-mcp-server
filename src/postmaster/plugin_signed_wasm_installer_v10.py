@@ -115,6 +115,7 @@ class CoreSignedExternalRunnerLauncher:
         self, *, runner_binary: Path, private_socket_dir: Path,
         cgroup_admission: CoreLinuxCgroupV2Admission | None = None,
         require_network_namespace: bool = False,
+        require_landlock: bool = False,
     ) -> None:
         self._binary = Path(runner_binary)
         self._directory = Path(private_socket_dir)
@@ -124,6 +125,9 @@ class CoreSignedExternalRunnerLauncher:
         if type(require_network_namespace) is not bool:
             raise TypeError("explicit boolean host network namespace requirement expected")
         self._require_network_namespace = require_network_namespace
+        if type(require_landlock) is not bool:
+            raise TypeError("explicit boolean host Landlock filesystem policy required")
+        self._require_landlock = require_landlock
         if (
             not self._binary.is_absolute()
             or not self._directory.is_absolute()
@@ -172,6 +176,10 @@ class CoreSignedExternalRunnerLauncher:
             # Rust enters private user/network/IPC/UTS namespaces BEFORE
             # reading the verified WASM component bytes from the stdin pipe.
             env["POSTMASTER_V10_REQUIRE_NETWORK_NAMESPACE"] = "1"
+        if self._require_landlock:
+            # Trusted Core chooses the fixed process confinement policy.
+            # No plugin manifest, guest WIT or MCP argument may set it.
+            env["POSTMASTER_V10_REQUIRE_LANDLOCK"] = "1"
         command = [
             str(self._binary),
             "--external-component-ipc-smoke",

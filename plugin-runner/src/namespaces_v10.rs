@@ -44,15 +44,22 @@ pub fn enter_if_requested() -> Result<bool> {
                 std::io::Error::last_os_error(),
             )));
         }
-        // Root inside a NEW private user namespace maps only to the original
-        // unprivileged host UID/GID. Host credentials are not modified.
+        // Keep the SAME nonroot numeric UID/GID inside and outside the
+        // namespace: Unix SO_PEERCRED and owned IPC dir remain consistent.
+        // Never map namespace UID 0 to a host identity.
         // setgroups=deny must precede writing gid_map for an unprivileged user.
         std::fs::write("/proc/self/setgroups", "deny\n")
             .map_err(|_| Error::msg("cannot deny namespaced setgroups"))?;
-        std::fs::write("/proc/self/uid_map", format!("0 {} 1\n", uid))
+        std::fs::write("/proc/self/uid_map", format!("{0} {0} 1\n", uid))
             .map_err(|_| Error::msg("cannot pin signed namespace host UID mapping"))?;
-        std::fs::write("/proc/self/gid_map", format!("0 {} 1\n", gid))
+        std::fs::write("/proc/self/gid_map", format!("{0} {0} 1\n", gid))
             .map_err(|_| Error::msg("cannot pin signed namespace host GID mapping"))?;
+        // Preserve nonroot UID/GID on both sides of the Core Unix socket.
+        // UID 0 inside a new user namespace would break SO_PEERCRED.
+        if unsafe {libc::getuid()} != uid || unsafe {libc::geteuid()} != uid
+           || unsafe {libc::getgid()} != gid || unsafe {libc::getegid()} != gid {
+            return Err(Error::msg("unprivileged namespaced identity changed"));
+        }
         let current_net = std::fs::metadata("/proc/self/ns/net")?.ino();
         if current_net == original_net {
             return Err(Error::msg("kernel did not isolate signed Runner network"));

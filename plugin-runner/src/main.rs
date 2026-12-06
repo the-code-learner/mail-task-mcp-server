@@ -11,6 +11,7 @@ use wasmtime::{Error, Result};
 
 mod seccomp_v10;
 mod namespaces_v10;
+mod landlock_v10;
 
 const MINIMAL_COMPONENT: &[u8] = b"\0asm\r\0\x01\0";
 
@@ -137,6 +138,9 @@ fn serve_external_signed_wasm(
     // namespace before Rust is permitted to read ANY guest component bytes.
     namespaces_v10::enter_if_requested()?;
     external_worker_os_limits()?;
+    // Core-chosen Landlock exception only for its private Unix IPC path.
+    // No guest component bytes have entered Rust yet.
+    landlock_v10::enforce_if_requested(Path::new(socket))?;
     // The verified WASM component bytes arrive on a bounded anonymous pipe
     // owned by Core; do NOT load from a filesystem path after verification.
     let mut input = Vec::new();
@@ -161,6 +165,31 @@ fn serve_external_signed_wasm(
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, socket_parent, secret_file] if cmd == "--landlock-filesystem-probe" => {
+            development_opt_in()?;
+            let parent = Path::new(socket_parent);
+            let sock = parent.join("landlock-probe.sock");
+            // Do not open the secret file until AFTER the kernel rule was
+            // installed; path read must fail with PermissionDenied in strict
+            // mode. Test probe is a throwaway subprocess, not a host API.
+            external_worker_os_limits()?;
+            let enabled = landlock_v10::enforce_if_requested(&sock)?;
+            let secret_read_denied =
+                matches!(std::fs::read(secret_file),Err(ref e)
+                         if e.kind()==std::io::ErrorKind::PermissionDenied);
+            let socket_allowed =
+                std::os::unix::net::UnixListener::bind(&sock).is_ok();
+            if socket_allowed { let _ = std::fs::remove_file(&sock); }
+            println!("{}", serde_json::json!({
+                "landlock_requested":enabled,
+                "outside_read_denied":secret_read_denied,
+                "unix_socket_allowed":socket_allowed,
+                "seccomp_mode":unsafe {
+                    libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)
+                },
+            }));
+            Ok(())
+        }
         [cmd] if cmd == "--namespace-isolation-probe" => {
             development_opt_in()?;
             #[cfg(target_os = "linux")]
