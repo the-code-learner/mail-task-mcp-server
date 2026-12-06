@@ -1,0 +1,216 @@
+/**
+ * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
+ *
+ * No production Postmaster access, GitHub Actions, Modal API, public launch
+ * route, or remote user-controlled code. Missing Kaggle secrets => inert.
+ *
+ * Kaggle SaveKernel JSON fields follow official Kaggle CLI + SDK; the
+ * endpoint is POST https://api.kaggle.com/v1/kernels.KernelsApiService/SaveKernel.
+ * A reservation or HTTP acknowledgment is NOT confirmation that a notebook
+ * finished successfully.
+ */
+const CONFIG = Object.freeze({
+  sourceSha: '18f60a9a32eef1e94ffc2d1cea2698d720f23d39',
+  sourceBranch: 'ci/v10-kaggle-cpu-t4-offload-manual-only',
+  sourceRepository: 'the-code-learner/mail-task-mcp-server',
+  sourceFile: 'ci/kaggle/kernel-template.py',
+  cron: '0 * * * *',
+  timeWindowMs: 120 * 60 * 60 * 1000,
+  dayMs: 24 * 60 * 60 * 1000,
+  reservedGpuSecondsPerRun: 6 * 3600,
+  gpuSoakSecondsPerRun: 5 * 3600,
+  maxGpuBudgetSeconds: 30 * 3600,
+  maxTemplateBytes: 256 * 1024,
+});
+const KAGGLE_API = 'https://api.kaggle.com/v1/kernels.KernelsApiService/SaveKernel';
+
+function deny(reason) {
+  throw new Error('postmaster-v10-kaggle-denied:' + reason);
+}
+function invariant(ok, reason) {
+  if (!ok) deny(reason);
+}
+function protectCredentials(env) {
+  if (env.KAGGLE_AUTORUN_ENABLED !== '1') return null;
+  const token = env.KAGGLE_API_TOKEN;
+  const owner = env.KAGGLE_USERNAME;
+  if (typeof token !== 'string' || token.length < 20) return null;
+  if (typeof owner !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{1,39}$/.test(owner)) return null;
+  invariant(env.RUN_DB && typeof env.RUN_DB.prepare === 'function', 'dedicated-D1-lease-required');
+  return {token, owner};
+}
+function pinnedSourceUrl() {
+  return 'https://raw.githubusercontent.com/' + CONFIG.sourceRepository + '/' +
+    CONFIG.sourceSha + '/' + CONFIG.sourceFile;
+}
+function renderSource(template, profile) {
+  invariant(profile === 'cpu' || profile === 't4', 'invalid-profile');
+  invariant(typeof template === 'string' && template.length > 500 &&
+    template.length <= CONFIG.maxTemplateBytes, 'invalid-pinned-source-size');
+  const replacements = {
+    '__SOURCE_SHA__': CONFIG.sourceSha,
+    '__SOURCE_BRANCH__': CONFIG.sourceBranch,
+    '__MODE__': profile,
+    '__T4_SOAK_SECONDS__': profile === 't4'
+      ? String(CONFIG.gpuSoakSecondsPerRun) : '0',
+  };
+  for (const [needle, value] of Object.entries(replacements)) {
+    invariant(template.split(needle).length === 2, 'missing-or-duplicate-template-placeholder');
+    template = template.replace(needle, value);
+  }
+  invariant(!/__(?:SOURCE_SHA|SOURCE_BRANCH|MODE|T4_SOAK_SECONDS)__/.test(template),
+    'unfinished-template-placeholder');
+  return template;
+}
+async function loadReviewedSource() {
+  const url = pinnedSourceUrl();
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'GET', redirect: 'error',
+      headers: {'Accept': 'text/plain', 'Cache-Control': 'no-store'},
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch {
+    deny('reviewed-source-unreachable');
+  }
+  invariant(response.ok && response.url === url, 'reviewed-source-unavailable');
+  const value = await response.text();
+  invariant(value.length <= CONFIG.maxTemplateBytes && value.length > 500,
+    'reviewed-source-length-out-of-range');
+  renderSource(value, 'cpu');
+  renderSource(value, 't4');
+  return value;
+}
+function kernelRequest(owner, profile, source) {
+  const isCpu = profile === 'cpu';
+  const slug = isCpu ? 'postmaster-v10-cpu-security' : 'postmaster-v10-t4-compute';
+  const result = {
+    slug: owner + '/' + slug,
+    newTitle: isCpu ? 'Postmaster v10 CPU security' : 'Postmaster v10 T4 compute',
+    text: renderSource(source, profile),
+    language: 'python',
+    kernelType: 'script',
+    isPrivate: true,
+    enableInternet: true,
+    enableGpu: !isCpu,
+    enableTpu: false,
+    sessionTimeoutSeconds: isCpu ? 3600 : CONFIG.reservedGpuSecondsPerRun,
+    datasetDataSources: [],
+    competitionDataSources: [],
+    kernelDataSources: [],
+    modelDataSources: [],
+    categoryIds: [],
+  };
+  if (!isCpu) result.machineShape = 'NvidiaTeslaT4';
+  return result;
+}
+async function getOrStartWindow(db, timestamp) {
+  const started = await db.prepare(
+    'INSERT OR IGNORE INTO kaggle_window (id,started_at_ms,expires_at_ms,source_sha) VALUES (1,?,?,?)',
+  ).bind(timestamp, timestamp + CONFIG.timeWindowMs, CONFIG.sourceSha).run();
+  invariant(started.success, 'cannot-start-durable-Kaggle-window');
+  const window = await db.prepare(
+    'SELECT started_at_ms,expires_at_ms,source_sha FROM kaggle_window WHERE id=1',
+  ).first();
+  invariant(window && Number.isSafeInteger(window.started_at_ms) &&
+    Number.isSafeInteger(window.expires_at_ms) &&
+    window.expires_at_ms - window.started_at_ms === CONFIG.timeWindowMs &&
+    window.source_sha === CONFIG.sourceSha, 'untrusted-or-replayed-Kaggle-window');
+  return window;
+}
+async function reserveSlot(db, slot, profile, timestamp) {
+  const seconds = profile === 't4' ? CONFIG.reservedGpuSecondsPerRun : 0;
+  // Unique slot, atomic budget SUM, no refunds on unknown Kaggle outcomes.
+  const result = await db.prepare(
+    "INSERT OR IGNORE INTO kaggle_launches " +
+    "(slot_id,profile,source_sha,planned_gpu_seconds,state,reserved_at) " +
+    "SELECT ?,?,?,?,'RESERVED',? " +
+    "WHERE (SELECT COALESCE(SUM(planned_gpu_seconds),0) FROM kaggle_launches) + ? <= ?",
+  ).bind(slot, profile, CONFIG.sourceSha, seconds,
+    new Date(timestamp).toISOString(), seconds, CONFIG.maxGpuBudgetSeconds).run();
+  invariant(result.success, 'cannot-reserve-durable-GPU-budget');
+  return Number(result.meta && result.meta.changes || 0) === 1;
+}
+async function recordAttempt(db, slot, state, receipt) {
+  const result = await db.prepare(
+    "UPDATE kaggle_launches SET state=?,response_version=?,response_url=? " +
+    "WHERE slot_id=? AND state='RESERVED'",
+  ).bind(state,
+    receipt ? receipt.versionNumber : null,
+    receipt ? receipt.url.slice(0, 512) : null,
+    slot).run();
+  invariant(result.success && Number(result.meta && result.meta.changes) === 1,
+    'Kaggle-attempt-receipt-not-durable');
+}
+async function callKaggle(token, request) {
+  let response;
+  try {
+    response = await fetch(KAGGLE_API, {
+      method: 'POST', redirect: 'error',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(25000),
+    });
+  } catch {
+    deny('Kaggle-submission-response-uncertain');
+  }
+  invariant(response.ok, 'Kaggle-submission-not-confirmed');
+  const wire = await response.text();
+  invariant(wire.length < 8192, 'Kaggle-receipt-untrusted');
+  let body;
+  try { body = JSON.parse(wire); } catch { deny('invalid-Kaggle-receipt'); }
+  invariant(body && typeof body === 'object' && !body.error &&
+    Number.isSafeInteger(body.versionNumber) && body.versionNumber >= 1 &&
+    typeof body.url === 'string' &&
+    /^https:\/\/(?:www\.)?kaggle\.com\//.test(body.url),
+    'Kaggle-did-not-confirm-version');
+  return {versionNumber: body.versionNumber, url: body.url};
+}
+export async function launchScheduled(event, env) {
+  invariant(event && event.cron === CONFIG.cron &&
+    Number.isSafeInteger(event.scheduledTime), 'untrusted-Cron-event');
+  const credentials = protectCredentials(env);
+  if (!credentials) return {state: 'WAITING_FOR_KAGGLE_SECRETS'};
+  const now = event.scheduledTime;
+  invariant(Number.isSafeInteger(now + CONFIG.timeWindowMs), 'invalid-schedule-time');
+  const source = await loadReviewedSource();
+  const window = await getOrStartWindow(env.RUN_DB, now);
+  if (now < window.started_at_ms || now >= window.expires_at_ms)
+    return {state: 'WINDOW_EXPIRED'};
+  const slotIndex = Math.floor((now - window.started_at_ms) / CONFIG.dayMs);
+  const completed = [];
+  for (const profile of ['cpu', 't4']) {
+    const slot = 'v10:' + window.started_at_ms + ':' + slotIndex + ':' + profile;
+    if (!await reserveSlot(env.RUN_DB, slot, profile, now)) {
+      completed.push({profile, state: 'ALREADY_RESERVED_OR_BUDGET_EXHAUSTED'});
+      continue;
+    }
+    try {
+      const receipt = await callKaggle(credentials.token,
+        kernelRequest(credentials.owner, profile, source));
+      await recordAttempt(env.RUN_DB, slot, 'SUBMITTED', receipt);
+      completed.push({profile, state: 'SUBMITTED', version: receipt.versionNumber});
+    } catch {
+      // Uncertain POST may already have launched a job; never retry the slot.
+      await recordAttempt(env.RUN_DB, slot, 'UNCERTAIN', null);
+      completed.push({profile, state: 'UNCERTAIN'});
+    }
+  }
+  return {state: 'FINISHED', window_slot: slotIndex, results: completed};
+}
+export default {
+  async fetch() { return new Response('Not found', {status: 404}); },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(launchScheduled(event, env).then(
+      result => console.log('v10 Kaggle scheduler:', JSON.stringify(result)),
+      error => console.error('v10 Kaggle scheduler refused:',
+        error instanceof Error ? error.message : 'untrusted-error'),
+    ));
+  },
+};
+// Deliberately no Modal usage: MODAL_TOKEN_ID/MODAL_TOKEN_SECRET are inert.

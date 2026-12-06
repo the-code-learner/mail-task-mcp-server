@@ -1,0 +1,21 @@
+{
+  "name": "postmaster-v10-kaggle-autolaunch",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "triggers": {
+    "crons": [
+      "0 * * * *"
+    ]
+  },
+  "vars": {
+    "KAGGLE_AUTORUN_ENABLED": "1"
+  },
+  "d1_databases": [
+    {
+      "binding": "RUN_DB",
+      "database_name": "postmaster-v10-kaggle-launches",
+      "database_id": "e5601388-b983-4cfa-8ff3-6b41ceb53fb8"
+    }
+  ]
+}
