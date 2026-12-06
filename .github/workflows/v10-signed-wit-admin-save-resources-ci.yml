@@ -1,0 +1,69 @@
+name: v10 signed Access admin WebUI saves HMAC selected resources used by owner grants (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_signed_wit_admin_console_v10.py'
+      - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
+      - 'src/postmaster/plugin_signed_wit_host_resource_inventory_v10.py'
+      - 'tests/test_v10_signed_wit_admin_save_resource_web.py'
+      - 'docs/v10-web-signed-wit-persisted-resources.md'
+      - '.github/workflows/v10-signed-wit-admin-save-resources-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-wit-admin-save-resources-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-access-admin-owner-ui:
+    name: Verified JWT admin two-step HMAC resource save, 5 owner browser grants and atomic reselection revoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install only ephemeral RS256 Access and Ed25519 publisher tests
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Validate opt-in browser, separate source-backed HMAC registry and no production route
+        run: |
+          python -m py_compile src/postmaster/plugin_signed_wit_admin_console_v10.py src/postmaster/plugin_signed_wit_access_gateway_v10.py src/postmaster/plugin_signed_wit_host_resource_inventory_v10.py tests/test_v10_signed_wit_admin_save_resource_web.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_signed_wit_admin_console_v10.py").read_text()
+          for value in ('"/select-resources": frozenset(',
+                        '"/save-resources": frozenset(',
+                        "self._selected_inventory.host_preview_by_host(",
+                        "self._selected_inventory.commit_by_host(",
+                        '"review_digest":plan.review_digest',
+                        "explicit administrative checkbox confirmation required",
+                        "Changing the saved selection revokes all older scoped",
+                        "No user permissions have been issued"):
+              assert value in code,value
+          gw=Path("src/postmaster/plugin_signed_wit_access_gateway_v10.py").read_text()
+          for value in ("owner_flow._selected_inventory is not selected_inventory",
+                        "CoreSignedWitHostResourceInventory.plans_for_owner_by_host",
+                        "selected_inventory=selected_inventory",
+                        "self._authenticate(protected)"):
+              assert value in gw,value
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_signed_wit_host_resource_inventory_v10" not in Path(production).read_text()
+              assert "plugin_signed_wit_access_gateway_v10" not in Path(production).read_text()
+          PY
+      - name: Real signed JWT admin host-selected resources WebUI, independent owner grants and reselection
+        run: python -m unittest discover -s tests -p 'test_v10_signed_wit_admin_save_resource_web.py' -v
+      - name: Previous signed Access gateway, original HMAC selection and two owner pages
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_host_resource_inventory.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_access_gateway.py' -v
+          python -m unittest discover -s tests -p 'test_v10_admin_resource_grant_preview.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_admin_console.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_owner_consent_web.py' -v
