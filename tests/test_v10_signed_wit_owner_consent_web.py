@@ -273,7 +273,9 @@ class ResourceOwnerWsgiConsentTests(unittest.TestCase):
         status,body,_=self.revoke(grant,csrf=token)
         self.assertEqual(status,"200 OK")
         self.assertIn("Original resource permission revoked",body)
-        status,body,_=self.revoke(grant)
+        # Reuse the same previously displayed CSRF. After revocation the
+        # empty UI intentionally has no further destructive action form.
+        status,body,_=self.revoke(grant,csrf=token)
         self.assertEqual(status,"403 Forbidden")
         self.assertEqual(self.fixture.base.policy.audit_status_by_host()["events"],2)
 
