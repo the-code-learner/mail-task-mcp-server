@@ -102,14 +102,13 @@ def _save_cert(dirpath, name, key, cert):
 def _worker_session(config, start, queue, name):
     """Separate spawned Python/Core process; no inherited broker handle."""
     try:
-        witness = RemoteMutualTLSBrokerWitness(**config)
+        # The transport only receives pinned TLS settings; the broker path
+        # belongs exclusively to this separate Core worker's filesystem.
+        transport = {k: v for k,v in config.items() if k != "broker_path"}
+        witness = RemoteMutualTLSBrokerWitness(**transport)
         broker = WitnessedPermissionBroker(
             config["broker_path"], witness=witness,
-        ) if "broker_path" in config else None
-        # The transport itself only receives TLS files and a ledger. The
-        # local broker path is segregated from the actual client arguments.
-        if broker is None:
-            raise RuntimeError("missing broker")
+        )
         authority = CoreAuthorityLedger(broker)
         start.wait(8)
         authority.start_session_by_host(
@@ -229,9 +228,6 @@ class RealMutualTLSRemoteWitnessTests(unittest.TestCase):
             expected=zero, next_state=one,
         ))
         self.assertEqual(self.client.read_by_host(), one)
-        self.assertFalse(RemoteMutualTLSBrokerWitness(
-            **{**self.config, "ledger_id": "another-ledger"},
-        )._request("GET", "/state") if False else False)
         with self.assertRaises(BrokerWitnessDenied):
             RemoteMutualTLSBrokerWitness(
                 **{**self.config, "ledger_id": "another-ledger"},
