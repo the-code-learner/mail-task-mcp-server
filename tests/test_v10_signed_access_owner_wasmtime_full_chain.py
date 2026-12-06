@@ -522,5 +522,151 @@ class SignedJwtOwnerRealWasmtimeFullChainTests(unittest.IsolatedAsyncioTestCase)
         self.assertEqual(self.base.services._leases,{})
 
 
+    def remove_real_core_contact(self):
+        # Independent Core data change; the WASM callbacks use this store.
+        with self.contacts._lock,self.contacts._db() as db:
+            changed=db.execute(
+                "DELETE FROM crm_fixture_contacts "
+                "WHERE tenant_id=? AND contact_id=?",
+                ("tenant-a","contact_1"),
+            ).rowcount
+        self.assertEqual(changed,1)
+        self.assertFalse(self.source_exists(
+            "tenant-a","contacts.list_full","contact_1",
+        ))
+
+    def test_selected_contact_and_provider_are_real_Core_tenant_resources(self):
+        self.assertIs(self.resolver._contacts,self.base.contacts)
+        self.assertIs(self.resolver._egress,self.base.planner)
+        self.assertIs(self.resolver._broker,self.base.broker)
+        for capability in (
+            "contacts.list_full","contacts.priority_view",
+            "contacts.list_masked",
+        ):
+            self.assertTrue(self.source_exists(
+                "tenant-a",capability,"contact_1",
+            ))
+            self.assertFalse(self.source_exists(
+                "tenant-b",capability,"contact_1",
+            ))
+            self.assertFalse(self.source_exists(
+                "tenant-a",capability,"contact_2",
+            ))
+            self.assertTrue(self.source_exists(
+                "tenant-b",capability,"contact_2",
+            ))
+        self.assertTrue(self.source_exists(
+            "tenant-a","provider.read_scalar","linkedin_api",
+        ))
+        for tenant,capability,resource in (
+            ("tenant-b","provider.read_scalar","linkedin_api"),
+            ("tenant-a","network.http.request","linkedin_api"),
+            ("tenant-a","contacts.list_full","missing_contact"),
+            ("tenant-a","contacts.edit","contact_1"),
+            ("tenant-a","provider.read_scalar","contact_1"),
+            ("tenant-a","contacts.list_full","*"),
+            ("tenant-a","contacts.list_full","https://evil.example/"),
+            ("tenant-a","host.filesystem.read","contact_1"),
+        ):
+            with self.subTest(tenant=tenant,capability=capability,
+                              resource=resource):
+                self.assertFalse(self.source_exists(
+                    tenant,capability,resource,
+                ))
+        self.assertEqual(FakeConnection.events,[])
+
+    def test_deleted_Core_contact_blocks_signed_admin_resource_selection(self):
+        csrf=self.csrf(ADMIN)
+        self.remove_real_core_contact()
+        art=self.base.artifact
+        status,page=self.request(
+            ADMIN+"/select-resources",method="POST",
+            fields={
+                "csrf":csrf,"installation_id":art.installation_id,
+                "artifact_sha256":art.artifact_sha256,
+            },
+        )
+        self.assertEqual(status,"403 Forbidden")
+        self.assertNotIn("RAW_PROVIDER_TOKEN",page)
+        self.assertEqual(
+            self.inventory.plans_for_tenant_by_host("tenant-a"),(),
+        )
+        self.assertEqual(FakeConnection.events,[])
+
+    def test_deleted_Core_contact_fences_staged_owner_browser_consent(self):
+        self.grant_owner_management()
+        signed=self.inventory.plans_for_tenant_by_host("tenant-a")[0]
+        status,page=self.owner_post("/stage",{
+            "installation_id":signed.installation_id,
+            "artifact_sha256":signed.artifact_sha256,
+            "generation":str(signed.generation),
+            "signed_review_digest":signed.review_digest,
+            "requirement_index":"0",
+        })
+        self.assertEqual(status,"200 OK")
+        pending={
+            "request_id":self.hidden(page,"request_id"),
+            "review_digest":self.hidden(page,"review_digest"),
+            "confirm":"yes",
+        }
+        csrf=self.csrf(USER,token=self.owner_jwt)
+        self.remove_real_core_contact()
+        with self.assertRaises(CoreHostWitInventoryDenied):
+            self.inventory.plans_for_tenant_by_host("tenant-a")
+        status,page=self.request(
+            USER+"/approve",token=self.owner_jwt,method="POST",
+            fields={"csrf":csrf,**pending},
+        )
+        self.assertEqual(status,"403 Forbidden")
+        self.assertNotIn("RAW_PROVIDER_TOKEN",page)
+        with self.base.broker._connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_scoped_owner_consent",
+            ).fetchone()[0],0)
+        self.assertEqual(FakeConnection.events,[])
+
+    async def test_real_Core_contact_deleted_after_grants_blocks_new_Rust_guest(self):
+        self.grant_owner_management()
+        self.grant_all_five()
+        first=await self.older.fixture.evaluate()
+        self.assertEqual(first.proposed_scalar,2297)
+        send_count=lambda:len([
+            e for e in FakeConnection.events if e[0]=="send"
+        ])
+        self.assertEqual(send_count(),1)
+        self.remove_real_core_contact()
+        with self.assertRaises((
+            SurfaceDenied,PluginPermissionDenied,EgressDenied,
+        )):
+            await self.older.fixture.evaluate()
+        self.assertEqual(send_count(),1)
+        self.assertEqual(self.base.services._leases,{})
+        self.assertEqual(self.base.quota.status_by_host().in_flight,0)
+
+    async def test_retired_real_provider_destination_blocks_new_Rust_network(self):
+        self.grant_owner_management()
+        self.grant_all_five()
+        first=await self.older.fixture.evaluate()
+        self.assertEqual(first.proposed_scalar,2297)
+        send_count=lambda:len([
+            e for e in FakeConnection.events if e[0]=="send"
+        ])
+        self.assertEqual(send_count(),1)
+        self.assertTrue(self.base.planner.retire_by_host(
+            tenant_id="tenant-a",destination_id="linkedin_api",
+            authorized_actor="alice",user_confirmed=True,
+        ))
+        self.assertFalse(self.source_exists(
+            "tenant-a","provider.read_scalar","linkedin_api",
+        ))
+        with self.assertRaises((
+            SurfaceDenied,PluginPermissionDenied,EgressDenied,
+        )):
+            await self.older.fixture.evaluate()
+        self.assertEqual(send_count(),1)
+        self.assertEqual(self.base.services._leases,{})
+        self.assertEqual(self.base.quota.status_by_host().in_flight,0)
+
+
 if __name__=="__main__":
     unittest.main()
