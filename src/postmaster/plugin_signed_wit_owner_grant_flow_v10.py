@@ -356,8 +356,20 @@ class CoreSignedWitOwnerGrantFlow:
                     # someone else's pending approval. Consumption precedes
                     # any persistent grant write.
                     del self._pending[pending.request_id]
+                    # WIT uses a host-reviewed Core *import* operation
+                    # (e.g. contacts.read_engagement); the PermissionBroker
+                    # requires the separate capability operation it grants
+                    # (contacts.list_full). Never treat the WIT import name
+                    # as an independently grantable broker capability.
+                    permitted_service,separator,permitted_operation=(
+                        requirement.capability.rpartition(".")
+                    )
+                    if not separator:
+                        raise CoreOwnerGrantDenied(
+                            "invalid signed WIT capability for scoped broker"
+                        )
                     request=PermissionRequest(
-                        requirement.service,requirement.operation,
+                        permitted_service,permitted_operation,
                         requirement.resource_id,
                     )
                     _validate_grant(
@@ -365,6 +377,12 @@ class CoreSignedWitOwnerGrantFlow:
                         "selected",requirement.visibility,
                         (requirement.resource_id,),
                     )
+                    if (
+                        requirement.capability!=request.service+"."+request.operation
+                    ):
+                        raise CoreOwnerGrantDenied(
+                            "signed WIT required capability differs from selected grant"
+                        )
                     _assert_active(db,identity)
                     rows=db.execute(
                         "SELECT id,scope,allowed_resources FROM v10_scoped_plugin_grants "
