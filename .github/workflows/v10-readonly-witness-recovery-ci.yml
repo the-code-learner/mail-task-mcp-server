@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v10-readonly-recovery-\${{ github.workflow }}-\${{ github.ref }}
+  group: v10-readonly-recovery-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
