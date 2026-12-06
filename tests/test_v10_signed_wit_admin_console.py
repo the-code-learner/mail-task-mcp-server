@@ -278,12 +278,15 @@ class CoreSignedWitAdminConsoleTests(unittest.TestCase):
         self.assertEqual(self.base.policy.audit_status_by_host()["events"],1)
 
     def test_no_trusted_inventory_or_unsafe_signer_never_displays_unverified_bundle(self):
+        # A browser may retain a legitimate old CSRF token from a prior
+        # render; removing the signed host inventory must still deny POST.
+        old_csrf=self.csrf()
         self.inventory=()
         status,body,_=self.request()
         self.assertEqual(status,"200 OK")
         self.assertIn("No signed bundles",body)
         self.assertNotIn("Review requested capabilities",body)
-        status,_,_=self.stage()
+        status,_,_=self.stage(csrf=old_csrf)
         self.assertEqual(status,"403 Forbidden")
 
     def test_CSP_escapes_signed_host_report_and_no_replay_after_failure(self):
