@@ -143,7 +143,9 @@ class CoreSignedExternalRunnerLauncher:
         ):
             raise SignedWasmPackageDenied("owned nonsymlink private 0700 Runner directory required")
         socket_path = self._directory / ("signed-" + secrets.token_hex(12) + ".sock")
-        env = dict(os.environ, POSTMASTER_V10_DEV_ONLY="1")
+        # Never pass the Core host environment (SMTP/API keys, tokens, etc.)
+        # into the Rust plugin worker. No guest WASI environment is exposed.
+        env = {"POSTMASTER_V10_DEV_ONLY":"1", "LANG":"C.UTF-8"}
         command = [
             str(self._binary),
             "--external-component-ipc-smoke",
