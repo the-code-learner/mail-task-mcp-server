@@ -284,8 +284,7 @@ class BoundedWitCoreUnitTests(SetupMixin,unittest.IsolatedAsyncioTestCase):
             (reviewed.contract_version,tuple(e.slot for e in reviewed.imports)),
             (2,(0,1,2)),
         )
-        self.assertEqual(reviewed.digest,len(reviewed.digest)*reviewed.digest[:1]
-                         if False else reviewed.digest)
+        self.assertRegex(reviewed.digest,r"^[0-9a-f]{64}$")
         with self.assertRaises(ValueError):
             WitImportManifest(WIT_ABI,2,reviewed.imports[:2])
         with self.assertRaises(ValueError):
@@ -400,14 +399,18 @@ class RealSignedThreeSlotWitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.base.services._leases,{})
 
     async def test_real_signed_Wasm_denied_without_third_WIT_grant(self):
-        self.install()
+        grants=self.install()
         self.base.scoped.revoke_by_host(
             ScopedInstallation.from_host(
                 "tenant-a",self.base.artifact,1,
             ),
-            self.base.scoped._broker._connect if False else
-            0,authorized_actor="alice",approver=A,user_confirmed=True,
+            grants["provider"],
+            authorized_actor="alice",approver=A,user_confirmed=True,
         )
+        with self.assertRaises(SurfaceDenied):
+            await self.evaluate()
+        self.assertEqual(FakeConnection.events,[])
+        self.assertEqual(self.base.services._leases,{})
 
 
 if __name__=="__main__":
