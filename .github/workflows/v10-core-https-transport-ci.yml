@@ -1,0 +1,56 @@
+name: v10 Core public-IP-pinned HTTPS transport and DNS-SSRF tests (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_pinned_https_v10.py'
+      - 'src/postmaster/plugin_core_egress_policy_v10.py'
+      - 'tests/test_v10_core_pinned_https.py'
+      - 'tests/test_v10_core_egress_policy.py'
+      - '.github/workflows/v10-core-https-transport-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-pinned-https-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: No real network in CI - DNS rebinding/SSRF, verified SNI, exact ACL and JSON limits
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static compile + check inactive in production
+        run: |
+          python -m py_compile src/postmaster/plugin_core_egress_policy_v10.py src/postmaster/plugin_core_pinned_https_v10.py tests/test_v10_core_pinned_https.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_pinned_https_v10.py").read_text()
+          for token in ("verify_mode=ssl.CERT_REQUIRED","socket.getaddrinfo(",
+                        "socket.create_connection((self._pinned_ip,443)",
+                        "server_hostname=self.host",
+                        "planner._verify_live_transport_by_host(pending)",
+                        "skip_host=True,skip_accept_encoding=True",
+                        "max_response_bytes+1"):
+              assert token in code,token
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_pinned_https_v10" not in Path(production).read_text()
+          print("New transport requires explicit trusted Core-only invocation")
+          PY
+      - name: DNS SSRF, SNI/TLS pin, revocations and JSON response (no network)
+        run: python -m unittest discover -s tests -p 'test_v10_core_pinned_https.py' -v
+      - name: Core HTTPS destination and exact permission planner regressions
+        run: python -m unittest discover -s tests -p 'test_v10_core_egress_policy.py' -v
+      - name: Exact tenant/generation scoped actor authorization regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
