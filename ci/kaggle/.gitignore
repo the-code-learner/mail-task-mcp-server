@@ -1,0 +1,4 @@
+generated/
+output/
+__pycache__/
+*.pyc
