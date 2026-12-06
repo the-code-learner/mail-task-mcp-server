@@ -253,11 +253,36 @@ async fn main() -> Result<()> {
                     libc::execve(cmd.as_ptr(), argv.as_ptr(), std::ptr::null())
                 };
                 let exec_errno = std::io::Error::last_os_error().raw_os_error();
+
+                // Real kernel probes, each in a throwaway already-sandboxed
+                // child. A mistakenly permitted fork-style clone immediately
+                // exits in its child rather than running arbitrary commands.
+                let clone_child = unsafe {
+                    libc::syscall(
+                        libc::SYS_clone,
+                        libc::SIGCHLD as libc::c_ulong,
+                        0_usize, 0_usize, 0_usize, 0_usize,
+                    )
+                };
+                let clone_errno = std::io::Error::last_os_error().raw_os_error();
+                if clone_child == 0 {
+                    unsafe {libc::_exit(93)};
+                }
+                if clone_child > 0 {
+                    let mut status = 0_i32;
+                    unsafe {libc::waitpid(clone_child as libc::pid_t, &mut status, 0)};
+                }
+                let clone3_result = unsafe {
+                    libc::syscall(libc::SYS_clone3, std::ptr::null::<u8>(), 0_usize)
+                };
+                let clone3_errno = std::io::Error::last_os_error().raw_os_error();
                 println!("{}",serde_json::json!({
                     "seccomp_mode":unsafe {libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)},
                     "ipv4_socket_denied":tcp == -1 && tcp_errno == Some(libc::EPERM),
                     "unix_socket_allowed":unix >= 0,
                     "execve_denied":executed == -1 && exec_errno == Some(libc::EPERM),
+                    "process_clone_denied":clone_child == -1 && clone_errno == Some(libc::EPERM),
+                    "clone3_unavailable":clone3_result == -1 && clone3_errno == Some(libc::ENOSYS),
                 }));
             }
             Ok(())
