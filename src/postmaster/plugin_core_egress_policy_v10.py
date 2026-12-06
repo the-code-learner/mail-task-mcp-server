@@ -304,6 +304,31 @@ class CoreEgressPolicyPlanner:
             self._pending[lease]=pending
             return lease
 
+    def _verify_live_transport_by_host(self, pending: _Pending) -> None:
+        """Trusted Core transport gate immediately before connect/send.
+
+        This cannot turn a remote HTTP effect into a SQLite transaction.
+        The Core must still keep the actual transport exclusively trusted.
+        """
+        if not isinstance(pending, _Pending):
+            raise EgressDenied("unknown Core HTTPS transport context")
+        with self._lock:
+            key=(pending.caller.tenant_id,pending.endpoint.resource_id)
+            if self._destinations.get(key) is not pending.endpoint:
+                raise EgressDenied("retired HTTPS destination")
+            self._recheck(pending)
+
+    def _redeem_for_transport_by_host(self, lease: str) -> _Pending:
+        """Single-use host-only transport claim, not a guest capability."""
+        if type(lease) is not str or not re.fullmatch(r"[a-f0-9]{32}",lease):
+            raise EgressDenied("unknown Core HTTPS execution lease")
+        with self._lock:
+            pending=self._pending.pop(lease,None)
+            if pending is None:
+                raise EgressDenied("unknown or consumed HTTPS execution lease")
+            self._verify_live_transport_by_host(pending)
+            return pending
+
     def finalize_by_host(self, lease: str) -> CoreEgressPlan:
         """Consume once and revalidate under broker SQL fence. NO network I/O."""
         if type(lease) is not str or not re.fullmatch(r"[a-f0-9]{32}",lease):
