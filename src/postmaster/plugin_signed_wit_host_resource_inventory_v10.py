@@ -641,6 +641,25 @@ class CoreSignedWitHostResourceInventory:
             result.append(plan)
         return tuple(result)
 
+    def plans_for_owner_by_host(
+        self,owner:TrustedCaller,
+    )->tuple[SignedWitPermissionReview,...]:
+        """Host-only source for authenticated owner UI, not an ACL grant.
+
+        Owner pages must STILL independently check actual owner resource
+        privileges before displaying selected IDs. Only the authenticated
+        Core gateway may supply the actor to this method.
+        """
+        if (
+            not isinstance(owner,TrustedCaller)
+            or not owner.principal_id
+            or owner.principal_id.startswith("plugin:")
+        ):
+            raise CoreHostWitInventoryDenied(
+                "authenticated host owner identity required for signed resources"
+            )
+        return self.plans_for_tenant_by_host(owner.tenant_id)
+
     def audit_status_by_host(self,tenant_id:str)->dict:
         with self._scoped._broker._lock,self._scoped._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
