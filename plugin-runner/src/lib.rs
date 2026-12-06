@@ -405,6 +405,56 @@ impl RunnerEngine {
         Ok(candidate)
     }
 
+    /// Validate the installed signed-publisher Component Model's exact
+    /// declared development WIT import and export ABI BEFORE permitting Core
+    /// installation activation. Never execute the guest evaluate export or
+    /// disclose Core data at this stage. Unknown/WASI/HTTP/File imports and
+    /// incorrect function signatures fail during instantiation.
+    ///
+    /// The Core is responsible for Ed25519 publisher verification; SHA256
+    /// and ABI checks performed here do NOT establish publisher trust.
+    pub fn validate_multi_service_abi(
+        &self, installation_id: &str, digest: &str, generation: u64,
+    ) -> Result<()> {
+        let entry = self.plugins.get(installation_id)
+            .context("verified external WIT component not installed")?;
+        if entry.identity.artifact_sha256 != digest
+            || entry.identity.generation != generation
+            || entry.identity.plugin_id != "com.postmaster.multi-service"
+        {
+            return Err(Error::msg("invalid external WIT plugin incarnation"));
+        }
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.limits.linear_memory_bytes)
+            .memories(self.limits.max_memories)
+            .tables(self.limits.max_tables)
+            .instances(16)
+            .build();
+        let mut store = Store::new(&self.engine, MultiServiceStore {
+            limits,
+            read_scalar: Box::new(|_| Err(Error::msg("Core WIT service not authorized at install"))),
+            seen: [false, false],
+        });
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(self.limits.fuel_per_call)?;
+        store.set_epoch_deadline(1);
+        let mut linker = Linker::<MultiServiceStore>::new(&self.engine);
+        linker.instance("postmaster:core-services/scalar-services@0.1.0")?
+            .func_wrap("read-scalar", |mut cx, (slot,): (u32,)| -> Result<(u32,)> {
+                if slot > 1 {
+                    return Err(Error::msg("unsupported WIT install-time slot"));
+                }
+                cx.data_mut().seen[slot as usize] = true;
+                Err(Error::msg("no install-time Core service grants"))
+            })?;
+        let instance = linker.instantiate(&mut store, &entry.component)
+            .context("signed component requires unavailable WIT host imports")?;
+        let _guest = instance.get_typed_func::<(), (u32,)>(
+            &mut store, "evaluate",
+        ).context("signed component lacks expected typed WIT export")?;
+        Ok(())
+    }
+
     /// Evaluate a genuine Wasmtime Component Model guest with TWO separate
     /// Core-read service requests; the guest chooses each slot.
     ///
@@ -766,6 +816,42 @@ mod tests {
         assert!(runner.invoke_brokered_contact(
             &id.installation_id, &sha, id.generation,
             || Err(Error::msg("Core denies explicit contact read")),
+        ).is_err());
+    }
+
+    #[test]
+    fn externally_loaded_component_requires_exact_dev_wit_abi_before_activation() {
+        let data = wat::parse_str(include_str!("../fixtures/core-multi-service.wat")).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let loaded = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.multi-service",
+            installation_id: "inst_extsigned123",
+            expected_sha256: &digest, component_bytes: &data,
+        }).unwrap();
+        assert_eq!(loaded.generation, 1);
+        assert!(runner.validate_multi_service_abi(
+            &loaded.installation_id, &digest, 1,
+        ).is_ok());
+        assert!(runner.validate_multi_service_abi(
+            &loaded.installation_id, &digest, 2,
+        ).is_err());
+        assert!(runner.validate_multi_service_abi(
+            &loaded.installation_id, &"f".repeat(64), 1,
+        ).is_err());
+        // Valid WASM Component Model but not this required import/export ABI:
+        // loading alone is NOT sufficient to activate the installed plugin.
+        let empty = wat::parse_str("(component)").unwrap();
+        let empty_digest = format!("{:x}", Sha256::digest(&empty));
+        let mut isolated = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let plain = isolated.load(VerifiedWasm {
+            plugin_id: "com.postmaster.multi-service",
+            installation_id: "inst_emptycomponent",
+            expected_sha256: &empty_digest,
+            component_bytes: &empty,
+        }).unwrap();
+        assert!(isolated.validate_multi_service_abi(
+            &plain.installation_id, &empty_digest, 1,
         ).is_err());
     }
 

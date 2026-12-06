@@ -109,9 +109,10 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
     };
     let operation = o.get("op").and_then(Value::as_str);
     let is_probe = operation == Some("probe");
+    let is_loaded = operation == Some("signed_wasm_loaded");
     let is_proposal = operation == Some("propose");
     let is_extension = operation == Some("extension");
-    if (!is_probe && !is_proposal && !is_extension)
+    if (!is_probe && !is_loaded && !is_proposal && !is_extension)
         || o.len() != (if is_extension { 8 } else if is_proposal { 7 } else { 6 })
         || o.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
         || o.keys().any(|key| !matches!(
@@ -120,7 +121,7 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
             | "artifact_sha256" | "generation" | "engagement_level"
             | "surface_kind" | "input_value"
         ))
-        || (is_probe && (o.contains_key("engagement_level")
+        || ((is_probe || is_loaded) && (o.contains_key("engagement_level")
             || o.contains_key("surface_kind") || o.contains_key("input_value")))
         || (is_proposal && (o.contains_key("surface_kind") || o.contains_key("input_value")))
         || (is_extension && o.contains_key("engagement_level"))
@@ -195,7 +196,13 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
             Err(_) => reject("component_failed"),
         };
     }
-    if runner.probe_instantiate(installation_id, artifact_sha256).is_err() {
+    // A component with WIT imports cannot be instantiated through the
+    // legacy EMPTY probe linker. The signed-bundle loader needs only a
+    // read-only exact SHA/generation receipt for already compiled bytes.
+    // This metadata endpoint never claims to verify signatures (Core does).
+    if !is_loaded
+        && runner.probe_instantiate(installation_id, artifact_sha256).is_err()
+    {
         return reject("component_failed");
     }
     json!({
@@ -786,6 +793,48 @@ mod tests {
         stale["generation"] = json!(id.generation + 1);
         assert_eq!(multi_service_import(&stale, &runner, &mut client)["error"], "stale_or_unavailable");
         assert_eq!(handle(&base, &runner)["error"], "invalid_request");
+    }
+
+    #[test]
+    fn read_only_signed_loader_status_rejects_stale_identity_and_extra_metadata() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let data = wat::parse_str(include_str!("../fixtures/core-multi-service.wat")).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&data));
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.multi-service",
+            installation_id: "inst_external123",
+            expected_sha256: &sha,
+            component_bytes: &data,
+        }).unwrap();
+        let base = json!({
+            "v":1, "op":"signed_wasm_loaded",
+            "plugin_id":id.plugin_id, "installation_id":id.installation_id,
+            "artifact_sha256":sha, "generation":id.generation,
+        });
+        let receipt = handle(&base, &runner);
+        assert_eq!(receipt["ok"], true);
+        assert_eq!(receipt["generation"], 1);
+        assert_eq!(receipt["capabilities"], "none");
+        // Has WIT imports; the legacy no-WIT instantiate probe MUST fail.
+        let mut probe = base.clone();
+        probe["op"] = json!("probe");
+        assert_eq!(handle(&probe, &runner)["error"], "component_failed");
+        for (field, value) in [
+            ("artifact_sha256",json!("f".repeat(64))),
+            ("generation",json!(2)),
+            ("installation_id",json!("inst_other")),
+            ("plugin_id",json!("com.postmaster.other")),
+        ] {
+            let mut denied = base.clone();
+            denied[field] = value;
+            assert_eq!(handle(&denied, &runner)["error"], "stale_or_unavailable");
+        }
+        let mut attempted = base.clone();
+        attempted["grant_id"] = json!(1);
+        assert_eq!(handle(&attempted, &runner)["error"], "invalid_request");
+        let mut attempted = base.clone();
+        attempted["component"] = json!("malicious-binary");
+        assert_eq!(handle(&attempted, &runner)["error"], "invalid_request");
     }
 
     #[test]

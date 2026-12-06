@@ -1,0 +1,333 @@
+"""Core-only signed external Wasmtime bundle development installer.
+
+The Core cryptographically verifies the publisher signature and the exact
+component/WIT/capability manifest BEFORE passing bounded WASM bytes via a
+private stdin pipe to a newly supervised Rust Runner process. Rust rechecks
+SHA256, compiles the actual external Wasmtime Component Model and validates
+its declared two-service WIT ABI *before* opening its authenticated Unix IPC
+socket. The Core checks Linux SO_PEERCRED PID+UID of the exact newly started
+process and its immutable loaded-artifact identity BEFORE marking installation
+active or pinning a Core WIT contract.
+
+No user-grants are issued. This is a fixed development WIT fixture ABI, not a
+production plugin installer, hot-upgrade daemon or remote package marketplace.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import stat
+import struct
+import subprocess
+import threading
+import time
+
+from .plugin_authority_ledger_v10 import CoreAuthorityLedger
+from .plugin_core_wit_import_catalog_v10 import (
+    CoreWitImportCatalog, PinnedWitImportContract,
+    contact_fixture_manifest,
+)
+from .plugin_extension_surfaces_v10 import SurfaceDenied
+from .plugin_runner_multiservice_ipc_v10 import RunnerMultiServiceClient
+from .plugin_signed_wasm_package_v10 import (
+    CoreSignedWasmPackageVerifier, SignedWasmPackageDenied,
+    VerifiedSignedWasm,
+)
+from .plugin_tool_catalog_v10 import VerifiedArtifact, TENANT_RE
+
+_MAX_CONNECTIONS = 15
+_BOOT_SECONDS = 12.0
+
+
+@dataclass(repr=False)
+class SignedExternalRunnerSession:
+    """Live owner of one dev-only external Wasmtime Runner subprocess."""
+
+    artifact: VerifiedArtifact
+    generation: int
+    path: Path
+    uid: int
+    process: subprocess.Popen = field(repr=False)
+
+    def client(self) -> RunnerMultiServiceClient:
+        if self.process.poll() is not None:
+            raise SurfaceDenied("external Wasmtime process terminated")
+        return RunnerMultiServiceClient(
+            self.path, expected_runner_uid=self.uid,
+        )
+
+    def stop(self) -> None:
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)
+        self.path.unlink(missing_ok=True)
+        if self.process.stderr is not None:
+            self.process.stderr.close()
+
+
+class CoreSignedExternalRunnerLauncher:
+    """Owned path and verified-bytes subprocess launch; not a guest API."""
+
+    def __init__(
+        self, *, runner_binary: Path, private_socket_dir: Path,
+    ) -> None:
+        self._binary = Path(runner_binary)
+        self._directory = Path(private_socket_dir)
+        if (
+            not self._binary.is_absolute()
+            or not self._directory.is_absolute()
+        ):
+            raise ValueError("absolute verified Runner path and private socket directory required")
+
+    def launch_verified(
+        self, verified: VerifiedSignedWasm, *,
+        verifier: CoreSignedWasmPackageVerifier,
+        connections: int = 1,
+    ) -> SignedExternalRunnerSession:
+        if (
+            not isinstance(verified, VerifiedSignedWasm)
+            or not isinstance(verifier, CoreSignedWasmPackageVerifier)
+            or type(connections) is not int
+            or not 1 <= connections <= _MAX_CONNECTIONS
+            or not hasattr(socket, "SO_PEERCRED")
+            or os.getuid() == 0
+            or not self._binary.is_file()
+        ):
+            raise SignedWasmPackageDenied(
+                "nonroot verified local Rust Runner and bounded development connection count required",
+            )
+        # The current Rust v10 fixture is intentionally one fixed plugin ABI.
+        if (
+            verified.artifact.plugin_id != "com.postmaster.multi-service"
+            or verified.wit_contract != contact_fixture_manifest()
+        ):
+            raise SignedWasmPackageDenied("external dev Runner WIT fixture contract unsupported")
+        verifier.assert_verified_current(verified)
+        meta = self._directory.lstat()
+        if (
+            not stat.S_ISDIR(meta.st_mode)
+            or meta.st_uid != os.getuid()
+            or stat.S_IMODE(meta.st_mode) != 0o700
+        ):
+            raise SignedWasmPackageDenied("owned nonsymlink private 0700 Runner directory required")
+        socket_path = self._directory / ("signed-" + secrets.token_hex(12) + ".sock")
+        env = dict(os.environ, POSTMASTER_V10_DEV_ONLY="1")
+        proc = subprocess.Popen(
+            [
+                str(self._binary),
+                "--external-component-ipc-smoke",
+                str(socket_path), str(os.getuid()), str(connections + 1),
+                verified.artifact.plugin_id,
+                verified.artifact.installation_id,
+                verified.artifact.artifact_sha256,
+            ],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, env=env, close_fds=True,
+        )
+        try:
+            assert proc.stdin is not None
+            proc.stdin.write(verified.component_bytes)
+            proc.stdin.close()
+            deadline = time.monotonic() + _BOOT_SECONDS
+            while not socket_path.exists():
+                if proc.poll() is not None:
+                    raise SignedWasmPackageDenied(
+                        "external component was rejected by Wasmtime load or WIT ABI validation"
+                    )
+                if time.monotonic() >= deadline:
+                    raise SignedWasmPackageDenied("external Runner installation handshake unavailable")
+                time.sleep(.025)
+            # Strict process PID+UID, NOT only same-user UID. Prevent attaching
+            # to another local Runner or mismatching installation incarnation.
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+                channel.settimeout(4.0)
+                channel.connect(str(socket_path))
+                raw = channel.getsockopt(
+                    socket.SOL_SOCKET, socket.SO_PEERCRED,
+                    struct.calcsize("3i"),
+                )
+                pid, uid, _ = struct.unpack("3i", raw)
+                if pid != proc.pid or uid != os.getuid():
+                    raise SignedWasmPackageDenied("authenticated external Runner PID/UID mismatch")
+                message = {
+                    "v":1, "op":"signed_wasm_loaded",
+                    "plugin_id":verified.artifact.plugin_id,
+                    "installation_id":verified.artifact.installation_id,
+                    "artifact_sha256":verified.artifact.artifact_sha256,
+                    "generation":1,
+                }
+                channel.sendall(
+                    json.dumps(
+                        message, sort_keys=True, separators=(",", ":"),
+                    ).encode("ascii") + b"\n"
+                )
+                response = bytearray()
+                while not response.endswith(b"\n") and len(response) <= 1024:
+                    part = channel.recv(1025-len(response))
+                    if not part:
+                        break
+                    response.extend(part)
+                if not response.endswith(b"\n") or len(response) > 1024:
+                    raise SignedWasmPackageDenied("invalid external Runner install receipt")
+                result = json.loads(response)
+                if (
+                    not isinstance(result, dict)
+                    or set(result) != {
+                        "ok", "generation", "engine_revision", "capabilities",
+                    }
+                    or result.get("ok") is not True
+                    or type(result.get("generation")) is not int
+                    or result["generation"] != 1
+                    or type(result.get("engine_revision")) is not int
+                    or result["engine_revision"] != 1
+                    or result.get("capabilities") != "none"
+                ):
+                    raise SignedWasmPackageDenied(
+                        "external Runner did not confirm exact compiled WASM incarnation"
+                    )
+            verifier.assert_verified_current(verified)
+            return SignedExternalRunnerSession(
+                verified.artifact, 1, socket_path, uid, proc,
+            )
+        except Exception as exc:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+            socket_path.unlink(missing_ok=True)
+            if proc.stderr is not None:
+                proc.stderr.close()
+            if isinstance(exc, SignedWasmPackageDenied):
+                raise
+            raise SignedWasmPackageDenied("verified external Runner startup failed") from exc
+
+
+@dataclass(frozen=True, repr=False)
+class CoreSignedInstallation:
+    artifact: VerifiedArtifact
+    tenant_id: str
+    generation: int
+    publisher_id: str
+    contract: PinnedWitImportContract
+    runner: SignedExternalRunnerSession = field(repr=False)
+
+
+class CoreSignedWasmInstaller:
+    """Verified host install + Core activation + WIT pinning, no grants."""
+
+    def __init__(
+        self, *, verifier: CoreSignedWasmPackageVerifier,
+        launcher: CoreSignedExternalRunnerLauncher,
+        authority: CoreAuthorityLedger,
+        catalog: CoreWitImportCatalog,
+    ) -> None:
+        if (
+            not isinstance(verifier, CoreSignedWasmPackageVerifier)
+            or not isinstance(launcher, CoreSignedExternalRunnerLauncher)
+            or not isinstance(authority, CoreAuthorityLedger)
+            or not isinstance(catalog, CoreWitImportCatalog)
+            or catalog._authority is not authority
+        ):
+            raise TypeError("paired Core signed verifier, authority, WIT catalog and Runner required")
+        self._verifier = verifier
+        self._launcher = launcher
+        self._authority = authority
+        self._catalog = catalog
+        self._lock = threading.RLock()
+
+    def install_by_host(
+        self, *, package: bytes, tenant_id: str,
+        installation_id: str, actor: str, user_confirmed: bool,
+        connections: int = 1,
+    ) -> CoreSignedInstallation:
+        """Fresh signed plugin install; upgrades require a separate protocol.
+
+        The trusted Core must obtain 'actor' from an authenticated host
+        principal; arbitrary guest/MCP/user-controlled strings are not
+        authentication assertions. This isolated development adapter does not
+        publish live Core routes.
+        """
+        if (
+            user_confirmed is not True
+            or type(actor) is not str or not actor or actor.startswith("plugin:")
+            or type(tenant_id) is not str or not TENANT_RE.fullmatch(tenant_id)
+        ):
+            raise SignedWasmPackageDenied("authenticated Core install approval required")
+        with self._lock:
+            verified = self._verifier.verify(
+                package, installation_id=installation_id,
+            )
+            # Fixed v10 fixture only; no arbitrary WIT imports.
+            if verified.wit_contract != contact_fixture_manifest():
+                raise SignedWasmPackageDenied("unsupported externally signed WIT contract")
+            self._catalog._check_services(verified.wit_contract)
+            # Reject attempts to replace/upgrade an existing installation
+            # through this fresh-process generation-1 smoke pathway.
+            with self._authority._broker._lock, self._authority._broker._connect() as db:
+                row = db.execute(
+                    "SELECT 1 FROM v10_plugin_installations WHERE installation_id=?",
+                    (installation_id,),
+                ).fetchone()
+                if row is not None:
+                    raise SignedWasmPackageDenied(
+                        "installed plugin requires separate signed upgrade lifecycle"
+                    )
+            runner = self._launcher.launch_verified(
+                verified, verifier=self._verifier, connections=connections,
+            )
+            activated = False
+            try:
+                # The in-memory publisher keyring lock serializes publisher
+                # revoke with Core activation and WIT contract pinning.
+                with self._verifier.trust._lock:
+                    self._verifier.assert_verified_current(verified)
+                    self._authority.activate_installation_by_host(
+                        verified.artifact, tenant_id=tenant_id,
+                        generation=runner.generation,
+                        authorized_actor=actor, user_confirmed=True,
+                    )
+                    activated = True
+                    snapshot = self._catalog.pin_by_host(
+                        tenant_id=tenant_id, artifact=verified.artifact,
+                        generation=runner.generation,
+                        manifest=verified.wit_contract,
+                        verified_installer=True,
+                    )
+                    self._catalog.bind_signed_package_by_host(
+                        snapshot=snapshot, verifier=self._verifier,
+                        verified=verified,
+                    )
+                return CoreSignedInstallation(
+                    verified.artifact, tenant_id, runner.generation,
+                    verified.manifest.publisher_id, snapshot, runner,
+                )
+            except Exception:
+                if activated:
+                    # Fail closed: never leave a partly pinned plugin enabled.
+                    self._catalog.retire_by_host(
+                        tenant_id=tenant_id, artifact=verified.artifact,
+                        generation=runner.generation,
+                    )
+                    self._authority.disable_installation_by_host(
+                        verified.artifact, tenant_id=tenant_id,
+                        authorized_actor=actor, user_confirmed=True,
+                    )
+                runner.stop()
+                raise
+
+
+__all__ = [
+    "CoreSignedExternalRunnerLauncher", "SignedExternalRunnerSession",
+    "CoreSignedWasmInstaller", "CoreSignedInstallation",
+]
