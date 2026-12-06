@@ -164,6 +164,9 @@ class CoreSignedWitAdminReviewFlow:
         ):
             raise AdminWitReviewDenied("Core administrative review expired or changed actor")
         self._policy._verifier.assert_verified_current(pending.verified)
+        self._policy.assert_publisher_key_available_by_host(
+            tenant_id=caller.tenant_id,verified=pending.verified,
+        )
         self._policy._catalog._check_services(pending.verified.wit_contract)
         if (
             self._policy._builds(pending.verified)!=pending.host_builds
@@ -202,6 +205,9 @@ class CoreSignedWitAdminReviewFlow:
             ):
                 raise AdminWitReviewDenied("unsupported signed WIT administrative review")
             self._policy._verifier.assert_verified_current(verified)
+            self._policy.assert_publisher_key_available_by_host(
+                tenant_id=caller.tenant_id,verified=verified,
+            )
             self._policy._catalog._check_services(verified.wit_contract)
             builds=self._policy._builds(verified)
             services=self._policy._catalog._services
@@ -342,6 +348,27 @@ class CoreSignedWitAdminReviewFlow:
                 caller=caller,tenant_id=caller.tenant_id,
                 verified=verified,host_authenticated=True,
                 host_is_administrator=True,user_confirmed=True,
+            )
+
+    def block_publisher_key_for_tenant_by_host(
+        self,*,caller:TrustedCaller,session_id:str,
+        verified:VerifiedSignedWasm,user_confirmed:bool,
+    )->bool:
+        """Explicit authenticated administrative publisher-key retirement.
+
+        A key is fenced for only this tenant; even a different Core worker
+        with an unrevoked local signing key sees the shared HMAC tombstone.
+        No user-grant, Core installation or WebUI login state is created.
+        """
+        if user_confirmed is not True:
+            raise AdminWitReviewDenied(
+                "explicit signed publisher-key blocking confirmation required"
+            )
+        with self._authenticated(caller,session_id):
+            return self._policy.block_publisher_key_for_tenant_by_host(
+                caller=caller,verified=verified,
+                host_authenticated=True,host_is_administrator=True,
+                user_confirmed=True,
             )
 
     def pending_count_by_host(self)->int:
