@@ -202,11 +202,16 @@ class CorePinnedHttpsTransport:
         # No DNS/TLS connection can be attempted if a host-reviewed Bearer
         # endpoint lacks its exact generation-bound Core credential.
         if endpoint.auth_mode=="bearer":
+            if credential_vault is None:
+                raise EgressCredentialDenied("Core credential required before network I/O")
             if not isinstance(credential_vault,CoreBearerCredentialVault):
                 # AES-GCM persistence is an OPTIONAL Core-only integration.
-                # Anonymous HTTPS and the earlier volatile vault must never
-                # need cryptography installed merely to import this transport.
-                from .plugin_core_sealed_credentials_v10 import CoreAeadSealedCredentialStore
+                # Earlier volatile vault, missing credentials and anonymous
+                # requests must not depend on importing cryptography.
+                try:
+                    from .plugin_core_sealed_credentials_v10 import CoreAeadSealedCredentialStore
+                except ImportError as exc:
+                    raise EgressCredentialDenied("Core sealed backend unavailable") from exc
                 if not isinstance(credential_vault,CoreAeadSealedCredentialStore):
                     raise EgressCredentialDenied("Core credential required before network I/O")
             credential_revision=credential_vault._preflight_by_host(pending)
