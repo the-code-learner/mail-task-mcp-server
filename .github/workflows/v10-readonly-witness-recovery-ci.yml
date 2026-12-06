@@ -1,0 +1,57 @@
+name: v10 read-only remote witness incident preview (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_witness_recovery_preview_v10.py'
+      - 'tests/test_v10_readonly_witness_recovery_preview.py'
+      - 'docs/v10-readonly-witness-recovery-preview.md'
+      - '.github/workflows/v10-readonly-witness-recovery-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-readonly-recovery-\${{ github.workflow }}-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  readonly-exact-state:
+    name: No-recovery side effects, original Core locked broker, authentic remote TLS and offline candidate verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ephemeral test-only TLS certificate generator
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Compile strict host-only recovery inspection
+        run: |
+          python -m py_compile src/postmaster/plugin_core_witness_recovery_preview_v10.py
+          python -m py_compile tests/test_v10_readonly_witness_recovery_preview.py
+      - name: Check stopped database candidate against real mutually authenticated TLS witness, no mutation
+        run: |
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_readonly_witness_recovery_preview.py' -v
+      - name: Original broker full-state rollback regression
+        run: |
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_broker_external_snapshot_witness.py' -v
+      - name: Refuse unsafe recovery hooks and production mounts
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_witness_recovery_preview_v10.py").read_text()
+          for unsafe in ("force_reconcile", "reset_witness", "restore_backup",
+                         "compare_and_set_by_host("):
+              assert unsafe not in code,unsafe
+          for p in (Path("src/postmaster/server.py"),
+                    Path("src/postmaster/runtime.py"),
+                    Path("postmaster-mcp.yml")):
+              if p.is_file():
+                  assert "CoreWitnessRecoveryPreview" not in p.read_text(),p
+          PY
