@@ -405,6 +405,57 @@ impl RunnerEngine {
         Ok(candidate)
     }
 
+    /// Validate the installed signed-publisher Component Model's exact
+    /// declared development WIT import and export ABI BEFORE permitting Core
+    /// installation activation. Never execute the guest evaluate export or
+    /// disclose Core data at this stage. Unknown/WASI/HTTP/File imports and
+    /// incorrect function signatures fail during instantiation.
+    ///
+    /// The Core is responsible for Ed25519 publisher verification; SHA256
+    /// and ABI checks performed here do NOT establish publisher trust.
+    pub fn validate_multi_service_abi(
+        &self, installation_id: &str, digest: &str, generation: u64,
+    ) -> Result<()> {
+        let entry = self.plugins.get(installation_id)
+            .context("verified external WIT component not installed")?;
+        if entry.identity.artifact_sha256 != digest
+            || entry.identity.generation != generation
+            || entry.identity.plugin_id != "com.postmaster.multi-service"
+        {
+            return Err(Error::msg("invalid external WIT plugin incarnation"));
+        }
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.limits.linear_memory_bytes)
+            .memories(self.limits.max_memories)
+            .tables(self.limits.max_tables)
+            .instances(16)
+            .build();
+        let mut store = Store::new(&self.engine, MultiServiceStore {
+            limits,
+            read_scalar: Box::new(|_| Err(Error::msg("Core WIT service not authorized at install"))),
+            seen: [false, false],
+        });
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(self.limits.fuel_per_call)?;
+        store.set_epoch_deadline(1);
+        let mut linker = Linker::<MultiServiceStore>::new(&self.engine);
+        linker.instance("postmaster:core-services/scalar-services@0.1.0")?
+            .func_wrap("read-scalar", |mut cx, (slot,): (u32,)| {
+                if slot > 1 {
+                    return Err(Error::msg("unsupported WIT install-time slot"));
+                }
+                cx.data_mut().seen[slot as usize] = true;
+                Err(Error::msg("no install-time Core service grants"))
+                    as Result<(u32,)>
+            })?;
+        let instance = linker.instantiate(&mut store, &entry.component)
+            .context("signed component requires unavailable WIT host imports")?;
+        let _guest = instance.get_typed_func::<(), (u32,)>(
+            &mut store, "evaluate",
+        ).context("signed component lacks expected typed WIT export")?;
+        Ok(())
+    }
+
     /// Evaluate a genuine Wasmtime Component Model guest with TWO separate
     /// Core-read service requests; the guest chooses each slot.
     ///
