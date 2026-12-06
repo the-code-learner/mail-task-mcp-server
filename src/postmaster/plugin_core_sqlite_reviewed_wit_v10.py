@@ -1,0 +1,603 @@
+"""Opt-in host-key authenticated SQLite WIT review store across Core workers.
+
+This is NOT a durable permission-grant store: it retains *reviewed publisher
+contracts* only. A second Core process / restart MUST explicitly adopt the
+record with its own authenticated administrator action and its own verified
+publisher + trusted service implementations. Nothing is auto-restored.
+
+Owner-only 0700 parent and 0600 non-symlink SQLite file, BEGIN IMMEDIATE
+cross-process CAS, keyed review-row MAC, keyed audit hash chain and signed
+head guard. Never exposes a DB handle, host key or root object to WASM/MCP.
+
+The external 32-byte host key is a *separate* trusted deployment secret.
+Full database rollback cannot be detected without an independent monotonic
+witness; do NOT treat this experimental store as production-ready KMS.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import stat
+import threading
+import time
+
+from .plugin_core_reviewed_wit_policy_v10 import (
+    CoreReviewedSignedWitPolicy, ReviewedSignedWitContract,
+)
+from .plugin_core_wit_import_catalog_v10 import CoreWitImportCatalog
+from .plugin_extension_surfaces_v10 import SurfaceDenied
+from .plugin_signed_wasm_package_v10 import (
+    CoreSignedWasmPackageVerifier, VerifiedSignedWasm,
+)
+from .plugin_tool_catalog_v10 import TENANT_RE, TrustedCaller
+
+_DOMAIN=b"postmaster.v10.reviewed-wit-sqlite-policy.v1\0"
+_ZERO="0"*64
+_MAX_AUDIT=8192
+_COLUMNS=(
+    "tenant_id","plugin_id","publisher_id","publisher_key_id",
+    "manifest_sha256","review_id","reviewer_id","builds_json",
+    "active","revision","created_ns","modified_ns",
+)
+
+
+class DurableWitReviewDenied(SurfaceDenied):
+    """Refused a stale, tampered, unverified or unsafe signed Core review."""
+
+
+def _wire(obj:object)->bytes:
+    return json.dumps(
+        obj,sort_keys=True,separators=(",",":"),ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+
+class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
+    """Cross-process reviewed WIT policy ledger with fail-closed re-attest.
+
+    `service_build_fingerprints` are explicitly trusted host release review
+    metadata: exact 64-char SHA256 digest for every approved implementation.
+    They are NOT supplied by the signed plugin or an MCP request. Object
+    identity is additionally checked within each Core process, using the
+    inherited in-memory base policy.
+    """
+
+    def __init__(
+        self,*,db_path:Path,host_key:bytes,
+        service_build_fingerprints:dict[tuple[str,str],str],
+        verifier:CoreSignedWasmPackageVerifier,
+        catalog:CoreWitImportCatalog,
+    )->None:
+        super().__init__(verifier=verifier,catalog=catalog)
+        if (
+            os.name!="posix" or not hasattr(os,"geteuid")
+            or os.geteuid()==0
+            or type(host_key) is not bytes or len(host_key)!=32
+            or type(service_build_fingerprints) is not dict
+            or not service_build_fingerprints
+        ):
+            raise DurableWitReviewDenied(
+                "nonroot Core, external 32-byte policy key and host code inventory required"
+            )
+        import re
+        for key,digest in service_build_fingerprints.items():
+            if (
+                type(key) is not tuple or len(key)!=2
+                or any(type(x) is not str or not re.fullmatch(
+                    r"[a-z][a-z0-9_]{0,47}",x,
+                ) for x in key)
+                or type(digest) is not str
+                or not re.fullmatch(r"[a-f0-9]{64}",digest)
+            ):
+                raise DurableWitReviewDenied("invalid trusted Core service build SHA")
+        self._build_fingerprints=dict(service_build_fingerprints)
+        self._key_bytes=host_key
+        path=Path(db_path)
+        if not path.is_absolute() or path.name in ("",".",".."):
+            raise DurableWitReviewDenied("absolute private reviewed WIT SQLite path required")
+        parent=path.parent
+        try:
+            meta=os.lstat(parent)
+            if (
+                not stat.S_ISDIR(meta.st_mode)
+                or meta.st_uid!=os.geteuid()
+                or stat.S_IMODE(meta.st_mode)!=0o700
+                or parent.resolve(strict=True)!=parent
+            ):
+                raise DurableWitReviewDenied(
+                    "owner-only nonsymlink 0700 reviewed WIT directory required"
+                )
+            flags=os.O_RDWR|os.O_NOFOLLOW|getattr(os,"O_CLOEXEC",0)
+            try:
+                fd=os.open(str(path),flags|os.O_CREAT|os.O_EXCL,0o600)
+            except FileExistsError:
+                fd=os.open(str(path),flags)
+            try:
+                filemeta=os.fstat(fd)
+                if (
+                    not stat.S_ISREG(filemeta.st_mode)
+                    or filemeta.st_uid!=os.geteuid()
+                    or stat.S_IMODE(filemeta.st_mode)!=0o600
+                    or filemeta.st_nlink!=1
+                ):
+                    raise DurableWitReviewDenied("unsafe WIT SQLite file mode, owner or link")
+                self._file_identity=(filemeta.st_dev,filemeta.st_ino)
+            finally:
+                os.close(fd)
+        except (OSError,ValueError) as exc:
+            raise DurableWitReviewDenied("unsafe Core WIT review filesystem") from exc
+        self._path=path
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS v10_wit_policy_guard (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    seq INTEGER NOT NULL,
+                    head TEXT NOT NULL,
+                    mac TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS v10_wit_policy_review (
+                    tenant_id TEXT NOT NULL,
+                    plugin_id TEXT NOT NULL,
+                    publisher_id TEXT NOT NULL,
+                    publisher_key_id TEXT NOT NULL,
+                    manifest_sha256 TEXT NOT NULL,
+                    review_id TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    builds_json TEXT NOT NULL,
+                    active INTEGER NOT NULL CHECK(active IN (0,1)),
+                    revision INTEGER NOT NULL CHECK(revision>=1),
+                    created_ns INTEGER NOT NULL,
+                    modified_ns INTEGER NOT NULL,
+                    mac TEXT NOT NULL,
+                    PRIMARY KEY (
+                        tenant_id,plugin_id,publisher_id,
+                        publisher_key_id,manifest_sha256
+                    )
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_v10_wit_policy_review_id
+                ON v10_wit_policy_review(review_id);
+                CREATE TABLE IF NOT EXISTS v10_wit_policy_audit (
+                    seq INTEGER PRIMARY KEY,
+                    action TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    review_id TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    event_ns INTEGER NOT NULL,
+                    prev_mac TEXT NOT NULL,
+                    mac TEXT NOT NULL
+                );
+            """)
+            db.execute("BEGIN IMMEDIATE")
+            guard=db.execute(
+                "SELECT seq,head,mac FROM v10_wit_policy_guard WHERE id=1"
+            ).fetchone()
+            if guard is None:
+                rows=db.execute(
+                    "SELECT COUNT(*) FROM v10_wit_policy_review"
+                ).fetchone()[0]
+                audit=db.execute(
+                    "SELECT COUNT(*) FROM v10_wit_policy_audit"
+                ).fetchone()[0]
+                if rows or audit:
+                    raise DurableWitReviewDenied(
+                        "missing sealed Core WIT key guard for nonempty database"
+                    )
+                db.execute(
+                    "INSERT INTO v10_wit_policy_guard(id,seq,head,mac) "
+                    "VALUES(1,0,?,?)",
+                    (_ZERO,self._head_mac(0,_ZERO)),
+                )
+            self._verify_database(db)
+            db.commit()
+
+    def _mac(self,label:bytes,doc:object)->str:
+        return hmac.new(
+            self._key_bytes,_DOMAIN+label+b"\0"+_wire(doc),hashlib.sha256,
+        ).hexdigest()
+
+    def _head_mac(self,seq:int,head:str)->str:
+        return self._mac(b"head",{"seq":seq,"head":head})
+
+    def _row_mac(self,row:tuple)->str:
+        return self._mac(b"review",dict(zip(_COLUMNS,row)))
+
+    def _audit_mac(self,seq:int,action:str,scope:str,review_id:str,
+                   actor:str,event_ns:int,prev:str)->str:
+        return self._mac(b"audit",{
+            "seq":seq,"action":action,"scope":scope,
+            "review_id":review_id,"actor":actor,"event_ns":event_ns,
+            "previous":prev,
+        })
+
+    def _assert_path(self)->None:
+        try:
+            meta=os.lstat(self._path)
+            parent=os.lstat(self._path.parent)
+            if (
+                not stat.S_ISREG(meta.st_mode)
+                or (meta.st_dev,meta.st_ino)!=self._file_identity
+                or meta.st_uid!=os.geteuid()
+                or stat.S_IMODE(meta.st_mode)!=0o600
+                or meta.st_nlink!=1
+                or not stat.S_ISDIR(parent.st_mode)
+                or parent.st_uid!=os.geteuid()
+                or stat.S_IMODE(parent.st_mode)!=0o700
+            ):
+                raise DurableWitReviewDenied("Core WIT SQLite path changed or became unsafe")
+        except OSError as exc:
+            raise DurableWitReviewDenied("private WIT SQLite path unavailable") from exc
+
+    def _connect(self)->sqlite3.Connection:
+        self._assert_path()
+        try:
+            db=sqlite3.connect(
+                str(self._path),timeout=2,isolation_level=None,
+            )
+            db.execute("PRAGMA busy_timeout=2000")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            db.row_factory=sqlite3.Row
+            return db
+        except sqlite3.Error as exc:
+            raise DurableWitReviewDenied("private WIT SQLite connection unavailable") from exc
+
+    def _verify_database(self,db:sqlite3.Connection)->None:
+        guard=db.execute(
+            "SELECT seq,head,mac FROM v10_wit_policy_guard WHERE id=1"
+        ).fetchone()
+        if (
+            guard is None or type(guard["seq"]) is not int
+            or not 0<=guard["seq"]<=_MAX_AUDIT
+            or not hmac.compare_digest(
+                guard["mac"],self._head_mac(guard["seq"],guard["head"]),
+            )
+        ):
+            raise DurableWitReviewDenied("WIT policy key mismatch or guard tamper")
+        previous=_ZERO
+        expected_seq=0
+        for audit in db.execute(
+            "SELECT * FROM v10_wit_policy_audit ORDER BY seq"
+        ):
+            expected_seq+=1
+            if (
+                audit["seq"]!=expected_seq
+                or audit["prev_mac"]!=previous
+                or not hmac.compare_digest(
+                    audit["mac"],self._audit_mac(
+                        audit["seq"],audit["action"],audit["scope"],
+                        audit["review_id"],audit["actor"],
+                        audit["event_ns"],audit["prev_mac"],
+                    ),
+                )
+            ):
+                raise DurableWitReviewDenied("signed WIT review audit chain tampered")
+            previous=audit["mac"]
+        if guard["seq"]!=expected_seq or guard["head"]!=previous:
+            raise DurableWitReviewDenied("signed WIT review audit head mismatch")
+        if db.execute(
+            "SELECT COUNT(*) FROM v10_wit_policy_review"
+        ).fetchone()[0]>self._MAX_SCOPES:
+            raise DurableWitReviewDenied("signed WIT review capacity exceeded")
+        for row in db.execute(
+            "SELECT * FROM v10_wit_policy_review"
+        ):
+            self._checked_review_row(row)
+
+    def _checked_review_row(self,row:sqlite3.Row)->None:
+        if (
+            row["active"] not in (0,1)
+            or row["revision"]<1
+            or not hmac.compare_digest(
+                row["mac"],
+                self._row_mac(tuple(row[column] for column in _COLUMNS)),
+            )
+        ):
+            raise DurableWitReviewDenied("Core WIT review row authentication failed")
+
+    def _audit_append(
+        self,db:sqlite3.Connection,*,action:str,
+        scope:tuple[str,...],review_id:str,actor:str,
+    )->None:
+        guard=db.execute(
+            "SELECT seq,head FROM v10_wit_policy_guard WHERE id=1"
+        ).fetchone()
+        seq=guard["seq"]+1
+        if seq>_MAX_AUDIT:
+            raise DurableWitReviewDenied(
+                "Core WIT audit capacity reached; maintenance requires offline review"
+            )
+        timestamp=time.time_ns()
+        scope_json=_wire(list(scope)).decode("ascii")
+        mac=self._audit_mac(
+            seq,action,scope_json,review_id,actor,timestamp,guard["head"],
+        )
+        db.execute(
+            "INSERT INTO v10_wit_policy_audit "
+            "(seq,action,scope,review_id,actor,event_ns,prev_mac,mac) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (seq,action,scope_json,review_id,actor,timestamp,guard["head"],mac),
+        )
+        db.execute(
+            "UPDATE v10_wit_policy_guard SET seq=?,head=?,mac=? WHERE id=1",
+            (seq,mac,self._head_mac(seq,mac)),
+        )
+
+    def _builds(self,verified:VerifiedSignedWasm)->str:
+        inventory=[]
+        services=self._catalog._services
+        with services._lock:
+            for entry in verified.wit_contract.imports:
+                service=(entry.service,entry.operation)
+                if (
+                    service not in self._build_fingerprints
+                    or service not in services._services
+                ):
+                    raise DurableWitReviewDenied(
+                        "reviewed Core service build inventory incomplete"
+                    )
+                inventory.append([
+                    service[0],service[1],self._build_fingerprints[service],
+                ])
+        return _wire(inventory).decode("ascii")
+
+    def _scope(self,review:ReviewedSignedWitContract)->tuple[str,...]:
+        return (
+            review.tenant_id,review.plugin_id,review.publisher_id,
+            review.publisher_key_id,review.manifest_sha256,
+        )
+
+    def _stored_row(self,db,scope:tuple[str,...])->sqlite3.Row|None:
+        row=db.execute(
+            "SELECT * FROM v10_wit_policy_review "
+            "WHERE tenant_id=? AND plugin_id=? AND publisher_id=? "
+            "AND publisher_key_id=? AND manifest_sha256=?",
+            scope,
+        ).fetchone()
+        if row is not None:
+            self._checked_review_row(row)
+        return row
+
+    def review_by_host(
+        self,*,caller:TrustedCaller,tenant_id:str,
+        verified:VerifiedSignedWasm,host_authenticated:bool,
+        host_is_administrator:bool,user_confirmed:bool,
+    )->ReviewedSignedWitContract:
+        # Base validates signature, actor, exact 3..8 scalar service schemas,
+        # and captures process-local Core service implementation object IDs.
+        with self._lock:
+            review=super().review_by_host(
+                caller=caller,tenant_id=tenant_id,verified=verified,
+                host_authenticated=host_authenticated,
+                host_is_administrator=host_is_administrator,
+                user_confirmed=user_confirmed,
+            )
+            scope=self._scope(review)
+            try:
+                builds=self._builds(verified)
+                with self._connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    self._verify_database(db)
+                    existing=self._stored_row(db,scope)
+                    if existing is not None and existing["active"]==1:
+                        raise DurableWitReviewDenied(
+                            "original signed WIT contract approved in another Core process"
+                        )
+                    if existing is None:
+                        if db.execute(
+                            "SELECT COUNT(*) FROM v10_wit_policy_review"
+                        ).fetchone()[0]>=self._MAX_SCOPES:
+                            raise DurableWitReviewDenied("shared Core WIT review scope limit")
+                        revision=1
+                        created=time.time_ns()
+                    else:
+                        revision=existing["revision"]+1
+                        created=existing["created_ns"]
+                    changed=time.time_ns()
+                    values=(
+                        *scope,review.review_id,review.reviewer_id,
+                        builds,1,revision,created,changed,
+                    )
+                    mac=self._row_mac(values)
+                    db.execute(
+                        "INSERT INTO v10_wit_policy_review "
+                        "("+",".join(_COLUMNS)+",mac) VALUES("+",".join(
+                            ["?"]*13
+                        )+") ON CONFLICT(tenant_id,plugin_id,publisher_id,"
+                        "publisher_key_id,manifest_sha256) DO UPDATE SET "
+                        "review_id=excluded.review_id,"
+                        "reviewer_id=excluded.reviewer_id,"
+                        "builds_json=excluded.builds_json,"
+                        "active=1,revision=excluded.revision,"
+                        "created_ns=excluded.created_ns,"
+                        "modified_ns=excluded.modified_ns,mac=excluded.mac",
+                        (*values,mac),
+                    )
+                    self._audit_append(
+                        db,action="approve" if existing is None else "reapprove",
+                        scope=scope,review_id=review.review_id,
+                        actor=caller.principal_id,
+                    )
+                    db.commit()
+            except Exception:
+                self._approved.pop(self._key(tenant_id,verified),None)
+                raise
+            return review
+
+    def resume_by_host(
+        self,*,caller:TrustedCaller,tenant_id:str,
+        verified:VerifiedSignedWasm,host_authenticated:bool,
+        host_is_administrator:bool,user_confirmed:bool,
+    )->ReviewedSignedWitContract:
+        """Explicit re-attestation; never restore a stopped Core automatically.
+
+        The restarted Core must trust the original signing key and locally
+        register identical reviewed service *build fingerprints* and types.
+        No user grants, actor ACLs, installation activation or WIT leases are
+        constructed here.
+        """
+        if (
+            not isinstance(caller,TrustedCaller)
+            or type(tenant_id) is not str
+            or not TENANT_RE.fullmatch(tenant_id)
+            or caller.tenant_id!=tenant_id
+            or not caller.principal_id
+            or caller.principal_id.startswith("plugin:")
+            or host_authenticated is not True
+            or host_is_administrator is not True
+            or user_confirmed is not True
+            or not isinstance(verified,VerifiedSignedWasm)
+        ):
+            raise DurableWitReviewDenied(
+                "explicit authenticated host re-attestation required after restart"
+            )
+        self._verifier.assert_verified_current(verified)
+        self._catalog._check_services(verified.wit_contract)
+        if (
+            verified.artifact.plugin_id!="com.postmaster.multi-service"
+            or verified.wit_contract.contract_version!=2
+            or not 3<=len(verified.wit_contract.imports)<=8
+        ):
+            raise DurableWitReviewDenied("only previously reviewed bounded WIT v2")
+        scope=self._key(tenant_id,verified)
+        builds=self._builds(verified)
+        services=self._catalog._services
+        with services._lock:
+            bindings=tuple((
+                item.service,item.operation,
+                services._services.get((item.service,item.operation)),
+            ) for item in verified.wit_contract.imports)
+        with self._lock:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self._verify_database(db)
+                row=self._stored_row(db,scope)
+                if (
+                    row is None or row["active"]!=1
+                    or row["builds_json"]!=builds
+                ):
+                    raise DurableWitReviewDenied(
+                        "signed WIT contract not approved or host service build changed"
+                    )
+                review=ReviewedSignedWitContract(
+                    tenant_id,verified.artifact.plugin_id,
+                    verified.manifest.publisher_id,
+                    verified.manifest.publisher_key_id,
+                    verified.wit_contract.digest,verified.wit_contract.abi,
+                    verified.wit_contract.contract_version,
+                    tuple(e.max_value for e in verified.wit_contract.imports),
+                    review_id=row["review_id"],
+                    reviewer_id=row["reviewer_id"],
+                    _publisher_root=verified._root,
+                    _service_bindings=bindings,
+                )
+                previous=self._approved.get(scope)
+                if previous is not None and previous.review_id!=review.review_id:
+                    raise DurableWitReviewDenied(
+                        "local Core has stale signed WIT review; retire installation"
+                    )
+                self._approved[scope]=previous or review
+            return self._approved[scope]
+
+    def assert_current_by_host(
+        self,review:ReviewedSignedWitContract,*,
+        tenant_id:str,verified:VerifiedSignedWasm,
+    )->None:
+        with self._lock:
+            super().assert_current_by_host(
+                review,tenant_id=tenant_id,verified=verified,
+            )
+            self._assert_path()
+            with self._connect() as db:
+                self._verify_database(db)
+                row=self._stored_row(db,self._scope(review))
+                if (
+                    row is None or row["active"]!=1
+                    or row["review_id"]!=review.review_id
+                    or row["builds_json"]!=self._builds(verified)
+                ):
+                    raise DurableWitReviewDenied(
+                        "original shared Core WIT policy review retired or replaced"
+                    )
+
+    def retire_by_host(
+        self,review:ReviewedSignedWitContract,*,
+        caller:TrustedCaller,host_authenticated:bool,
+        host_is_administrator:bool,user_confirmed:bool,
+    )->bool:
+        if (
+            not isinstance(review,ReviewedSignedWitContract)
+            or not isinstance(caller,TrustedCaller)
+            or caller.tenant_id!=review.tenant_id
+            or not caller.principal_id
+            or caller.principal_id.startswith("plugin:")
+            or host_authenticated is not True
+            or host_is_administrator is not True
+            or user_confirmed is not True
+        ):
+            raise DurableWitReviewDenied(
+                "explicit authenticated shared WIT policy revocation required"
+            )
+        scope=self._scope(review)
+        with self._lock:
+            if self._approved.get(scope) is not review:
+                return False
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self._verify_database(db)
+                row=self._stored_row(db,scope)
+                if (
+                    row is None or row["active"]!=1
+                    or row["review_id"]!=review.review_id
+                ):
+                    return False
+                values=(
+                    *scope,row["review_id"],row["reviewer_id"],
+                    row["builds_json"],0,row["revision"]+1,
+                    row["created_ns"],time.time_ns(),
+                )
+                db.execute(
+                    "UPDATE v10_wit_policy_review SET active=0,revision=?,"
+                    "modified_ns=?,mac=? WHERE tenant_id=? AND plugin_id=? "
+                    "AND publisher_id=? AND publisher_key_id=? AND manifest_sha256=? "
+                    "AND review_id=? AND active=1",
+                    (
+                        values[9],values[11],self._row_mac(values),
+                        *scope,review.review_id,
+                    ),
+                )
+                self._audit_append(
+                    db,action="retire",scope=scope,
+                    review_id=review.review_id,
+                    actor=caller.principal_id,
+                )
+                db.commit()
+            # Persistent revocation FIRST; after a crash every Core instance
+            # denies even if this process still holds a local live witness.
+            self._approved.pop(scope,None)
+        return True
+
+    def reviewed_count_by_host(self)->int:
+        with self._connect() as db:
+            self._verify_database(db)
+            return db.execute(
+                "SELECT COUNT(*) FROM v10_wit_policy_review WHERE active=1"
+            ).fetchone()[0]
+
+    def audit_status_by_host(self)->dict:
+        """Host-only aggregate, no raw review IDs, publisher keys or secrets."""
+        with self._connect() as db:
+            self._verify_database(db)
+            row=db.execute(
+                "SELECT seq,head FROM v10_wit_policy_guard WHERE id=1"
+            ).fetchone()
+            return {"events":row["seq"],"chain_head":row["head"],
+                    "active_reviews":self.reviewed_count_by_host()}
+
+
+__all__=["CoreSqliteReviewedWitPolicy","DurableWitReviewDenied"]
