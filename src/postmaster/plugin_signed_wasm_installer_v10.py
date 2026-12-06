@@ -31,7 +31,7 @@ from .plugin_authority_ledger_v10 import CoreAuthorityLedger
 from .plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
 from .plugin_core_wit_import_catalog_v10 import (
     CoreWitImportCatalog, PinnedWitImportContract,
-    contact_fixture_manifest,
+    contact_fixture_manifest, signed_mixed_provider_read_manifest,
 )
 from .plugin_extension_surfaces_v10 import SurfaceDenied
 from .plugin_runner_multiservice_ipc_v10 import RunnerMultiServiceClient
@@ -156,7 +156,9 @@ class CoreSignedExternalRunnerLauncher:
         # The current Rust v10 fixture is intentionally one fixed plugin ABI.
         if (
             verified.artifact.plugin_id != "com.postmaster.multi-service"
-            or verified.wit_contract != contact_fixture_manifest()
+            or verified.wit_contract not in (
+                contact_fixture_manifest(),signed_mixed_provider_read_manifest(),
+            )
         ):
             raise SignedWasmPackageDenied("external dev Runner WIT fixture contract unsupported")
         verifier.assert_verified_current(verified)
@@ -371,8 +373,11 @@ class CoreSignedWasmInstaller:
             verified = self._verifier.verify(
                 package, installation_id=installation_id,
             )
-            # Fixed v10 fixture only; no arbitrary WIT imports.
-            if verified.wit_contract != contact_fixture_manifest():
+            # Only exact manually reviewed dev fixture manifests; merely
+            # signing a custom WIT import must NOT add new Core authority.
+            if verified.wit_contract not in (
+                contact_fixture_manifest(), signed_mixed_provider_read_manifest(),
+            ):
                 raise SignedWasmPackageDenied("unsupported externally signed WIT contract")
             self._catalog._check_services(verified.wit_contract)
             # Reject attempts to replace/upgrade an existing installation
