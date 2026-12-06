@@ -120,6 +120,29 @@ def _worker_session(config, start, queue, name):
         queue.put(("error", name, type(exc).__name__, str(exc)[:150]))
 
 
+def _serve_external_witness_process(config, ready):
+    """Actual separate OS process, not a local mock TLS response."""
+    try:
+        store = ReferenceWitnessStore(Path(config["store_path"]))
+        service = ReferenceMutualTLSWitnessServer(
+            store=store, bind_host="127.0.0.1",
+            bind_port=config["port"],
+            server_cert_file=Path(config["server_cert"]),
+            server_key_file=Path(config["server_key"]),
+            client_ca_file=Path(config["client_ca"]),
+            authorized_clients={
+                _LEDGER: frozenset({config["fingerprint"]}),
+            },
+        )
+        ready.put(("ready", service.address[1]))
+        try:
+            service.serve_forever()
+        finally:
+            service.close()
+    except BaseException as exc:
+        ready.put(("error", type(exc).__name__, str(exc)[:150]))
+
+
 class UncertainAckWitness(CoreExternalBrokerWitness):
     """Simulates remote CAS success plus dropped result before local COMMIT."""
 
@@ -143,6 +166,7 @@ class RealMutualTLSRemoteWitnessTests(unittest.TestCase):
         self.directory = Path(temp.name)
         ca_key = _newkey()
         ca_cert = _signed_cert(ca_key, _CA_NAME, None, None, is_ca=True)
+        self.ca_key, self.ca_cert = ca_key, ca_cert
         self.ca, _ = _save_cert(
             self.directory, "ca", ca_key, ca_cert,
         )
@@ -176,14 +200,17 @@ class RealMutualTLSRemoteWitnessTests(unittest.TestCase):
         )
         self._start_server()
 
-    def _start_server(self, port=0):
+    def _start_server(self, port=0, allowed=None):
         self.server = ReferenceMutualTLSWitnessServer(
             store=self.store, bind_host="127.0.0.1", bind_port=port,
             server_cert_file=self.server_cert,
             server_key_file=self.server_key,
             client_ca_file=self.ca,
             authorized_clients={
-                _LEDGER: frozenset({self.client_fingerprint}),
+                _LEDGER: (
+                    frozenset({self.client_fingerprint})
+                    if allowed is None else allowed
+                ),
             },
         )
         self.thread = threading.Thread(
@@ -427,6 +454,119 @@ class RealMutualTLSRemoteWitnessTests(unittest.TestCase):
                     process.join(timeout=3)
             queue.close()
             queue.join_thread()
+
+    def test_external_witness_separate_OS_process_keeps_monotonic_state(self):
+        # The reference service genuinely runs in a different OS process.
+        # It is on the SAME CI machine and is NOT a production trust-domain
+        # or hardware monotonicity acceptance test.
+        self._stop_server()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port=probe.getsockname()[1]
+        ctx=multiprocessing.get_context("spawn")
+        ready=ctx.Queue()
+        config={
+            "store_path":str(self.store_path),"port":port,
+            "server_cert":str(self.server_cert),
+            "server_key":str(self.server_key),
+            "client_ca":str(self.ca),
+            "fingerprint":self.client_fingerprint,
+        }
+        remote=ctx.Process(
+            target=_serve_external_witness_process,args=(config,ready),
+        )
+        remote.start()
+        try:
+            self.assertEqual(ready.get(timeout=15),("ready",port))
+            isolated=RemoteMutualTLSBrokerWitness(**{
+                **self.config,
+                "endpoint":"https://127.0.0.1:"+str(port),
+            })
+            current=isolated.read_by_host()
+            self.assertEqual(current.sequence,0)
+            target=BrokerSnapshotState(1,"a"*64)
+            self.assertTrue(isolated.compare_and_set_by_host(
+                expected=current,next_state=target,
+            ))
+            self.assertEqual(isolated.read_by_host(),target)
+        finally:
+            remote.terminate()
+            remote.join(timeout=5)
+            if remote.is_alive():
+                remote.kill()
+                remote.join(timeout=5)
+            ready.close()
+            ready.join_thread()
+        self.store=ReferenceWitnessStore(self.store_path)
+        self._start_server()
+        self.assertEqual(self.client.read_by_host(),BrokerSnapshotState(1,"a"*64))
+
+    def test_server_ledger_client_certificate_rotation_removes_old_core(self):
+        old_client=self.client
+        initial=old_client.read_by_host()
+        first=BrokerSnapshotState(1,"c"*64)
+        self.assertTrue(old_client.compare_and_set_by_host(
+            expected=initial,next_state=first,
+        ))
+        new_key=_newkey()
+        new_cert=_signed_cert(
+            new_key,"replacement-core",self.ca_cert,self.ca_key,client=True,
+        )
+        new_cert_file,new_key_file=_save_cert(
+            self.directory,"replacement",new_key,new_cert,
+        )
+        new_fp=hashlib.sha256(
+            new_cert.public_bytes(serialization.Encoding.DER),
+        ).hexdigest()
+        self._stop_server()
+        self.store=ReferenceWitnessStore(self.store_path)
+        self._start_server(allowed=frozenset({new_fp}))
+        with self.assertRaises(BrokerWitnessDenied):
+            old_client.read_by_host()
+        replacement=RemoteMutualTLSBrokerWitness(**{
+            **self.config,"client_cert_file":new_cert_file,
+            "client_key_file":new_key_file,
+        })
+        self.assertEqual(replacement.read_by_host(),first)
+        second=BrokerSnapshotState(2,"d"*64)
+        self.assertTrue(replacement.compare_and_set_by_host(
+            expected=first,next_state=second,
+        ))
+        self.assertEqual(replacement.read_by_host(),second)
+
+    def test_server_error_after_durable_remote_CAS_does_not_commit_Core(self):
+        broker=self._broker(bootstrap=True)
+        before=self.client.read_by_host()
+        actual=self.store.compare_and_set
+
+        def durable_then_fail(*args,**kwargs):
+            result=actual(*args,**kwargs)
+            if result:
+                # The actual remote SQLite COMMIT succeeded, but the
+                # server reports a 503 before sending an "applied" receipt.
+                raise ConnectionResetError("simulated lost remote commit ACK")
+            return result
+
+        self.store.compare_and_set=durable_then_fail
+        with self.assertRaises(BrokerWitnessDenied):
+            broker.grant_by_host(
+                PluginIdentity("example.crm","a"*64),
+                PermissionRequest("contacts","list_full","contact_1"),
+                scope="selected",visibility="full",
+                allowed_resources=("contact_1",),
+                authorized_actor="alice",user_confirmed=True,
+            )
+        self.assertEqual(self.client.read_by_host().sequence,before.sequence+1)
+        with sqlite3.connect(broker._path) as raw:
+            self.assertEqual(
+                raw.execute("SELECT COUNT(*) FROM plugin_grants").fetchone()[0],
+                0,
+            )
+        with self.assertRaises(BrokerWitnessDenied):
+            broker.authorize(
+                PluginIdentity("example.crm","a"*64),
+                PermissionRequest("contacts","list_full","contact_1"),
+            )
 
     def test_remote_outage_stops_Core_mutations_and_witness_reads(self):
         broker=self._broker(bootstrap=True)
