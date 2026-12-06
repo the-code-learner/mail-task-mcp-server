@@ -30,6 +30,10 @@ if TYPE_CHECKING:
     from .plugin_core_sealed_credentials_v10 import CoreAeadSealedCredentialStore
 from .plugin_core_egress_quota_v10 import CoreEgressQuotaGate
 from .plugin_core_shared_egress_quota_v10 import CoreSqliteSharedEgressQuotaGate
+from .plugin_core_dns_deadline_v10 import (
+    CoreMonotonicHttpDeadline, CoreHttpDeadlineExceeded,
+    CoreIsolatedDnsDenied, resolve_records_in_subprocess,
+)
 
 _MAX_ADDRESSES=16
 _MAX_HEADERS=32
@@ -71,6 +75,11 @@ def _resolve_pinned(hostname: str) -> str:
         )
     except (OSError,ValueError) as exc:
         raise CoreHttpsTransportDenied("approved HTTPS endpoint DNS unavailable") from exc
+    return _validate_and_pin_dns_records(records)
+
+
+def _validate_and_pin_dns_records(records) -> str:
+    """Shared public-unicast check for ordinary and isolated DNS results."""
     if not 1<=len(records)<=_MAX_ADDRESSES:
         raise CoreHttpsTransportDenied("invalid DNS destination address count")
     chosen=[]
@@ -137,7 +146,8 @@ class CorePinnedHttpsTransport:
     """
 
     def __init__(self, *, timeout_seconds: float=4.0,
-                 max_response_bytes: int=32_768) -> None:
+                 max_response_bytes: int=32_768,
+                 total_deadline_seconds: float | None = None) -> None:
         if (
             type(timeout_seconds) not in (int,float)
             or not math.isfinite(timeout_seconds)
@@ -146,8 +156,19 @@ class CorePinnedHttpsTransport:
             or not 64<=max_response_bytes<=65_536
         ):
             raise ValueError("bounded Core HTTPS transport budgets required")
+        if total_deadline_seconds is not None and (
+            type(total_deadline_seconds) not in (int,float)
+            or not math.isfinite(total_deadline_seconds)
+            or not 0.1<=total_deadline_seconds<=30
+        ):
+            raise ValueError("invalid Core HTTPS network-phase total deadline")
         self.timeout=float(timeout_seconds)
         self.max_response_bytes=max_response_bytes
+        # Default disabled preserves existing isolated development behavior;
+        # production rollout must enable the reviewed strict resolver mode.
+        self.total_deadline_seconds=(
+            None if total_deadline_seconds is None else float(total_deadline_seconds)
+        )
 
     @staticmethod
     def _checked_json(data: bytes) -> object:
@@ -244,7 +265,27 @@ class CorePinnedHttpsTransport:
         credential_vault:CoreBearerCredentialVault | CoreAeadSealedCredentialStore | None,
         credential_revision:int | None,
     ) -> CoreHttpsResponse:
-        """Trusted execution after single-use auth and optional quota."""
+        """Trusted single use; reserve total network deadline only if enabled."""
+        if self.total_deadline_seconds is None:
+            return self._perform_verified_https_by_host(
+                planner=planner,pending=pending,
+                credential_vault=credential_vault,
+                credential_revision=credential_revision,deadline=None,
+            )
+        with CoreMonotonicHttpDeadline(self.total_deadline_seconds) as deadline:
+            return self._perform_verified_https_by_host(
+                planner=planner,pending=pending,
+                credential_vault=credential_vault,
+                credential_revision=credential_revision,deadline=deadline,
+            )
+
+    def _perform_verified_https_by_host(
+        self, *,planner:CoreEgressPolicyPlanner,pending:_Pending,
+        credential_vault:CoreBearerCredentialVault | CoreAeadSealedCredentialStore | None,
+        credential_revision:int | None,
+        deadline:CoreMonotonicHttpDeadline | None,
+    ) -> CoreHttpsResponse:
+        """Verified destination and signed grant; no automatic retry."""
         endpoint=pending.endpoint
         # The schema was host-validated at registration; never use arbitrary
         # guest URLs or an externally supplied plan struct.
@@ -252,8 +293,22 @@ class CorePinnedHttpsTransport:
         if not hostname or ":" in hostname or "/" in hostname:
             raise CoreHttpsTransportDenied("invalid Core HTTPS endpoint policy")
         planner._verify_live_transport_by_host(pending)
-        pinned_ip=_resolve_pinned(hostname)
+        if deadline is None:
+            pinned_ip=_resolve_pinned(hostname)
+        else:
+            # DNS in a bounded throwaway process. Its output receives EXACTLY
+            # the same public A/AAAA/SSRF checks as the legacy resolver.
+            try:
+                records=resolve_records_in_subprocess(hostname,deadline.remaining())
+            except CoreIsolatedDnsDenied as exc:
+                raise CoreHttpsTransportDenied(
+                    "isolated Core HTTPS DNS lookup refused destination"
+                ) from exc
+            deadline.check()
+            pinned_ip=_validate_and_pin_dns_records(records)
         planner._verify_live_transport_by_host(pending)
+        if deadline is not None:
+            deadline.check()
         if credential_revision is not None:
             assert credential_vault is not None
             credential_vault._assert_current_by_host(pending,credential_revision)
@@ -268,16 +323,26 @@ class CorePinnedHttpsTransport:
         try:
             connection=_PinnedHttpsConnection(
                 hostname=hostname,pinned_ip=pinned_ip,
-                timeout=self.timeout,context=ctx,
+                timeout=(
+                    self.timeout if deadline is None
+                    else min(self.timeout,deadline.remaining())
+                ),
+                context=ctx,
             )
             # Performs DNS-PINNED TCP + certificate-checked TLS. We require
             # this handshake to complete before the final pre-send ACL check.
             connection.connect()
+            if deadline is not None:
+                deadline.arm_socket(
+                    getattr(connection,"sock",None),idle_seconds=self.timeout,
+                )
             planner._verify_live_transport_by_host(pending)
             def send_approved(authorization: str | None) -> None:
                 # Final broker ACL/session/grant check at this exact
                 # credential/send boundary. No guest-controlled headers.
                 planner._verify_live_transport_by_host(pending)
+                if deadline is not None:
+                    deadline.check()
                 connection.putrequest(
                     endpoint.method,endpoint.path,
                     skip_host=True,skip_accept_encoding=True,
@@ -292,6 +357,8 @@ class CorePinnedHttpsTransport:
                     connection.putheader("Content-Length",str(len(pending.body_json)))
                 if authorization is not None:
                     connection.putheader("Authorization",authorization)
+                if deadline is not None:
+                    deadline.check()
                 connection.endheaders(body)
             if credential_revision is not None:
                 assert credential_vault is not None
@@ -304,7 +371,13 @@ class CorePinnedHttpsTransport:
                 )
             else:
                 send_approved(None)
+            if deadline is not None:
+                deadline.arm_socket(
+                    getattr(connection,"sock",None),idle_seconds=self.timeout,
+                )
             response=connection.getresponse()
+            if deadline is not None:
+                deadline.check()
             status=response.status
             headers=response.getheaders()
             if (type(status) is not int or not 200<=status<=299):
@@ -332,7 +405,13 @@ class CorePinnedHttpsTransport:
                 or len(length)>10 or int(length)>self.max_response_bytes
             ):
                 raise CoreHttpsTransportDenied("external response exceeds length budget")
+            if deadline is not None:
+                deadline.arm_socket(
+                    getattr(connection,"sock",None),idle_seconds=self.timeout,
+                )
             raw=response.read(self.max_response_bytes+1)
+            if deadline is not None:
+                deadline.check()
             if len(raw)>self.max_response_bytes:
                 raise CoreHttpsTransportDenied("external response exceeds bounded body")
             return CoreHttpsResponse(
@@ -341,12 +420,18 @@ class CorePinnedHttpsTransport:
                 status=status,
                 json_value=self._checked_json(raw),
             )
+        except CoreHttpDeadlineExceeded:
+            raise
         except EgressDenied:
             # Credential/grant revocations subclass PermissionError/OSError.
             # Do NOT reclassify a denied authority as a network failure.
             raise
         except (OSError,TimeoutError,ssl.SSLError,http.client.HTTPException,
                 ValueError,RuntimeError) as exc:
+            if deadline is not None and deadline.expired():
+                raise CoreHttpDeadlineExceeded(
+                    "Core HTTPS total network deadline exceeded"
+                ) from exc
             raise CoreHttpsTransportDenied(
                 "Core HTTPS pinned transport or verified TLS failed"
             ) from exc
