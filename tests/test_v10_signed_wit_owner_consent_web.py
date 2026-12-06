@@ -261,7 +261,16 @@ class ResourceOwnerWsgiConsentTests(unittest.TestCase):
             host_authenticated=True,host_is_administrator=True,
             user_confirmed=True,
         )
-        status,body,_=self.revoke(grant)
+        # Original consent remains visible/revocable even though the
+        # publisher is blocked and its original owner ACL was transferred.
+        status,after_block,_=self.request()
+        self.assertEqual(status,"200 OK")
+        self.assertIn("Revoke my permission",after_block)
+        self.assertIn('name="csrf"',after_block)
+        token=re.search(
+            r'name="csrf" value="([a-f0-9]{64})"',after_block,
+        ).group(1)
+        status,body,_=self.revoke(grant,csrf=token)
         self.assertEqual(status,"200 OK")
         self.assertIn("Original resource permission revoked",body)
         status,body,_=self.revoke(grant)
