@@ -1,0 +1,85 @@
+name: v10 Core-owned invocation context and WIT service registry (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_core_service_registry_v10.py'
+      - 'src/postmaster/plugin_bound_wit_service_dispatch_v10.py'
+      - 'src/postmaster/plugin_runner_brokered_import_ipc_v10.py'
+      - 'src/postmaster/plugin_core_contact_read_wit_v10.py'
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'src/postmaster/plugin_authority_ledger_v10.py'
+      - 'tests/test_v10_core_service_registry_bound_wit.py'
+      - '.github/workflows/v10-core-invocation-service-registry-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-invocation-services-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bound-services:
+    name: Core trusted per-call registry and real guest WIT callback with unique invocation ID
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Static isolation and source-only mode
+        run: |
+          python -m py_compile src/postmaster/plugin_core_service_registry_v10.py src/postmaster/plugin_bound_wit_service_dispatch_v10.py src/postmaster/plugin_runner_brokered_import_ipc_v10.py tests/test_v10_core_service_registry_bound_wit.py
+          python - <<'PY'
+          from pathlib import Path
+          code = Path("src/postmaster/plugin_core_service_registry_v10.py").read_text()
+          assert "verify_authority_under_broker_fence" in code
+          assert "verify_decision_under_broker_fence" in code
+          assert "secrets.token_hex(16)" in code
+          assert "call_from_runner" in code and "close_by_host" in code
+          for production in ("src/postmaster/server.py", "src/postmaster/runtime.py"):
+              text = Path(production).read_text()
+              assert "plugin_core_service_registry_v10" not in text
+              assert "plugin_bound_wit_service_dispatch_v10" not in text
+          print("Core owns service registry and permission decisions; no production activation")
+          PY
+      - name: Test Core invocation registration, revoke barriers and late callbacks without Runner
+        run: python -m unittest discover -s tests -p 'test_v10_core_service_registry_bound_wit.py' -v
+      - name: Compile real Wasmtime WIT host imports and correlated Linux IPC
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Test real Linux guest import bound to distinct Core invocation context
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_core_service_registry_bound_wit.py' -v
+      - name: Prior real guest WIT, Core CRM, surface, scoped grant and authority regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_guest_wit_core_import.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_contact_read_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_wit_extension_real.py' -v
+          python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Runner remains disabled for production startup
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0
