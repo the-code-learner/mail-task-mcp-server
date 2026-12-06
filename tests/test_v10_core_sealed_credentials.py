@@ -14,7 +14,8 @@ import time
 import unittest
 
 from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
-from postmaster.plugin_core_egress_credentials_v10 import CoreBearerCredentialVault
+from postmaster.plugin_core_egress_policy_v10 import CoreHttpsDestination,_Pending
+from postmaster.plugin_tool_catalog_v10 import TrustedCaller
 from postmaster.plugin_core_sealed_credentials_v10 import (
     CoreAeadSealedCredentialStore, SealedCredentialDenied,
 )
@@ -56,12 +57,21 @@ class CoreAeadSealedCredentialTests(unittest.TestCase):
 
     def restore(self,store=None,*,destination="linkedin_api",artifact=ART,
                 tenant="tenant-a",generation=4):
-        vault=CoreBearerCredentialVault(authority=self.auth)
-        return (store or self.sealed).restore_to_volatile_by_host(
-            tenant_id=tenant,artifact=artifact,generation=generation,
-            destination_id=destination,volatile_vault=vault,
-            authorized_actor="alice",user_confirmed=True,
-        ),vault
+        # A synthetic host-only _Pending verifies AEAD scope independently
+        # of the HTTP planner. Actual trusted planner + HTTPS integration is
+        # checked separately in test_v10_core_sealed_transport.py.
+        pending=_Pending(
+            caller=TrustedCaller("alice",tenant),artifact=artifact,
+            generation=generation,
+            endpoint=CoreHttpsDestination(
+                destination,"https://api.linkedin.com","/v2/me",auth_mode="bearer",
+            ),ticket=None,decision=None,body_json=b"",
+        )
+        target=store or self.sealed
+        revision=target._preflight_by_host(pending)
+        headers=[]
+        target._send_with_current_by_host(pending,revision,headers.append)
+        return revision,headers[0]
 
     def test_persists_encrypted_and_restores_exact_volatile_core_scope(self):
         self.assertEqual(self.bind(),1)
@@ -82,10 +92,9 @@ class CoreAeadSealedCredentialTests(unittest.TestCase):
         reopened=CoreAeadSealedCredentialStore(
             db_path=self.db,host_key=self.key,authority=self.auth,
         )
-        count,vault=self.restore(reopened)
+        count,header=self.restore(reopened)
         self.assertEqual(count,1)
-        self.assertEqual(vault.bindings_count_by_host(),1)
-        self.assertEqual(next(iter(vault._slots.values())).token.decode("ascii"),SECRET)
+        self.assertEqual(header,"Bearer "+SECRET)
         self.assertNotIn(SECRET,repr(reopened.metadata_by_host()))
         self.assertNotIn(SECRET,self.db.read_bytes().decode("latin1"))
         with sqlite3.connect(self.db) as db:
@@ -172,8 +181,8 @@ class CoreAeadSealedCredentialTests(unittest.TestCase):
                 bearer_token=SECRET,expires_at=int(time.time())+3600,
                 authorized_actor="alice",user_confirmed=True,
             )
-        _,vault=self.restore()
-        self.assertEqual(next(iter(vault._slots.values())).token.decode("ascii"),ROTATED)
+        _,header=self.restore()
+        self.assertEqual(header,"Bearer "+ROTATED)
         self.assertNotIn(ROTATED,self.db.read_bytes().decode("latin1"))
 
     def test_revoke_or_retire_generation_does_not_restore_token(self):
