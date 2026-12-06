@@ -91,7 +91,22 @@ class CoreSignedWitAccessGateway:
         owner_csrf_host_key:bytes,
         explicit_development_opt_in:bool=False,
         selected_inventory:object|None=None,
+        owner_assignment_flow:object|None=None,
     )->None:
+        if owner_assignment_flow is not None:
+            from .plugin_signed_wit_owner_assignment_v10 import (
+                CoreSignedWitOwnerAssignmentFlow,
+            )
+            if (
+                not isinstance(owner_assignment_flow,CoreSignedWitOwnerAssignmentFlow)
+                or selected_inventory is None
+                or owner_assignment_flow._inventory is not selected_inventory
+                or owner_assignment_flow._admin is not admin_flow
+                or owner_assignment_flow._authority is not bridge._authority
+            ):
+                raise TypeError(
+                    "authenticated original Core resource owner ACL lifecycle must share exact signed WIT policy"
+                )
         if selected_inventory is not None:
             from .plugin_signed_wit_host_resource_inventory_v10 import (
                 CoreSignedWitHostResourceInventory,
@@ -156,6 +171,7 @@ class CoreSignedWitAccessGateway:
             allowed_origin=allowed_origin,
             csrf_host_key=admin_csrf_host_key,
             selected_inventory=selected_inventory,
+            owner_assignment_flow=owner_assignment_flow,
         )
         self._owner=CoreSignedWitOwnerConsentWSGI(
             flow=owner_flow,
