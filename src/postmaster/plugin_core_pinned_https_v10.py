@@ -21,6 +21,9 @@ import ssl
 from .plugin_core_egress_policy_v10 import (
     CoreEgressPolicyPlanner, EgressDenied, _Pending, _check_json,
 )
+from .plugin_core_egress_credentials_v10 import (
+    CoreBearerCredentialVault, EgressCredentialDenied,
+)
 
 _MAX_ADDRESSES=16
 _MAX_HEADERS=32
@@ -175,7 +178,9 @@ class CorePinnedHttpsTransport:
             raise CoreHttpsTransportDenied("invalid or unbounded external JSON") from exc
 
     def execute_by_host(self, *, planner: CoreEgressPolicyPlanner,
-                        lease: str) -> CoreHttpsResponse:
+                        lease: str,
+                        credential_vault: CoreBearerCredentialVault | None = None,
+                        ) -> CoreHttpsResponse:
         """A trusted Core caller alone can authorize network effects.
 
         Transport execution is not atomic with remote effects: authority is
@@ -187,6 +192,15 @@ class CorePinnedHttpsTransport:
         if not isinstance(pending,_Pending):
             raise CoreHttpsTransportDenied("untrusted HTTPS execution scope")
         endpoint=pending.endpoint
+        credential_revision=None
+        # No DNS/TLS connection can be attempted if a host-reviewed Bearer
+        # endpoint lacks its exact generation-bound Core credential.
+        if endpoint.auth_mode=="bearer":
+            if not isinstance(credential_vault,CoreBearerCredentialVault):
+                raise EgressCredentialDenied("Core credential required before network I/O")
+            credential_revision=credential_vault._preflight_by_host(pending)
+        elif credential_vault is not None:
+            raise CoreHttpsTransportDenied("anonymous endpoint cannot receive credentials")
         # The schema was host-validated at registration; never use arbitrary
         # guest URLs or an externally supplied plan struct.
         hostname=endpoint.origin.removeprefix("https://")
@@ -195,6 +209,9 @@ class CorePinnedHttpsTransport:
         planner._verify_live_transport_by_host(pending)
         pinned_ip=_resolve_pinned(hostname)
         planner._verify_live_transport_by_host(pending)
+        if credential_revision is not None:
+            assert credential_vault is not None
+            credential_vault._assert_current_by_host(pending,credential_revision)
 
         ctx=ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
         ctx.minimum_version=ssl.TLSVersion.TLSv1_2
@@ -212,19 +229,36 @@ class CorePinnedHttpsTransport:
             # this handshake to complete before the final pre-send ACL check.
             connection.connect()
             planner._verify_live_transport_by_host(pending)
-            connection.putrequest(
-                endpoint.method,endpoint.path,
-                skip_host=True,skip_accept_encoding=True,
-            )
-            connection.putheader("Host",hostname)
-            connection.putheader("Accept","application/json")
-            connection.putheader("Connection","close")
-            connection.putheader("Cache-Control","no-store")
-            body=pending.body_json if endpoint.method=="POST" else None
-            if endpoint.method=="POST":
-                connection.putheader("Content-Type","application/json")
-                connection.putheader("Content-Length",str(len(pending.body_json)))
-            connection.endheaders(body)
+            def send_approved(authorization: str | None) -> None:
+                # Final broker ACL/session/grant check at this exact
+                # credential/send boundary. No guest-controlled headers.
+                planner._verify_live_transport_by_host(pending)
+                connection.putrequest(
+                    endpoint.method,endpoint.path,
+                    skip_host=True,skip_accept_encoding=True,
+                )
+                connection.putheader("Host",hostname)
+                connection.putheader("Accept","application/json")
+                connection.putheader("Connection","close")
+                connection.putheader("Cache-Control","no-store")
+                body=pending.body_json if endpoint.method=="POST" else None
+                if endpoint.method=="POST":
+                    connection.putheader("Content-Type","application/json")
+                    connection.putheader("Content-Length",str(len(pending.body_json)))
+                if authorization is not None:
+                    connection.putheader("Authorization",authorization)
+                connection.endheaders(body)
+            if credential_revision is not None:
+                assert credential_vault is not None
+                # Holding the volatile vault lock across this one bounded
+                # send prevents token rotation/revocation halfway through
+                # HTTP header writing. Remote-effect atomicity still cannot
+                # be guaranteed by a local SQLite transaction.
+                credential_vault._send_with_current_by_host(
+                    pending,credential_revision,send_approved,
+                )
+            else:
+                send_approved(None)
             response=connection.getresponse()
             status=response.status
             headers=response.getheaders()
@@ -262,7 +296,9 @@ class CorePinnedHttpsTransport:
                 status=status,
                 json_value=self._checked_json(raw),
             )
-        except CoreHttpsTransportDenied:
+        except EgressDenied:
+            # Credential/grant revocations subclass PermissionError/OSError.
+            # Do NOT reclassify a denied authority as a network failure.
             raise
         except (OSError,TimeoutError,ssl.SSLError,http.client.HTTPException,
                 ValueError,RuntimeError) as exc:

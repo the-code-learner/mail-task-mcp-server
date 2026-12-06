@@ -52,6 +52,7 @@ class CoreHttpsDestination:
     path: str
     method: str = "GET"
     max_body_bytes: int = 4096
+    auth_mode: str = "none"  # host-reviewed: none or bearer; never plugin-selected
 
     def __post_init__(self) -> None:
         if type(self.resource_id) is not str or not _DEST.fullmatch(self.resource_id):
@@ -95,6 +96,8 @@ class CoreHttpsDestination:
             raise ValueError("single fixed, unambiguous endpoint path required")
         if self.method not in ("GET","POST") or type(self.method) is not str:
             raise ValueError("fixed GET or POST operation required")
+        if type(self.auth_mode) is not str or self.auth_mode not in ("none","bearer"):
+            raise ValueError("fixed reviewed HTTPS authentication policy required")
         if (type(self.max_body_bytes) is not int
             or not 1<=self.max_body_bytes<=_MAX_BODY):
             raise ValueError("bounded outbound request body required")
