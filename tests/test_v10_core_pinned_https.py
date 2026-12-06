@@ -76,8 +76,8 @@ class FakeConnection:
 
     def connect(self):
         self.events.append(("connect",self.pinned_ip))
-        if self.on_connect:
-            self.on_connect()
+        if type(self).on_connect:
+            type(self).on_connect()
 
     def putrequest(self,method,path,**options):
         self.events.append(("request",method,path,options))
