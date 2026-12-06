@@ -251,6 +251,48 @@ class CoreEgressPlannerTests(unittest.TestCase):
         self.assertEqual(sum(x is not None for x in outcomes),1)
         self.assertEqual(self.planner.pending_count_by_host(),0)
 
+    def test_host_can_abort_plan_without_grant_or_network_side_effect(self):
+        self.allow("linkedin_api")
+        token=self.prepare()
+        self.assertTrue(self.planner.abort_by_host(token))
+        self.assertFalse(self.planner.abort_by_host(token))
+        with self.assertRaises(EgressDenied):
+            self.planner.finalize_by_host(token)
+        self.assertEqual(self.planner.pending_count_by_host(),0)
+
+    def test_endpoint_retirement_purges_all_its_pending_plans(self):
+        self.allow("linkedin_api")
+        self.allow("whatsapp_api")
+        a=self.prepare()
+        b=self.prepare()
+        c=self.prepare("whatsapp_api",payload={"recipient":"demo"})
+        self.assertEqual(self.planner.pending_count_by_host(),3)
+        self.planner.retire_by_host(
+            tenant_id="tenant-a",destination_id="linkedin_api",
+            authorized_actor="alice",user_confirmed=True,
+        )
+        self.assertEqual(self.planner.pending_count_by_host(),1)
+        for lease in (a,b):
+            with self.assertRaises(EgressDenied):
+                self.planner.finalize_by_host(lease)
+        self.assertEqual(self.planner.finalize_by_host(c).destination_id,
+                         "whatsapp_api")
+
+    def test_retired_generation_cancels_only_its_exact_pending_plans(self):
+        self.allow("linkedin_api")
+        a=self.prepare()
+        b=self.prepare()
+        self.assertEqual(self.planner.retire_installation_by_host(
+            tenant_id="tenant-a",artifact=ART,generation=3,
+        ),0)
+        self.assertEqual(self.planner.pending_count_by_host(),2)
+        self.assertEqual(self.planner.retire_installation_by_host(
+            tenant_id="tenant-a",artifact=ART,generation=4,
+        ),2)
+        for lease in (a,b):
+            with self.assertRaises(EgressDenied):
+                self.planner.finalize_by_host(lease)
+
     def test_module_cannot_issue_http_requests(self):
         src=(Path(__file__).parents[1]/
              "src/postmaster/plugin_core_egress_policy_v10.py").read_text()
