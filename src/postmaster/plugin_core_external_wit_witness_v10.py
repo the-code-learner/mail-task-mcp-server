@@ -9,6 +9,7 @@ the latest (audit sequence, authenticated audit-chain head).
 No default local witness is provided. Production integration must supply
 a trusted remote KMS/HSM/transactional witness implementing compare-and-set
 durably and linearly, including its own authentication/authorization.
+The external provider must be strongly consistent across all Core workers.
 Ordinary filesystem copies, a second SQLite file on the same host, or a
 process-local dictionary are NOT production anti-rollback protection.
 
