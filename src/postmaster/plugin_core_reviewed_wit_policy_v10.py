@@ -101,6 +101,9 @@ class CoreReviewedSignedWitPolicy:
             or type(tenant_id) is not str
             or not TENANT_RE.fullmatch(tenant_id)
             or caller.tenant_id!=tenant_id
+            or type(caller.principal_id) is not str
+            or not caller.principal_id
+            or caller.principal_id.startswith("plugin:")
             or host_authenticated is not True
             or host_is_administrator is not True
             or user_confirmed is not True
