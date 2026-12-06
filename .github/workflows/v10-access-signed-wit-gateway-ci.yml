@@ -1,0 +1,69 @@
+name: v10 opt-in verified Access WSGI for signed WIT publisher/owner pages (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
+      - 'tests/test_v10_signed_wit_access_gateway.py'
+      - 'docs/v10-verified-access-wit-browser-gateway.md'
+      - '.github/workflows/v10-access-signed-wit-gateway-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-access-signed-wit-gateway-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-access-browser:
+    name: RS256 JWKS Cloudflare Access + original Core session for both real owner/admin WSGI pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ephemeral RS256 Access and Ed25519 publisher test keys dependency
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Syntax, trusted opt-in and never registered on production
+        run: |
+          python -m py_compile src/postmaster/plugin_signed_wit_access_gateway_v10.py tests/test_v10_signed_wit_access_gateway.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_signed_wit_access_gateway_v10.py").read_text()
+          for value in ("CoreAccessSessionBridge",
+                        "CoreWitAdminConsoleWSGI",
+                        "CoreSignedWitOwnerConsentWSGI",
+                        "explicit_development_opt_in",
+                        "HTTP_CF_ACCESS_JWT_ASSERTION",
+                        "_IDENTITY_MARKER=object()",
+                        "CoreRequestIdentity",
+                        "self._bridge.authenticate_headers(",
+                        "self._owner=CoreSignedWitOwnerConsentWSGI(",
+                        "self._admin=CoreWitAdminConsoleWSGI(",
+                        "self._authenticate(protected)",
+                        "hmac.compare_digest(admin_csrf_host_key,owner_csrf_host_key)"):
+              assert value in code,value
+          for forbidden in ("HTTP_AUTHORIZATION", "REMOTE_USER",
+                            "set_actor_access_by_host(", "grant_by_host(",
+                            "app.route(", "FastAPI(", "add_tool(",
+                            "socket.create_connection(", "subprocess.Popen(",
+                            "eval("):
+              assert forbidden not in code,forbidden
+          for prod in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_signed_wit_access_gateway_v10" not in Path(prod).read_text()
+          PY
+      - name: Real ephemeral CF RSA signing of both WSGI admin+owner pages, one owner grant and key revocation
+        run: python -m unittest discover -s tests -p 'test_v10_signed_wit_access_gateway.py' -v
+      - name: Original Access/JWKS session, per-resource owner browser, publisher console and selected broker regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_access_jwt_auth.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_owner_consent_web.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_admin_console.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_owner_grant_flow.py' -v
