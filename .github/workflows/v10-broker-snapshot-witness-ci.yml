@@ -1,0 +1,54 @@
+name: v10 full Permission Broker external anti-rollback witness (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_broker_witness_v10.py'
+      - 'src/postmaster/plugin_atomic_permission_v10.py'
+      - 'tests/test_v10_broker_external_snapshot_witness.py'
+      - 'docs/v10-broker-external-snapshot-witness.md'
+      - '.github/workflows/v10-broker-snapshot-witness-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-broker-snapshot-witness-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  whole-broker-antirollback:
+    name: Whole-Broker Core snapshot rollback, revocation and atomic domain fences
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile opt-in security paths
+        run: |
+          python -m py_compile src/postmaster/plugin_core_broker_witness_v10.py
+          python -m py_compile src/postmaster/plugin_atomic_permission_v10.py
+          python -m py_compile tests/test_v10_broker_external_snapshot_witness.py
+      - name: Real SQLite snapshot integrity and fail-closed witness regression
+        run: python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_broker_external_snapshot_witness.py' -v
+      - name: Original broker, authority and scoped grant compatibility
+        run: |
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_plugin_permissions.py' -v
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_atomic_permission.py' -v
+      - name: Explicitly keep v9 production unmodified
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          for p in (Path("src/postmaster/server.py"),
+                    Path("src/postmaster/runtime.py"),
+                    Path("postmaster-mcp.yml")):
+              if p.exists():
+                  assert "WitnessedPermissionBroker" not in p.read_text(),p
+          PY
