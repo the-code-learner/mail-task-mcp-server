@@ -13,7 +13,7 @@ import { DurableObject } from 'cloudflare:workers';
  */
 const CONFIG = Object.freeze({
   sourceSha: '18f60a9a32eef1e94ffc2d1cea2698d720f23d39',
-  sourceBranch: 'ci/v10-kaggle-cpu-t4-offload-manual-only',
+  sourceBranch: 'ci/v10-kaggle-approved-test-18f60a9',
   sourceRepository: 'the-code-learner/mail-task-mcp-server',
   sourceFile: 'ci/kaggle/kernel-template.py',
   cron: '0 * * * *',

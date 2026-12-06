@@ -6,7 +6,7 @@ Actions. It does NOT run on or administer the existing Postmaster v9 deployment.
 
 Worker script: \`postmaster-v10-kaggle-autolaunch\`.
 Dedicated D1 binding: \`RUN_DB\`, database \`postmaster-v10-kaggle-launches\`.
-Cloudflare Cron: hourly at minute zero, UTC; D1 limits each profile to one
+Cloudflare SQLite Durable Object alarm: hourly after one-time arming; D1 limits each profile to one
 attempt per 24-hour window and caps GPU reservations at 30 hours total.
 
 After creation, add two **encrypted Worker secrets** in the Cloudflare dashboard:
@@ -50,3 +50,12 @@ The code's \`export default.fetch()\` always returns 404; no public boot,
 secret inspection or launch capability is left in the final Worker.
 The \`MODAL_TOKEN_ID\` and \`MODAL_TOKEN_SECRET\` bindings, if created, are not
 used anywhere in the class or scheduler.
+
+## Immutable Kaggle source ref
+
+The Kaggle notebook checks its complete checkout SHA. The autonomous runner
+uses separate branch `ci/v10-kaggle-approved-test-18f60a9` pinned to commit
+`18f60a9a32eef1e94ffc2d1cea2698d720f23d39`, not the moving
+development branch. Moving that pinned branch causes a safe SHA-mismatch
+failure rather than silently testing different code. The Cron quota is not
+used; alarm state persists after worker redeployments.
