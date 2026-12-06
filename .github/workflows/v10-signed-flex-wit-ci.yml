@@ -1,0 +1,94 @@
+name: v10 signed WIT contract v2 bounded 3-8 scalar services with real Wasmtime (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/src/flex_wit.rs'
+      - 'plugin-runner/src/flex_ipc.rs'
+      - 'plugin-runner/fixtures/core-flex-three-slot.wat'
+      - 'plugin-runner/src/lib.rs'
+      - 'plugin-runner/src/ipc.rs'
+      - 'plugin-runner/src/main.rs'
+      - 'src/postmaster/plugin_core_wit_import_catalog_v10.py'
+      - 'src/postmaster/plugin_runner_flex_ipc_v10.py'
+      - 'src/postmaster/plugin_signed_bounded_wit_v10.py'
+      - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
+      - 'tests/test_v10_signed_bounded_wit.py'
+      - '.github/workflows/v10-signed-flex-wit-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-flex-wit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-flex:
+    name: 3 real Wasmtime WIT imports, four original Core grants, signed contract and 8-slot bounds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Install only ephemeral Ed25519/TLS certificate dependency
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Compile Core flex WIT protocol and enforce no production switch
+        run: |
+          python -m py_compile src/postmaster/plugin_runner_flex_ipc_v10.py src/postmaster/plugin_signed_bounded_wit_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py src/postmaster/plugin_core_wit_import_catalog_v10.py tests/test_v10_signed_bounded_wit.py
+          python - <<'PY'
+          from pathlib import Path
+          lib=Path("plugin-runner/src/flex_wit.rs").read_text()
+          wire=Path("plugin-runner/src/flex_ipc.rs").read_text()
+          for value in ("MAX_FLEX_SLOTS: usize = 8","MAX_FLEX_SLOTS",
+                        "seen:[false;MAX_FLEX_SLOTS]",
+                        "validate_flex_abi","invoke_flex_services",
+                        "guest omitted","duplicate signed WIT scalar import"):
+              assert value in lib,value
+          for value in ("peer_uid(","pinned_digest",
+                        "manifest_sha256","validate_manifest_guard",
+                        "parse_maxima","signed-bounded-core-services-only"):
+              assert value in wire,value
+          core=Path("src/postmaster/plugin_signed_bounded_wit_v10.py").read_text()
+          for value in ("catalog.assert_current",
+                        "services.open_by_host",
+                        "services.call_from_runner",
+                        "services.finish_by_host",
+                        "self.services.close_by_host(context)",
+                        "_ProviderReadReceipt","_FieldReadReceipt"):
+              assert value in core,value
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_signed_bounded_wit_v10" not in Path(production).read_text()
+              assert "plugin_runner_flex_ipc_v10" not in Path(production).read_text()
+          PY
+      - name: Synthetic Core 4 grants and WIT contract canonical/permission regressions
+        run: python -m unittest discover -s tests -p 'test_v10_signed_bounded_wit.py' -v
+      - name: Actual Rust Component Model compile, 3-8 slot bounds and IPC unit tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build signed-development Wasmtime Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: REAL Ed25519 signed 3-slot WASM artifact -> Runner -> 3 WIT Core imports
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_bounded_wit.py' -v
+      - name: Earlier real signed WIT provider, contacts-only WIT and local TLS regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_mixed_provider_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_real_tls.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
+          python -m unittest discover -s tests -p 'test_v10_versioned_wit_import_catalog.py' -v
