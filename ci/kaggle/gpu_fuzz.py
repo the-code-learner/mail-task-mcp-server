@@ -122,6 +122,8 @@ def core_edge_cases():
         b'[]',
         b'null',
         b'{"sequence":NaN}',
+        b'{"sequence":Infinity}',
+        b'{"sequence":-Infinity}',
     ):
         try:
             _decode_json(raw)

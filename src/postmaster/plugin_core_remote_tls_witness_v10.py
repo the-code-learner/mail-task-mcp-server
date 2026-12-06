@@ -31,9 +31,18 @@ def _unique_pairs(pairs):
     return result
 
 
+def _reject_json_constant(value: str):
+    # Python json.loads accepts NaN/Infinity as a nonstandard extension.
+    # A cross-language authenticated witness must require exact RFC JSON.
+    raise ValueError("nonfinite JSON constant")
+
+
 def _decode_json(raw: bytes) -> dict:
     try:
-        obj = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+        obj = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_json_constant,
+        )
         if type(obj) is not dict:
             raise ValueError("expected object")
         return obj
