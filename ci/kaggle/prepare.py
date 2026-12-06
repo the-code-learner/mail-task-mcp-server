@@ -46,12 +46,15 @@ def prepare(*, owner: str, branch: str, sha: str, mode: str) -> Path:
         "is_private": True,
         "enable_gpu": mode == "t4",
         "enable_internet": True,
-        "machine_shape": "NvidiaTeslaT4" if mode == "t4" else "",
         "dataset_sources": [],
         "competition_sources": [],
         "kernel_sources": [],
         "model_sources": [],
     }
+    # machine_shape is not a blank string on CPU-only kernels; omit the
+    # accelerator key entirely unless a real Kaggle T4 was selected.
+    if mode == "t4":
+        metadata["machine_shape"] = "NvidiaTeslaT4"
     (generated / "kernel-metadata.json").write_text(
         json.dumps(metadata, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
