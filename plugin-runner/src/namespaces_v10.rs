@@ -44,8 +44,9 @@ pub fn enter_if_requested() -> Result<bool> {
                 std::io::Error::last_os_error(),
             )));
         }
-        // Root inside a NEW private user namespace maps only to the original
-        // unprivileged host UID/GID. Host credentials are not modified.
+        // Keep the SAME nonroot numeric UID/GID inside and outside the
+        // namespace: Unix SO_PEERCRED and owned IPC dir remain consistent.
+        // Never map namespace UID 0 to a host identity.
         // setgroups=deny must precede writing gid_map for an unprivileged user.
         std::fs::write("/proc/self/setgroups", "deny\n")
             .map_err(|_| Error::msg("cannot deny namespaced setgroups"))?;
