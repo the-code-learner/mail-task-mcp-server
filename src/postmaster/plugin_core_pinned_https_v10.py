@@ -209,6 +209,9 @@ class CorePinnedHttpsTransport:
         planner._verify_live_transport_by_host(pending)
         pinned_ip=_resolve_pinned(hostname)
         planner._verify_live_transport_by_host(pending)
+        if credential_revision is not None:
+            assert credential_vault is not None
+            credential_vault._assert_current_by_host(pending,credential_revision)
 
         ctx=ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
         ctx.minimum_version=ssl.TLSVersion.TLSv1_2
