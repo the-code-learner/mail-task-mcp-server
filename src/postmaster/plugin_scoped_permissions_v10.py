@@ -211,6 +211,72 @@ class ScopedPermissionBroker:
                 ),
             )
 
+    def verify_decision_under_broker_fence(
+        self, db: sqlite3.Connection,
+        decision: ScopedPermissionDecision,
+        request: PermissionRequest,
+    ) -> None:
+        """Revalidate the *original* grant row under broker BEGIN IMMEDIATE.
+
+        For pure proposal results which have no Core domain mutation, this is
+        a per-tenant, per-incarnation revocation barrier. The Core separately
+        fences its session/actor ACL/installation snapshot in the same DB
+        transaction. It does NOT make remote/streaming effects atomic.
+        """
+        if (
+            not isinstance(db, sqlite3.Connection) or not db.in_transaction
+            or not isinstance(decision, ScopedPermissionDecision)
+            or not isinstance(request, PermissionRequest)
+            or not isinstance(decision.installation, ScopedInstallation)
+            or type(decision.grant_id) is not int or decision.grant_id < 1
+            or decision.service != request.service
+            or decision.operation != request.operation
+            or decision.resource_id != request.resource_id
+        ):
+            raise PluginPermissionDenied("invalid fenced scoped grant decision")
+        identity = decision.installation
+        _assert_active(db, identity)
+        row = db.execute(
+            """SELECT tenant_id, installation_id, plugin_id,
+                      artifact_sha256, generation, service, operation,
+                      scope, visibility, allowed_resources, revoked_at,
+                      expires_at
+               FROM v10_scoped_plugin_grants WHERE id=?""",
+            (decision.grant_id,),
+        ).fetchone()
+        if (
+            row is None
+            or row["tenant_id"] != identity.tenant_id
+            or row["installation_id"] != identity.installation_id
+            or row["plugin_id"] != identity.plugin_id
+            or row["artifact_sha256"] != identity.artifact_sha256
+            or row["generation"] != identity.generation
+            or row["service"] != request.service
+            or row["operation"] != request.operation
+            or row["scope"] != decision.scope
+            or row["visibility"] != decision.visibility
+            or row["revoked_at"] is not None
+            or (row["expires_at"] is not None
+                and row["expires_at"] <= int(time.time()))
+        ):
+            raise PluginPermissionDenied("scoped grant revoked or replaced")
+        try:
+            resources = json.loads(row["allowed_resources"])
+        except (ValueError, TypeError) as exc:
+            raise PluginPermissionDenied("invalid scoped grant allowlist") from exc
+        if row["scope"] == "selected":
+            if (
+                not isinstance(resources, list) or not resources
+                or request.resource_id is None
+                or request.resource_id not in resources
+            ):
+                raise PluginPermissionDenied("Core resource not in scoped allowlist")
+        elif row["scope"] == "all_authorized":
+            if resources != []:
+                raise PluginPermissionDenied("invalid unrestricted resource scope")
+        else:
+            raise PluginPermissionDenied("unsupported scoped grant category")
+
     def authorize(
         self, identity: ScopedInstallation, request: PermissionRequest,
     ) -> ScopedPermissionDecision:
