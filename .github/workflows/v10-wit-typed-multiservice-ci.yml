@@ -1,0 +1,87 @@
+name: v10 typed multi-service WIT imports with separate Core grants (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_multi_wit_service_dispatch_v10.py'
+      - 'src/postmaster/plugin_runner_multiservice_ipc_v10.py'
+      - 'src/postmaster/plugin_core_service_registry_v10.py'
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'src/postmaster/plugin_authority_ledger_v10.py'
+      - 'tests/test_v10_wit_typed_multiservice.py'
+      - '.github/workflows/v10-wit-typed-multiservice-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-typed-multiservice-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: 2 WIT service slots -> separate scoped Core authorization -> actual Wasmtime guest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Static ABI and isolation checks
+        run: |
+          python -m py_compile src/postmaster/plugin_multi_wit_service_dispatch_v10.py src/postmaster/plugin_runner_multiservice_ipc_v10.py tests/test_v10_wit_typed_multiservice.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("plugin-runner/wit/core-multi-service.wit").read_text()
+          assert "read-scalar: func(slot: u32) -> u32" in code
+          assert "import scalar-services;" in code
+          runtime=Path("src/postmaster/plugin_multi_wit_service_dispatch_v10.py").read_text()
+          assert "contacts.priority_view" in runtime and "contacts.list_full" in runtime
+          assert "SqliteAtomicGrantFence" in runtime
+          assert "locked.verify_scoped" in runtime and "locked.verify_authority" in runtime
+          for production in ("src/postmaster/server.py", "src/postmaster/runtime.py"):
+              code=Path(production).read_text()
+              assert "plugin_multi_wit_service_dispatch_v10" not in code
+              assert "plugin_runner_multiservice_ipc_v10" not in code
+          print("Two separately granted WIT Core services, production runtime isolated")
+          PY
+      - name: Core-only separate grants/actor ACL/revocation tests before build
+        run: python -m unittest discover -s tests -p 'test_v10_wit_typed_multiservice.py' -v
+      - name: Compile real Wasmtime Component Model and typed two-service ABI
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Actual nonroot Linux Wasmtime guest chooses two independently permitted services
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_wit_typed_multiservice.py' -v
+      - name: Prior correlated Core service registry + guest WIT + CRM security regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_service_registry_bound_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_guest_wit_core_import.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_contact_read_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_wit_extension_real.py' -v
+          python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Runner still refuses production startup
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0
