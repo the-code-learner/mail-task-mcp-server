@@ -564,6 +564,246 @@ class CoreSignedWitOwnerGrantFlow:
                 ),
             )
 
+    def _active_owner_session_under_fence(
+        self,db:sqlite3.Connection,*,owner:TrustedCaller,session_id:str,
+    )->None:
+        if (
+            not isinstance(owner,TrustedCaller)
+            or not owner.principal_id
+            or owner.principal_id.startswith("plugin:")
+            or type(session_id) is not str
+            or not 32<=len(session_id)<=64
+        ):
+            raise CoreOwnerGrantDenied("authenticated original owner required")
+        row=db.execute(
+            "SELECT expires_at,revoked_at FROM v10_core_sessions "
+            "WHERE tenant_id=? AND principal_id=? AND session_id=?",
+            (owner.tenant_id,owner.principal_id,session_id),
+        ).fetchone()
+        if (
+            row is None or row["revoked_at"] is not None
+            or row["expires_at"]<=int(time.time())
+        ):
+            raise CoreOwnerGrantDenied(
+                "original resource owner Core session expired or revoked"
+            )
+
+    def eligible_requirements_by_host(
+        self,*,owner:TrustedCaller,session_id:str,
+        plan:SignedWitPermissionReview,
+    )->tuple[dict,...]:
+        """Only show requirements for resources actually owned by actor.
+
+        A signed publisher request or host administrator's review does not
+        entitle another principal to discover selected resource IDs.
+        """
+        if (
+            not isinstance(plan,SignedWitPermissionReview)
+            or not isinstance(owner,TrustedCaller)
+            or owner.tenant_id!=plan.tenant_id
+            or plan._reviewed_policy is not self._reviewer._reviewed_policy
+            or plan._reviewed_witness is None
+        ):
+            raise CoreOwnerGrantDenied("unapproved signed resource-owner review")
+        identity=self._identity(plan)
+        with self._reviewer._verifier.trust._lock:
+            self._reviewer.assert_current_by_host(plan)
+            visible=[]
+            with self._scoped._broker._lock,self._scoped._broker._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self._active_owner_session_under_fence(
+                    db,owner=owner,session_id=session_id,
+                )
+                for idx,requirement in enumerate(plan.requirements):
+                    try:
+                        self._checked_owner_under_fence(
+                            db,owner=owner,session_id=session_id,
+                            identity=identity,requirement=requirement,
+                        )
+                    except CoreOwnerGrantDenied:
+                        continue
+                    capability_service,_,capability_operation=(
+                        requirement.capability.rpartition(".")
+                    )
+                    grants=db.execute(
+                        "SELECT id,scope,allowed_resources "
+                        "FROM v10_scoped_plugin_grants WHERE tenant_id=? "
+                        "AND installation_id=? AND plugin_id=? "
+                        "AND artifact_sha256=? AND generation=? "
+                        "AND service=? AND operation=? AND revoked_at IS NULL "
+                        "AND (expires_at IS NULL OR expires_at>?)",
+                        (
+                            identity.tenant_id,identity.installation_id,
+                            identity.plugin_id,identity.artifact_sha256,
+                            identity.generation,capability_service,
+                            capability_operation,int(time.time()),
+                        ),
+                    ).fetchall()
+                    already_authorized=False
+                    for grant in grants:
+                        try:
+                            resources=json.loads(grant["allowed_resources"])
+                        except (TypeError,ValueError):
+                            raise CoreOwnerGrantDenied(
+                                "existing Core selected grant scope invalid"
+                            )
+                        covers=(
+                            grant["scope"]=="all_authorized"
+                            or (grant["scope"]=="selected"
+                                and isinstance(resources,list)
+                                and requirement.resource_id in resources)
+                        )
+                        if (
+                            covers and _owner_consent_still_valid(
+                                db,int(grant["id"]),
+                            )
+                        ):
+                            already_authorized=True
+                            break
+                    # An already authorized requirement belongs in the
+                    # previous-grants section; do not offer a redundant
+                    # consent button that will necessarily be rejected.
+                    if already_authorized:
+                        continue
+                    visible.append({
+                        "index":idx,"capability":requirement.capability,
+                        "resource_id":requirement.resource_id,
+                        "scope":"selected","visibility":requirement.visibility,
+                        "change":requirement.change,
+                        "installation_id":plan.installation_id,
+                        "artifact_sha256":plan.artifact_sha256,
+                        "generation":plan.generation,
+                        "signed_review_digest":plan.review_digest,
+                    })
+            return tuple(visible)
+
+    def owner_consents_by_host(
+        self,*,owner:TrustedCaller,session_id:str,
+    )->tuple[dict,...]:
+        """Owner-only history of their own active grant receipts, no URLs.
+
+        Listing an old consent is allowed even if ownership was transferred
+        or the publisher was blocked, so the owner can still revoke it.
+        Private resource ID is withheld once original owner ACL changes.
+        """
+        with self._scoped._broker._lock,self._scoped._broker._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._active_owner_session_under_fence(
+                db,owner=owner,session_id=session_id,
+            )
+            rows=db.execute(
+                "SELECT c.grant_id,c.owner_principal_id,c.resource_id,"
+                "c.owner_acl_revision,c.capability AS owner_capability,"
+                "c.signed_review_digest,g.tenant_id,g.plugin_id,"
+                "g.installation_id,g.artifact_sha256,g.generation,"
+                "g.service,g.operation,g.visibility,g.expires_at,"
+                "g.revoked_at "
+                "FROM v10_scoped_owner_consent AS c "
+                "JOIN v10_scoped_plugin_grants AS g ON g.id=c.grant_id "
+                "WHERE c.tenant_id=? AND c.owner_principal_id=? "
+                "AND g.revoked_at IS NULL "
+                "ORDER BY c.grant_id DESC LIMIT 257",
+                (owner.tenant_id,owner.principal_id),
+            ).fetchall()
+            if len(rows)>256:
+                raise CoreOwnerGrantDenied(
+                    "too many individual signed owner consents to display"
+                )
+            display=[]
+            for row in rows:
+                acl=db.execute(
+                    "SELECT allowed,revision FROM v10_actor_resource_acl "
+                    "WHERE tenant_id=? AND principal_id=? AND resource_id=? "
+                    "AND capability=?",
+                    (
+                        owner.tenant_id,owner.principal_id,
+                        row["resource_id"],row["owner_capability"],
+                    ),
+                ).fetchone()
+                still_owned=(
+                    acl is not None and acl["allowed"]==1
+                    and acl["revision"]==row["owner_acl_revision"]
+                )
+                display.append({
+                    "grant_id":row["grant_id"],
+                    "plugin_id":row["plugin_id"],
+                    "installation_id":row["installation_id"],
+                    "generation":row["generation"],
+                    "capability":row["service"]+"."+row["operation"],
+                    "resource_id":row["resource_id"] if still_owned else None,
+                    "owner_acl_current":still_owned,
+                    "visibility":row["visibility"],
+                    "expires_at":row["expires_at"],
+                    "expired":row["expires_at"] is not None
+                        and row["expires_at"]<=int(time.time()),
+                    "signed_review_digest":row["signed_review_digest"],
+                })
+            return tuple(display)
+
+    def revoke_stored_consent_by_host(
+        self,*,owner:TrustedCaller,session_id:str,
+        grant_id:int,displayed_review_digest:str,
+        user_confirmed:bool,
+    )->None:
+        """Revoke an original consent even after signer/installation retires.
+
+        No active Core WIT review is required for a reducing operation.
+        Only the original consenting principal can revoke, with a live
+        session, exact signed digest and explicit confirmation.
+        """
+        if (
+            user_confirmed is not True
+            or type(grant_id) is not int or grant_id<1
+            or type(displayed_review_digest) is not str
+            or len(displayed_review_digest)!=64
+        ):
+            raise CoreOwnerGrantDenied("exact owner grant and confirmation required")
+        with self._scoped._broker._lock,self._scoped._broker._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._active_owner_session_under_fence(
+                db,owner=owner,session_id=session_id,
+            )
+            row=db.execute(
+                "SELECT g.tenant_id,g.installation_id,g.plugin_id,"
+                "g.artifact_sha256,g.generation,c.owner_principal_id,"
+                "c.signed_review_digest FROM v10_scoped_owner_consent AS c "
+                "JOIN v10_scoped_plugin_grants AS g ON c.grant_id=g.id "
+                "WHERE c.grant_id=? AND c.tenant_id=? "
+                "AND g.revoked_at IS NULL",
+                (grant_id,owner.tenant_id),
+            ).fetchone()
+            if (
+                row is None
+                or row["tenant_id"]!=owner.tenant_id
+                or row["owner_principal_id"]!=owner.principal_id
+                or not hmac.compare_digest(
+                    displayed_review_digest,row["signed_review_digest"],
+                )
+            ):
+                raise CoreOwnerGrantDenied(
+                    "original signed resource consent not owned or stale"
+                )
+            now=int(time.time())
+            changed=db.execute(
+                "UPDATE v10_scoped_plugin_grants SET revoked_at=? "
+                "WHERE id=? AND tenant_id=? AND revoked_at IS NULL",
+                (now,grant_id,owner.tenant_id),
+            ).rowcount
+            if changed!=1:
+                raise CoreOwnerGrantDenied("original resource consent already retired")
+            db.execute(
+                "INSERT INTO v10_scoped_permission_audit "
+                "(grant_id,tenant_id,installation_id,plugin_id,"
+                "artifact_sha256,generation,event,actor,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    grant_id,row["tenant_id"],row["installation_id"],
+                    row["plugin_id"],row["artifact_sha256"],
+                    row["generation"],"owner_revoked",
+                    owner.principal_id,now,
+                ),
+            )
+
     def pending_count_by_host(self)->int:
         with self._lock:
             return sum(
