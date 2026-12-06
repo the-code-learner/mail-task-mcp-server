@@ -106,12 +106,32 @@ class CoreReadGatewaySecurity(unittest.TestCase):
         return self.scoped.grant_by_host(
             ScopedInstallation.from_host("tenant-a", self.artifact, 3),
             PermissionRequest("contacts", operation),
-            scope="selected", allowed_resources=resources,
+            scope="selected", visibility="full", allowed_resources=resources,
             authorized_actor="alice", approver=A, user_confirmed=True,
         )
 
     def snapshot(self):
         return self.gateway.read(A, self.artifact, "contact_1")
+
+    def test_none_visibility_and_all_authorized_scope_do_not_release_core_fields(self):
+        installation = ScopedInstallation.from_host("tenant-a", self.artifact, 3)
+        self.scoped.grant_by_host(
+            installation, PermissionRequest("contacts", "list_full"),
+            scope="selected", visibility="none",
+            allowed_resources=("contact_1",),
+            authorized_actor="alice", approver=A, user_confirmed=True,
+        )
+        with self.assertRaises(SurfaceDenied):
+            self.snapshot()
+        self.scoped.grant_by_host(
+            installation, PermissionRequest("contacts", "list_full"),
+            scope="all_authorized", visibility="full",
+            authorized_actor="alice", approver=A, user_confirmed=True,
+        )
+        with self.assertRaises(SurfaceDenied):
+            self.snapshot()
+        self.approve()
+        self.assertEqual(self.snapshot().engagement_level, 4)
 
     def test_explicit_read_grant_required_and_no_unscoped_fallback(self):
         with self.assertRaises(SurfaceDenied):
@@ -266,7 +286,8 @@ class CoreReadGatewaySecurity(unittest.TestCase):
         self.scoped.grant_by_host(
             ScopedInstallation.from_host("tenant-b", self.b_artifact, 3),
             PermissionRequest("contacts", "list_full"),
-            scope="selected", allowed_resources=("contact_b1",),
+            scope="selected", visibility="full",
+            allowed_resources=("contact_b1",),
             authorized_actor="bob", approver=B, user_confirmed=True,
         )
         b_snapshot = gateway.read(B, self.b_artifact, "contact_b1")
@@ -404,7 +425,7 @@ class RealBrokeredContactReadWitTests(unittest.IsolatedAsyncioTestCase):
         return self.scoped.grant_by_host(
             ScopedInstallation.from_host("tenant-a", self.artifact, 3),
             PermissionRequest("contacts", operation),
-            scope="selected", allowed_resources=resources,
+            scope="selected", visibility="full", allowed_resources=resources,
             authorized_actor="alice", approver=A, user_confirmed=True,
         )
 
@@ -428,6 +449,25 @@ class RealBrokeredContactReadWitTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.socket.exists())
 
     async def test_read_grant_missing_denies_before_any_runner_connection(self):
+        with self.assertRaises(SurfaceDenied):
+            await self.evaluate()
+        self.assertFalse(self.socket.exists())
+
+    async def test_broad_or_no_visibility_grant_never_leaks_core_data_to_runner(self):
+        installation = ScopedInstallation.from_host("tenant-a", self.artifact, 3)
+        self.scoped.grant_by_host(
+            installation, PermissionRequest("contacts", "list_full"),
+            scope="selected", allowed_resources=("contact_1",),
+            visibility="none", authorized_actor="alice", approver=A,
+            user_confirmed=True,
+        )
+        with self.assertRaises(SurfaceDenied):
+            await self.evaluate()
+        self.scoped.grant_by_host(
+            installation, PermissionRequest("contacts", "list_full"),
+            scope="all_authorized", visibility="full",
+            authorized_actor="alice", approver=A, user_confirmed=True,
+        )
         with self.assertRaises(SurfaceDenied):
             await self.evaluate()
         self.assertFalse(self.socket.exists())
