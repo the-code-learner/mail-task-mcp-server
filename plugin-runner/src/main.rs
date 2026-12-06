@@ -138,7 +138,10 @@ fn serve_external_signed_wasm(
     // namespace before Rust is permitted to read ANY guest component bytes.
     namespaces_v10::enter_if_requested()?;
     external_worker_os_limits()?;
-    // Core-chosen Landlock exception only for its private Unix IPC path.\n    // No guest component bytes have entered Rust yet.\n    landlock_v10::enforce_if_requested(Path::new(socket))?;\n    // The verified WASM component bytes arrive on a bounded anonymous pipe
+    // Core-chosen Landlock exception only for its private Unix IPC path.
+    // No guest component bytes have entered Rust yet.
+    landlock_v10::enforce_if_requested(Path::new(socket))?;
+    // The verified WASM component bytes arrive on a bounded anonymous pipe
     // owned by Core; do NOT load from a filesystem path after verification.
     let mut input = Vec::new();
     io::stdin()
