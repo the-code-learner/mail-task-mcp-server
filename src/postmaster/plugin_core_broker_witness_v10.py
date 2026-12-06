@@ -231,6 +231,7 @@ class _WitnessedConnection(sqlite3.Connection):
                 self._internal_transaction = False
             self._entered = False
             self._old = None
+            sqlite3.Connection.close(self)
             raise
 
     def execute(self, sql, parameters=(), /):
@@ -335,6 +336,11 @@ class _WitnessedConnection(sqlite3.Connection):
         finally:
             self._entered = False
             self._old = None
+            # A SQLite cursor can otherwise reuse prepared, previously
+            # authorizer-approved SELECT statements after this context.
+            # Make the original connection single-use; all Core callers
+            # already acquire a fresh broker connection per operation.
+            sqlite3.Connection.close(self)
 
 
 class WitnessedPermissionBroker(PermissionBroker):
