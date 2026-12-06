@@ -84,6 +84,7 @@ class CoreContactReadGateway:
         runner_generation: int,
         host_session_for: Callable[[TrustedCaller], str],
         actor_may_read: Callable[[TrustedCaller, str], bool],
+        expected_plugin_id: str = "com.postmaster.extensions",
     ) -> None:
         if (
             not isinstance(contacts, ContactStore)
@@ -96,6 +97,9 @@ class CoreContactReadGateway:
             or type(runner_generation) is not int or runner_generation < 1
             or not callable(host_session_for)
             or not callable(actor_may_read)
+            or expected_plugin_id not in {
+                "com.postmaster.extensions", "com.postmaster.brokered-contact",
+            }
         ):
             raise TypeError("paired Core contact service, ACL and scoped grant broker required")
         self._contacts = contacts
@@ -104,6 +108,7 @@ class CoreContactReadGateway:
         self._generation = runner_generation
         self._session_for = host_session_for
         self._actor_read = actor_may_read
+        self._expected_plugin_id = expected_plugin_id
         self._fence = SqliteAtomicGrantFence(scoped._broker)
 
     def _validate(
@@ -112,7 +117,7 @@ class CoreContactReadGateway:
         if (
             not isinstance(caller, TrustedCaller)
             or not isinstance(artifact, VerifiedArtifact)
-            or artifact.plugin_id != _EXTENSION_PLUGIN
+            or artifact.plugin_id != self._expected_plugin_id
             or not isinstance(contact_id, str)
             or not CONTACT_RE.fullmatch(contact_id)
             or self._actor_read(caller, contact_id) is not True
