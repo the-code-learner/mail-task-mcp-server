@@ -521,7 +521,7 @@ mod tests {
             ).is_err());
         }
         let wrong_wit = wat::parse_str(include_str!("../fixtures/crm-proposal.wat")).unwrap();
-        let wrong_digest = digest(&wrong_wit);
+        let wrong_digest = format!("{:x}", Sha256::digest(&wrong_wit));
         runner.load(VerifiedWasm {
             plugin_id: "com.postmaster.crm",
             installation_id: "inst_crm12345",
