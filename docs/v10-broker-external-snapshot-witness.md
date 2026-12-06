@@ -76,6 +76,30 @@ continue to use the same permission tables and original grant/ACL checks.
 9. Original Core `executescript`/nested `BEGIN IMMEDIATE` do not allow
    non-witnessed commits and only one CAS occurs per changed transaction.
 
+## Actual Rust/Wasmtime, independently authenticated browser and restored broker
+
+`tests/test_v10_broker_witness_real_wasmtime_e2e.py` instantiates the
+**unchanged existing** independently RSA-signed admin/owner Access JWT,
+original WSGI two-stage resource selection and original Core owner ACL
+assignment, five distinct owner WSGI consent grants, Ed25519 signed
+four-import Rust/Wasmtime guest, and the same real Core CRM/HTTPS sources
+from #205. The **only** changed original dependency is the original Core
+PermissionBroker instance, which is now a witnessed subclass.
+
+After one successful guest execution it saves an authentic pre-revocation
+broker SQLite copy, revokes the contact owner's three original grants via
+the real authenticated admin browser, restores the old SQLite image
+(including HMAC history), and attempts a fresh signed Wasmtime execution.
+The original Core must deny the stale restored authorization without an
+additional provider GET; the same remote witness rejects the restored DB
+on a fresh separate Core process/instance.
+
+A separate real Runner test confirms full guest execution is denied with
+no HTTP send when the independent witness is unreachable after five
+otherwise valid owner approvals. These are **actual Rust execution tests**
+on nonroot Linux, not a mock WIT plugin; the remote CAS fake remains
+test-only as above.
+
 The test-only `FakeExternalCAS` is intentionally **not independently
 durable and cannot be deployed**. It is an adversarial simulator of the
 abstract remote interface, not a local replacement for remote KMS/HSM/
