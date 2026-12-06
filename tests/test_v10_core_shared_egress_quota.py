@@ -107,7 +107,7 @@ class SharedSqliteQuotaTests(unittest.TestCase):
             self.effect()
         self.lookup.assert_not_called()
         self.assertEqual(len([
-            ev for ev in FakeConnection.events if ev[0]=="send",
+            ev for ev in FakeConnection.events if ev[0]=="send"
         ]),3)
 
     def test_http_failure_releases_shared_slot_but_counts_against_window(self):
