@@ -144,6 +144,17 @@ class CoreContactReadGateway:
                 caller.tenant_id, artifact, self._generation,
             )
             decision = self._scoped.authorize(installation, request)
+            # Reading an actual Core field is never allowed by an approval
+            # that deliberately requested zero visibility or a broad implicit
+            # all-resources scope. This first adapter requires the user to
+            # select the contact AND explicitly approve full visibility.
+            if (
+                decision.installation != installation
+                or decision.resource_id != contact_id
+                or decision.scope != "selected"
+                or decision.visibility != "full"
+            ):
+                raise SurfaceDenied("explicit selected contact read visibility required")
             # Avoid holding Python broker lock during paired SQLite
             # reservation: the broker writer can otherwise deadlock.
             with self._contacts._lock, self._contacts._db() as db:
@@ -194,6 +205,8 @@ class CoreContactReadGateway:
             or snapshot.decision.service != "contacts"
             or snapshot.decision.operation != _READ_REQUEST
             or snapshot.decision.resource_id != snapshot.contact_id
+            or snapshot.decision.scope != "selected"
+            or snapshot.decision.visibility != "full"
         ):
             raise SurfaceDenied("Core read snapshot does not match scoped grant")
         try:
