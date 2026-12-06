@@ -327,6 +327,9 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
         self.assertNotIn("contact_1",html)
 
     def test_verified_second_tenant_cannot_use_admin_or_owner_A_resources(self):
+        # Both tenants really obtain separately bound original Core sessions;
+        # only tenant-a has the reviewed signed WIT and selected resources.
+        self.assertEqual(self.request(ADMIN)[0],"200 OK")
         second=self.sign(subject="person-2")
         for path in (ADMIN,OWNER_PATH):
             status,html,_=self.request(path,token=second)
