@@ -105,13 +105,14 @@ class CoreAeadSealedCredentialTests(unittest.TestCase):
 
     def test_wrong_host_key_refuses_decrypt_no_plaintext_return(self):
         self.bind()
-        other=CoreAeadSealedCredentialStore(
-            db_path=self.db,host_key=secrets.token_bytes(32),
-            authority=self.auth,
-        )
+        # The authenticated key guard rejects wrong host keys immediately,
+        # before any credential can be decrypted or even queried.
         with self.assertRaises(SealedCredentialDenied):
-            self.restore(other)
-        self.assertNotIn(SECRET,repr(other.metadata_by_host()))
+            CoreAeadSealedCredentialStore(
+                db_path=self.db,host_key=secrets.token_bytes(32),
+                authority=self.auth,
+            )
+        self.assertNotIn(SECRET,repr(self.sealed.metadata_by_host()))
 
     def test_tampering_ciphertext_or_nonce_or_expiry_fails_aead_tag(self):
         for column in ("ciphertext","nonce","expires_at","revision"):
