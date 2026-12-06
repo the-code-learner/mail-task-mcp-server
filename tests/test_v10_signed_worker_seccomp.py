@@ -34,6 +34,8 @@ class RealSignedRunnerSeccompTests(unittest.TestCase):
             "ipv4_socket_denied":True,
             "unix_socket_allowed":True,
             "execve_denied":True,
+            "process_clone_denied":True,
+            "clone3_unavailable":True,
         })
 
     def test_host_test_runner_does_not_inherit_secret_environment(self):
