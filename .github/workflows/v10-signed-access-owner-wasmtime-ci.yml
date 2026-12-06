@@ -59,7 +59,14 @@ jobs:
                         "self.older.fixture.attach_progressive()",
                         "self.base.adapter._runner.invoke_signed=",
                         "FakeConnection.events",
-                        "test_admin_revoke_after_actual_four_guest_imports_before_finalization_fails_closed"):
+                        "test_admin_revoke_after_actual_four_guest_imports_before_finalization_fails_closed",
+                        "CoreWitHostResourceResolver",
+                        "self.source_exists=self.resolver.may_select_by_host",
+                        "test_selected_contact_and_provider_are_real_Core_tenant_resources",
+                        "test_deleted_Core_contact_blocks_signed_admin_resource_selection",
+                        "test_deleted_Core_contact_fences_staged_owner_browser_consent",
+                        "test_real_Core_contact_deleted_after_grants_blocks_new_Rust_guest",
+                        "test_retired_real_provider_destination_blocks_new_Rust_network"):
               assert value in code,value
           for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
               assert "test_v10_signed_access_owner_wasmtime_full_chain" not in Path(production).read_text()
