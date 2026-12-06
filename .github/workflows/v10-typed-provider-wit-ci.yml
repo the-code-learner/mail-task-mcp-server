@@ -1,0 +1,64 @@
+name: v10 typed Core provider service to signed WIT scalar (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_typed_provider_v10.py'
+      - 'src/postmaster/plugin_core_egress_policy_v10.py'
+      - 'tests/test_v10_core_typed_provider_wit.py'
+      - '.github/workflows/v10-typed-provider-wit-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-typed-wit-provider-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  provider:
+    name: Double selected grants and original WIT+HTTP revocation with typed scalar
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install local-only TLS test certificate dependency
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Python syntax and static outbound Core/WIT boundary
+        run: |
+          python -m py_compile src/postmaster/plugin_core_typed_provider_v10.py src/postmaster/plugin_core_egress_policy_v10.py tests/test_v10_core_typed_provider_wit.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_typed_provider_v10.py").read_text()
+          for value in ("CoreInvocationServiceRegistry", "CoreJsonScalarProjection",
+                        "visibility=full", "visibility=none",
+                        "context.authority_ticket.session_id",
+                        "_snapshot_for_host_service_by_host",
+                        "_verify_live_transport_by_host(receipt.pending)",
+                        "deadline+quota", "endpoint.method!=\"GET\"",
+                        "CoreServiceRead("):
+              assert value in code,value
+          assert "import requests" not in code
+          assert "http.client" not in code
+          assert "endheaders(" not in code
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_typed_provider_v10" not in Path(production).read_text()
+          PY
+      - name: Typed fixed WIT provider read with two original selected grants
+        run: python -m unittest discover -s tests -p 'test_v10_core_typed_provider_wit.py' -v
+      - name: Existing WIT Core registry, signed component and permission regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_service_registry_bound_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Existing isolated DNS and strict outbound HTTP regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_https_deadlines.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_pinned_https.py' -v

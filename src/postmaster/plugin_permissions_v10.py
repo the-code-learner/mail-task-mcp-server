@@ -66,6 +66,8 @@ SERVICE_OPERATIONS: dict[str, frozenset[str]] = {
     "tracking.events": frozenset({"summary", "read", "raw_ip", "export"}),
     "structured.tables": frozenset({"schema", "read", "insert", "update", "delete"}),
     "network.http": frozenset({"request", "upload"}),
+    # Strictly typed Core-owned read projection, NOT a generic remote HTTP RPC.
+    "provider": frozenset({"read_scalar"}),
     "mcp.tools": frozenset({"register", "invoke_core"}),
     "webgui": frozenset({"sidebar", "render", "notification"}),
 }
@@ -143,6 +145,12 @@ def _validate_grant(service: str, operation: str, scope: str,
     # URL scheme and method before actual network access.
     if service == "network.http" and scope != "selected":
         raise InvalidPluginPermission("network requires selected destination allowlist")
+    if service == "provider" and (
+        operation != "read_scalar" or scope != "selected" or visibility != "full"
+    ):
+        raise InvalidPluginPermission(
+            "typed provider WIT read requires selected full scalar visibility"
+        )
     # Identity visibility is separate from ability to invoke email functions:
     # e.g. masking an address never grants ability to send.
     if service == "mail.identities":

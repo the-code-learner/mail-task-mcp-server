@@ -321,6 +321,25 @@ class CoreEgressPolicyPlanner:
                 raise EgressDenied("retired HTTPS destination")
             self._recheck(pending)
 
+    def _snapshot_for_host_service_by_host(self, lease: str) -> _Pending:
+        """Core-only snapshot of the ORIGINAL exact grant before HTTP send.
+
+        This immutable context is retained solely for an independently
+        approved typed WIT provider read and revalidated at guest finish.
+        It is not a guest capability and cannot bypass single-use redemption.
+        """
+        if type(lease) is not str or not re.fullmatch(r"[a-f0-9]{32}",lease):
+            raise EgressDenied("unknown Core HTTP service lease")
+        with self._lock:
+            pending=self._pending.get(lease)
+            if pending is None:
+                raise EgressDenied("expired Core HTTP service lease")
+            key=(pending.caller.tenant_id,pending.endpoint.resource_id)
+            if self._destinations.get(key) is not pending.endpoint:
+                raise EgressDenied("Core HTTP service destination retired")
+            self._recheck(pending)
+            return pending
+
     def _redeem_for_transport_by_host(self, lease: str) -> _Pending:
         """Single-use host-only transport claim, not a guest capability."""
         if type(lease) is not str or not re.fullmatch(r"[a-f0-9]{32}",lease):
