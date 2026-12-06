@@ -1,3 +1,5 @@
+import { DurableObject } from 'cloudflare:workers';
+
 /**
  * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
  *
@@ -203,6 +205,42 @@ export async function launchScheduled(event, env) {
   }
   return {state: 'FINISHED', window_slot: slotIndex, results: completed};
 }
+// Uses Cloudflare Durable Object alarms instead of account-limited Cron triggers.
+// After initial one-time arming, no incoming requests or public bootstrap are
+// necessary: the persistent alarm wakes autonomously every hour.
+export class KaggleAlarmClock extends DurableObject {
+  async fetch(request) {
+    if (new URL(request.url).pathname !== '/seed')
+      return new Response('Not found', {status: 404});
+    const old = await this.ctx.storage.getAlarm();
+    if (old === null || old <= Date.now())
+      await this.ctx.storage.setAlarm(Date.now() + 60000);
+    const next = await this.ctx.storage.getAlarm();
+    return new Response(JSON.stringify({
+      armed: next !== null, next_at_ms: next,
+    }), {headers: {'Content-Type': 'application/json'}});
+  }
+
+  async alarm() {
+    let stop = false;
+    try {
+      const result = await launchScheduled({
+        cron: CONFIG.cron, scheduledTime: Date.now(),
+      }, this.env);
+      console.log('v10 Kaggle durable alarm:', JSON.stringify(result));
+      stop = result.state === 'WINDOW_EXPIRED';
+    } catch (error) {
+      console.error('v10 Kaggle durable alarm failed:',
+        error instanceof Error ? error.message : 'untrusted-error');
+    } finally {
+      // DO alarms are at-least-once, not periodic automatically. Re-arm only
+      // while the 120-hour window remains open or credentials are missing.
+      // D1 UNIQUE lease prevents duplicate CPU/T4 submissions on any retry.
+      if (!stop) await this.ctx.storage.setAlarm(Date.now() + 60 * 60 * 1000);
+    }
+  }
+}
+
 export default {
   async fetch() { return new Response('Not found', {status: 404}); },
   async scheduled(event, env, ctx) {

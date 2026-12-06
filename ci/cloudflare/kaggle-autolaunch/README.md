@@ -33,3 +33,20 @@ submission outcomes. No GitHub Actions runs are started by this Worker.
 The first live authorized Kaggle submission is still unverified until the
 account's secrets are entered and the next Cron fires. Review Kaggle results
 and permissions separately; no hostile plugin runtime is being deployed.
+
+## Cloudflare Free plan — Durable Object alarm instead of Cron
+
+This Cloudflare account already uses its five free Cron Triggers. The
+scheduler now uses an **isolated SQLite-backed Durable Object** named
+\`KaggleAlarmClock\` with its own repeating alarm. Cloudflare's documented
+Durable Object alarms do not consume the Cron Trigger quota.
+
+The operator bootstrap occurs only once, **before Kaggle credentials exist**.
+The public Worker route is then removed and workers.dev can be disabled again.
+The Durable Object retains its alarm across Worker code deployments.
+If the 120-hour window expires, the class stops rescheduling itself.
+
+The code's \`export default.fetch()\` always returns 404; no public boot,
+secret inspection or launch capability is left in the final Worker.
+The \`MODAL_TOKEN_ID\` and \`MODAL_TOKEN_SECRET\` bindings, if created, are not
+used anywhere in the class or scheduler.
