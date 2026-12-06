@@ -230,6 +230,25 @@ class SignedWitPublisherKeyConsoleTests(unittest.TestCase):
         self.assertEqual(status,"403 Forbidden")
         self.assertEqual(browser.base.policy.audit_status_by_host()["events"],1)
 
+    def test_existing_unconsumed_stage_fails_after_another_admin_blocks_key(self):
+        browser=self.fixture
+        staged,_=browser.staged()
+        verified=browser.base.verified
+        csrf=browser.csrf()
+        status,_,_=browser.request(
+            "POST","/block-publisher",fields={
+                "csrf":csrf,
+                "installation_id":verified.artifact.installation_id,
+                "artifact_sha256":verified.artifact.artifact_sha256,
+                "confirm":"yes",
+            },
+        )
+        self.assertEqual(status,"200 OK")
+        status,_,_=browser.approve(staged,csrf=csrf)
+        self.assertEqual(status,"403 Forbidden")
+        self.assertEqual(browser.base.policy.audit_status_by_host()["events"],1)
+        self.assertEqual(browser.base.policy.reviewed_count_by_host(),0)
+
 
 if __name__=="__main__":
     unittest.main()
