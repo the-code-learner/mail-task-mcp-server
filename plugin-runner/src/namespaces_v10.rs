@@ -54,7 +54,13 @@ pub fn enter_if_requested() -> Result<bool> {
             .map_err(|_| Error::msg("cannot pin signed namespace host UID mapping"))?;
         std::fs::write("/proc/self/gid_map", format!("{0} {0} 1\n", gid))
             .map_err(|_| Error::msg("cannot pin signed namespace host GID mapping"))?;
-        // Preserve the same nonroot UID/GID visible from both sides of the\n        // Unix IPC socket: a namespace UID zero mapping would break the\n        // exact SO_PEERCRED check and complicate IPC directory ownership.\n        if unsafe {libc::getuid()} != uid || unsafe {libc::geteuid()} != uid\n           || unsafe {libc::getgid()} != gid || unsafe {libc::getegid()} != gid {\n            return Err(Error::msg("unprivileged namespaced identity changed"));\n        }\n        let current_net = std::fs::metadata("/proc/self/ns/net")?.ino();
+        // Preserve nonroot UID/GID on both sides of the Core Unix socket.
+        // UID 0 inside a new user namespace would break SO_PEERCRED.
+        if unsafe {libc::getuid()} != uid || unsafe {libc::geteuid()} != uid
+           || unsafe {libc::getgid()} != gid || unsafe {libc::getegid()} != gid {
+            return Err(Error::msg("unprivileged namespaced identity changed"));
+        }
+        let current_net = std::fs::metadata("/proc/self/ns/net")?.ino();
         if current_net == original_net {
             return Err(Error::msg("kernel did not isolate signed Runner network"));
         }
