@@ -255,6 +255,8 @@ class CoreSignedWitOwnerGrantFlow:
         identity=self._identity(plan)
         with self._reviewer._verifier.trust._lock:
             self._reviewer.assert_current_by_host(plan)
+            if self._selected_inventory is not None:
+                self._selected_inventory.assert_live_resources_by_host(plan)
             with self._scoped._broker._lock,self._scoped._broker._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 if self._selected_inventory is not None:
@@ -305,6 +307,8 @@ class CoreSignedWitOwnerGrantFlow:
             owner=owner,session_id=session_id,request_id=request_id,
         )
         self._reviewer.assert_current_by_host(pending.plan)
+        if self._selected_inventory is not None:
+            self._selected_inventory.assert_live_resources_by_host(pending.plan)
         identity=self._identity(pending.plan)
         with self._scoped._broker._lock,self._scoped._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -362,6 +366,8 @@ class CoreSignedWitOwnerGrantFlow:
             requirement=pending.requirement
             with self._reviewer._verifier.trust._lock:
                 self._reviewer.assert_current_by_host(pending.plan)
+                if self._selected_inventory is not None:
+                    self._selected_inventory.assert_live_resources_by_host(pending.plan)
                 with self._scoped._broker._lock,self._scoped._broker._connect() as db:
                     db.execute("BEGIN IMMEDIATE")
                     if self._selected_inventory is not None:
@@ -630,6 +636,8 @@ class CoreSignedWitOwnerGrantFlow:
         identity=self._identity(plan)
         with self._reviewer._verifier.trust._lock:
             self._reviewer.assert_current_by_host(plan)
+            if self._selected_inventory is not None:
+                self._selected_inventory.assert_live_resources_by_host(plan)
             visible=[]
             with self._scoped._broker._lock,self._scoped._broker._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
