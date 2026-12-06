@@ -342,6 +342,7 @@ class CoreAeadSealedCredentialStore:
         nonce,cipher=self._seal(bearer_token,meta)
         with self._lock,self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_guard(db)
             if db.execute("SELECT COUNT(*) FROM v10_core_sealed_bearer").fetchone()[0]>=_MAX_ROWS:
                 raise SealedCredentialDenied("Core sealed credential capacity exceeded")
             try:
@@ -370,6 +371,7 @@ class CoreAeadSealedCredentialStore:
         nonce,cipher=self._seal(bearer_token,new)
         with self._lock,self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_guard(db)
             result=db.execute("""
                 UPDATE v10_core_sealed_bearer
                 SET revision=?,expires_at=?,nonce=?,ciphertext=?
@@ -395,6 +397,7 @@ class CoreAeadSealedCredentialStore:
         meta=self._metadata(identity,destination_id,expected_revision,0)
         with self._lock,self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_guard(db)
             result=db.execute("""
                 DELETE FROM v10_core_sealed_bearer
                 WHERE tenant_id=? AND plugin_id=? AND installation_id=?
@@ -471,6 +474,7 @@ class CoreAeadSealedCredentialStore:
             raise SealedCredentialDenied("trusted Core sealed send boundary required")
         with self._lock,self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_guard(db)
             metadata,plaintext=self._checked_pending_by_host(pending,db)
             try:
                 if metadata.revision!=expected_revision:
@@ -483,6 +487,108 @@ class CoreAeadSealedCredentialStore:
             finally:
                 CoreBearerCredentialVault._wipe(plaintext)
 
+    @staticmethod
+    def _rewrap_one(
+        *, plaintext:bytearray,
+        metadata:CoreSealedCredentialMetadata,
+        new_cipher:AESGCM,
+    ) -> tuple[bytes,bytes]:
+        """Fresh nonce per row and unchanged signed-scope AAD."""
+        nonce=secrets.token_bytes(_NONCE_BYTES)
+        return nonce,new_cipher.encrypt(nonce,bytes(plaintext),_aad(metadata))
+
+    def rotate_master_key_by_host(
+        self, *, new_host_key:bytes, expected_epoch:int,
+        authorized_actor:str, user_confirmed:bool,
+    ) -> tuple[int,int]:
+        """All-or-nothing SQLite AES-GCM master-key rotation.
+
+        A trusted Core admin provisions the new key via a separate secure
+        host mechanism and distributes it to other Core processes only after
+        this transaction commits. The previous epoch can no longer open DB.
+        """
+        self._approved(authorized_actor,user_confirmed)
+        if type(new_host_key) is not bytes or len(new_host_key)!=32:
+            raise SealedCredentialDenied("new external 32-byte Core master key required")
+        if type(expected_epoch) is not int or expected_epoch<1:
+            raise SealedCredentialDenied("exact Core master key epoch required")
+        new_cipher=AESGCM(new_host_key)
+        with self._lock:
+            try:
+                with self._connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    epoch=self._check_guard(db)
+                    if epoch!=expected_epoch:
+                        raise SealedCredentialDenied("stale Core master key epoch")
+                    next_epoch=epoch+1
+                    if next_epoch>2**62:
+                        raise SealedCredentialDenied("Core master key epoch exhausted")
+                    nonce,guard_cipher=self._make_key_guard(new_cipher,next_epoch)
+                    # Reject reuse of original master key.
+                    try:
+                        self._key.decrypt(
+                            nonce,guard_cipher,
+                            _GUARD_AAD+str(next_epoch).encode("ascii"),
+                        )
+                    except InvalidTag:
+                        pass
+                    else:
+                        raise SealedCredentialDenied("Core master key reuse denied")
+
+                    rows=db.execute("""
+                        SELECT tenant_id,plugin_id,installation_id,
+                               artifact_sha256,generation,destination_id,
+                               revision,expires_at,nonce,ciphertext
+                        FROM v10_core_sealed_bearer
+                        ORDER BY tenant_id,installation_id,generation,destination_id
+                    """).fetchall()
+                    if len(rows)>_MAX_ROWS:
+                        raise SealedCredentialDenied("sealed key rotation row budget exceeded")
+                    for row in rows:
+                        metadata=CoreSealedCredentialMetadata(
+                            row["tenant_id"],row["plugin_id"],row["installation_id"],
+                            row["artifact_sha256"],row["generation"],
+                            row["destination_id"],row["revision"],row["expires_at"],
+                        )
+                        plaintext=self._open(row,metadata)
+                        try:
+                            fresh_nonce,fresh_cipher=self._rewrap_one(
+                                plaintext=plaintext,metadata=metadata,
+                                new_cipher=new_cipher,
+                            )
+                        finally:
+                            CoreBearerCredentialVault._wipe(plaintext)
+                        updated=db.execute("""
+                            UPDATE v10_core_sealed_bearer
+                            SET nonce=?,ciphertext=?
+                            WHERE tenant_id=? AND plugin_id=? AND installation_id=?
+                              AND artifact_sha256=? AND generation=? AND
+                              destination_id=? AND revision=?
+                        """,(fresh_nonce,fresh_cipher)
+                            +self._where(metadata)+(metadata.revision,))
+                        if updated.rowcount!=1:
+                            raise SealedCredentialDenied("sealed row changed during rewrap")
+
+                    changed=db.execute("""
+                        UPDATE v10_core_sealed_key_guard
+                        SET key_epoch=?,nonce=?,ciphertext=? WHERE id=1 AND key_epoch=?
+                    """,(next_epoch,nonce,guard_cipher,epoch))
+                    if changed.rowcount!=1:
+                        raise SealedCredentialDenied("Core master key epoch race")
+                    db.execute("""
+                        INSERT INTO v10_core_sealed_key_rotation_audit(
+                            epoch,rewrapped_count,actor,created_at
+                        ) VALUES (?,?,?,?)
+                    """,(next_epoch,len(rows),authorized_actor,int(time.time())))
+                # The DB has committed; only now switch the local Core key.
+                # Other Core processes must be re-provisioned separately.
+                self._key=new_cipher
+                return next_epoch,len(rows)
+            except SealedCredentialDenied:
+                raise
+            except (sqlite3.Error,InvalidTag,ValueError,TypeError) as exc:
+                raise SealedCredentialDenied("atomic Core master key rotation failed") from exc
+
     def retire_generation_by_host(
         self, *,tenant_id:str,artifact:VerifiedArtifact,generation:int,
         authorized_actor:str,user_confirmed:bool,
@@ -491,6 +597,7 @@ class CoreAeadSealedCredentialStore:
         identity=self._scope(tenant_id,artifact,generation,"all_destinations")
         with self._lock,self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_guard(db)
             rows=db.execute("""
                 SELECT destination_id,revision FROM v10_core_sealed_bearer
                 WHERE tenant_id=? AND plugin_id=? AND installation_id=?
