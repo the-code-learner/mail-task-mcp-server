@@ -235,6 +235,21 @@ class PermissionBroker:
                   actor TEXT NOT NULL,
                   created_at INTEGER NOT NULL
                 );
+                -- Optional v10 resource-owner consent provenance over the
+                -- SAME scoped grant ledger. Runtime authorization must
+                -- recheck original owner ACL revision for consent-backed
+                -- grants, including final decision-fence revalidation.
+                CREATE TABLE IF NOT EXISTS v10_scoped_owner_consent (
+                  grant_id INTEGER PRIMARY KEY,
+                  tenant_id TEXT NOT NULL,
+                  owner_principal_id TEXT NOT NULL,
+                  resource_id TEXT NOT NULL,
+                  capability TEXT NOT NULL,
+                  owner_acl_revision INTEGER NOT NULL CHECK(owner_acl_revision>0),
+                  signed_review_digest TEXT NOT NULL,
+                  request_id TEXT NOT NULL UNIQUE,
+                  created_at INTEGER NOT NULL
+                );
             """)
 
     def _connect(self) -> sqlite3.Connection:

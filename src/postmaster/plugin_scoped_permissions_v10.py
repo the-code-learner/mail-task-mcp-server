@@ -74,6 +74,40 @@ class ScopedPermissionDecision:
     grant_id: int
 
 
+def _owner_consent_still_valid(db: sqlite3.Connection, grant_id: int) -> bool:
+    """Check originally authorized resource owner's exact ACL revision.
+
+    Existing non-owner scoped grants use the unchanged original grant
+    semantics. New consent-backed grants are unusable when the selected
+    resource owner was revoked, transferred or reapproved at another ACL
+    revision, even if a stale WASM guest retains a grant ID.
+    """
+    try:
+        row=db.execute(
+            "SELECT tenant_id,owner_principal_id,resource_id,capability,"
+            "owner_acl_revision FROM v10_scoped_owner_consent WHERE grant_id=?",
+            (grant_id,),
+        ).fetchone()
+        if row is None:
+            return True
+        acl=db.execute(
+            "SELECT allowed,revision FROM v10_actor_resource_acl "
+            "WHERE tenant_id=? AND principal_id=? AND resource_id=? "
+            "AND capability=?",
+            (
+                row["tenant_id"],row["owner_principal_id"],
+                row["resource_id"],row["capability"],
+            ),
+        ).fetchone()
+        return (
+            acl is not None
+            and acl["allowed"]==1
+            and acl["revision"]==row["owner_acl_revision"]
+        )
+    except sqlite3.Error:
+        return False
+
+
 def _active(db: sqlite3.Connection, identity: ScopedInstallation) -> bool:
     row = db.execute(
         """SELECT enabled, generation FROM v10_plugin_installations
@@ -276,6 +310,8 @@ class ScopedPermissionBroker:
                 raise PluginPermissionDenied("invalid unrestricted resource scope")
         else:
             raise PluginPermissionDenied("unsupported scoped grant category")
+        if not _owner_consent_still_valid(db,decision.grant_id):
+            raise PluginPermissionDenied("original resource owner consent is stale or revoked")
 
     def authorize(
         self, identity: ScopedInstallation, request: PermissionRequest,
@@ -299,6 +335,12 @@ class ScopedPermissionBroker:
                     request.service, request.operation, int(time.time()),
                 ),
             ).fetchall()
+            # These decisions are sourced from the SAME broker SQLite
+            # snapshot, never an owner/guest-provided cached permission.
+            rows=[
+                row for row in rows
+                if _owner_consent_still_valid(db,int(row["id"]))
+            ]
         for row in rows:
             try:
                 resources = json.loads(row["allowed_resources"])
