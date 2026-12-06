@@ -18,6 +18,7 @@ import unittest
 from postmaster.plugin_authority_ledger_v10 import (
     AuthorityDenied,
 )
+from postmaster.plugin_core_egress_policy_v10 import EgressDenied
 from postmaster.plugin_core_reviewed_wit_policy_v10 import (
     CoreReviewedSignedWitPolicy,
 )
@@ -167,19 +168,14 @@ def configure_four_slot_host(stack,*,generation:int,synthetic:bool):
 
 def grant_four_plus_network(stack,*,omit:str|None=None):
     """Return original selected user-approved grant IDs for revocation tests."""
-    grants=grant_approved_services(stack,network=omit!="network",
-                                  provider=omit!="provider",
-                                  contact=omit!="contact")
+    grants=grant_approved_services(
+        stack,omit=omit if omit in (
+            "contact","priority","provider","network",
+        ) else None,
+    )
     # Earlier helper grants original engagement/priority/provider/HTTP,
     # including network visibility=none. Add fifth independently approved
     # Core mask view grant, unless host deliberately withheld it.
-    if omit=="priority":
-        stack.scoped.revoke_by_host(
-            ScopedInstallation.from_host("tenant-a",stack.artifact,stack.generation),
-            grants["priority"],authorized_actor="alice",
-            approver=A,user_confirmed=True,
-        )
-        grants.pop("priority")
     if omit!="masked":
         stack.authority.set_actor_access_by_host(
             A,resource_id="contact_1",capability="contacts.list_masked",
@@ -312,7 +308,7 @@ class SyntheticFourSlotWitTests(SetupMixin,PublisherFixture,unittest.IsolatedAsy
             )
             return result
         self.adapter._runner.invoke_signed=revoke
-        with self.assertRaises(Exception):
+        with self.assertRaises(EgressDenied):
             await self.evaluate()
         self.assertEqual(self.services._leases,{})
 
