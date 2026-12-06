@@ -66,7 +66,9 @@ jobs:
                         "test_deleted_Core_contact_blocks_signed_admin_resource_selection",
                         "test_deleted_Core_contact_fences_staged_owner_browser_consent",
                         "test_real_Core_contact_deleted_after_grants_blocks_new_Rust_guest",
-                        "test_retired_real_provider_destination_blocks_new_Rust_network"):
+                        "test_retired_real_provider_destination_blocks_new_Rust_network",
+                        "test_real_Core_contact_deleted_after_Rust_guest_before_final_receipt_is_denied",
+                        "test_real_provider_retired_after_Rust_guest_before_final_receipt_is_denied"):
               assert value in code,value
           for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
               assert "test_v10_signed_access_owner_wasmtime_full_chain" not in Path(production).read_text()
