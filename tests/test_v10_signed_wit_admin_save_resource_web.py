@@ -124,7 +124,7 @@ class VerifiedAdminSelectedWitWebTests(unittest.TestCase):
         )
         self.assertEqual(status,"200 OK")
         self.assertIn("Confirm host-selected resources",page)
-        self.assertIn("No permissions",page)
+        self.assertIn("NOT a user data grant",page)
         match=re.search(
             r'name="review_digest" value="([a-f0-9]{64})"',page,
         )
