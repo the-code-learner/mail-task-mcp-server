@@ -32,6 +32,7 @@ from .plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
 from .plugin_core_wit_import_catalog_v10 import (
     CoreWitImportCatalog, PinnedWitImportContract,
     contact_fixture_manifest, signed_mixed_provider_read_manifest,
+    bounded_three_slot_manifest,
 )
 from .plugin_extension_surfaces_v10 import SurfaceDenied
 from .plugin_runner_multiservice_ipc_v10 import RunnerMultiServiceClient
@@ -64,6 +65,15 @@ class SignedExternalRunnerSession:
             raise SurfaceDenied("external Wasmtime process terminated")
         return RunnerMultiServiceClient(
             self.path, expected_runner_uid=self.uid,
+        )
+
+    def flex_client(self):
+        """Core-only exact signed bounded-v2 WIT IPC; no guest authority."""
+        from .plugin_runner_flex_ipc_v10 import RunnerFlexibleServiceClient
+        if self.process.poll() is not None:
+            raise SurfaceDenied("external Wasmtime process terminated")
+        return RunnerFlexibleServiceClient(
+            self.path,expected_runner_uid=self.uid,
         )
 
     def stop(self) -> None:
@@ -158,6 +168,7 @@ class CoreSignedExternalRunnerLauncher:
             verified.artifact.plugin_id != "com.postmaster.multi-service"
             or verified.wit_contract not in (
                 contact_fixture_manifest(),signed_mixed_provider_read_manifest(),
+                bounded_three_slot_manifest(),
             )
         ):
             raise SignedWasmPackageDenied("external dev Runner WIT fixture contract unsupported")
@@ -182,15 +193,25 @@ class CoreSignedExternalRunnerLauncher:
             # Trusted Core chooses the fixed process confinement policy.
             # No plugin manifest, guest WIT or MCP argument may set it.
             env["POSTMASTER_V10_REQUIRE_LANDLOCK"] = "1"
+        bounded_contract=verified.wit_contract == bounded_three_slot_manifest()
         command = [
             str(self._binary),
-            "--external-component-ipc-smoke",
+            ("--external-flex-component-ipc-smoke"
+             if bounded_contract else "--external-component-ipc-smoke"),
             str(socket_path), str(os.getuid()), str(connections + 1),
             verified.artifact.plugin_id,
             verified.artifact.installation_id,
             verified.artifact.artifact_sha256,
         ]
-        if generation > 1:
+        if bounded_contract:
+            # The signed WIT contract, NOT plugin arguments, determines
+            # exactly which scalar slots and upper bounds Rust may invoke.
+            command.extend((
+                str(generation),verified.wit_contract.digest,
+                "".join(str(entry.max_value)
+                        for entry in verified.wit_contract.imports),
+            ))
+        elif generation > 1:
             command.append(str(generation))
         proc = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -377,6 +398,7 @@ class CoreSignedWasmInstaller:
             # signing a custom WIT import must NOT add new Core authority.
             if verified.wit_contract not in (
                 contact_fixture_manifest(), signed_mixed_provider_read_manifest(),
+                bounded_three_slot_manifest(),
             ):
                 raise SignedWasmPackageDenied("unsupported externally signed WIT contract")
             self._catalog._check_services(verified.wit_contract)
