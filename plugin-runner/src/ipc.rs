@@ -88,6 +88,18 @@ fn reject(code: &str) -> Value {
     json!({"ok":false, "error":code})
 }
 
+fn surface_kind_id(value: &str) -> Option<u32> {
+    match value {
+        "event" => Some(0),
+        "filter" => Some(1),
+        "guard" => Some(2),
+        "service" => Some(3),
+        "provider" => Some(4),
+        "ui_slot" => Some(5),
+        _ => None,
+    }
+}
+
 /// Strict, bounded Core-request handler. Caller UID is authenticated outside
 /// this function, and this function never loads or changes plugin state.
 fn handle(request: &Value, runner: &RunnerEngine) -> Value {
@@ -97,15 +109,20 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
     let operation = o.get("op").and_then(Value::as_str);
     let is_probe = operation == Some("probe");
     let is_proposal = operation == Some("propose");
-    if (!is_probe && !is_proposal)
-        || o.len() != (if is_proposal { 7 } else { 6 })
+    let is_extension = operation == Some("extension");
+    if (!is_probe && !is_proposal && !is_extension)
+        || o.len() != (if is_extension { 8 } else if is_proposal { 7 } else { 6 })
         || o.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
         || o.keys().any(|key| !matches!(
             key.as_str(),
             "v" | "op" | "plugin_id" | "installation_id"
             | "artifact_sha256" | "generation" | "engagement_level"
+            | "surface_kind" | "input_value"
         ))
-        || (is_probe && o.contains_key("engagement_level"))
+        || (is_probe && (o.contains_key("engagement_level")
+            || o.contains_key("surface_kind") || o.contains_key("input_value")))
+        || (is_proposal && (o.contains_key("surface_kind") || o.contains_key("input_value")))
+        || (is_extension && o.contains_key("engagement_level"))
     {
         return reject("invalid_request");
     }
@@ -132,6 +149,30 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
         || installed.generation != generation
     {
         return reject("stale_or_unavailable");
+    }
+    if is_extension {
+        let (Some(kind), Some(value)) = (
+            o.get("surface_kind").and_then(Value::as_str)
+                .and_then(surface_kind_id),
+            o.get("input_value").and_then(Value::as_u64),
+        ) else {
+            return reject("invalid_request");
+        };
+        if value > 7 {
+            return reject("invalid_request");
+        }
+        // Real import-free WIT guest returns ONLY an untrusted bounded scalar.
+        return match runner.invoke_extension(
+            installation_id, artifact_sha256, generation, kind, value as u32,
+        ) {
+            Ok(candidate) => json!({
+                "ok": true,
+                "generation": installed.generation,
+                "extension_value": candidate,
+                "capabilities": "none"
+            }),
+            Err(_) => reject("component_failed"),
+        };
     }
     if is_proposal {
         let Some(level) = o.get("engagement_level").and_then(Value::as_u64) else {
@@ -260,6 +301,59 @@ mod tests {
         let mut wrong_candidate = base.clone();
         wrong_candidate["engagement_level"] = json!(5);
         assert_eq!(handle(&wrong_candidate, &runner)["proposed_priority"], 99);
+    }
+
+    #[test]
+    fn extension_ipc_accepts_only_fixed_kinds_and_bounded_scalar() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let data = wat::parse_str(include_str!("../fixtures/extension-proposal.wat")).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let identity = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.extensions",
+            installation_id: "inst_extensions123",
+            expected_sha256: &digest, component_bytes: &data,
+        }).unwrap();
+        let base = json!({
+            "v":1, "op":"extension",
+            "plugin_id":identity.plugin_id, "installation_id":identity.installation_id,
+            "artifact_sha256":digest, "generation":identity.generation,
+            "surface_kind":"guard", "input_value":3,
+        });
+        assert_eq!(handle(&base, &runner)["extension_value"], 35);
+        assert_eq!(handle(&base, &runner)["capabilities"], "none");
+        for bad in [
+            ("surface_kind", json!("unknown")),
+            ("surface_kind", json!(5)),
+            ("input_value", json!(8)),
+            ("input_value", json!(-1)),
+            ("input_value", json!(true)),
+            ("input_value", json!("3")),
+        ] {
+            let mut mutated = base.clone();
+            mutated[bad.0] = bad.1;
+            assert_eq!(handle(&mutated, &runner)["error"], "invalid_request");
+        }
+        let mut stale = base.clone();
+        stale["generation"] = json!(identity.generation + 1);
+        assert_eq!(handle(&stale, &runner)["error"], "stale_or_unavailable");
+        let mut unrelated = base.clone();
+        unrelated["tenant_id"] = json!("tenant-a");
+        assert_eq!(handle(&unrelated, &runner)["error"], "invalid_request");
+        let mut injected = base.clone();
+        injected["core_grant"] = json!("admin");
+        assert_eq!(handle(&injected, &runner)["error"], "invalid_request");
+        let mut wrong_op = base.clone();
+        wrong_op["op"] = json!("run_guest_as_admin");
+        assert_eq!(handle(&wrong_op, &runner)["error"], "invalid_request");
+        let mut mixed = base.clone();
+        mixed["engagement_level"] = json!(2);
+        assert_eq!(handle(&mixed, &runner)["error"], "invalid_request");
+        // Host-visible success does not confer any mutation authority.
+        for kind in ["event", "filter", "guard", "service", "provider", "ui_slot"] {
+            let mut req = base.clone();
+            req["surface_kind"] = json!(kind);
+            assert!(handle(&req, &runner)["extension_value"].as_u64().unwrap() <= 87);
+        }
     }
 
     #[test]

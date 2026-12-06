@@ -1,6 +1,6 @@
 //! Test-only Runner: explicit guarded socket smoke, no production daemon.
-//! Two fixed *synthetic* components are compiled from local trusted fixtures:
-//! an import-free instantiate probe and a WIT CRM proposal export.
+//! Three fixed *synthetic* components are compiled from local trusted fixtures:
+//! an import-free instantiate probe, CRM proposal and extension WIT exports.
 //! Neither can access host files, network, Core data, grants or secrets.
 use postmaster_plugin_runner::{LoadedPlugin, RunnerEngine, SandboxLimits, VerifiedWasm, ipc};
 use sha2::{Digest, Sha256};
@@ -33,6 +33,18 @@ fn load_crm_fixture(runner: &mut RunnerEngine) -> Result<LoadedPlugin> {
     })
 }
 
+fn load_extension_fixture(runner: &mut RunnerEngine) -> Result<LoadedPlugin> {
+    let bytes = wat::parse_str(include_str!("../fixtures/extension-proposal.wat"))
+        .map_err(|_| Error::msg("invalid trusted development extension WIT fixture"))?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    runner.load(VerifiedWasm {
+        plugin_id: "com.postmaster.extensions",
+        installation_id: "inst_extensions123",
+        expected_sha256: &digest,
+        component_bytes: &bytes,
+    })
+}
+
 fn development_opt_in() -> Result<()> {
     if std::env::var("POSTMASTER_V10_DEV_ONLY").as_deref() != Ok("1") {
         return Err(Error::msg("IPC/WIT smoke requires explicit development-only opt-in"));
@@ -51,6 +63,11 @@ async fn main() -> Result<()> {
             assert_eq!(runner.invoke_proposal(
                 &crm.installation_id, &crm.artifact_sha256, crm.generation, 2
             )?, 3);
+            let extension = load_extension_fixture(&mut runner)?;
+            assert_eq!(runner.invoke_extension(
+                &extension.installation_id, &extension.artifact_sha256,
+                extension.generation, 5, 3,
+            )?, 83);
             runner.tick_epoch();
             assert!(runner.unload_exact("inst_smoke123", &digest));
             println!("Postmaster Rust/Wasmtime foundation: typed WIT self-test succeeded");
@@ -70,12 +87,27 @@ async fn main() -> Result<()> {
             }));
             Ok(())
         }
+        [cmd] if cmd == "--extension-fixture-info" => {
+            development_opt_in()?;
+            let (mut runner, _) = loaded_runner()?;
+            load_crm_fixture(&mut runner)?;
+            let extension = load_extension_fixture(&mut runner)?;
+            println!("{}", serde_json::json!({
+                "plugin_id": extension.plugin_id,
+                "installation_id": extension.installation_id,
+                "artifact_sha256": extension.artifact_sha256,
+                "generation": extension.generation,
+                "supported_kinds": ["event", "filter", "guard", "service", "provider", "ui_slot"]
+            }));
+            Ok(())
+        }
         [cmd, socket, uid, connections] if cmd == "--ipc-smoke" => {
             development_opt_in()?;
             let allowed_uid: u32 = uid.parse().map_err(|_| Error::msg("invalid Core peer UID"))?;
             let count: usize = connections.parse().map_err(|_| Error::msg("invalid smoke connection count"))?;
             let (mut runner, _) = loaded_runner()?;
             load_crm_fixture(&mut runner)?;
+            load_extension_fixture(&mut runner)?;
             ipc::serve_smoke_n(Path::new(socket), allowed_uid, count, &runner)?;
             println!("Development-only local IPC/WIT smoke completed");
             Ok(())

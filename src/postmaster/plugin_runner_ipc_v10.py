@@ -45,18 +45,29 @@ class RunnerProbeClient:
         self, identity: VerifiedArtifact, *,
         runner_generation: int, operation: str,
         engagement_level: int | None = None,
+        surface_kind: str | None = None,
+        input_value: int | None = None,
     ) -> dict:
         if not isinstance(identity, VerifiedArtifact):
             raise ValueError("verified host artifact identity required")
         if type(runner_generation) is not int or runner_generation <= 0:
             raise ValueError("positive runner generation required")
-        if operation not in {"probe", "propose"}:
+        if operation not in {"probe", "propose", "extension"}:
             raise ValueError("unsupported development IPC operation")
         if operation == "propose":
             if type(engagement_level) is not int or not 0 <= engagement_level <= 5:
                 raise ValueError("engagement level must be an integer in [0,5]")
-        elif engagement_level is not None:
-            raise ValueError("probe does not take engagement input")
+            if surface_kind is not None or input_value is not None:
+                raise ValueError("CRM proposal cannot request extension capabilities")
+        elif operation == "extension":
+            if (
+                surface_kind not in {"event", "filter", "guard", "service", "provider", "ui_slot"}
+                or type(input_value) is not int or not 0 <= input_value <= 7
+                or engagement_level is not None
+            ):
+                raise ValueError("bounded typed extension kind and input required")
+        elif engagement_level is not None or surface_kind is not None or input_value is not None:
+            raise ValueError("probe does not take evaluation inputs")
 
         message = {
             "v": PROTOCOL_VERSION,
@@ -68,6 +79,9 @@ class RunnerProbeClient:
         }
         if operation == "propose":
             message["engagement_level"] = engagement_level
+        elif operation == "extension":
+            message["surface_kind"] = surface_kind
+            message["input_value"] = input_value
         request = json.dumps(
             message, sort_keys=True, separators=(",", ":"), allow_nan=False
         ).encode("utf-8") + b"\n"
@@ -149,6 +163,30 @@ class RunnerProbeClient:
         # Do not silently clamp or accept domain-invalid values: the Core
         # service owns priority validation and permission-gated mutations.
         return result["proposed_priority"]
+
+    def evaluate_extension(
+        self, identity: VerifiedArtifact, *,
+        runner_generation: int, surface_kind: str, input_value: int,
+    ) -> int:
+        """Execute six fixed import-free WIT extension kinds.
+
+        Core performs all actor ACL, scoped grant and domain validation.
+        This returns a raw UNTRUSTED proposal scalar, NEVER an action/grant.
+        """
+        result = self._exchange(
+            identity, runner_generation=runner_generation, operation="extension",
+            surface_kind=surface_kind, input_value=input_value,
+        )
+        if (
+            set(result) != {
+                "ok", "generation", "extension_value", "capabilities",
+            }
+            or result["ok"] is not True
+            or type(result["extension_value"]) is not int
+            or not 0 <= result["extension_value"] <= 0xFFFFFFFF
+        ):
+            raise RunnerIPCError("invalid WIT extension response")
+        return result["extension_value"]
 
 
 __all__ = ["RunnerProbeClient", "RunnerIPCError", "RunnerIPCRejected"]
