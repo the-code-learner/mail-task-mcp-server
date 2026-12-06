@@ -380,6 +380,19 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
         ):
             raise DurableWitReviewDenied("Core WIT review row authentication failed")
 
+    def _witness_prepare_by_host(
+        self,db:sqlite3.Connection,*,
+        previous_seq:int,previous_head:str,
+        next_seq:int,next_head:str,
+    )->None:
+        """Base development store has no independent anti-rollback witness.
+
+        The externally witnessed subclass must CAS its independent
+        monotonic authority BEFORE SQLite COMMIT while BEGIN IMMEDIATE
+        still serializes other Core workers. A crash in between fails
+        CLOSED: witness ahead of DB, never silently reusing stale grants.
+        """
+
     def _audit_append(
         self,db:sqlite3.Connection,*,action:str,
         scope:tuple[str,...],review_id:str,actor:str,
@@ -406,6 +419,13 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
         db.execute(
             "UPDATE v10_wit_policy_guard SET seq=?,head=?,mac=? WHERE id=1",
             (seq,mac,self._head_mac(seq,mac)),
+        )
+        # The external witness advances under this live SQLite write lock
+        # and ahead of COMMIT; a crash before COMMIT deliberately requires
+        # manual recovery, not implicit rollback of publisher revocation.
+        self._witness_prepare_by_host(
+            db,previous_seq=seq-1,previous_head=guard["head"],
+            next_seq=seq,next_head=mac,
         )
 
     def _builds(self,verified:VerifiedSignedWasm)->str:
