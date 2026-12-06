@@ -37,6 +37,25 @@ def remaining():
     return int(left)
 
 
+def parse_unittest_summary(text: str):
+    """Extract actual executed/skipped tests, not merely subprocess exit 0.
+
+    An all-skipped suite is NOT successful coverage, even if unittest prints
+    OK. Output without a final unittest summary is not accepted either.
+    """
+    runs = re.findall(r"^Ran ([0-9]+) tests? in", text, re.M)
+    oks = re.findall(r"^OK(?: \(([^\n)]*)\))?\s*$", text, re.M)
+    if not runs or not oks:
+        return None
+    total = int(runs[-1])
+    skip = re.search(r"(?:^|,\s*)skipped=([0-9]+)", oks[-1])
+    skipped = int(skip.group(1)) if skip else 0
+    if skipped > total:
+        return None
+    return {"total": total, "skipped": skipped,
+            "actually_ran": total - skipped}
+
+
 def command(name, argv, *, cwd=None, env=None, nonroot=False, maximum=None):
     """Bounded subprocess, no shell interpolation, result persisted to disk."""
     timeout = min(remaining(), maximum or MAX_JOB_SECONDS)
@@ -64,6 +83,7 @@ def command(name, argv, *, cwd=None, env=None, nonroot=False, maximum=None):
             os.setgid(65534)
             os.setuid(65534)
 
+    old_log_bytes = LOG.stat().st_size if LOG.exists() else 0
     with LOG.open("a", encoding="utf-8") as stream:
         stream.write("\n=== " + name + " ===\n")
         stream.flush()
@@ -78,8 +98,23 @@ def command(name, argv, *, cwd=None, env=None, nonroot=False, maximum=None):
         except subprocess.TimeoutExpired:
             code = -100
     elapsed = round(time.monotonic() - start, 2)
-    STEPS.append({"name": name, "exit_code": code, "elapsed_s": elapsed})
+    entry = {"name": name, "exit_code": code, "elapsed_s": elapsed}
+    if "unittest" in argv and "-m" in argv:
+        # Keep every report tied to this exact CLI invocation, not to an
+        # earlier step's log. Only the bounded tail is inspected.
+        end = LOG.stat().st_size
+        with LOG.open("rb") as stream:
+            stream.seek(max(old_log_bytes, end - 262144))
+            tail = stream.read().decode("utf-8", errors="replace")
+        counts = parse_unittest_summary(tail)
+        entry["unittest"] = counts or {"status": "NO_VERIFIED_SUMMARY"}
+        if code == 0 and (counts is None or counts["actually_ran"] <= 0):
+            code = -101  # prevent false green from all-skipped suites
+            entry["exit_code"] = code
+    STEPS.append(entry)
     print("  exit=" + str(code) + " duration=" + str(elapsed) + "s", flush=True)
+    if "unittest" in entry:
+        print("  unittest:", entry["unittest"], flush=True)
     if code != 0:
         tail = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-75:]
         print("\n".join(tail), flush=True)
@@ -284,6 +319,11 @@ def main():
         else:
             t4_tests()
         status = "PASSED"
+        if MODE == "cpu" and any(
+            step.get("unittest", {}).get("skipped", 0) > 0
+            for step in STEPS
+        ):
+            status = "PASSED_WITH_SKIPS"
     except BaseException as exc:
         error = type(exc).__name__ + ": " + str(exc)
         print(error, flush=True)
@@ -298,6 +338,14 @@ def main():
             "error": error,
             "elapsed_s": round(time.monotonic() - START, 2),
             "steps": STEPS,
+            "tests_executed": sum(
+                step.get("unittest", {}).get("actually_ran", 0)
+                for step in STEPS
+            ),
+            "tests_skipped": sum(
+                step.get("unittest", {}).get("skipped", 0)
+                for step in STEPS
+            ),
             "github_actions_minutes_used": 0,
             "production_acceptance": False,
         }, indent=2, sort_keys=True), encoding="utf-8")
