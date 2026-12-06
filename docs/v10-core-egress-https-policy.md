@@ -1,6 +1,6 @@
 # Postmaster MCP v10 OSS — Core HTTPS destination policy and no-network egress planner
 
-**Development-only stacked draft after filesystem isolation PR #170.** No production network requests, no platform/SaaS code, no MCP tool, no Portainer YAML changes.
+**Development-only stacked draft after filesystem isolation PR #170.** No production network requests, no MCP tool, no Portainer YAML changes.
 
 ## Intent
 
@@ -49,4 +49,3 @@ The dedicated `v10-core-egress-policy-ci.yml` workflow executes those tests plus
 
 No live request execution, DNS/IP selection, TLS transport, credential vault, retry/backoff, rate limits, provider OAuth/API keys, response scrubbing, webhook/async jobs, audit of real external effects or remote-effect atomicity yet. There is no guest WIT import for this service in the fixed two-slot development ABI. All these capabilities require a separately reviewed Core-owned transport and per-plugin permissions; the plugin may integrate with these resources only after explicit user approval.
 
-A closed-source multitenant SaaS is out of scope and must never be added to this OSS repository.
