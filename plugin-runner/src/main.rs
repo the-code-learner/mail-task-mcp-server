@@ -76,6 +76,78 @@ fn development_opt_in() -> Result<()> {
     Ok(())
 }
 
+/// Kernel-enforced limits for the dev-only externally signed Wasmtime worker.
+/// This is NOT a cgroup, namespace or full production process sandbox.
+/// Limits are applied before reading untrusted external component bytes.
+#[cfg(target_os = "linux")]
+fn external_worker_os_limits() -> Result<()> {
+    for (resource, maximum) in [
+        (libc::RLIMIT_AS, 4_u64 * 1024 * 1024 * 1024),
+        (libc::RLIMIT_CPU, 30_u64),
+        (libc::RLIMIT_NOFILE, 64_u64),
+        (libc::RLIMIT_FSIZE, 8_u64 * 1024 * 1024),
+        (libc::RLIMIT_CORE, 0_u64),
+    ] {
+        let limits = libc::rlimit {
+            rlim_cur: maximum as libc::rlim_t,
+            rlim_max: maximum as libc::rlim_t,
+        };
+        let status = unsafe { libc::setrlimit(resource, &limits) };
+        if status != 0 {
+            return Err(Error::msg("cannot enforce signed Runner OS resource budget"));
+        }
+    }
+    let no_new_privs = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+    if no_new_privs != 0 {
+        return Err(Error::msg("cannot enforce signed Runner no-new-privileges"));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn external_worker_os_limits() -> Result<()> {
+    Err(Error::msg("Linux signed Runner resource limits required"))
+}
+
+fn serve_external_signed_wasm(
+    socket: &str, uid: &str, connections: &str,
+    plugin_id: &str, installation_id: &str, digest: &str,
+    generation: u64,
+) -> Result<()> {
+    development_opt_in()?;
+    if plugin_id != "com.postmaster.multi-service"
+        || generation < 1 || generation > 1_000_000
+    {
+        return Err(Error::msg("unsupported external Core WIT plugin/generation"));
+    }
+    let allowed_uid: u32 = uid.parse()
+        .map_err(|_| Error::msg("invalid expected Core peer UID"))?;
+    let count: usize = connections.parse()
+        .map_err(|_| Error::msg("invalid external signed IPC connection budget"))?;
+    if count < 1 || count > 16 {
+        return Err(Error::msg("external signed IPC connection budget exceeded"));
+    }
+    external_worker_os_limits()?;
+    // The verified WASM component bytes arrive on a bounded anonymous pipe
+    // owned by Core; do NOT load from a filesystem path after verification.
+    let mut input = Vec::new();
+    io::stdin()
+        .take((MAX_COMPONENT_BYTES + 1) as u64)
+        .read_to_end(&mut input)?;
+    if input.len() < 8 || input.len() > MAX_COMPONENT_BYTES {
+        return Err(Error::msg("invalid external Wasmtime component byte count"));
+    }
+    let mut runner = RunnerEngine::new(SandboxLimits::default())?;
+    let loaded = runner.load_external_at_generation(VerifiedWasm {
+        plugin_id, installation_id, expected_sha256:digest,
+        component_bytes:&input,
+    }, generation)?;
+    // Reject a signed but wrongly typed Component Model BEFORE opening IPC.
+    runner.validate_multi_service_abi(installation_id,digest,loaded.generation)?;
+    ipc::serve_smoke_n(Path::new(socket),allowed_uid,count,&runner)?;
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -152,43 +224,18 @@ async fn main() -> Result<()> {
         [cmd, socket, uid, connections, plugin_id, installation_id, digest]
             if cmd == "--external-component-ipc-smoke" =>
         {
-            // EXPLICIT development-only host entry. A trusted Core caller
-            // must verify the Ed25519 publisher signature AND manifest
-            // before piping component bytes here; the Runner rechecks SHA,
-            // bounded size and Wasmtime Component Model validity. The
-            // Runner does not accept a bundle signing key from guest code.
-            development_opt_in()?;
-            if plugin_id != "com.postmaster.multi-service" {
-                return Err(Error::msg("external development WIT plugin unsupported"));
-            }
-            let allowed_uid: u32 = uid.parse()
-                .map_err(|_| Error::msg("invalid expected Core peer UID"))?;
-            let count: usize = connections.parse()
-                .map_err(|_| Error::msg("invalid development IPC connection budget"))?;
-            // No filesystem path crosses the verification-to-load boundary.
-            // A bounded pipe transfers only the previously verified bytes.
-            let mut input = Vec::new();
-            io::stdin()
-                .take((MAX_COMPONENT_BYTES + 1) as u64)
-                .read_to_end(&mut input)?;
-            if input.len() < 8 || input.len() > MAX_COMPONENT_BYTES {
-                return Err(Error::msg("invalid external Wasmtime component byte count"));
-            }
-            let mut runner = RunnerEngine::new(SandboxLimits::default())?;
-            let loaded = runner.load(VerifiedWasm {
-                plugin_id, installation_id, expected_sha256: digest,
-                component_bytes: &input,
-            })?;
-            if loaded.generation != 1 {
-                return Err(Error::msg("unexpected external component generation"));
-            }
-            // WIT imports/exports must match the pinned development contract
-            // BEFORE creating a socket or allowing Core to activate an install.
-            runner.validate_multi_service_abi(
-                installation_id, digest, loaded.generation,
-            )?;
-            ipc::serve_smoke_n(Path::new(socket), allowed_uid, count, &runner)?;
-            Ok(())
+            serve_external_signed_wasm(
+                socket,uid,connections,plugin_id,installation_id,digest,1,
+            )
+        }
+        [cmd, socket, uid, connections, plugin_id, installation_id, digest, generation]
+            if cmd == "--external-component-ipc-smoke" =>
+        {
+            let generation: u64 = generation.parse()
+                .map_err(|_| Error::msg("invalid signed upgrade generation"))?;
+            serve_external_signed_wasm(
+                socket,uid,connections,plugin_id,installation_id,digest,generation,
+            )
         }
         [cmd] if cmd == "--multi-service-fixture-info" => {
             development_opt_in()?;
