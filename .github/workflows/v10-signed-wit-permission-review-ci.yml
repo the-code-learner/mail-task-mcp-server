@@ -1,0 +1,60 @@
+name: v10 signed WIT least-privilege permission review and safe agent discovery (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_wit_permission_review_v10.py'
+      - 'tests/test_v10_signed_wit_permission_review.py'
+      - '.github/workflows/v10-signed-wit-permission-review-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-wit-permission-review-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Signed upgrade grant diff, GET policy guard, redacted agent view and no automatic grants
+    runs-on: ubuntu-latest
+    timeout-minutes: 13
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ephemeral trusted publisher Ed25519 tests
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Static syntax, no trusted API mutation from reviewed package
+        run: |
+          python -m py_compile src/postmaster/plugin_wit_permission_review_v10.py tests/test_v10_signed_wit_permission_review.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_wit_permission_review_v10.py").read_text()
+          for value in ("_REVIEW_DOMAIN","CoreSignedWasmPackageVerifier",
+                        "assert_verified_current","_REVIEWED_MANIFESTS",
+                        "requires_reapproval=True","old_manifest",
+                        "approved_endpoints","endpoint is not original",
+                        "agent_summary_by_host","human_view_by_host",
+                        "requires_explicit_user_approval"):
+              assert value in code,value
+          for forbidden in (".grant_by_host(", ".set_actor_access_by_host(",
+                            ".activate_installation_by_host(", ".revoke_by_host(",
+                            "requests.get(", "socket.create_connection("):
+              assert forbidden not in code,forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_wit_permission_review_v10" not in Path(production).read_text()
+          PY
+      - name: Real ephemeral signed packages and Android-style grant-diff negative tests
+        run: python -m unittest discover -s tests -p 'test_v10_signed_wit_permission_review.py' -v
+      - name: Previous canonical Ed25519 package, WIT v2 and actor ACL regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_bounded_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_typed_provider_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
