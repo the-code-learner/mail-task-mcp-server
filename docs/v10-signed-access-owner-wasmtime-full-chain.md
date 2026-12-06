@@ -37,9 +37,24 @@ A third test binds the original **three stable MCP tools** and proves a cached s
 
 A fourth test proves shared publisher-key revocation stops the still-running Rust guest, and the admin WebUI can **still** revoke old contact owner ACLs despite the publisher block. The Core returns zero additional provider requests and clears its original service/transport leases.
 
+
+## Real Core source-lifecycle security regressions
+
+The stacked real Wasmtime scenario now additionally verifies that:
+
+- Three signed contact WIT imports discover the **same existing tenant-a contact** that the actual Rust guest callbacks read; tenant-b has a different stored contact that cannot be selected in tenant-a. The source lookup rejects unsupported capabilities, raw URLs, wildcards, non-existent contacts and provider IDs with a mismatched tenant.
+- Removing the contact from its genuine CRM SQLite database **before** the admin resource-selection POST rejects the browser's previously obtained CSRF-confirmed selection. No saved host resource plan or plugin grant appears.
+- Deleting the same Core contact **after** an authenticated owner stages a specific grant but **before** their final confirmation rejects that exact staged browser POST. The original owner-consent SQLite ledger remains empty.
+- After all five real owner grants and a successful actual Wasmtime invocation, deleting the shared Core contact makes the subsequent real guest execution fail closed. No further provider HTTPS GET is observed.
+- Retiring the actual tenant's approved HTTPS provider destination after one legitimate real guest invocation prevents an additional provider GET, even though the previous owner consents are still stored.
+- Two additional strict **mid-result** races delete the real CRM contact or retire the real HTTPS provider **after all four actual Rust/WIT callbacks (including GET) have executed, but before final Core receipt acceptance**. Both must reject the otherwise valid proposal, close all original service/quota leases, and prevent an additional outbound GET.
+- Original resource-owner revocation and publisher-key emergency block tests continue to exercise the independently signed RSA admin/owner JWT browser paths, Rust callback end-result fence, and cached MCP descriptor.
+
+The tested source state is therefore not a separate fake authorization callback: the actual host's mutable Core CRM/egress resources and actual running WASM service both resolve the **same original records**. This does **not** establish production readiness or independently durable anti-rollback of the whole Permission Broker SQLite database.
+
 ## Scope, test-only policy doubles and remaining integration
 
-The source existence callback in this **Runner-specific test** is an explicit host-only synthetic bound fixture for the two known resources, because the runtime contact/provider Core service fixtures already own their tenant-checked data separately. PR #201 independently covers a **real Core-owned tenant SQLite `ContactStore`** and original approved HTTPS destination registry. Do not equate this isolated source callback to the deployed v9 address book or unreviewed web form input.
+The full signed-JWT admin/owner → Rust Wasmtime scenario now uses **the actual `CoreWitHostResourceResolver`** from PR #201, bound to the **same existing tenant-scoped `ContactStore` SQLite instance** used by the Wasmtime Core service callbacks, the **same original Permission Broker**, and the **same original approved HTTPS destination registry** used for pinned Core-only network GET. There is no separate synthetic resource-existence allowlist or duplicate contact fixture. This is still a development Core CRM contact database, **not** the deployed v9 address book; a production contact/file catalog adapter remains a separate prerequisite.
 
 Core publisher and WIT signatures are Ed25519 (already validated by production-independent v10 Rust/Crypto paths); admin and owner login JWT verification is RSA RS256 with pinned ephemeral test JWKS. Core session/ACL/selection/grant checks are the original SQLite broker, and the WASM guest only sees bounded scalar operations.
 
