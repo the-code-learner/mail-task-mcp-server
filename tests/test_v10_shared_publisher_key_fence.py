@@ -119,8 +119,10 @@ class SharedPublisherFenceTests(unittest.TestCase):
             self.policy.assert_current_by_host(
                 original,tenant_id="tenant-a",verified=self.verified,
             )
+        # A newly started Core with no local in-memory review still cannot
+        # approve the key: the shared publisher tombstone is authoritative.
         with self.assertRaises(DurableWitReviewDenied):
-            self.approve()
+            self.approve(policy=other)
         self.assertEqual(self.policy.audit_status_by_host()["active_reviews"],0)
 
     def test_tenant_scoped_key_block_does_not_spill_into_other_project_group(self):
@@ -140,11 +142,10 @@ class SharedPublisherFenceTests(unittest.TestCase):
         )
         self.assertEqual(self.policy.reviewed_count_by_host(),1)
 
-    def test_never_trust_plugin_actor_or_unconfirmed_global_block(self):
+    def test_never_trust_plugin_actor_or_unconfirmed_tenant_block(self):
         self.approve()
         for caller,confirmed in (
             (TrustedCaller("plugin:attacker","tenant-a"),True),
-            (TrustedCaller("alice","tenant-b"),True),
             (A,False),
         ):
             with self.subTest(caller=caller),self.assertRaises(DurableWitReviewDenied):
