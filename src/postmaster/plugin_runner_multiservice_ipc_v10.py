@@ -48,6 +48,39 @@ class RunnerMultiServiceClient:
         invocation_id: str,
         read_slot: Callable[[int], int],
     ) -> int:
+        """Legacy draft #160 operation; retained unchanged on the wire."""
+        return self._invoke(
+            identity, runner_generation=runner_generation,
+            invocation_id=invocation_id, read_slot=read_slot,
+            abi=None, manifest_sha256=None,
+        )
+
+    def invoke_versioned(
+        self, identity: VerifiedArtifact, *,
+        runner_generation: int, invocation_id: str,
+        abi: str, manifest_sha256: str,
+        read_slot: Callable[[int], int],
+    ) -> int:
+        """Versioned Core-pinned WIT ABI; metadata is not an authorization."""
+        from .plugin_core_wit_import_catalog_v10 import WIT_ABI
+        if (
+            abi != WIT_ABI or not isinstance(manifest_sha256, str)
+            or len(manifest_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in manifest_sha256)
+        ):
+            raise ValueError("trusted pinned WIT ABI and manifest digest required")
+        return self._invoke(
+            identity, runner_generation=runner_generation,
+            invocation_id=invocation_id, read_slot=read_slot,
+            abi=abi, manifest_sha256=manifest_sha256,
+        )
+
+    def _invoke(
+        self, identity: VerifiedArtifact, *,
+        runner_generation: int, invocation_id: str,
+        read_slot: Callable[[int], int],
+        abi: str | None, manifest_sha256: str | None,
+    ) -> int:
         if (
             not isinstance(identity, VerifiedArtifact)
             or identity.plugin_id != "com.postmaster.multi-service"
@@ -58,14 +91,25 @@ class RunnerMultiServiceClient:
             raise ValueError("Core-issued verified multi-service invocation required")
         if not hasattr(socket, "SO_PEERCRED"):
             raise RunnerIPCError("Linux authenticated Unix IPC required")
-        message = _encode({
-            "v": 1, "op": "multi_service",
+        versioned = abi is not None
+        request = {
+            "v": 1,
+            "op": "multi_service_versioned" if versioned else "multi_service",
             "plugin_id": identity.plugin_id,
             "installation_id": identity.installation_id,
             "artifact_sha256": identity.artifact_sha256,
             "generation": runner_generation,
             "invocation_id": invocation_id,
-        })
+        }
+        request_keys = {"v", "type", "invocation_id", "slot"}
+        response_keys = {
+            "ok", "generation", "invocation_id", "proposed_scalar", "capabilities",
+        }
+        if versioned:
+            request.update({"abi": abi, "manifest_sha256": manifest_sha256})
+            request_keys.update({"abi", "manifest_sha256"})
+            response_keys.update({"abi", "manifest_sha256"})
+        message = _encode(request)
         seen: set[int] = set()
         rejected: Exception | None = None
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
@@ -83,12 +127,14 @@ class RunnerMultiServiceClient:
                 response = first
                 for _ in range(2):
                     if (
-                        set(response) != {
-                            "v", "type", "invocation_id", "slot",
-                        }
+                        set(response) != request_keys
                         or response.get("v") != 1
                         or response.get("type") != "host_import"
                         or response.get("invocation_id") != invocation_id
+                        or (versioned and (
+                            response.get("abi") != abi
+                            or response.get("manifest_sha256") != manifest_sha256
+                        ))
                         or type(response.get("slot")) is not int
                         or response["slot"] not in (0, 1)
                         or response["slot"] in seen
@@ -103,17 +149,23 @@ class RunnerMultiServiceClient:
                             raise SurfaceDenied("Core service returned out-of-contract scalar")
                     except Exception as exc:
                         rejected = exc
-                        channel.sendall(_encode({
+                        answer = {
                             "v":1, "type":"host_result",
                             "invocation_id":invocation_id,
                             "slot":slot, "ok":False,
-                        }))
+                        }
+                        if versioned:
+                            answer.update({"abi":abi, "manifest_sha256":manifest_sha256})
+                        channel.sendall(_encode(answer))
                     else:
-                        channel.sendall(_encode({
+                        answer = {
                             "v":1, "type":"host_result",
                             "invocation_id":invocation_id, "slot":slot,
                             "ok":True, "value":scalar,
-                        }))
+                        }
+                        if versioned:
+                            answer.update({"abi":abi, "manifest_sha256":manifest_sha256})
+                        channel.sendall(_encode(answer))
                     response = _read_frame(channel)
                     if rejected is not None:
                         break
@@ -133,10 +185,11 @@ class RunnerMultiServiceClient:
                         raise RunnerIPCError("unexpected multi-service Runner refusal")
                     raise RunnerIPCRejected("multi-service plugin invocation rejected")
                 if seen != {0, 1} or (
-                    set(response) != {
-                        "ok", "generation", "invocation_id",
-                        "proposed_scalar", "capabilities",
-                    }
+                    set(response) != response_keys
+                    or (versioned and (
+                        response.get("abi") != abi
+                        or response.get("manifest_sha256") != manifest_sha256
+                    ))
                     or response.get("ok") is not True
                     or type(response.get("generation")) is not int
                     or response["generation"] != runner_generation
