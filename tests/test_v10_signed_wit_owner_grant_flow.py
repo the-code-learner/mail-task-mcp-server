@@ -49,7 +49,7 @@ class SignedResourceOwnerGrantTests(unittest.TestCase):
         self.base=browser.base
         self.auth=self.base.fixture.auth
         self.scoped=self.base.fixture.scoped
-        self.broker=self.base.fixture.broker
+        self.broker=self.auth._broker
         self.clock=[100.0]
         self.owner_session=self.auth.start_session_by_host(
             OWNER,ttl_seconds=1200,
@@ -216,9 +216,10 @@ class SignedResourceOwnerGrantTests(unittest.TestCase):
             self.approve(staged,digest=prior_digest)
         with self.assertRaises(CoreOwnerGrantDenied):
             self.preview(staged)
-        self.assertEqual(self.broker._connect().execute(
-            "SELECT COUNT(*) FROM v10_scoped_plugin_grants"
-        ).fetchone()[0],0)
+        with self.broker._connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_scoped_plugin_grants"
+            ).fetchone()[0],0)
 
     def test_ownership_revocation_is_immediate_for_both_original_and_final_grant_fence(self):
         self.give_owner()
