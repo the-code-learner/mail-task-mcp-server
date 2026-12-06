@@ -229,6 +229,7 @@ class VersionedCatalogUnitTests(SetupMixin, unittest.IsolatedAsyncioTestCase):
     async def test_old_manifest_does_not_survive_plugin_upgrade(self):
         self.approve_both()
         snap = self.pin()
+        old_entry = self.registry.discover(A, SURFACE)[0]
         replacement = VerifiedArtifact(PLUGIN, INSTALL, "f"*64)
         self.authority.activate_installation_by_host(
             replacement, tenant_id="tenant-a", generation=6,
@@ -237,7 +238,7 @@ class VersionedCatalogUnitTests(SetupMixin, unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(SurfaceDenied):
             self.catalog.assert_current(snap)
         with self.assertRaises(SurfaceDenied):
-            await self.evaluate()
+            await self.evaluate(entry=old_entry)
         with self.assertRaises(SurfaceDenied):
             self.catalog.current_for_host(
                 tenant_id="tenant-a", artifact=replacement,
