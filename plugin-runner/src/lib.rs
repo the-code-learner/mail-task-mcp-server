@@ -191,6 +191,36 @@ impl RunnerEngine {
         Ok(identity)
     }
 
+    /// Install a Core-verified external Component Model at a specific
+    /// monotonically increasing installation generation.
+    ///
+    /// Only a NEW EMPTY Runner can select this generation. The generation
+    /// comes from the authenticated Core upgrade's durable SQLite commit;
+    /// guest WASM code has no access to this API or generation selector.
+    /// On any verification/compile failure, the empty Runner remains
+    /// untouched and cannot expose a partially loaded plugin.
+    pub fn load_external_at_generation(
+        &mut self, artifact: VerifiedWasm<'_>, generation: u64,
+    ) -> Result<LoadedPlugin> {
+        if !self.plugins.is_empty() || self.revision != 0
+            || generation < 1 || generation > 1_000_000
+        {
+            return Err(Error::msg("invalid external Core generation or nonempty Runner"));
+        }
+        self.revision = generation - 1;
+        match self.load(artifact) {
+            Ok(loaded) if loaded.generation == generation => Ok(loaded),
+            Ok(_) => {
+                self.revision = 0;
+                Err(Error::msg("external Runner generation mismatch"))
+            }
+            Err(err) => {
+                self.revision = 0;
+                Err(err)
+            }
+        }
+    }
+
     /// Retire the exact code generation. An old install cannot unload an
     /// updated incarnation that reused its installation ID.
     pub fn unload_exact(&mut self, installation_id: &str, digest: &str) -> bool {
@@ -817,6 +847,47 @@ mod tests {
             &id.installation_id, &sha, id.generation,
             || Err(Error::msg("Core denies explicit contact read")),
         ).is_err());
+    }
+
+    #[test]
+    fn externally_signed_upgrade_generation_never_inherits_previous_runner_state() {
+        let bytes = wat::parse_str(include_str!("../fixtures/core-multi-service.wat")).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        assert!(runner.load_external_at_generation(VerifiedWasm {
+            plugin_id:"com.postmaster.multi-service",
+            installation_id:"inst_signed_v10upgrade",
+            expected_sha256:&"f".repeat(64),component_bytes:&bytes,
+        },5).is_err());
+        assert_eq!(runner.revision(),0);
+        assert_eq!(runner.count(),0);
+        assert!(runner.load_external_at_generation(VerifiedWasm {
+            plugin_id:"com.postmaster.multi-service",
+            installation_id:"inst_signed_v10upgrade",
+            expected_sha256:&digest,component_bytes:&bytes,
+        },0).is_err());
+        let installed=runner.load_external_at_generation(VerifiedWasm {
+            plugin_id:"com.postmaster.multi-service",
+            installation_id:"inst_signed_v10upgrade",
+            expected_sha256:&digest,component_bytes:&bytes,
+        },5).unwrap();
+        assert_eq!(installed.generation,5);
+        assert_eq!(runner.revision(),5);
+        runner.validate_multi_service_abi(&installed.installation_id,&digest,5).unwrap();
+        assert!(runner.invoke_multi_service(
+            &installed.installation_id,&digest,4, |_| Ok(0),
+        ).is_err());
+        assert!(runner.load_external_at_generation(VerifiedWasm {
+            plugin_id:"com.postmaster.multi-service",
+            installation_id:"inst_signed_other",
+            expected_sha256:&digest,component_bytes:&bytes,
+        },6).is_err());
+        assert!(runner.load_external_at_generation(VerifiedWasm {
+            plugin_id:"com.postmaster.multi-service",
+            installation_id:"inst_signed_other",
+            expected_sha256:&digest,component_bytes:&bytes,
+        },1_000_001).is_err());
+        assert_eq!(runner.lookup(&installed.installation_id).unwrap().generation,5);
     }
 
     #[test]
