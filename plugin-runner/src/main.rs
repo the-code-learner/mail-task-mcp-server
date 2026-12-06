@@ -120,8 +120,19 @@ fn serve_external_signed_wasm(
     socket: &str, uid: &str, connections: &str,
     plugin_id: &str, installation_id: &str, digest: &str,
     generation: u64,
+    flex_contract: Option<(&str,&str)>,
 ) -> Result<()> {
     development_opt_in()?;
+    // Host-only argv must be reviewed before guest bytes arrive on stdin.
+    let flex_policy=if let Some((manifest_digest,bounds))=flex_contract {
+        let maxima=postmaster_plugin_runner::flex_ipc::parse_maxima(bounds)?;
+        postmaster_plugin_runner::flex_ipc::validate_manifest_guard(
+            manifest_digest,&maxima,
+        )?;
+        Some((manifest_digest,maxima))
+    } else {
+        None
+    };
     if plugin_id != "com.postmaster.multi-service"
         || generation < 1 || generation > 1_000_000
     {
@@ -156,8 +167,22 @@ fn serve_external_signed_wasm(
         component_bytes:&input,
     }, generation)?;
     // Reject a signed but wrongly typed Component Model BEFORE opening IPC.
-    runner.validate_multi_service_abi(installation_id,digest,loaded.generation)?;
-    ipc::serve_smoke_n(Path::new(socket),allowed_uid,count,&runner)?;
+    // The flexible guest has a distinct approved export, so a contacts-only
+    // or other forged component cannot be misrouted into the new service.
+    if let Some((manifest_digest,maxima))=flex_policy {
+        runner.validate_flex_abi(
+            installation_id,digest,loaded.generation,&maxima,
+        )?;
+        postmaster_plugin_runner::flex_ipc::serve_flex_n(
+            Path::new(socket),allowed_uid,count,&runner,
+            manifest_digest,&maxima,
+        )?;
+    } else {
+        runner.validate_multi_service_abi(
+            installation_id,digest,loaded.generation,
+        )?;
+        ipc::serve_smoke_n(Path::new(socket),allowed_uid,count,&runner)?;
+    }
     Ok(())
 }
 
@@ -297,6 +322,14 @@ async fn main() -> Result<()> {
             }));
             Ok(())
         }
+        [cmd] if cmd == "--emit-flex-three-slot-component" => {
+            development_opt_in()?;
+            let component=wat::parse_str(include_str!(
+                "../fixtures/core-flex-three-slot.wat",
+            )).map_err(|_|Error::msg("invalid signed flex fixture component"))?;
+            io::stdout().write_all(&component)?;
+            Ok(())
+        }
         [cmd] if cmd == "--emit-multi-service-component" => {
             // Developer-controlled fixture byte producer for Ed25519
             // integration tests. Never a plugin signing endpoint.
@@ -311,6 +344,7 @@ async fn main() -> Result<()> {
         {
             serve_external_signed_wasm(
                 socket,uid,connections,plugin_id,installation_id,digest,1,
+                None,
             )
         }
         [cmd, socket, uid, connections, plugin_id, installation_id, digest, generation]
@@ -320,6 +354,18 @@ async fn main() -> Result<()> {
                 .map_err(|_| Error::msg("invalid signed upgrade generation"))?;
             serve_external_signed_wasm(
                 socket,uid,connections,plugin_id,installation_id,digest,generation,
+                None,
+            )
+        }
+        [cmd,socket,uid,connections,plugin_id,installation_id,digest,
+         generation,manifest_sha256,slot_maxima]
+            if cmd == "--external-flex-component-ipc-smoke" =>
+        {
+            let generation:u64=generation.parse()
+                .map_err(|_|Error::msg("invalid bounded signed generation"))?;
+            serve_external_signed_wasm(
+                socket,uid,connections,plugin_id,installation_id,digest,
+                generation,Some((manifest_sha256,slot_maxima)),
             )
         }
         [cmd] if cmd == "--multi-service-fixture-info" => {
