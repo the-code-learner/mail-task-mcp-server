@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from test_v10_signed_external_wasm_installer import (
-    signed_bundle, RealSignedWasmInstallerTests, REAL_RUNNER,
+    signed_bundle, RealSignedWasmInstallerTests, PublisherFixture, REAL_RUNNER,
     RUNNER_BIN, PLUGIN, PUBLISHER, INSTALL, A,
 )
 from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
@@ -306,7 +306,7 @@ class DurableTrustAndJournalTests(unittest.TestCase):
 @unittest.skipUnless(
     REAL_RUNNER, "nonroot Linux with real compiled Rust Runner required",
 )
-class RealDurableSignedInstallerTests(unittest.IsolatedAsyncioTestCase):
+class RealDurableSignedInstallerTests(PublisherFixture, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         # Reuse the earlier genuine Wasmtime/SQLite fixture construction,
         # then replace only publisher trust and installer with persisted ones.
