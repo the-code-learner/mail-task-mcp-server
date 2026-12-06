@@ -30,6 +30,10 @@ if TYPE_CHECKING:
     from .plugin_core_sealed_credentials_v10 import CoreAeadSealedCredentialStore
 from .plugin_core_egress_quota_v10 import CoreEgressQuotaGate
 from .plugin_core_shared_egress_quota_v10 import CoreSqliteSharedEgressQuotaGate
+from .plugin_core_dns_deadline_v10 import (
+    CoreMonotonicHttpDeadline, CoreHttpDeadlineExceeded,
+    CoreIsolatedDnsDenied, resolve_records_in_subprocess,
+)
 
 _MAX_ADDRESSES=16
 _MAX_HEADERS=32
@@ -71,6 +75,11 @@ def _resolve_pinned(hostname: str) -> str:
         )
     except (OSError,ValueError) as exc:
         raise CoreHttpsTransportDenied("approved HTTPS endpoint DNS unavailable") from exc
+    return _validate_and_pin_dns_records(records)
+
+
+def _validate_and_pin_dns_records(records) -> str:
+    """Shared public-unicast check for ordinary and isolated DNS results."""
     if not 1<=len(records)<=_MAX_ADDRESSES:
         raise CoreHttpsTransportDenied("invalid DNS destination address count")
     chosen=[]
@@ -137,7 +146,8 @@ class CorePinnedHttpsTransport:
     """
 
     def __init__(self, *, timeout_seconds: float=4.0,
-                 max_response_bytes: int=32_768) -> None:
+                 max_response_bytes: int=32_768,
+                 total_deadline_seconds: float | None = None) -> None:
         if (
             type(timeout_seconds) not in (int,float)
             or not math.isfinite(timeout_seconds)
@@ -146,8 +156,19 @@ class CorePinnedHttpsTransport:
             or not 64<=max_response_bytes<=65_536
         ):
             raise ValueError("bounded Core HTTPS transport budgets required")
+        if total_deadline_seconds is not None and (
+            type(total_deadline_seconds) not in (int,float)
+            or not math.isfinite(total_deadline_seconds)
+            or not 0.1<=total_deadline_seconds<=30
+        ):
+            raise ValueError("invalid Core HTTPS network-phase total deadline")
         self.timeout=float(timeout_seconds)
         self.max_response_bytes=max_response_bytes
+        # Default disabled preserves existing isolated development behavior;
+        # production rollout must enable the reviewed strict resolver mode.
+        self.total_deadline_seconds=(
+            None if total_deadline_seconds is None else float(total_deadline_seconds)
+        )
 
     @staticmethod
     def _checked_json(data: bytes) -> object:
