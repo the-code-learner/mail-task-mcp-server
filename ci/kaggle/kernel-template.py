@@ -20,6 +20,7 @@ import traceback
 SOURCE_SHA = "__SOURCE_SHA__"
 SOURCE_BRANCH = "__SOURCE_BRANCH__"
 MODE = "__MODE__"
+T4_SOAK_SECONDS = int("__T4_SOAK_SECONDS__")
 REPOSITORY = "https://github.com/the-code-learner/mail-task-mcp-server.git"
 OUTPUT = Path("/kaggle/working") if Path("/kaggle/working").is_dir() else Path(tempfile.mkdtemp())
 CHECKOUT = OUTPUT / "postmaster-v10-pinned-src"
@@ -27,7 +28,8 @@ RESULT = OUTPUT / ("postmaster-v10-" + MODE + "-result.json")
 LOG = OUTPUT / ("postmaster-v10-" + MODE + ".log")
 START = time.monotonic()
 STEPS = []
-MAX_JOB_SECONDS = 3600 if MODE == "cpu" else 900
+MAX_JOB_SECONDS = (3600 if MODE == "cpu" else
+                   max(900, T4_SOAK_SECONDS + 1200))
 
 
 def remaining():
@@ -215,7 +217,7 @@ def cpu_tests():
     command(
         "Offline Kaggle private kernel metadata, CLI and no-run safety tests",
         [sys.executable, "-m", "unittest", "discover",
-         "-s", "ci/kaggle", "-p", "test_prepare.py", "-v"],
+         "-s", "ci/kaggle", "-p", "test_*.py", "-v"],
         cwd=CHECKOUT, env=env, maximum=60,
     )
     command(
@@ -290,11 +292,13 @@ def t4_tests():
     if not gpu_file.is_file():
         raise RuntimeError("pinned Postmaster source lacks GPU fuzz workload")
     env = {"PYTHONPATH": str(CHECKOUT / "src"),
-           "POSTMASTER_V10_GPU_FUZZ_SAMPLES": "200000"}
+           "POSTMASTER_V10_GPU_FUZZ_SAMPLES": "200000",
+           "POSTMASTER_V10_GPU_FUZZ_SOAK_SECONDS": str(T4_SOAK_SECONDS)}
     command(
         "Both NVIDIA T4s generate digest mutations, original Core validates",
         [sys.executable, str(gpu_file)],
-        cwd=CHECKOUT, env=env, maximum=600,
+        cwd=CHECKOUT, env=env,
+        maximum=(T4_SOAK_SECONDS + 900 if T4_SOAK_SECONDS else 600),
     )
     result_path = OUTPUT / "postmaster-v10-t4-fuzz-result.json"
     if not result_path.is_file():
@@ -303,7 +307,13 @@ def t4_tests():
     if (verification.get("status") != "PASSED"
         or verification.get("valid_cases") != 200000
         or verification.get("rejected_mutations", 0) < 600000
-        or len(verification.get("gpu_names", [])) != 2):
+        or len(verification.get("gpu_names", [])) != 2
+        or verification.get("soak_target_seconds") != T4_SOAK_SECONDS
+        or (T4_SOAK_SECONDS > 0 and
+            (verification.get("soak_elapsed_seconds", 0)
+             < T4_SOAK_SECONDS
+             or verification.get("vectorized_rows", 0) < 65536
+             or verification.get("original_core_cross_checks", 0) < 256))):
         raise RuntimeError("incomplete dual T4 security-boundary fuzzing")
 
 

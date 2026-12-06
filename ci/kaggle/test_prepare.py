@@ -55,6 +55,27 @@ class KaggleLocalPreparationTests(unittest.TestCase):
         self.assertEqual(metadata["machine_shape"],"NvidiaTeslaT4")
         self.assertIn("postmaster-v10-t4-fuzz-result.json",code)
         self.assertIn(self.sha,code)
+        self.assertIn('T4_SOAK_SECONDS = int("0")',code)
+
+    def test_hours_require_explicit_private_t4_mode(self):
+        folder=prepare.prepare(
+            owner="example-user",branch=self.branch,sha=self.sha,
+            mode="t4",t4_soak_seconds=4*3600,
+        )
+        code=(folder/"kernel.py").read_text()
+        self.assertIn('T4_SOAK_SECONDS = int("14400")',code)
+        for kwargs in (
+            {"mode":"cpu","t4_soak_seconds":3600},
+            {"mode":"t4","t4_soak_seconds":-1},
+            {"mode":"t4","t4_soak_seconds":3601},
+            {"mode":"t4","t4_soak_seconds":7*3600},
+            {"mode":"t4","t4_soak_seconds":True},
+        ):
+            args=dict(owner="example-user",branch=self.branch,
+                      sha=self.sha,mode="cpu")
+            args.update(kwargs)
+            with self.subTest(kwargs=kwargs),self.assertRaises(ValueError):
+                prepare.prepare(**args)
 
     def test_bogus_owner_branch_sha_or_mode_never_publishes(self):
         for overrides in (
@@ -71,7 +92,8 @@ class KaggleLocalPreparationTests(unittest.TestCase):
         self.assertFalse((self.root/"generated").exists())
 
     def test_default_invocation_saves_both_without_execution(self):
-        def fake_prepare(*,owner,branch,sha,mode):
+        def fake_prepare(*,owner,branch,sha,mode,t4_soak_seconds=0):
+            self.assertEqual(t4_soak_seconds,0)
             return self.root/mode
         with mock.patch.object(launch_both.shutil,"which",return_value="/usr/bin/kaggle"), \
              mock.patch.object(launch_both,"prepare",side_effect=fake_prepare), \
@@ -92,7 +114,7 @@ class KaggleLocalPreparationTests(unittest.TestCase):
              mock.patch.object(launch_both,"prepare",return_value=self.root), \
              mock.patch.object(launch_both.subprocess,"run") as submit, \
              mock.patch("sys.argv",["launch_both.py","--owner","example-user",
-                                    "--sha",self.sha,"--run"]):
+                                    "--sha",self.sha,"--t4-hours","4","--run"]):
             with redirect_stdout(io.StringIO()):
                 launch_both.main()
         self.assertEqual(submit.call_count,2)
@@ -100,6 +122,8 @@ class KaggleLocalPreparationTests(unittest.TestCase):
                             for c in submit.call_args_list))
         self.assertTrue(all(c.kwargs["check"] is True
                             for c in submit.call_args_list))
+        gpu=submit.call_args_list[1].args[0]
+        self.assertEqual(gpu[gpu.index("--timeout")+1],"15600")
 
 
 if __name__=="__main__":

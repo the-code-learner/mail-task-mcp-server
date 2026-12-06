@@ -23,6 +23,10 @@ def main():
         help="exact public source branch to verify against --sha",
     )
     parser.add_argument(
+        "--t4-hours", type=int, default=0, choices=range(7),
+        help="optional dual-T4 differential fuzz soak duration, 0 to 6 hours",
+    )
+    parser.add_argument(
         "--run", action="store_true", default=False,
         help="EXPLICITLY start both Kaggle jobs and consume CPU/GPU quota",
     )
@@ -36,12 +40,17 @@ def main():
     for mode in ("cpu", "t4"):
         folder = prepare(
             owner=args.owner, branch=args.branch, sha=args.sha, mode=mode,
+            t4_soak_seconds=args.t4_hours*3600 if mode=="t4" else 0,
         )
         command = [kaggle, "kernels", "push", "-p", str(folder)]
         if mode == "cpu":
             command += ["--timeout", "3600"]
         else:
-            command += ["--timeout", "900", "--accelerator", "NvidiaTeslaT4"]
+            command += [
+                "--timeout", str(900 if args.t4_hours == 0
+                                 else args.t4_hours * 3600 + 1200),
+                "--accelerator", "NvidiaTeslaT4",
+            ]
         if not args.run:
             command.append("--no-run")
         print(

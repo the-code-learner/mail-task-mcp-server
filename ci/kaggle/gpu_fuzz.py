@@ -14,6 +14,7 @@ import time
 
 import torch
 
+from gpu_soak import run_batch
 from postmaster.plugin_core_broker_witness_v10 import (
     BrokerSnapshotState, BrokerWitnessDenied,
 )
@@ -25,6 +26,9 @@ _MAX = (1 << 63) - 2
 _TARGET = int(os.environ.get("POSTMASTER_V10_GPU_FUZZ_SAMPLES", "200000"))
 if not 1024 <= _TARGET <= 2000000:
     raise RuntimeError("bounded 1024..2,000,000 GPU cases required")
+_SOAK_SECONDS = int(os.environ.get("POSTMASTER_V10_GPU_FUZZ_SOAK_SECONDS","0"))
+if not 0 <= _SOAK_SECONDS <= 6*3600:
+    raise RuntimeError("bounded 0..6h dual T4 security soak required")
 if not torch.cuda.is_available():
     raise RuntimeError("Kaggle T4 GPU is not attached")
 if torch.cuda.device_count() < 2:
@@ -133,10 +137,74 @@ def core_edge_cases():
             raise AssertionError("strict witness JSON accepted unsafe payload")
 
 
+def original_core_differential_oracle(digest: str, predicted: bool) -> None:
+    try:
+        _state({"sequence":1,"digest":digest})
+    except BrokerWitnessDenied:
+        actual = False
+    else:
+        actual = True
+    if predicted != actual:
+        raise AssertionError(
+            "CUDA vectorized digest classification diverges from original Core"
+        )
+
+
+def optional_dual_t4_soak():
+    """Active CUDA classifier on BOTH T4s, sampled against original Core.
+
+    Only starts after explicit host-provisioned nonzero soak duration.
+    Writes periodic checkpoints, so an interrupted Kaggle session never
+    reports unfinished endurance testing as a successful test result.
+    """
+    if _SOAK_SECONDS == 0:
+        return {"soak_target_seconds":0,"soak_elapsed_seconds":0,
+                "vectorized_rows":0,"original_core_cross_checks":0,
+                "gpu_predicted_valid":0,"gpu_predicted_rejected":0}
+    checkpoint=OUT/"postmaster-v10-t4-soak-checkpoint.json"
+    began=time.monotonic()
+    stop_at=began+_SOAK_SECONDS
+    last_saved=began
+    totals={"soak_target_seconds":_SOAK_SECONDS,
+            "soak_elapsed_seconds":0,
+            "vectorized_rows":0,
+            "original_core_cross_checks":0,
+            "gpu_predicted_valid":0,
+            "gpu_predicted_rejected":0}
+    index=0
+    while time.monotonic() < stop_at:
+        selected=index%2
+        metrics=run_batch(
+            torch,DEVICES[selected],original_core_differential_oracle,
+            rows=65536,samples=256,
+        )
+        index+=1
+        for key,value in metrics.items():
+            totals[key]+=value
+        if time.monotonic()-last_saved >= 120:
+            totals["soak_elapsed_seconds"]=round(time.monotonic()-began,2)
+            totals["completed_gpu_batches"]=index
+            checkpoint.write_text(
+                json.dumps(totals,sort_keys=True,indent=2),
+                encoding="utf-8",
+            )
+            print("T4 differential soak:",totals,flush=True)
+            last_saved=time.monotonic()
+    for device in DEVICES:
+        torch.cuda.synchronize(device)
+    totals["soak_elapsed_seconds"]=round(time.monotonic()-began,2)
+    totals["completed_gpu_batches"]=index
+    checkpoint.write_text(
+        json.dumps(totals,sort_keys=True,indent=2),encoding="utf-8",
+    )
+    return totals
+
+
 try:
     core_edge_cases()
     for i in range(2):
         check_samples(i)
+    endurance=optional_dual_t4_soak()
     result = {
         "executor":"kaggle-dual-nvidia-t4",
         "source":"original Postmaster Core witness state validators",
@@ -145,6 +213,7 @@ try:
         "valid_cases":sum(TESTED),
         "rejected_mutations":sum(INVALID) + CORRUPT_JSON,
         "elapsed_seconds":round(time.monotonic()-START,2),
+        **endurance,
         "production_authorization":False,
     }
     (OUT / "postmaster-v10-t4-fuzz-result.json").write_text(

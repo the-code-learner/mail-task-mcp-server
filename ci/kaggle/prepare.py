@@ -17,7 +17,8 @@ IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{1,39}\Z")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_-]{3,110}\Z")
 
 
-def prepare(*, owner: str, branch: str, sha: str, mode: str) -> Path:
+def prepare(*, owner: str, branch: str, sha: str, mode: str,
+            t4_soak_seconds: int = 0) -> Path:
     if not IDENTITY.fullmatch(owner):
         raise ValueError("Kaggle account slug must be explicit and valid")
     if (not BRANCH.fullmatch(branch) or branch.startswith("/")
@@ -27,6 +28,11 @@ def prepare(*, owner: str, branch: str, sha: str, mode: str) -> Path:
         raise ValueError("exact 40-hex source commit required")
     if mode not in ("cpu", "t4"):
         raise ValueError("choose CPU or T4 explicitly")
+    if (type(t4_soak_seconds) is not int
+        or not 0 <= t4_soak_seconds <= 6 * 3600
+        or t4_soak_seconds % 3600 != 0
+        or (mode != "t4" and t4_soak_seconds != 0)):
+        raise ValueError("explicit bounded GPU soak hours required")
     generated = HERE / "generated" / mode
     generated.mkdir(parents=True, exist_ok=True)
     slug = "postmaster-v10-cpu-security" if mode == "cpu" else "postmaster-v10-t4-compute"
@@ -35,6 +41,7 @@ def prepare(*, owner: str, branch: str, sha: str, mode: str) -> Path:
         source.replace("__SOURCE_SHA__", sha)
         .replace("__SOURCE_BRANCH__", branch)
         .replace("__MODE__", mode)
+        .replace("__T4_SOAK_SECONDS__", str(t4_soak_seconds))
     )
     (generated / "kernel.py").write_text(source, encoding="utf-8")
     metadata = {

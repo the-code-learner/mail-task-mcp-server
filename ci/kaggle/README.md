@@ -31,7 +31,7 @@ Allow Kaggle Internet only for downloading the public repo and development depen
 
 ## GPU T4 ×2: only real CUDA-compatible workloads
 
-The explicit local helper `python ci/kaggle/launch_both.py --owner YOUR_KAGGLE_USERNAME --sha "$(git rev-parse HEAD)" --run` submits both CPU and T4 profiles after their private metadata is generated. Without `--run`, it submits versions with `--no-run`, consuming no Kaggle compute. Source branch must still resolve to the exact SHA; update to the latest reviewed SHA before a new run.
+The explicit local helper `python ci/kaggle/launch_both.py --owner YOUR_KAGGLE_USERNAME --sha "$(git rev-parse HEAD)" --run` submits both CPU and T4 profiles after their private metadata is generated. To spend more of the available GPU quota productively, add `--t4-hours 4` (0..6 hours): this requests a bounded dual-T4 CUDA differential soak, sampling the **original Core validation logic** against vectorized GPU digest classifications. It produces periodic `postmaster-v10-t4-soak-checkpoint.json` evidence; an interrupted run is never marked complete. The default 0 hours runs only the short baseline fuzz. Without `--run`, it submits versions with `--no-run`, consuming no Kaggle compute. Source branch must still resolve to the exact SHA; update to the latest reviewed SHA before a new run.
 
 ```bash
 python ci/kaggle/prepare.py --owner YOUR_KAGGLE_USERNAME --mode t4 \
