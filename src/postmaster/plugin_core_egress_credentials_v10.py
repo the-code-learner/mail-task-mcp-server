@@ -136,6 +136,7 @@ class CoreBearerCredentialVault:
         self._approve(authorized_actor,user_confirmed)
         identity=self._identity(tenant_id,artifact,generation,destination_id)
         self._check_expiry(expires_at)
+        self._active(identity)
         token=self._validate_token(bearer_token)
         key=self._key(identity,destination_id)
         with self._lock:
@@ -162,6 +163,7 @@ class CoreBearerCredentialVault:
         self._approve(authorized_actor,user_confirmed)
         identity=self._identity(tenant_id,artifact,generation,destination_id)
         self._check_expiry(expires_at)
+        self._active(identity)
         token=self._validate_token(bearer_token)
         with self._lock:
             self._active(identity)
@@ -217,8 +219,14 @@ class CoreBearerCredentialVault:
             pending.caller.tenant_id,pending.artifact,
             pending.generation,pending.endpoint.resource_id,
         )
-        slot=self._slots.get(self._key(identity,pending.endpoint.resource_id))
-        if slot is None or slot.expires_at<=int(time.time()):
+        key=self._key(identity,pending.endpoint.resource_id)
+        slot=self._slots.get(key)
+        if slot is None:
+            raise EgressCredentialDenied("missing or expired Core Bearer credential")
+        if slot.expires_at<=int(time.time()):
+            self._slots.pop(key)
+            self._wipe(slot.token)
+            self._record(slot,"expired")
             raise EgressCredentialDenied("missing or expired Core Bearer credential")
         self._active(identity)
         return slot
@@ -227,6 +235,17 @@ class CoreBearerCredentialVault:
         """No DNS/network may occur before the exact secret existence check."""
         with self._lock:
             return self._required_slot(pending).revision
+
+    def _assert_current_by_host(
+        self,pending:_Pending,expected_revision:int,
+    ) -> None:
+        """Recheck volatile secret revocation/rotation after DNS and before TCP."""
+        if type(expected_revision) is not int:
+            raise EgressCredentialDenied("invalid outbound secret revision")
+        with self._lock:
+            slot=self._required_slot(pending)
+            if slot.revision!=expected_revision:
+                raise EgressCredentialDenied("outbound credential changed during DNS")
 
     def _send_with_current_by_host(
         self,pending:_Pending,expected_revision:int,
