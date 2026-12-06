@@ -296,7 +296,8 @@ class CoreMasterKeyRotationTests(unittest.TestCase):
             self.open_key(self.key1)
         with self.assertRaises(SealedCredentialDenied):
             self.open_key(self.key2)
-        self.assertEqual(len(self.store.metadata_by_host()) if False else 1,1)
+        with self.assertRaises(SealedCredentialDenied):
+            self.store.metadata_by_host()
 
 
 if __name__=="__main__":
