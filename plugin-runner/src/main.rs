@@ -322,6 +322,14 @@ async fn main() -> Result<()> {
             }));
             Ok(())
         }
+        [cmd] if cmd == "--emit-flex-four-slot-component" => {
+            development_opt_in()?;
+            let component=wat::parse_str(include_str!(
+                "../fixtures/core-flex-four-slot.wat",
+            )).map_err(|_|Error::msg("invalid reviewed four-slot Component Model"))?;
+            io::stdout().write_all(&component)?;
+            Ok(())
+        }
         [cmd] if cmd == "--emit-flex-three-slot-component" => {
             development_opt_in()?;
             let component=wat::parse_str(include_str!(
