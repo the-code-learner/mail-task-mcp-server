@@ -27,6 +27,7 @@ from postmaster.plugin_access_jwt_v10 import (
     CoreAccessSessionBridge,CloudflareAccessVerifier,
 )
 from postmaster.plugin_core_egress_policy_v10 import EgressDenied
+from postmaster.plugin_core_wit_resource_resolver_v10 import CoreWitHostResourceResolver
 from postmaster.plugin_extension_surfaces_v10 import SurfaceDenied
 from postmaster.plugin_permissions_v10 import (
     PermissionRequest,PluginPermissionDenied,
@@ -41,7 +42,7 @@ from postmaster.plugin_signed_wit_admin_flow_v10 import (
     CoreSignedWitAdminReviewFlow,
 )
 from postmaster.plugin_signed_wit_host_resource_inventory_v10 import (
-    CoreSignedWitHostResourceInventory,
+    CoreSignedWitHostResourceInventory, CoreHostWitInventoryDenied,
 )
 from postmaster.plugin_signed_wit_owner_assignment_v10 import (
     CoreSignedWitOwnerAssignmentFlow,
@@ -121,15 +122,18 @@ class SignedJwtOwnerRealWasmtimeFullChainTests(unittest.IsolatedAsyncioTestCase)
             if caller==self.admin and verified is base.verified
             else None
         )
-        self.source_exists=lambda tenant,cap,resource:(
-            tenant=="tenant-a" and (
-                (resource=="contact_1" and cap in (
-                    "contacts.list_full","contacts.priority_view",
-                    "contacts.list_masked",
-                ))
-                or (resource=="linkedin_api" and cap=="provider.read_scalar")
-            )
+        # Bind selected resources to the SAME Core CRM contact database
+        # and approved HTTPS registry actually used by the Wasmtime imports.
+        # No string allowlist or second synthetic test contact database.
+        self.contacts=base.contacts
+        self.contacts.seed_by_host(
+            tenant_id="tenant-b",contact_id="contact_2",
+            engagement_level=1,priority=1,
         )
+        self.resolver=CoreWitHostResourceResolver(
+            contacts=self.contacts,egress=base.planner,broker=base.broker,
+        )
+        self.source_exists=self.resolver.may_select_by_host
         self.inventory=CoreSignedWitHostResourceInventory(
             authority=base.authority,scoped=base.scoped,
             admin_flow=self.admin_flow,reviewer=older.reviewer,
