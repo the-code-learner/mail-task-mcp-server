@@ -20,6 +20,9 @@ from test_v10_signed_external_wasm_installer import (
     RUNNER_BIN, PLUGIN, PUBLISHER, INSTALL, A,
 )
 from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
+from postmaster.plugin_crm_wit_adapter_v10 import ContactStore
+from postmaster.plugin_runner_multiservice_ipc_v10 import RunnerMultiServiceClient
+from postmaster.plugin_extension_surfaces_v10 import SurfaceDenied
 from postmaster.plugin_core_service_registry_v10 import CoreInvocationServiceRegistry
 from postmaster.plugin_core_wit_import_catalog_v10 import CoreWitImportCatalog
 from postmaster.plugin_durable_publisher_trust_v10 import DurablePublisherTrustStore
