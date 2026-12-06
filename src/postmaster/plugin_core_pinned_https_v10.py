@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .plugin_core_sealed_credentials_v10 import CoreAeadSealedCredentialStore
 from .plugin_core_egress_quota_v10 import CoreEgressQuotaGate
+from .plugin_core_shared_egress_quota_v10 import CoreSqliteSharedEgressQuotaGate
 
 _MAX_ADDRESSES=16
 _MAX_HEADERS=32
@@ -185,7 +186,7 @@ class CorePinnedHttpsTransport:
     def execute_by_host(self, *, planner: CoreEgressPolicyPlanner,
                         lease: str,
                         credential_vault: (CoreBearerCredentialVault | CoreAeadSealedCredentialStore | None) = None,
-                        quota_gate: CoreEgressQuotaGate | None = None,
+                        quota_gate: (CoreEgressQuotaGate | CoreSqliteSharedEgressQuotaGate | None) = None,
                         ) -> CoreHttpsResponse:
         """A trusted Core caller alone can authorize network effects.
 
@@ -221,7 +222,7 @@ class CorePinnedHttpsTransport:
         # The reservation is released on every outcome, including an error
         # before creating the TLS socket. Attempts still count against rate.
         if quota_gate is not None:
-            if not isinstance(quota_gate,CoreEgressQuotaGate):
+            if not isinstance(quota_gate,(CoreEgressQuotaGate,CoreSqliteSharedEgressQuotaGate)):
                 raise TypeError("trusted Core egress quota gate required")
             permit=quota_gate.acquire_by_host(pending)
             try:
