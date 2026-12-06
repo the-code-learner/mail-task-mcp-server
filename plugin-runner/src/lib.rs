@@ -93,6 +93,14 @@ struct BrokeredImportStore {
     imported: bool,
 }
 
+/// Fresh Store for the development typed multi-service WIT import. Only
+/// numeric slot IDs cross the guest ABI; Core defines the approved mapping.
+struct MultiServiceStore {
+    limits: StoreLimits,
+    read_scalar: Box<dyn Fn(u32) -> Result<u32> + Send + Sync>,
+    seen: [bool; 2],
+}
+
 pub struct RunnerEngine {
     engine: Engine,
     plugins: BTreeMap<String, CompiledPlugin>,
@@ -397,6 +405,82 @@ impl RunnerEngine {
         Ok(candidate)
     }
 
+    /// Evaluate a genuine Wasmtime Component Model guest with TWO separate
+    /// Core-read service requests; the guest chooses each slot.
+    ///
+    /// The Runner has no permission ledger or resources. It rejects
+    /// unknown/duplicate slots and validates every Core response type/range.
+    /// The trusted Core host callback rechecks independently approved grants
+    /// for each service. Only a fixed development component is loaded.
+    pub fn invoke_multi_service<F>(
+        &self, installation_id: &str, digest: &str,
+        generation: u64, read_scalar: F,
+    ) -> Result<u32>
+    where
+        F: Fn(u32) -> Result<u32> + Send + Sync + 'static,
+    {
+        let entry = self.plugins.get(installation_id)
+            .context("multi-service plugin not installed")?;
+        if entry.identity.artifact_sha256 != digest
+            || entry.identity.generation != generation
+            || entry.identity.plugin_id != "com.postmaster.multi-service"
+        {
+            return Err(Error::msg("unrecognized or stale multi-service plugin"));
+        }
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.limits.linear_memory_bytes)
+            .memories(self.limits.max_memories)
+            .tables(self.limits.max_tables)
+            .instances(16)
+            .build();
+        let mut store = Store::new(&self.engine, MultiServiceStore {
+            limits, read_scalar: Box::new(read_scalar), seen: [false, false],
+        });
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(self.limits.fuel_per_call)?;
+        store.set_epoch_deadline(1);
+
+        // Only the single typed scalar-service interface; never attach
+        // WASI, filesystem, HTTP, arbitrary Core services or grant APIs.
+        let mut linker = Linker::<MultiServiceStore>::new(&self.engine);
+        linker.instance("postmaster:core-services/scalar-services@0.1.0")?
+            .func_wrap("read-scalar", |mut cx, (slot,): (u32,)| {
+                let idx = usize::try_from(slot)
+                    .map_err(|_| Error::msg("unsupported Core service selector"))?;
+                if idx >= 2 {
+                    return Err(Error::msg("unsupported Core service selector"));
+                }
+                if cx.data().seen[idx] {
+                    return Err(Error::msg("duplicate Core service import"));
+                }
+                cx.data_mut().seen[idx] = true;
+                let scalar = (cx.data().read_scalar)(slot)
+                    .context("Core refused selected service import")?;
+                let max = if idx == 0 { 5 } else { 3 };
+                if scalar > max {
+                    return Err(Error::msg("Core service scalar beyond typed range"));
+                }
+                Ok((scalar,))
+            })?;
+
+        let instance = linker.instantiate(&mut store, &entry.component)
+            .context("multi-service guest requests unapproved host imports")?;
+        let guest = instance.get_typed_func::<(), (u32,)>(
+            &mut store, "evaluate",
+        ).context("typed multi-service WIT export missing")?;
+        let (candidate,) = guest.call(&mut store, ())
+            .context("multi-service WIT guest trapped or denied")?;
+        guest.post_return(&mut store)
+            .context("multi-service guest cleanup failed")?;
+        if store.data().seen != [true, true] {
+            return Err(Error::msg("guest omitted approved multi-service callback"));
+        }
+        if !(100..=143).contains(&candidate) {
+            return Err(Error::msg("untrusted multi-service proposal invalid"));
+        }
+        Ok(candidate)
+    }
+
     pub fn tick_epoch(&self) {
         // Production lifecycle will call this from a bounded Tokio timer.
         self.engine.increment_epoch();
@@ -682,6 +766,50 @@ mod tests {
         assert!(runner.invoke_brokered_contact(
             &id.installation_id, &sha, id.generation,
             || Err(Error::msg("Core denies explicit contact read")),
+        ).is_err());
+    }
+
+    #[test]
+    fn genuine_component_guest_selects_two_independently_mediated_core_services() {
+        use std::sync::Mutex;
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = wat::parse_str(include_str!("../fixtures/core-multi-service.wat"))
+            .expect("valid typed WIT multi-service component fixture");
+        let sha = digest(&bytes);
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.multi-service",
+            installation_id: "inst_multi1234",
+            expected_sha256: &sha, component_bytes: &bytes,
+        }).unwrap();
+        let called = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let observed = called.clone();
+        let proposal = runner.invoke_multi_service(
+            &id.installation_id, &sha, id.generation,
+            move |slot| {
+                observed.lock().unwrap().push(slot);
+                match slot {
+                    0 => Ok(4),
+                    1 => Ok(2),
+                    _ => Err(Error::msg("forbidden slot")),
+                }
+            },
+        ).unwrap();
+        assert_eq!(proposal, 134);
+        assert_eq!(*called.lock().unwrap(), vec![0, 1]);
+        assert!(runner.probe_instantiate(&id.installation_id, &sha).is_err());
+        assert!(runner.invoke_multi_service(
+            &id.installation_id, &sha, id.generation+1, |_| Ok(0),
+        ).is_err());
+        assert!(runner.invoke_multi_service(
+            &id.installation_id, &"a".repeat(64), id.generation, |_| Ok(0),
+        ).is_err());
+        assert!(runner.invoke_multi_service(
+            &id.installation_id, &sha, id.generation, |slot| {
+                if slot == 0 { Ok(3) } else { Err(Error::msg("priority grant denied")) }
+            },
+        ).is_err());
+        assert!(runner.invoke_multi_service(
+            &id.installation_id, &sha, id.generation, |_| Ok(7),
         ).is_err());
     }
 
