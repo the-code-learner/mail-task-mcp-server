@@ -1,0 +1,53 @@
+name: v10 Core HTTPS per-installation rate and concurrency quotas (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_egress_quota_v10.py'
+      - 'src/postmaster/plugin_core_pinned_https_v10.py'
+      - 'tests/test_v10_core_egress_quota.py'
+      - '.github/workflows/v10-core-egress-quotas-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-egress-quota-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quotas:
+    name: Per-tenant/signature/generation/destination windows, no waiting and fail cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax, no background scheduler and no production integration
+        run: |
+          python -m py_compile src/postmaster/plugin_core_egress_quota_v10.py src/postmaster/plugin_core_pinned_https_v10.py tests/test_v10_core_egress_quota.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_pinned_https_v10.py").read_text()
+          for value in ("quota_gate.acquire_by_host(pending)",
+                        "quota_gate.release_by_host(permit)",
+                        "def _execute_pending_after_quota_by_host("):
+              assert value in code,value
+          quota=Path("src/postmaster/plugin_core_egress_quota_v10.py").read_text()
+          assert "time.monotonic()" in quota
+          assert "threading.Thread" not in quota
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_egress_quota_v10" not in Path(production).read_text()
+          PY
+      - name: Quotas, concurrent requests, stale generation and error cleanup
+        run: python -m unittest discover -s tests -p 'test_v10_core_egress_quota.py' -v
+      - name: Credential, DNS pinning and permission regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_egress_credentials.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_pinned_https.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_egress_policy.py' -v
