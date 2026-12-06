@@ -175,6 +175,7 @@ class _WitnessedConnection(sqlite3.Connection):
     def bind_by_host(self, witness: CoreExternalBrokerWitness) -> None:
         self._witness = witness
         self._entered = False
+        self._internal_transaction = False
         self._old = None
         # Even a trusted accidental use outside the witnessed context must
         # not become an unaudited read/write API.
@@ -190,6 +191,15 @@ class _WitnessedConnection(sqlite3.Connection):
         def authorize(action, arg1, arg2, database, source):
             if action in {sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH}:
                 return sqlite3.SQLITE_DENY
+            # A bare cursor.execute("COMMIT"/"ROLLBACK"/"END")
+            # otherwise bypasses the Python commit/rollback overrides.
+            # Only the trusted __enter__/__exit__ plumbing can issue SQL
+            # transaction control, including through a raw sqlite cursor.
+            if action == sqlite3.SQLITE_TRANSACTION:
+                return (
+                    sqlite3.SQLITE_OK if self._internal_transaction
+                    else sqlite3.SQLITE_DENY
+                )
             if action in denied and not self._entered:
                 return sqlite3.SQLITE_DENY
             if action == sqlite3.SQLITE_PRAGMA and (
@@ -206,11 +216,19 @@ class _WitnessedConnection(sqlite3.Connection):
             raise BrokerWitnessDenied("nested witnessed broker transaction")
         self._entered = True
         try:
-            sqlite3.Connection.execute(self, "BEGIN IMMEDIATE")
+            self._internal_transaction = True
+            try:
+                sqlite3.Connection.execute(self, "BEGIN IMMEDIATE")
+            finally:
+                self._internal_transaction = False
             self._old = _verify(self, self._witness)
             return self
         except BaseException:
-            sqlite3.Connection.rollback(self)
+            self._internal_transaction = True
+            try:
+                sqlite3.Connection.rollback(self)
+            finally:
+                self._internal_transaction = False
             self._entered = False
             self._old = None
             raise
@@ -224,6 +242,13 @@ class _WitnessedConnection(sqlite3.Connection):
         # witnessed context ALREADY holds that precise database write fence.
         if sql.strip().upper().rstrip(";") == "BEGIN IMMEDIATE":
             return sqlite3.Connection.execute(self, "SELECT 1")
+        # Ordinary transactions cannot COMMIT, END, ROLLBACK or begin an
+        # alternate, weaker transaction from within the privileged context.
+        # The SQLite authorizer below also blocks raw cursor bypasses.
+        if sql.lstrip().split(None, 1)[0].upper() in {
+            "BEGIN", "COMMIT", "END", "ROLLBACK",
+        }:
+            raise BrokerWitnessDenied("broker transaction control is host-owned")
         return sqlite3.Connection.execute(self, sql, parameters)
 
     def executemany(self, sql, parameters, /):
@@ -257,7 +282,11 @@ class _WitnessedConnection(sqlite3.Connection):
     def __exit__(self, exc_type, exc_value, traceback):
         try:
             if exc_type is not None:
-                sqlite3.Connection.rollback(self)
+                self._internal_transaction = True
+                try:
+                    sqlite3.Connection.rollback(self)
+                finally:
+                    self._internal_transaction = False
                 return False
             old = self._old
             if not isinstance(old, BrokerSnapshotState):
@@ -288,12 +317,20 @@ class _WitnessedConnection(sqlite3.Connection):
                     raise BrokerWitnessDenied(
                         "external permission witness did not durably advance"
                     )
-            sqlite3.Connection.commit(self)
+            self._internal_transaction = True
+            try:
+                sqlite3.Connection.commit(self)
+            finally:
+                self._internal_transaction = False
             return False
         except BaseException:
             # A successful CAS followed by SQLite failure is intentionally
             # remote-ahead, never silently rolled back in the witness.
-            sqlite3.Connection.rollback(self)
+            self._internal_transaction = True
+            try:
+                sqlite3.Connection.rollback(self)
+            finally:
+                self._internal_transaction = False
             raise
         finally:
             self._entered = False
