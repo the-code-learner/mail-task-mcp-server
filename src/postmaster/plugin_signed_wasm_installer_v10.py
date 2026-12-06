@@ -156,7 +156,9 @@ class CoreSignedExternalRunnerLauncher:
         # The current Rust v10 fixture is intentionally one fixed plugin ABI.
         if (
             verified.artifact.plugin_id != "com.postmaster.multi-service"
-            or verified.wit_contract != contact_fixture_manifest()
+            or verified.wit_contract not in (
+                contact_fixture_manifest(),signed_mixed_provider_read_manifest(),
+            )
         ):
             raise SignedWasmPackageDenied("external dev Runner WIT fixture contract unsupported")
         verifier.assert_verified_current(verified)
