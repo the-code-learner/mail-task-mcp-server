@@ -11,6 +11,7 @@
 
 pub mod ipc;
 pub mod flex_wit;
+pub mod flex_ipc;
 
 use wasmtime::error::Context as _;
 use sha2::{Digest, Sha256};
