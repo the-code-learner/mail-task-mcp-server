@@ -5,6 +5,7 @@ Github Actions. Work runs on Kaggle only after explicit kernels push.
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -147,8 +148,41 @@ def rust_environment():
     return env, cargo
 
 
+def record_kernel_landlock_capability(env):
+    """Do not report skipped Landlock tests as verified confinement."""
+    abi = -1
+    if sys.platform.startswith("linux"):
+        try:
+            libc = ctypes.CDLL(None, use_errno=True)
+            libc.syscall.restype = ctypes.c_long
+            abi = int(libc.syscall(
+                444, ctypes.c_void_p(0),
+                ctypes.c_size_t(0), ctypes.c_uint(1),
+            ))
+        except (OSError, ValueError, TypeError):
+            abi = -1
+    supported = abi >= 3
+    if supported:
+        env["POSTMASTER_V10_TEST_LANDLOCK"] = "1"
+    STEPS.append({
+        "name": "Linux kernel Landlock ABI >= 3",
+        "status": "KERNEL_TEST_REQUIRED" if supported else "UNAVAILABLE_OR_BLOCKED",
+        "reported_abi": abi,
+        "production_attestation": False,
+    })
+    print("Kernel Landlock ABI:", abi,
+          "| mandatory test:", supported, flush=True)
+
+
 def cpu_tests():
     env, cargo = rust_environment()
+    record_kernel_landlock_capability(env)
+    command(
+        "Offline Kaggle private kernel metadata, CLI and no-run safety tests",
+        [sys.executable, "-m", "unittest", "discover",
+         "-s", "ci/kaggle", "-p", "test_prepare.py", "-v"],
+        cwd=CHECKOUT, env=env, maximum=60,
+    )
     command(
         "Install test-only Python Ed25519 cryptography",
         [sys.executable, "-m", "pip", "install", "--quiet",
@@ -172,6 +206,10 @@ def cpu_tests():
         "test_v10_signed_worker_seccomp.py",
         "test_v10_signed_worker_landlock.py",
         "test_v10_signed_worker_network_namespace.py",
+        "test_v10_strict_signed_runner_profile.py",
+        "test_v10_signed_external_wasm_installer.py",
+        "test_v10_signed_upgrade_supervised_runner.py",
+        "test_v10_signed_access_owner_wasmtime_full_chain.py",
         "test_v10_broker_external_snapshot_witness.py",
         "test_v10_remote_mtls_broker_witness.py",
         "test_v10_readonly_witness_recovery_preview.py",

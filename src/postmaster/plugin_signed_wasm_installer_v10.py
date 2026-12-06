@@ -29,6 +29,7 @@ import time
 
 from .plugin_authority_ledger_v10 import CoreAuthorityLedger
 from .plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
+from .plugin_strict_runner_kernel_v10 import check_running_worker_by_host
 from .plugin_core_wit_import_catalog_v10 import (
     CoreWitImportCatalog, PinnedWitImportContract,
     contact_fixture_manifest, signed_mixed_provider_read_manifest,
@@ -127,6 +128,7 @@ class CoreSignedExternalRunnerLauncher:
         cgroup_admission: CoreLinuxCgroupV2Admission | None = None,
         require_network_namespace: bool = False,
         require_landlock: bool = False,
+        require_complete_sandbox: bool = False,
         reviewed_policy: CoreReviewedSignedWitPolicy | None = None,
     ) -> None:
         if reviewed_policy is not None and not isinstance(
@@ -145,6 +147,17 @@ class CoreSignedExternalRunnerLauncher:
         if type(require_landlock) is not bool:
             raise TypeError("explicit boolean host Landlock filesystem policy required")
         self._require_landlock = require_landlock
+        if type(require_complete_sandbox) is not bool:
+            raise TypeError("explicit boolean host complete-sandbox requirement expected")
+        if require_complete_sandbox and not (
+            isinstance(self._cgroup_admission, CoreLinuxCgroupV2Admission)
+            and self._require_network_namespace
+            and self._require_landlock
+        ):
+            raise ValueError(
+                "strict signed Runner requires delegated cgroup v2, network namespace and Landlock"
+            )
+        self._require_complete_sandbox = require_complete_sandbox
         if (
             not self._binary.is_absolute()
             or not self._directory.is_absolute()
@@ -192,6 +205,11 @@ class CoreSignedExternalRunnerLauncher:
                 tenant_id=tenant_id,verified=verified,
             )
         verifier.assert_verified_current(verified)
+        if self._require_complete_sandbox:
+            # On strict host profiles prove delegation BEFORE creating the
+            # process or sending any guest WASM. Missing kernel controls fail.
+            assert self._cgroup_admission is not None
+            self._cgroup_admission._verify_root()
         meta = self._directory.lstat()
         if (
             not stat.S_ISDIR(meta.st_mode)
@@ -212,6 +230,10 @@ class CoreSignedExternalRunnerLauncher:
             # Trusted Core chooses the fixed process confinement policy.
             # No plugin manifest, guest WIT or MCP argument may set it.
             env["POSTMASTER_V10_REQUIRE_LANDLOCK"] = "1"
+        if self._require_complete_sandbox:
+            # The Rust worker independently validates actual namespace,
+            # Landlock and seccomp before it will read one guest WASM byte.
+            env["POSTMASTER_V10_REQUIRE_HARDENED_SANDBOX"] = "1"
         bounded_contract=(
             verified.wit_contract == bounded_three_slot_manifest()
             or reviewed is not None
@@ -326,6 +348,24 @@ class CoreSignedExternalRunnerLauncher:
                 if worker_net == host_net or proc.poll() is not None:
                     raise SignedWasmPackageDenied(
                         "signed Runner did not enter isolated network namespace"
+                    )
+            if self._require_complete_sandbox:
+                # The child has separately confirmed its host-owned Landlock
+                # policy before IPC. Core independently reads kernel-owned
+                # /proc evidence instead of trusting a guest-provided claim.
+                if cgroup_directory is None or proc.poll() is not None:
+                    raise SignedWasmPackageDenied(
+                        "strict signed Runner lost delegated cgroup or child process"
+                    )
+                check_running_worker_by_host(
+                    child_pid=proc.pid, expected_uid=os.getuid(),
+                )
+                members = set(
+                    (cgroup_directory / "cgroup.procs").read_text().split()
+                )
+                if str(proc.pid) not in members:
+                    raise SignedWasmPackageDenied(
+                        "strict signed Runner exited delegated kernel cgroup"
                     )
             verifier.assert_verified_current(verified)
             return SignedExternalRunnerSession(

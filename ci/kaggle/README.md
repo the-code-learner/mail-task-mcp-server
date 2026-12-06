@@ -25,16 +25,18 @@ kaggle kernels status YOUR_KAGGLE_USERNAME/postmaster-v10-cpu-security
 kaggle kernels output YOUR_KAGGLE_USERNAME/postmaster-v10-cpu-security -p ci/kaggle/output
 ```
 
-The generated notebook downloads only the **public** GitHub source and checks the exact pinned commit before executing it. Rust compile + unit tests happen **once**, followed by multiple original signed Wasmtime/kernel seccomp/Landlock/mTLS/permission witness Python suites in the same CPU runtime. If the Kaggle container starts as UID 0, security probes explicitly demote to a nonroot UID. A kernel lacking required permissions may skip optional Landlock or user-namespace acceptance; such a skip is **not proof** of deployment isolation. The JSON result names the executor and records every step.
+The generated notebook downloads only the **public** GitHub source and checks the exact pinned commit before executing it. The Kaggle preparation scripts are tested **offline** before Cargo or any security suite starts. CPU coverage now includes original signed Rust Wasmtime installation, actual multi-step signed owner access, supervised upgrades, the new complete-sandbox admission checks and whole-snapshot remote witness regression. Linux Landlock ABI is probed from the Kaggle kernel: ABI >=3 makes the real denial test mandatory; unsupported or blocked kernels are reported explicitly and do not count as isolation acceptance. Rust compile + unit tests happen **once**, followed by multiple original signed Wasmtime/kernel seccomp/Landlock/mTLS/permission witness Python suites in the same CPU runtime. If the Kaggle container starts as UID 0, security probes explicitly demote to a nonroot UID. A kernel lacking required permissions may skip optional Landlock or user-namespace acceptance; such a skip is **not proof** of deployment isolation. The JSON result names the executor and records every step.
 
 Allow Kaggle Internet only for downloading the public repo and development dependencies; never upload Postmaster email archives, production tokens, private keys, signed user JWTs or live SQLite databases to Kaggle. All test certificates and fixture DBs are ephemeral.
 
 ## GPU T4 ×2: only real CUDA-compatible workloads
 
+The explicit local helper `python ci/kaggle/launch_both.py --owner YOUR_KAGGLE_USERNAME --sha "$(git rev-parse HEAD)" --run` submits both CPU and T4 profiles after their private metadata is generated. Without `--run`, it submits versions with `--no-run`, consuming no Kaggle compute. Source branch must still resolve to the exact SHA; update to the latest reviewed SHA before a new run.
+
 ```bash
 python ci/kaggle/prepare.py --owner YOUR_KAGGLE_USERNAME --mode t4 \
-  --branch security/v10-signed-runner-clone-seccomp-hardening \
-  --sha 0442da985c7577506afdc8ee2bf385e3a7b77eb3
+  --branch ci/v10-kaggle-cpu-t4-offload-manual-only \
+  --sha REPLACE_WITH_LATEST_EXACT_BRANCH_SHA
 kaggle kernels push -p ci/kaggle/generated/t4 --no-run
 # Performs real dual-T4 witness digest mutation fuzzing:
 kaggle kernels push -p ci/kaggle/generated/t4 --accelerator NvidiaTeslaT4

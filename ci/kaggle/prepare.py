@@ -20,7 +20,8 @@ BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_-]{3,110}\Z")
 def prepare(*, owner: str, branch: str, sha: str, mode: str) -> Path:
     if not IDENTITY.fullmatch(owner):
         raise ValueError("Kaggle account slug must be explicit and valid")
-    if not BRANCH.fullmatch(branch) or branch.startswith("/") or ".." in branch:
+    if (not BRANCH.fullmatch(branch) or branch.startswith("/")
+        or ".." in branch or "//" in branch):
         raise ValueError("explicit safe public GitHub branch required")
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("exact 40-hex source commit required")

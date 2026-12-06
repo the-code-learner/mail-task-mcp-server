@@ -12,6 +12,7 @@ use wasmtime::{Error, Result};
 mod seccomp_v10;
 mod namespaces_v10;
 mod landlock_v10;
+mod strict_sandbox_v10;
 
 const MINIMAL_COMPONENT: &[u8] = b"\0asm\r\0\x01\0";
 
@@ -147,11 +148,16 @@ fn serve_external_signed_wasm(
     }
     // This optional mode establishes an unprivileged private network/IPC/UTS
     // namespace before Rust is permitted to read ANY guest component bytes.
-    namespaces_v10::enter_if_requested()?;
+    let network_isolated = namespaces_v10::enter_if_requested()?;
     external_worker_os_limits()?;
     // Core-chosen Landlock exception only for its private Unix IPC path.
     // No guest component bytes have entered Rust yet.
-    landlock_v10::enforce_if_requested(Path::new(socket))?;
+    let filesystem_isolated = landlock_v10::enforce_if_requested(Path::new(socket))?;
+    // Distinct worker-side verification; an omitted Core flag cannot
+    // silently downgrade a profile explicitly marked as strict.
+    strict_sandbox_v10::enforce_if_requested(
+        network_isolated, filesystem_isolated,
+    )?;
     // The verified WASM component bytes arrive on a bounded anonymous pipe
     // owned by Core; do NOT load from a filesystem path after verification.
     let mut input = Vec::new();
