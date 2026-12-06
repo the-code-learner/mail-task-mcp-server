@@ -69,7 +69,7 @@ async function loadReviewedSource() {
   let response;
   try {
     response = await fetch(url, {
-      method: 'GET', redirect: 'error',
+      method: 'GET', redirect: 'manual',
       headers: {'Accept': 'text/plain', 'Cache-Control': 'no-store'},
       signal: AbortSignal.timeout(20000),
     });
@@ -149,7 +149,7 @@ async function callKaggle(token, request) {
   let response;
   try {
     response = await fetch(KAGGLE_API, {
-      method: 'POST', redirect: 'error',
+      method: 'POST', redirect: 'manual',
       headers: {
         'Authorization': 'Bearer ' + token,
         'Content-Type': 'application/json',
