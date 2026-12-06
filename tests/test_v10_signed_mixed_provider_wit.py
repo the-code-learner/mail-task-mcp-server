@@ -199,24 +199,21 @@ class MixedSignedWitSyntheticTests(SetupMixin,unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.services._leases,{})
         self.assertEqual(self.planner.pending_count_by_host(),0)
 
-    async def test_missing_contact_or_provider_WIT_grant_never_opens_runner(self):
-        for choices in (
-            dict(contact=False),
-            dict(provider=False),
-        ):
-            with self.subTest(choices=choices):
-                # Each fresh setup needs independent grants, avoid reused
-                # same-case fixture mutations by preserving current states.
-                if choices.get("contact") is False:
-                    grant_host_permissions(self,contact=False)
-                else:
-                    grant_host_permissions(self,provider=False)
-                with self.assertRaises(SurfaceDenied):
-                    await self.evaluate()
-                self.assertEqual(self.synthetic_events,[])
-                self.assertEqual(FakeConnection.events,[])
-                self.assertEqual(self.services._leases,{})
-                break
+    async def test_missing_contact_WIT_grant_never_opens_runner(self):
+        grant_host_permissions(self,contact=False)
+        with self.assertRaises(SurfaceDenied):
+            await self.evaluate()
+        self.assertEqual(self.synthetic_events,[])
+        self.assertEqual(FakeConnection.events,[])
+        self.assertEqual(self.services._leases,{})
+
+    async def test_missing_provider_WIT_grant_never_opens_runner(self):
+        grant_host_permissions(self,provider=False)
+        with self.assertRaises(SurfaceDenied):
+            await self.evaluate()
+        self.assertEqual(self.synthetic_events,[])
+        self.assertEqual(FakeConnection.events,[])
+        self.assertEqual(self.services._leases,{})
 
     async def test_missing_network_grant_denies_without_dns_or_socket(self):
         grant_host_permissions(self,network=False)
@@ -321,6 +318,11 @@ class RealSignedMixedProviderRunnerTest(unittest.IsolatedAsyncioTestCase):
         install_mixed_service_bindings(
             base,generation=1,fixture_client=False,
         )
+        # The verified installer must pin the SAME catalog used by the
+        # Core dispatcher; a stale contact-only catalog cannot authorize.
+        base.installer._catalog=base.catalog
+        self.addCleanup(base.tls_patch.stop)
+        self.addCleanup(base.resolver_patch.stop)
         mixed=signed_mixed_provider_read_manifest()
         base.package=signed_bundle(
             base.private,base.component,
