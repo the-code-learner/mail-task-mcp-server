@@ -1,0 +1,59 @@
+name: v10 real loopback TLS trust, SNI, Bearer and no redirect (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'tests/test_v10_core_real_tls_loopback.py'
+      - 'src/postmaster/plugin_core_pinned_https_v10.py'
+      - 'src/postmaster/plugin_core_egress_credentials_v10.py'
+      - 'src/postmaster/plugin_core_egress_quota_v10.py'
+      - '.github/workflows/v10-real-tls-loopback-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-real-tls-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-tls-loopback:
+    name: Actual Linux TLS handshake, certificate, SNI and bounded Core HTTPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ephemeral local CA certificate fixture library
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Static compile and verify no local-test bypass in Core transport
+        run: |
+          python -m py_compile tests/test_v10_core_real_tls_loopback.py src/postmaster/plugin_core_pinned_https_v10.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_pinned_https_v10.py").read_text()
+          tests=Path("tests/test_v10_core_real_tls_loopback.py").read_text()
+          assert "8.8.8.8" not in code
+          assert "127.0.0.1" not in code
+          assert "CERT_NONE" not in code
+          assert "check_hostname=False" not in code
+          assert "test/v10" not in code
+          assert 'socket.create_connection((' in code
+          assert 'server_hostname=self.host' in code
+          assert 'LocalTlsPeer' in tests
+          assert 'ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)' in tests
+          print("Fixture's 127.0.0.1 redirect exists only in isolated tests")
+          PY
+      - name: Actual loopback TLS, certificate rejection, trusted CA SNI, Bearer POST
+        run: python -m unittest discover -s tests -p 'test_v10_core_real_tls_loopback.py' -v
+      - name: Existing DNS SSRF, token revocation and quota regression suite
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_pinned_https.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_egress_credentials.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_egress_quota.py' -v
