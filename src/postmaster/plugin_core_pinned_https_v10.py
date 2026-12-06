@@ -231,113 +231,113 @@ class CorePinnedHttpsTransport:
     ) -> CoreHttpsResponse:
         """Trusted execution after single-use auth and optional quota."""
         endpoint=pending.endpoint
-            # The schema was host-validated at registration; never use arbitrary
-            # guest URLs or an externally supplied plan struct.
-            hostname=endpoint.origin.removeprefix("https://")
-            if not hostname or ":" in hostname or "/" in hostname:
-                raise CoreHttpsTransportDenied("invalid Core HTTPS endpoint policy")
+        # The schema was host-validated at registration; never use arbitrary
+        # guest URLs or an externally supplied plan struct.
+        hostname=endpoint.origin.removeprefix("https://")
+        if not hostname or ":" in hostname or "/" in hostname:
+            raise CoreHttpsTransportDenied("invalid Core HTTPS endpoint policy")
+        planner._verify_live_transport_by_host(pending)
+        pinned_ip=_resolve_pinned(hostname)
+        planner._verify_live_transport_by_host(pending)
+        if credential_revision is not None:
+            assert credential_vault is not None
+            credential_vault._assert_current_by_host(pending,credential_revision)
+
+        ctx=ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+        ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+        ctx.check_hostname=True
+        ctx.verify_mode=ssl.CERT_REQUIRED
+        ctx.options |= ssl.OP_NO_COMPRESSION
+
+        connection=None
+        try:
+            connection=_PinnedHttpsConnection(
+                hostname=hostname,pinned_ip=pinned_ip,
+                timeout=self.timeout,context=ctx,
+            )
+            # Performs DNS-PINNED TCP + certificate-checked TLS. We require
+            # this handshake to complete before the final pre-send ACL check.
+            connection.connect()
             planner._verify_live_transport_by_host(pending)
-            pinned_ip=_resolve_pinned(hostname)
-            planner._verify_live_transport_by_host(pending)
+            def send_approved(authorization: str | None) -> None:
+                # Final broker ACL/session/grant check at this exact
+                # credential/send boundary. No guest-controlled headers.
+                planner._verify_live_transport_by_host(pending)
+                connection.putrequest(
+                    endpoint.method,endpoint.path,
+                    skip_host=True,skip_accept_encoding=True,
+                )
+                connection.putheader("Host",hostname)
+                connection.putheader("Accept","application/json")
+                connection.putheader("Connection","close")
+                connection.putheader("Cache-Control","no-store")
+                body=pending.body_json if endpoint.method=="POST" else None
+                if endpoint.method=="POST":
+                    connection.putheader("Content-Type","application/json")
+                    connection.putheader("Content-Length",str(len(pending.body_json)))
+                if authorization is not None:
+                    connection.putheader("Authorization",authorization)
+                connection.endheaders(body)
             if credential_revision is not None:
                 assert credential_vault is not None
-                credential_vault._assert_current_by_host(pending,credential_revision)
-
-            ctx=ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
-            ctx.minimum_version=ssl.TLSVersion.TLSv1_2
-            ctx.check_hostname=True
-            ctx.verify_mode=ssl.CERT_REQUIRED
-            ctx.options |= ssl.OP_NO_COMPRESSION
-
-            connection=None
-            try:
-                connection=_PinnedHttpsConnection(
-                    hostname=hostname,pinned_ip=pinned_ip,
-                    timeout=self.timeout,context=ctx,
+                # Holding the volatile vault lock across this one bounded
+                # send prevents token rotation/revocation halfway through
+                # HTTP header writing. Remote-effect atomicity still cannot
+                # be guaranteed by a local SQLite transaction.
+                credential_vault._send_with_current_by_host(
+                    pending,credential_revision,send_approved,
                 )
-                # Performs DNS-PINNED TCP + certificate-checked TLS. We require
-                # this handshake to complete before the final pre-send ACL check.
-                connection.connect()
-                planner._verify_live_transport_by_host(pending)
-                def send_approved(authorization: str | None) -> None:
-                    # Final broker ACL/session/grant check at this exact
-                    # credential/send boundary. No guest-controlled headers.
-                    planner._verify_live_transport_by_host(pending)
-                    connection.putrequest(
-                        endpoint.method,endpoint.path,
-                        skip_host=True,skip_accept_encoding=True,
-                    )
-                    connection.putheader("Host",hostname)
-                    connection.putheader("Accept","application/json")
-                    connection.putheader("Connection","close")
-                    connection.putheader("Cache-Control","no-store")
-                    body=pending.body_json if endpoint.method=="POST" else None
-                    if endpoint.method=="POST":
-                        connection.putheader("Content-Type","application/json")
-                        connection.putheader("Content-Length",str(len(pending.body_json)))
-                    if authorization is not None:
-                        connection.putheader("Authorization",authorization)
-                    connection.endheaders(body)
-                if credential_revision is not None:
-                    assert credential_vault is not None
-                    # Holding the volatile vault lock across this one bounded
-                    # send prevents token rotation/revocation halfway through
-                    # HTTP header writing. Remote-effect atomicity still cannot
-                    # be guaranteed by a local SQLite transaction.
-                    credential_vault._send_with_current_by_host(
-                        pending,credential_revision,send_approved,
-                    )
-                else:
-                    send_approved(None)
-                response=connection.getresponse()
-                status=response.status
-                headers=response.getheaders()
-                if (type(status) is not int or not 200<=status<=299):
-                    # Includes all 3xx redirects; http.client never follows them.
-                    raise CoreHttpsTransportDenied("approved HTTPS endpoint returned non-success")
-                if (
-                    len(headers)>_MAX_HEADERS
-                    or sum(len(k)+len(v) for k,v in headers)>_MAX_HEADER_BYTES
-                ):
-                    raise CoreHttpsTransportDenied("HTTPS response headers too large")
-                header={}
-                for k,v in headers:
-                    key=k.lower()
-                    if key in header:
-                        raise CoreHttpsTransportDenied("duplicate external response header")
-                    header[key]=v
-                if header.get("content-encoding","identity").lower()!="identity":
-                    raise CoreHttpsTransportDenied("compressed external responses forbidden")
-                media=header.get("content-type","").split(";",1)[0].strip().lower()
-                if media!="application/json":
-                    raise CoreHttpsTransportDenied("external response must be JSON")
-                length=header.get("content-length")
-                if length is not None and (
-                    not length.isascii() or not length.isdigit()
-                    or len(length)>10 or int(length)>self.max_response_bytes
-                ):
-                    raise CoreHttpsTransportDenied("external response exceeds length budget")
-                raw=response.read(self.max_response_bytes+1)
-                if len(raw)>self.max_response_bytes:
-                    raise CoreHttpsTransportDenied("external response exceeds bounded body")
-                return CoreHttpsResponse(
-                    destination_id=endpoint.resource_id,
-                    tenant_id=pending.caller.tenant_id,
-                    status=status,
-                    json_value=self._checked_json(raw),
-                )
-            except EgressDenied:
-                # Credential/grant revocations subclass PermissionError/OSError.
-                # Do NOT reclassify a denied authority as a network failure.
-                raise
-            except (OSError,TimeoutError,ssl.SSLError,http.client.HTTPException,
-                    ValueError,RuntimeError) as exc:
-                raise CoreHttpsTransportDenied(
-                    "Core HTTPS pinned transport or verified TLS failed"
-                ) from exc
-            finally:
-                if connection is not None:
-                    connection.close()
+            else:
+                send_approved(None)
+            response=connection.getresponse()
+            status=response.status
+            headers=response.getheaders()
+            if (type(status) is not int or not 200<=status<=299):
+                # Includes all 3xx redirects; http.client never follows them.
+                raise CoreHttpsTransportDenied("approved HTTPS endpoint returned non-success")
+            if (
+                len(headers)>_MAX_HEADERS
+                or sum(len(k)+len(v) for k,v in headers)>_MAX_HEADER_BYTES
+            ):
+                raise CoreHttpsTransportDenied("HTTPS response headers too large")
+            header={}
+            for k,v in headers:
+                key=k.lower()
+                if key in header:
+                    raise CoreHttpsTransportDenied("duplicate external response header")
+                header[key]=v
+            if header.get("content-encoding","identity").lower()!="identity":
+                raise CoreHttpsTransportDenied("compressed external responses forbidden")
+            media=header.get("content-type","").split(";",1)[0].strip().lower()
+            if media!="application/json":
+                raise CoreHttpsTransportDenied("external response must be JSON")
+            length=header.get("content-length")
+            if length is not None and (
+                not length.isascii() or not length.isdigit()
+                or len(length)>10 or int(length)>self.max_response_bytes
+            ):
+                raise CoreHttpsTransportDenied("external response exceeds length budget")
+            raw=response.read(self.max_response_bytes+1)
+            if len(raw)>self.max_response_bytes:
+                raise CoreHttpsTransportDenied("external response exceeds bounded body")
+            return CoreHttpsResponse(
+                destination_id=endpoint.resource_id,
+                tenant_id=pending.caller.tenant_id,
+                status=status,
+                json_value=self._checked_json(raw),
+            )
+        except EgressDenied:
+            # Credential/grant revocations subclass PermissionError/OSError.
+            # Do NOT reclassify a denied authority as a network failure.
+            raise
+        except (OSError,TimeoutError,ssl.SSLError,http.client.HTTPException,
+                ValueError,RuntimeError) as exc:
+            raise CoreHttpsTransportDenied(
+                "Core HTTPS pinned transport or verified TLS failed"
+            ) from exc
+        finally:
+            if connection is not None:
+                connection.close()
 
 
 __all__=[
