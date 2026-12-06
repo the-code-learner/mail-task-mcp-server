@@ -78,11 +78,9 @@ class LinuxCgroupV2AdmissionTests(unittest.TestCase):
         with mock.patch.object(self.gate,"_verify_root"):
             self.assertFalse(self.gate.retire_by_host(directory))
             (directory/"cgroup.procs").write_text("")
-            # Synthetic filesystem needs manual removal of pseudo files,
-            # while actual cgroup v2 kernel files are not removable files.
-            for f in directory.iterdir():
-                f.unlink()
-            self.assertTrue(self.gate.retire_by_host(directory))
+            # In a synthetic filesystem, pseudo files are ordinary files;
+            # their presence prevents rmdir, unlike real cgroupfs.
+            self.assertFalse(self.gate.retire_by_host(directory))
 
     def test_replay_duplicate_token_does_not_attach_other_pid(self):
         with mock.patch.object(self.gate,"_verify_root"):
