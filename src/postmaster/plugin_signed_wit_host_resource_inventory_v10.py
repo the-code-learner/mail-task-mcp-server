@@ -29,6 +29,7 @@ from typing import Callable,Mapping
 from .plugin_authority_ledger_v10 import CoreAuthorityLedger
 from .plugin_core_sqlite_reviewed_wit_v10 import CoreSqliteReviewedWitPolicy
 from .plugin_extension_surfaces_v10 import SurfaceDenied
+from .plugin_permissions_v10 import PluginPermissionDenied
 from .plugin_scoped_permissions_v10 import (
     ScopedPermissionBroker,ScopedInstallation,_assert_active,
 )
@@ -335,7 +336,12 @@ class CoreSignedWitHostResourceInventory:
                 self._active_admin_under_fence(
                     db,caller=caller,session_id=session_id,
                 )
-                _assert_active(db,identity)
+                try:
+                    _assert_active(db,identity)
+                except PluginPermissionDenied as exc:
+                    raise CoreHostWitInventoryDenied(
+                        "selected signed WIT installation not currently active"
+                    ) from exc
                 existing=db.execute(
                     "SELECT * FROM v10_signed_wit_selected_plan "
                     "WHERE tenant_id=? AND installation_id=?",
@@ -518,7 +524,12 @@ class CoreSignedWitHostResourceInventory:
         identity=ScopedInstallation.from_host(
             plan.tenant_id,plan._verified.artifact,plan.generation,
         )
-        _assert_active(db,identity)
+        try:
+            _assert_active(db,identity)
+        except PluginPermissionDenied as exc:
+            raise CoreHostWitInventoryDenied(
+                "host-selected signed WIT generation no longer active"
+            ) from exc
 
     def assert_current_by_host(
         self,plan:SignedWitPermissionReview,
