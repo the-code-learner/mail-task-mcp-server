@@ -80,12 +80,40 @@ class RunnerBrokeredContactClient:
         runner_generation: int,
         read_engagement: Callable[[], int],
     ) -> int:
-        """Run guest WIT; reply to its fixed import with a *Core-fenced* scalar.
+        """Legacy draft #158 smoke path, retained for existing regression tests."""
+        return self._invoke(
+            identity, runner_generation=runner_generation,
+            read_engagement=read_engagement, invocation_id=None,
+        )
 
-        The reader is *trusted host-owned*, not derived from plugin arguments.
-        Core must separately revalidate its original grant and entity revision
-        after receiving the untrusted guest proposal.
+    def invoke_bound(
+        self, identity: VerifiedArtifact, *,
+        runner_generation: int, invocation_id: str,
+        read_engagement: Callable[[], int],
+    ) -> int:
+        """Correlate the Core-owned context on request, callback AND result.
+
+        The invocation ID is *not* guest authorization. Linux peer identity
+        and a Core-only live context are independently required.
         """
+        if (
+            not isinstance(invocation_id, str)
+            or len(invocation_id) != 32
+            or any(c not in "0123456789abcdef" for c in invocation_id)
+        ):
+            raise ValueError("Core-issued 128-bit invocation ID required")
+        return self._invoke(
+            identity, runner_generation=runner_generation,
+            read_engagement=read_engagement, invocation_id=invocation_id,
+        )
+
+    def _invoke(
+        self, identity: VerifiedArtifact, *,
+        runner_generation: int,
+        read_engagement: Callable[[], int],
+        invocation_id: str | None,
+    ) -> int:
+        """Run one actual WIT import under the trusted Core's callback."""
         if (
             not isinstance(identity, VerifiedArtifact)
             or identity.plugin_id != "com.postmaster.brokered-contact"
@@ -96,13 +124,23 @@ class RunnerBrokeredContactClient:
             raise ValueError("trusted brokered contact import context required")
         if not hasattr(socket, "SO_PEERCRED"):
             raise RunnerIPCError("Linux SO_PEERCRED required")
-        message = _encode({
-            "v": PROTOCOL, "op": "brokered_contact",
+        request = {
+            "v": PROTOCOL,
+            "op": "brokered_contact_bound" if invocation_id is not None else "brokered_contact",
             "plugin_id": identity.plugin_id,
             "installation_id": identity.installation_id,
             "artifact_sha256": identity.artifact_sha256,
             "generation": runner_generation,
-        })
+        }
+        expected_import = EXPECTED_IMPORT.copy()
+        expected_success_keys = {
+            "ok", "generation", "proposed_scalar", "capabilities",
+        }
+        if invocation_id is not None:
+            request["invocation_id"] = invocation_id
+            expected_import["invocation_id"] = invocation_id
+            expected_success_keys.add("invocation_id")
+        message = _encode(request)
         failed_read: Exception | None = None
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
             channel.settimeout(4.0)
@@ -116,7 +154,7 @@ class RunnerBrokeredContactClient:
                     raise RunnerIPCRejected("untrusted Rust Runner peer")
                 channel.sendall(message)
                 first = _read_frame(channel)
-                if first == EXPECTED_IMPORT:
+                if first == expected_import:
                     try:
                         scalar = read_engagement()
                         if type(scalar) is not int or not 0 <= scalar <= 5:
@@ -153,12 +191,12 @@ class RunnerBrokeredContactClient:
                     }:
                         raise RunnerIPCError("unrecognized Runner refusal")
                     raise RunnerIPCRejected("brokered WIT import denied by Runner")
-                if first != EXPECTED_IMPORT:
+                if first != expected_import:
                     raise RunnerIPCError("Runner did not request approved WIT Core import")
                 if (
-                    set(final) != {
-                        "ok", "generation", "proposed_scalar", "capabilities",
-                    }
+                    set(final) != expected_success_keys
+                    or (invocation_id is not None and
+                        final.get("invocation_id") != invocation_id)
                     or final.get("ok") is not True
                     or type(final["generation"]) is not int
                     or final["generation"] != runner_generation

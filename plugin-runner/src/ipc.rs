@@ -214,12 +214,25 @@ fn brokered_contact_import(
     let Some(o) = request.as_object() else {
         return reject("invalid_request");
     };
-    if o.len() != 6
-        || o.get("op").and_then(Value::as_str) != Some("brokered_contact")
+    let bound = o.get("op").and_then(Value::as_str) == Some("brokered_contact_bound");
+    let invocation = if bound {
+        match o.get("invocation_id").and_then(Value::as_str) {
+            Some(id) if id.len() == 32
+                && id.bytes().all(|byte|
+                    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+                ) => Some(id.to_owned()),
+            _ => return reject("invalid_request"),
+        }
+    } else {
+        None
+    };
+    if (o.len() != if bound { 7 } else { 6 })
+        || (!bound && o.get("op").and_then(Value::as_str) != Some("brokered_contact"))
         || o.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
         || o.keys().any(|key| !matches!(
             key.as_str(), "v" | "op" | "plugin_id"
             | "installation_id" | "artifact_sha256" | "generation"
+            | "invocation_id"
         ))
     {
         return reject("invalid_request");
@@ -248,15 +261,20 @@ fn brokered_contact_import(
         Ok(copy) => Arc::new(Mutex::new(copy)),
         Err(_) => return reject("component_failed"),
     };
+    let correlated = invocation.clone();
     let request_core = move || -> Result<u32> {
         let mut channel = bridge.lock()
             .map_err(|_| Error::msg("Core import IPC lock unavailable"))?;
-        reply(&mut channel, &json!({
+        let mut frame = json!({
             "v": PROTOCOL_VERSION,
             "type": "host_import",
             "service": "contacts",
             "operation": "read_engagement",
-        }))?;
+        });
+        if let Some(ref id) = correlated {
+            frame["invocation_id"] = json!(id);
+        }
+        reply(&mut channel, &frame)?;
         // Never trust a host-returned scalar without exact schema and bounds.
         // The socket has a bounded timeout; no sensitive data is logged.
         let mut reader = BufReader::new(channel.try_clone()?)
@@ -288,10 +306,17 @@ fn brokered_contact_import(
     match runner.invoke_brokered_contact(
         installation_id, digest, generation, request_core,
     ) {
-        Ok(candidate) => json!({
-            "ok": true, "generation": installed.generation,
-            "proposed_scalar": candidate, "capabilities": "contacts.read_engagement-only",
-        }),
+        Ok(candidate) => {
+            let mut answer = json!({
+                "ok": true, "generation": installed.generation,
+                "proposed_scalar": candidate,
+                "capabilities": "contacts.read_engagement-only",
+            });
+            if let Some(ref id) = invocation {
+                answer["invocation_id"] = json!(id);
+            }
+            answer
+        },
         Err(_) => reject("component_failed"),
     }
 }
@@ -324,9 +349,10 @@ fn serve_connection(mut stream: UnixStream, runner: &RunnerEngine, allowed_uid: 
         return Ok(());
     }
     let answer = match serde_json::from_slice::<Value>(&bytes) {
-        Ok(request) if request.get("op").and_then(Value::as_str)
-            == Some("brokered_contact") =>
-                brokered_contact_import(&request, runner, &mut stream),
+        Ok(request) if matches!(
+            request.get("op").and_then(Value::as_str),
+            Some("brokered_contact" | "brokered_contact_bound")
+        ) => brokered_contact_import(&request, runner, &mut stream),
         Ok(request) => handle(&request, runner),
         Err(_) => reject("invalid_request"),
     };
@@ -481,6 +507,51 @@ mod tests {
         let mut wrong = base.clone();
         wrong["op"] = json!("delete");
         assert_eq!(handle(&wrong, &runner)["error"], "invalid_request");
+        assert_eq!(handle(&base, &runner)["error"], "invalid_request");
+    }
+
+    #[test]
+    fn bound_invocation_id_is_strict_and_never_grants_broad_access() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let data = wat::parse_str(include_str!("../fixtures/brokered-contact-import.wat")).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&data));
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.brokered-contact",
+            installation_id: "inst_brokered123",
+            expected_sha256: &sha, component_bytes: &data,
+        }).unwrap();
+        let base = json!({
+            "v": 1, "op":"brokered_contact_bound",
+            "plugin_id":id.plugin_id, "installation_id":id.installation_id,
+            "artifact_sha256":sha, "generation":id.generation,
+            "invocation_id":"a".repeat(32),
+        });
+        let (mut client, _peer) = UnixStream::pair().unwrap();
+        for field in [
+            ("invocation_id", json!("A".repeat(32))),
+            ("invocation_id", json!("b".repeat(31))),
+            ("invocation_id", json!("../../unauthorized")),
+            ("invocation_id", json!(null)),
+        ] {
+            let mut invalid = base.clone();
+            invalid[field.0] = field.1;
+            assert_eq!(brokered_contact_import(&invalid, &runner, &mut client)["error"], "invalid_request");
+        }
+        let mut forged = base.clone();
+        forged["tenant_id"] = json!("foreign");
+        assert_eq!(brokered_contact_import(&forged, &runner, &mut client)["error"], "invalid_request");
+        let mut forged_grant = base.clone();
+        forged_grant["grant_id"] = json!(123);
+        assert_eq!(brokered_contact_import(&forged_grant, &runner, &mut client)["error"], "invalid_request");
+        let mut forged_resource = base.clone();
+        forged_resource["contact_id"] = json!("contact_other");
+        assert_eq!(brokered_contact_import(&forged_resource, &runner, &mut client)["error"], "invalid_request");
+        let mut stale = base.clone();
+        stale["generation"] = json!(id.generation+1);
+        assert_eq!(brokered_contact_import(&stale, &runner, &mut client)["error"], "stale_or_unavailable");
+        let mut unrelated = base.clone();
+        unrelated["op"] = json!("brokered_contact");
+        assert_eq!(brokered_contact_import(&unrelated, &runner, &mut client)["error"], "invalid_request");
         assert_eq!(handle(&base, &runner)["error"], "invalid_request");
     }
 
