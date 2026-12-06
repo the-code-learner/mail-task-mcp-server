@@ -184,6 +184,37 @@ class CoreSignedUpgradeCoordinator:
             raise SignedWasmPackageDenied(
                 "signed upgrades must increase version; rollback must explicitly decrease it"
             )
+        if rollback:
+            # Even trusted host code must not use rollback=True to install an
+            # arbitrary lower-version signed archive. It MUST be the exact
+            # bytes of an already-installed historical version with its
+            # original approved publisher trust revision still current.
+            rollback_sha=hashlib.sha256(package).hexdigest()
+            with self._broker._lock,self._broker._connect() as history_db:
+                old_signed=history_db.execute(
+                    """SELECT publisher_id,publisher_key_id,
+                              publisher_trust_revision,artifact_sha256
+                       FROM v10_signed_package_history
+                       WHERE tenant_id=? AND installation_id=? AND
+                             package_sha256=?
+                       ORDER BY generation DESC LIMIT 1""",
+                    (old.tenant_id,old.installation_id,rollback_sha),
+                ).fetchone()
+            if (
+                old_signed is None
+                or old_signed["publisher_id"]!=new.manifest.publisher_id
+                or old_signed["publisher_key_id"]!=new.manifest.publisher_key_id
+                or old_signed["artifact_sha256"]!=new.artifact.artifact_sha256
+            ):
+                raise SignedWasmPackageDenied(
+                    "rollback must exactly match a previously installed signed package"
+                )
+            self.installer._verifier.trust.assert_original_revision(
+                publisher_id=new.manifest.publisher_id,
+                key_id=new.manifest.publisher_key_id,
+                plugin_id=new.artifact.plugin_id,
+                trust_revision=int(old_signed["publisher_trust_revision"]),
+            )
         next_gen=old.generation+1
         if next_gen>1_000_000:
             raise SignedWasmPackageDenied("Core signed generation limit exhausted")
