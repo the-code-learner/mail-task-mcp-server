@@ -223,7 +223,7 @@ class CoreWitAdminConsoleWSGI:
             '<body><main><header><h1>Plugin security · v10</h1>'
             '<p class="lead">Review signed capabilities before installation. '
             'Publisher signatures, Core contract approval and user resource permissions are separate decisions.</p>'
-            '<p class="note" style="color:#e2ecff">Tenant: '
+            '<p class="lead">Tenant: '
             +_e(identity.caller.tenant_id)
             +' · Administrator: '+_e(identity.caller.principal_id)
             +'</p></header><nav class="actions"><a href="'+_PATH+'">Plugin reviews</a></nav>'
@@ -443,46 +443,56 @@ class CoreWitAdminConsoleWSGI:
             identity=self._auth(environ)
             # Even GET listings must be protected by the SAME live active
             # Core auth session and administrator allowlist as any mutation.
+            # Validate an active host session for GET and POST without
+            # holding a BROKER SQLite writer transaction while the action
+            # re-enters the administrative flow; nested BEGIN IMMEDIATE on
+            # separate connections would deadlock. Every mutation repeats
+            # its OWN live-session check under the full policy fence.
             with self._flow._authenticated(identity.caller,identity.session_id):
-                method=environ.get("REQUEST_METHOD")
-                path=environ.get("PATH_INFO")
-                if method=="GET" and path==_PATH and not environ.get("QUERY_STRING"):
-                    title="Signed WIT plugins"
-                    body=self._list(identity)
-                elif method=="POST" and type(path) is str and path.startswith(_PATH):
-                    suffix=path[len(_PATH):]
-                    form=self._parse_form(environ,suffix,identity)
-                    if suffix=="/stage":
-                        title="Approve signed capabilities"
-                        body=self._stage(identity,form)
-                    elif suffix=="/approve":
-                        review=self._flow.approve_by_host(
-                            caller=identity.caller,session_id=identity.session_id,
-                            request_id=form["request_id"],
-                            displayed_review_digest=form["review_digest"],
-                            user_confirmed=True,
-                        )
-                        title="Contract approved"
-                        body=(
-                            '<section><article class="card"><h2>Signed contract approved</h2>'
-                            '<p>Reviewed publisher: '+_e(review.publisher_id)+'</p>'
-                            '<p class="note">Audit witness: <span class="mono">'
-                            +_e(review.review_id)+'</span></p>'
-                            '<p>Further selected-resource user approvals remain required.</p>'
-                            '</article></section>'
-                        )
-                    elif suffix=="/retire":
-                        title="Contract revoked"
-                        body=self._retire(identity,form)
-                    elif suffix=="/resume":
-                        title="Contract re-attested"
-                        body=self._resume(identity,form)
-                    else:
-                        raise CoreWitAdminConsoleDenied("unrecognized admin action")
+                pass
+            method=environ.get("REQUEST_METHOD")
+            path=environ.get("PATH_INFO")
+            if method=="GET" and path==_PATH and not environ.get("QUERY_STRING"):
+                title="Signed WIT plugins"
+                body=self._list(identity)
+            elif method=="POST" and type(path) is str and path.startswith(_PATH):
+                suffix=path[len(_PATH):]
+                form=self._parse_form(environ,suffix,identity)
+                if suffix=="/stage":
+                    title="Approve signed capabilities"
+                    body=self._stage(identity,form)
+                elif suffix=="/approve":
+                    review=self._flow.approve_by_host(
+                        caller=identity.caller,session_id=identity.session_id,
+                        request_id=form["request_id"],
+                        displayed_review_digest=form["review_digest"],
+                        user_confirmed=True,
+                    )
+                    title="Contract approved"
+                    body=(
+                        '<section><article class="card"><h2>Signed contract approved</h2>'
+                        '<p>Reviewed publisher: '+_e(review.publisher_id)+'</p>'
+                        '<p class="note">Audit witness: <span class="mono">'
+                        +_e(review.review_id)+'</span></p>'
+                        '<p>Further selected-resource user approvals remain required.</p>'
+                        '</article></section>'
+                    )
+                elif suffix=="/retire":
+                    title="Contract revoked"
+                    body=self._retire(identity,form)
+                elif suffix=="/resume":
+                    title="Contract re-attested"
+                    body=self._resume(identity,form)
                 else:
-                    status="404 Not Found"
-                    title="Not found"
-                    body='<section class="card"><h2>Page not found</h2></section>'
+                    raise CoreWitAdminConsoleDenied("unrecognized admin action")
+            else:
+                status="404 Not Found"
+                title="Not found"
+                body='<section class="card"><h2>Page not found</h2></section>'
+            # A concurrent logout immediately before response delivery
+            # still invalidates rendered sensitive administrator metadata.
+            with self._flow._authenticated(identity.caller,identity.session_id):
+                pass
             response=self._chrome(identity,title,body,nonce)
         except (SurfaceDenied,ValueError,TypeError):
             status="403 Forbidden"
