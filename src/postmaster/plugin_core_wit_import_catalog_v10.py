@@ -319,8 +319,25 @@ def contact_fixture_manifest() -> WitImportManifest:
     ))
 
 
+def signed_mixed_provider_read_manifest() -> WitImportManifest:
+    """Second EXACT approved signed fixture: contacts + typed provider read.
+
+    The guest's existing two-slot Component Model ABI is unchanged. The
+    verified signer must explicitly request both exact capabilities;
+    future/different services need their OWN reviewed ABI/manifest version.
+    """
+    return WitImportManifest(WIT_ABI, 1, (
+        WitImportDefinition(
+            0, "contacts", "read_engagement", "contacts.list_full", 0, 5,
+        ),
+        WitImportDefinition(
+            1, "provider", "read_scalar", "provider.read_scalar", 0, 1,
+        ),
+    ))
+
+
 __all__ = [
     "WIT_ABI", "WitImportDefinition", "WitImportManifest",
     "PinnedWitImportContract", "CoreWitImportCatalog",
-    "contact_fixture_manifest",
+    "contact_fixture_manifest", "signed_mixed_provider_read_manifest",
 ]
