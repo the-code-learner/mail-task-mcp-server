@@ -151,6 +151,9 @@ class CoreWitImportCatalog:
         self._services = services
         self._lock = threading.RLock()
         self._pinned: dict[tuple[str, str], PinnedWitImportContract] = {}
+        # Optional Ed25519 provenance for newly signed external packages;
+        # prior fixed development fixtures remain deliberately unaffected.
+        self._signed_origins: dict[tuple[str, str], tuple[object, object]] = {}
 
     def _active(self, snap: PinnedWitImportContract) -> bool:
         return self._authority.is_active_installation(
@@ -200,7 +203,38 @@ class CoreWitImportCatalog:
             if current is not None and self._active(current):
                 raise SurfaceDenied("active WIT contract already pinned; retire first")
             self._pinned[key] = snap
+            self._signed_origins.pop(key, None)
         return snap
+
+    def bind_signed_package_by_host(
+        self, *, snapshot: PinnedWitImportContract,
+        verifier: object, verified: object,
+    ) -> None:
+        """Attach independently checked Ed25519 provenance to THIS snapshot.
+
+        All future assert_current()/resolve_by_host() calls then reject a
+        publisher key revoked by Core even if the plugin installation remains
+        in the development ledger. This is a Core-only API, never a guest RPC.
+        """
+        from .plugin_signed_wasm_package_v10 import (
+            CoreSignedWasmPackageVerifier, VerifiedSignedWasm,
+        )
+        if (
+            not isinstance(snapshot, PinnedWitImportContract)
+            or not isinstance(verifier, CoreSignedWasmPackageVerifier)
+            or not isinstance(verified, VerifiedSignedWasm)
+            or snapshot.artifact != verified.artifact
+            or snapshot.manifest != verified.wit_contract
+        ):
+            raise SurfaceDenied("invalid signed WIT contract provenance")
+        verifier.assert_verified_current(verified)
+        key = (snapshot.tenant_id, snapshot.artifact.installation_id)
+        with self._lock:
+            if self._pinned.get(key) is not snapshot:
+                raise SurfaceDenied("signed package bound to expired WIT contract")
+            if key in self._signed_origins:
+                raise SurfaceDenied("signed plugin origin already bound")
+            self._signed_origins[key] = (verifier, verified)
 
     def current_for_host(
         self, *, tenant_id: str,
@@ -229,12 +263,14 @@ class CoreWitImportCatalog:
     def assert_current(self, snap: PinnedWitImportContract) -> None:
         if not isinstance(snap, PinnedWitImportContract):
             raise SurfaceDenied("trusted WIT snapshot required")
+        key = (snap.tenant_id, snap.artifact.installation_id)
         with self._lock:
-            if (
-                self._pinned.get((snap.tenant_id, snap.artifact.installation_id))
-                is not snap
-            ):
+            if self._pinned.get(key) is not snap:
                 raise SurfaceDenied("WIT contract retired, changed or forged")
+            origin = self._signed_origins.get(key)
+        if origin is not None:
+            verifier, verified = origin
+            verifier.assert_verified_current(verified)
         if not self._active(snap):
             raise SurfaceDenied("plugin installation revoked or upgraded")
         self._check_services(snap.manifest)
@@ -263,6 +299,7 @@ class CoreWitImportCatalog:
             ):
                 return False
             del self._pinned[key]
+            self._signed_origins.pop(key, None)
         return True
 
     def pinned_count_by_host(self) -> int:
