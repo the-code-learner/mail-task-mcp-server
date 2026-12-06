@@ -19,6 +19,7 @@ from postmaster.plugin_core_egress_policy_v10 import (
     CoreHttpsDestination,EgressDenied,
 )
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+from postmaster.plugin_scoped_permissions_v10 import ScopedInstallation
 from test_v10_core_pinned_https import (
     CorePinnedHttpsTests, FakeConnection, dns, A, ART,
 )
