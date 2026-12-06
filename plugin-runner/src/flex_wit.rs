@@ -59,7 +59,7 @@ impl RunnerEngine {
 
     fn flex_linker(&self) -> Result<Linker<BoundedServiceStore>> {
         // Absolutely no WASI/HTTP/FS/clock/secrets, only one typed import.
-        let mut linker=Linker::new(&self.engine);
+        let mut linker=Linker::<BoundedServiceStore>::new(&self.engine);
         linker.instance("postmaster:core-services/scalar-services@0.1.0")?
             .func_wrap("read-scalar",|mut cx,(slot,):(u32,)|->Result<(u32,)> {
                 let idx=usize::try_from(slot)
