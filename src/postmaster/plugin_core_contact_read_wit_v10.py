@@ -182,6 +182,20 @@ class CoreContactReadGateway:
         if not isinstance(snapshot, _AuthorizedContactSnapshot):
             raise SurfaceDenied("trusted Core read snapshot required")
         self._validate(snapshot.caller, snapshot.artifact, snapshot.contact_id)
+        if (
+            snapshot.ticket.tenant_id != snapshot.caller.tenant_id
+            or snapshot.ticket.principal_id != snapshot.caller.principal_id
+            or snapshot.ticket.resource_id != snapshot.contact_id
+            or snapshot.ticket.capability != _READ_CAPABILITY
+            or snapshot.decision.installation != ScopedInstallation.from_host(
+                snapshot.caller.tenant_id, snapshot.artifact,
+                snapshot.ticket.installation_generation,
+            )
+            or snapshot.decision.service != "contacts"
+            or snapshot.decision.operation != _READ_REQUEST
+            or snapshot.decision.resource_id != snapshot.contact_id
+        ):
+            raise SurfaceDenied("Core read snapshot does not match scoped grant")
         try:
             with self._contacts._lock, self._contacts._db() as db:
                 with self._fence.transaction(db) as locked:
@@ -245,6 +259,14 @@ class CoreContactWitServiceAdapter:
             or entry.identity.plugin_id != _EXTENSION_PLUGIN
         ):
             raise SurfaceDenied("unrecognized authorized Core contact WIT service")
+        # Verify the exact Core-owned surface contract BEFORE touching even
+        # the permitted read-only Core domain. A guest cannot repurpose an
+        # unrelated UI/filter/CRM edit surface into an implicit read.
+        point = self._dispatch._authorize_surface(
+            caller, entry, "service", contact_id,
+        )
+        if point.name != _SERVICE_SURFACE or point.required_capability != _READ_CAPABILITY:
+            raise SurfaceDenied("contact WIT service requires exact read capability")
         # Host-only read. No guest or MCP argument chooses the service.
         # The gateway requires exactly contacts.list_full on this contact.
         snapshot = self._gateway.read(caller, entry.identity, contact_id)
