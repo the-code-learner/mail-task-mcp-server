@@ -308,17 +308,18 @@ class CoreSqliteSharedEgressQuotaGate:
         with self._lock:
             try:
                 with self._connect() as db:
-                    row=db.execute("""
-                        SELECT COUNT(DISTINCT (
-                            tenant_id || ':' || plugin_id || ':' ||
-                            installation_id || ':' || artifact_sha256 || ':' ||
-                            generation || ':' || destination_id
-                        )) AS scopes,
-                        COALESCE(SUM(CASE WHEN released_at_us IS NULL
-                                          THEN 1 ELSE 0 END),0) AS active
-                        FROM v10_core_quota_attempts
-                    """).fetchone()
-                    return CoreQuotaStatus(row["scopes"],row["active"])
+                    scopes=db.execute("""
+                        SELECT COUNT(*) AS n FROM (
+                            SELECT 1 FROM v10_core_quota_attempts
+                            GROUP BY tenant_id,plugin_id,installation_id,
+                                     artifact_sha256,generation,destination_id
+                        )
+                    """).fetchone()["n"]
+                    active=db.execute("""
+                        SELECT COUNT(*) AS n FROM v10_core_quota_attempts
+                        WHERE released_at_us IS NULL
+                    """).fetchone()["n"]
+                    return CoreQuotaStatus(scopes,active)
             except sqlite3.Error as exc:
                 raise EgressQuotaDenied("shared Core quota status unavailable") from exc
 
