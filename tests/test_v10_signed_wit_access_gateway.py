@@ -330,7 +330,9 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
         second=self.sign(subject="person-2")
         for path in (ADMIN,OWNER_PATH):
             status,html,_=self.request(path,token=second)
-            self.assertEqual(status,"403 Forbidden" if path==ADMIN else "200 OK")
+            # This host inventory was deliberately scoped to tenant-a;
+            # even a VALID Access JWT for tenant-b cannot list its plans.
+            self.assertEqual(status,"403 Forbidden")
             self.assertNotIn("contact_1",html)
             self.assertNotIn("linkedin_api",html)
         # Second tenant may authenticate, but must never share actor consent
