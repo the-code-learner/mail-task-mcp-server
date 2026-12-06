@@ -193,7 +193,40 @@ class CoreEgressPolicyPlanner:
                        authorized_actor: str, user_confirmed: bool) -> bool:
         self._approve(authorized_actor,user_confirmed)
         with self._lock:
-            return self._destinations.pop((tenant_id,destination_id),None) is not None
+            removed=self._destinations.pop((tenant_id,destination_id),None)
+            if removed is None:
+                return False
+            # Releasing an endpoint also retires every unconsumed plan for
+            # that exact tenant/resource, including all caller generations.
+            for lease,pending in tuple(self._pending.items()):
+                if (pending.caller.tenant_id==tenant_id
+                    and pending.endpoint.resource_id==destination_id):
+                    self._pending.pop(lease,None)
+            return True
+
+    def abort_by_host(self, lease: str) -> bool:
+        """Trusted host cancels an unconsumed plan without any network side effect."""
+        if type(lease) is not str or not re.fullmatch(r"[a-f0-9]{32}",lease):
+            raise EgressDenied("invalid Core outbound plan lease")
+        with self._lock:
+            return self._pending.pop(lease,None) is not None
+
+    def retire_installation_by_host(
+        self, *, tenant_id: str, artifact: VerifiedArtifact, generation: int,
+    ) -> int:
+        """Trusted supervisor drops leases of one exact retired incarnation."""
+        if (type(tenant_id) is not str or not TENANT_RE.fullmatch(tenant_id)
+            or not isinstance(artifact,VerifiedArtifact)
+            or type(generation) is not int or generation<1):
+            raise EgressDenied("exact Core egress installation retirement required")
+        removed=0
+        with self._lock:
+            for lease,pending in tuple(self._pending.items()):
+                if (pending.caller.tenant_id==tenant_id
+                    and pending.artifact==artifact and pending.generation==generation):
+                    self._pending.pop(lease,None)
+                    removed+=1
+        return removed
 
     def _recheck(self, pending: _Pending) -> None:
         try:
