@@ -1,5 +1,5 @@
 //! Test-only Runner: explicit guarded socket smoke, no production daemon.
-//! Four fixed *synthetic* components are compiled from local trusted fixtures:
+//! Five fixed *synthetic* components are compiled from local trusted fixtures:
 //! an import-free instantiate probe, CRM/extension WIT exports and one\n//! strictly mediated WIT Core contact-read import.
 //! Neither can access host files, network, Core data, grants or secrets.
 use postmaster_plugin_runner::{LoadedPlugin, RunnerEngine, SandboxLimits, VerifiedWasm, ipc};
@@ -52,6 +52,17 @@ fn load_brokered_contact_fixture(runner: &mut RunnerEngine) -> Result<LoadedPlug
     runner.load(VerifiedWasm {
         plugin_id: "com.postmaster.brokered-contact",
         installation_id: "inst_brokered123",
+        expected_sha256: &digest, component_bytes: &bytes,
+    })
+}
+
+fn load_multi_service_fixture(runner: &mut RunnerEngine) -> Result<LoadedPlugin> {
+    let bytes = wat::parse_str(include_str!("../fixtures/core-multi-service.wat"))
+        .map_err(|_| Error::msg("invalid trusted multi-service WIT component fixture"))?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    runner.load(VerifiedWasm {
+        plugin_id: "com.postmaster.multi-service",
+        installation_id: "inst_multi1234",
         expected_sha256: &digest, component_bytes: &bytes,
     })
 }
@@ -127,6 +138,23 @@ async fn main() -> Result<()> {
             }));
             Ok(())
         }
+        [cmd] if cmd == "--multi-service-fixture-info" => {
+            development_opt_in()?;
+            let (mut runner, _) = loaded_runner()?;
+            load_crm_fixture(&mut runner)?;
+            load_extension_fixture(&mut runner)?;
+            load_brokered_contact_fixture(&mut runner)?;
+            let multi = load_multi_service_fixture(&mut runner)?;
+            println!("{}", serde_json::json!({
+                "plugin_id": multi.plugin_id,
+                "installation_id": multi.installation_id,
+                "artifact_sha256": multi.artifact_sha256,
+                "generation": multi.generation,
+                "import": "postmaster:core-services/scalar-services@0.1.0#read-scalar",
+                "slots": ["contacts.list_full", "contacts.priority_view"],
+            }));
+            Ok(())
+        }
         [cmd, socket, uid, connections] if cmd == "--ipc-smoke" => {
             development_opt_in()?;
             let allowed_uid: u32 = uid.parse().map_err(|_| Error::msg("invalid Core peer UID"))?;
@@ -135,6 +163,7 @@ async fn main() -> Result<()> {
             load_crm_fixture(&mut runner)?;
             load_extension_fixture(&mut runner)?;
             load_brokered_contact_fixture(&mut runner)?;
+            load_multi_service_fixture(&mut runner)?;
             ipc::serve_smoke_n(Path::new(socket), allowed_uid, count, &runner)?;
             println!("Development-only local IPC/WIT smoke completed");
             Ok(())

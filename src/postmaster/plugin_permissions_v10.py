@@ -61,7 +61,7 @@ SERVICE_OPERATIONS: dict[str, frozenset[str]] = {
     "files.shared": frozenset({"list_metadata", "read", "create", "edit", "delete"}),
     "mail.identities": frozenset({"count", "aliases", "masked", "full"}),
     "mail.messages": frozenset({"headers", "subject", "body", "attachments", "draft", "send", "delete"}),
-    "contacts": frozenset({"list_masked", "list_full", "create", "edit", "delete"}),
+    "contacts": frozenset({"list_masked", "list_full", "priority_view", "create", "edit", "delete"}),
     "scheduler.tasks": frozenset({"list", "read_payload", "create", "edit", "cancel", "execute"}),
     "tracking.events": frozenset({"summary", "read", "raw_ip", "export"}),
     "structured.tables": frozenset({"schema", "read", "insert", "update", "delete"}),

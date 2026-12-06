@@ -321,6 +321,110 @@ fn brokered_contact_import(
     }
 }
 
+/// Development-only two-service WIT guest; Rust forwards only numeric
+/// selectors. Core chooses the actual resource and independent permissions.
+fn multi_service_import(
+    request: &Value, runner: &RunnerEngine, stream: &mut UnixStream,
+) -> Value {
+    let Some(o) = request.as_object() else {
+        return reject("invalid_request");
+    };
+    if o.len() != 7
+        || o.get("op").and_then(Value::as_str) != Some("multi_service")
+        || o.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
+        || o.keys().any(|key| !matches!(
+            key.as_str(), "v" | "op" | "plugin_id"
+            | "installation_id" | "artifact_sha256" | "generation"
+            | "invocation_id"
+        ))
+    {
+        return reject("invalid_request");
+    }
+    let (Some(plugin_id), Some(installation_id), Some(digest), Some(generation), Some(id)) = (
+        o.get("plugin_id").and_then(Value::as_str),
+        o.get("installation_id").and_then(Value::as_str),
+        o.get("artifact_sha256").and_then(Value::as_str),
+        o.get("generation").and_then(Value::as_u64),
+        o.get("invocation_id").and_then(Value::as_str),
+    ) else {
+        return reject("invalid_request");
+    };
+    if plugin_id != "com.postmaster.multi-service"
+        || id.len() != 32
+        || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return reject("invalid_request");
+    }
+    let Some(installed) = runner.lookup(installation_id) else {
+        return reject("stale_or_unavailable");
+    };
+    if installed.plugin_id != plugin_id
+        || installed.artifact_sha256 != digest
+        || installed.generation != generation
+    {
+        return reject("stale_or_unavailable");
+    }
+    let bridge = match stream.try_clone() {
+        Ok(copy) => Arc::new(Mutex::new(copy)),
+        Err(_) => return reject("component_failed"),
+    };
+    let invocation = id.to_owned();
+    let callback_id = invocation.clone();
+    let read = move |slot: u32| -> Result<u32> {
+        if slot > 1 {
+            return Err(Error::msg("unrecognized WIT Core service slot"));
+        }
+        let mut channel = bridge.lock()
+            .map_err(|_| Error::msg("multi-service IPC unavailable"))?;
+        reply(&mut channel, &json!({
+            "v": PROTOCOL_VERSION, "type":"host_import",
+            "invocation_id": callback_id, "slot": slot,
+        }))?;
+        let mut reader = BufReader::new(channel.try_clone()?)
+            .take((MAX_REQUEST_BYTES + 1) as u64);
+        let mut frame = Vec::new();
+        if reader.read_until(b'\n', &mut frame).is_err()
+            || frame.len() > MAX_REQUEST_BYTES
+            || frame.last() != Some(&b'\n')
+        {
+            return Err(Error::msg("Core multi-service reply unavailable"));
+        }
+        let result: Value = serde_json::from_slice(&frame)?;
+        let Some(o) = result.as_object() else {
+            return Err(Error::msg("invalid Core multi-service envelope"));
+        };
+        if o.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
+            || o.get("type").and_then(Value::as_str) != Some("host_result")
+            || o.get("invocation_id").and_then(Value::as_str) != Some(callback_id.as_str())
+            || o.get("slot").and_then(Value::as_u64) != Some(slot.into())
+        {
+            return Err(Error::msg("mismatched Core multi-service request correlation"));
+        }
+        if o.get("ok").and_then(Value::as_bool) != Some(true)
+            || o.len() != 6
+        {
+            return Err(Error::msg("Core service import denied"));
+        }
+        let value = o.get("value").and_then(Value::as_u64)
+            .ok_or_else(|| Error::msg("invalid typed Core service response"))?;
+        let max = if slot == 0 { 5 } else { 3 };
+        if value > max {
+            return Err(Error::msg("out-of-range Core service response"));
+        }
+        Ok(value as u32)
+    };
+    match runner.invoke_multi_service(
+        installation_id, digest, generation, read,
+    ) {
+        Ok(candidate) => json!({
+            "ok": true, "generation": installed.generation,
+            "invocation_id": invocation, "proposed_scalar": candidate,
+            "capabilities":"core-selected-services-only",
+        }),
+        Err(_) => reject("component_failed"),
+    }
+}
+
 fn reply(stream: &mut UnixStream, value: &Value) -> Result<()> {
     let mut bytes = serde_json::to_vec(value)?;
     bytes.push(b'\n');
@@ -349,6 +453,9 @@ fn serve_connection(mut stream: UnixStream, runner: &RunnerEngine, allowed_uid: 
         return Ok(());
     }
     let answer = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(request) if request.get("op").and_then(Value::as_str)
+            == Some("multi_service") =>
+                multi_service_import(&request, runner, &mut stream),
         Ok(request) if matches!(
             request.get("op").and_then(Value::as_str),
             Some("brokered_contact" | "brokered_contact_bound")
@@ -552,6 +659,44 @@ mod tests {
         let mut unrelated = base.clone();
         unrelated["op"] = json!("brokered_contact");
         assert_eq!(brokered_contact_import(&unrelated, &runner, &mut client)["error"], "invalid_request");
+        assert_eq!(handle(&base, &runner)["error"], "invalid_request");
+    }
+
+    #[test]
+    fn multi_service_rpc_is_strictly_correlated_and_never_takes_guest_resource_ids() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let data = wat::parse_str(include_str!("../fixtures/core-multi-service.wat")).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&data));
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.multi-service",
+            installation_id: "inst_multi1234",
+            expected_sha256: &sha, component_bytes: &data,
+        }).unwrap();
+        let base = json!({
+            "v":1, "op":"multi_service", "plugin_id":id.plugin_id,
+            "installation_id":id.installation_id,
+            "artifact_sha256":sha, "generation":id.generation,
+            "invocation_id":"a".repeat(32),
+        });
+        let (mut client, _peer) = UnixStream::pair().unwrap();
+        for (field, value) in [
+            ("invocation_id", json!("A".repeat(32))),
+            ("invocation_id", json!("x".repeat(32))),
+            ("invocation_id", json!(false)),
+            ("generation", json!(null)),
+        ] {
+            let mut corrupted = base.clone();
+            corrupted[field] = value;
+            assert_eq!(multi_service_import(&corrupted, &runner, &mut client)["error"], "invalid_request");
+        }
+        for extra in ["tenant_id", "contact_id", "capability", "grant_id", "account_id", "slot"] {
+            let mut injected = base.clone();
+            injected[extra] = json!("elevated");
+            assert_eq!(multi_service_import(&injected, &runner, &mut client)["error"], "invalid_request");
+        }
+        let mut stale = base.clone();
+        stale["generation"] = json!(id.generation+1);
+        assert_eq!(multi_service_import(&stale, &runner, &mut client)["error"], "stale_or_unavailable");
         assert_eq!(handle(&base, &runner)["error"], "invalid_request");
     }
 
