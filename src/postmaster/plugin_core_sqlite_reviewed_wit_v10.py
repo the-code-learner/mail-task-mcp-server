@@ -602,6 +602,41 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
                 "SELECT COUNT(*) FROM v10_wit_policy_review WHERE active=1"
             ).fetchone()[0]
 
+    def reviews_for_tenant_by_host(self, tenant_id:str)->tuple[dict,...]:
+        """Trusted host-only UI metadata; never a guest/MCP discovery API.
+
+        The caller MUST have an authenticated active administrator session
+        held by the Core console before invoking this method. No grant,
+        provider URL, Core contact ID or user credential is exported.
+        """
+        if type(tenant_id) is not str or not TENANT_RE.fullmatch(tenant_id):
+            raise DurableWitReviewDenied("invalid reviewed WIT tenant")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._verify_database(db)
+            rows=db.execute(
+                "SELECT plugin_id,publisher_id,publisher_key_id,"
+                "manifest_sha256,review_id,reviewer_id,revision,modified_ns "
+                "FROM v10_wit_policy_review "
+                "WHERE tenant_id=? AND active=1 "
+                "ORDER BY plugin_id,publisher_id,manifest_sha256 LIMIT 257",
+                (tenant_id,),
+            ).fetchall()
+            if len(rows)>self._MAX_SCOPES:
+                raise DurableWitReviewDenied(
+                    "trusted reviewed WIT scope capacity exceeded"
+                )
+            return tuple({
+                "plugin_id":r["plugin_id"],
+                "publisher_id":r["publisher_id"],
+                "publisher_key_id":r["publisher_key_id"],
+                "manifest_sha256":r["manifest_sha256"],
+                "review_id":r["review_id"],
+                "reviewer_id":r["reviewer_id"],
+                "revision":r["revision"],
+                "modified_ns":r["modified_ns"],
+            } for r in rows)
+
     def audit_status_by_host(self)->dict:
         """Host-only aggregate, no raw review IDs, publisher keys or secrets."""
         with self._connect() as db:
