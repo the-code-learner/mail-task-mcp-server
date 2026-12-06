@@ -15,7 +15,7 @@ witness; do NOT treat this experimental store as production-ready KMS.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -233,19 +233,28 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
         except OSError as exc:
             raise DurableWitReviewDenied("private WIT SQLite path unavailable") from exc
 
-    def _connect(self)->sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         self._assert_path()
         try:
             db=sqlite3.connect(
                 str(self._path),timeout=2,isolation_level=None,
             )
+        except sqlite3.Error as exc:
+            raise DurableWitReviewDenied("private WIT SQLite connection unavailable") from exc
+        try:
             db.execute("PRAGMA busy_timeout=2000")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA synchronous=FULL")
             db.row_factory=sqlite3.Row
-            return db
-        except sqlite3.Error as exc:
-            raise DurableWitReviewDenied("private WIT SQLite connection unavailable") from exc
+            try:
+                yield db
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+        finally:
+            db.close()
 
     def _verify_database(self,db:sqlite3.Connection)->None:
         guard=db.execute(
@@ -514,6 +523,9 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
             )
             self._assert_path()
             with self._connect() as db:
+                # Coherent SQLite cross-process snapshot for review + audit;
+                # a concurrent retire must serialize before/after this fence.
+                db.execute("BEGIN IMMEDIATE")
                 self._verify_database(db)
                 row=self._stored_row(db,self._scope(review))
                 if (
@@ -584,6 +596,7 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
 
     def reviewed_count_by_host(self)->int:
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             self._verify_database(db)
             return db.execute(
                 "SELECT COUNT(*) FROM v10_wit_policy_review WHERE active=1"
@@ -592,12 +605,16 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
     def audit_status_by_host(self)->dict:
         """Host-only aggregate, no raw review IDs, publisher keys or secrets."""
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             self._verify_database(db)
             row=db.execute(
                 "SELECT seq,head FROM v10_wit_policy_guard WHERE id=1"
             ).fetchone()
+            count=db.execute(
+                "SELECT COUNT(*) FROM v10_wit_policy_review WHERE active=1"
+            ).fetchone()[0]
             return {"events":row["seq"],"chain_head":row["head"],
-                    "active_reviews":self.reviewed_count_by_host()}
+                    "active_reviews":count}
 
 
 __all__=["CoreSqliteReviewedWitPolicy","DurableWitReviewDenied"]
