@@ -15,6 +15,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wasmtime::{Error, Result};
 
@@ -205,6 +206,96 @@ fn handle(request: &Value, runner: &RunnerEngine) -> Value {
     })
 }
 
+/// Bounded, synchronous callback over the *same* authenticated Core IPC
+/// connection. This is a fixed host import, NOT arbitrary guest RPC.
+fn brokered_contact_import(
+    request: &Value, runner: &RunnerEngine, stream: &mut UnixStream,
+) -> Value {
+    let Some(o) = request.as_object() else {
+        return reject("invalid_request");
+    };
+    if o.len() != 6
+        || o.get("op").and_then(Value::as_str) != Some("brokered_contact")
+        || o.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
+        || o.keys().any(|key| !matches!(
+            key.as_str(), "v" | "op" | "plugin_id"
+            | "installation_id" | "artifact_sha256" | "generation"
+        ))
+    {
+        return reject("invalid_request");
+    }
+    let (Some(plugin_id), Some(installation_id), Some(digest), Some(generation)) = (
+        o.get("plugin_id").and_then(Value::as_str),
+        o.get("installation_id").and_then(Value::as_str),
+        o.get("artifact_sha256").and_then(Value::as_str),
+        o.get("generation").and_then(Value::as_u64),
+    ) else {
+        return reject("invalid_request");
+    };
+    if plugin_id != "com.postmaster.brokered-contact" {
+        return reject("invalid_request");
+    }
+    let Some(installed) = runner.lookup(installation_id) else {
+        return reject("stale_or_unavailable");
+    };
+    if installed.plugin_id != plugin_id
+        || installed.artifact_sha256 != digest
+        || installed.generation != generation
+    {
+        return reject("stale_or_unavailable");
+    }
+    let bridge = match stream.try_clone() {
+        Ok(copy) => Arc::new(Mutex::new(copy)),
+        Err(_) => return reject("component_failed"),
+    };
+    let request_core = move || -> Result<u32> {
+        let mut channel = bridge.lock()
+            .map_err(|_| Error::msg("Core import IPC lock unavailable"))?;
+        reply(&mut channel, &json!({
+            "v": PROTOCOL_VERSION,
+            "type": "host_import",
+            "service": "contacts",
+            "operation": "read_engagement",
+        }))?;
+        // Never trust a host-returned scalar without exact schema and bounds.
+        // The socket has a bounded timeout; no sensitive data is logged.
+        let mut reader = BufReader::new(channel.try_clone()?)
+            .take((MAX_REQUEST_BYTES + 1) as u64);
+        let mut frame = Vec::new();
+        if reader.read_until(b'\n', &mut frame).is_err()
+            || frame.len() > MAX_REQUEST_BYTES
+            || frame.last() != Some(&b'\n')
+        {
+            return Err(Error::msg("invalid Core host import reply"));
+        }
+        let value: Value = serde_json::from_slice(&frame)?;
+        let result = value.as_object()
+            .ok_or_else(|| Error::msg("invalid Core host import object"))?;
+        if result.len() != 4
+            || result.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION)
+            || result.get("type").and_then(Value::as_str) != Some("host_result")
+            || result.get("ok").and_then(Value::as_bool) != Some(true)
+        {
+            return Err(Error::msg("Core denied WIT host import"));
+        }
+        let scalar = result.get("value").and_then(Value::as_u64)
+            .ok_or_else(|| Error::msg("invalid Core scalar type"))?;
+        if scalar > 5 {
+            return Err(Error::msg("Core contact scalar outside bounds"));
+        }
+        Ok(scalar as u32)
+    };
+    match runner.invoke_brokered_contact(
+        installation_id, digest, generation, request_core,
+    ) {
+        Ok(candidate) => json!({
+            "ok": true, "generation": installed.generation,
+            "proposed_scalar": candidate, "capabilities": "contacts.read_engagement-only",
+        }),
+        Err(_) => reject("component_failed"),
+    }
+}
+
 fn reply(stream: &mut UnixStream, value: &Value) -> Result<()> {
     let mut bytes = serde_json::to_vec(value)?;
     bytes.push(b'\n');
@@ -233,6 +324,9 @@ fn serve_connection(mut stream: UnixStream, runner: &RunnerEngine, allowed_uid: 
         return Ok(());
     }
     let answer = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(request) if request.get("op").and_then(Value::as_str)
+            == Some("brokered_contact") =>
+                brokered_contact_import(&request, runner, &mut stream),
         Ok(request) => handle(&request, runner),
         Err(_) => reject("invalid_request"),
     };
@@ -354,6 +448,40 @@ mod tests {
             req["surface_kind"] = json!(kind);
             assert!(handle(&req, &runner)["extension_value"].as_u64().unwrap() <= 87);
         }
+    }
+
+    #[test]
+    fn brokered_contact_import_requires_exact_protocol_without_guest_authority() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let data = wat::parse_str(include_str!("../fixtures/brokered-contact-import.wat")).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&data));
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.brokered-contact",
+            installation_id: "inst_brokered123",
+            expected_sha256: &sha, component_bytes: &data,
+        }).unwrap();
+        let base = json!({
+            "v":1, "op":"brokered_contact", "plugin_id":id.plugin_id,
+            "installation_id":id.installation_id,
+            "artifact_sha256":sha, "generation":id.generation,
+        });
+        let (mut client, _peer) = UnixStream::pair().unwrap();
+        let mut invalid = base.clone();
+        invalid["tenant_id"] = json!("tenant-a");
+        assert_eq!(brokered_contact_import(&invalid, &runner, &mut client)["error"], "invalid_request");
+        let mut injected = base.clone();
+        injected["contact_id"] = json!("contact_other");
+        assert_eq!(brokered_contact_import(&injected, &runner, &mut client)["error"], "invalid_request");
+        let mut grant = base.clone();
+        grant["grant_id"] = json!(9999);
+        assert_eq!(brokered_contact_import(&grant, &runner, &mut client)["error"], "invalid_request");
+        let mut stale = base.clone();
+        stale["generation"] = json!(id.generation+1);
+        assert_eq!(brokered_contact_import(&stale, &runner, &mut client)["error"], "stale_or_unavailable");
+        let mut wrong = base.clone();
+        wrong["op"] = json!("delete");
+        assert_eq!(handle(&wrong, &runner)["error"], "invalid_request");
+        assert_eq!(handle(&base, &runner)["error"], "invalid_request");
     }
 
     #[test]

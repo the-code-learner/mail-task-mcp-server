@@ -1,6 +1,6 @@
 //! Test-only Runner: explicit guarded socket smoke, no production daemon.
-//! Three fixed *synthetic* components are compiled from local trusted fixtures:
-//! an import-free instantiate probe, CRM proposal and extension WIT exports.
+//! Four fixed *synthetic* components are compiled from local trusted fixtures:
+//! an import-free instantiate probe, CRM/extension WIT exports and one\n//! strictly mediated WIT Core contact-read import.
 //! Neither can access host files, network, Core data, grants or secrets.
 use postmaster_plugin_runner::{LoadedPlugin, RunnerEngine, SandboxLimits, VerifiedWasm, ipc};
 use sha2::{Digest, Sha256};
@@ -42,6 +42,17 @@ fn load_extension_fixture(runner: &mut RunnerEngine) -> Result<LoadedPlugin> {
         installation_id: "inst_extensions123",
         expected_sha256: &digest,
         component_bytes: &bytes,
+    })
+}
+
+fn load_brokered_contact_fixture(runner: &mut RunnerEngine) -> Result<LoadedPlugin> {
+    let bytes = wat::parse_str(include_str!("../fixtures/brokered-contact-import.wat"))
+        .map_err(|_| Error::msg("invalid trusted WIT host import component"))?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    runner.load(VerifiedWasm {
+        plugin_id: "com.postmaster.brokered-contact",
+        installation_id: "inst_brokered123",
+        expected_sha256: &digest, component_bytes: &bytes,
     })
 }
 
@@ -101,6 +112,21 @@ async fn main() -> Result<()> {
             }));
             Ok(())
         }
+        [cmd] if cmd == "--brokered-fixture-info" => {
+            development_opt_in()?;
+            let (mut runner, _) = loaded_runner()?;
+            load_crm_fixture(&mut runner)?;
+            load_extension_fixture(&mut runner)?;
+            let brokered = load_brokered_contact_fixture(&mut runner)?;
+            println!("{}", serde_json::json!({
+                "plugin_id": brokered.plugin_id,
+                "installation_id": brokered.installation_id,
+                "artifact_sha256": brokered.artifact_sha256,
+                "generation": brokered.generation,
+                "import": "postmaster:brokered-contact/contact-read@0.1.0#read-engagement",
+            }));
+            Ok(())
+        }
         [cmd, socket, uid, connections] if cmd == "--ipc-smoke" => {
             development_opt_in()?;
             let allowed_uid: u32 = uid.parse().map_err(|_| Error::msg("invalid Core peer UID"))?;
@@ -108,6 +134,7 @@ async fn main() -> Result<()> {
             let (mut runner, _) = loaded_runner()?;
             load_crm_fixture(&mut runner)?;
             load_extension_fixture(&mut runner)?;
+            load_brokered_contact_fixture(&mut runner)?;
             ipc::serve_smoke_n(Path::new(socket), allowed_uid, count, &runner)?;
             println!("Development-only local IPC/WIT smoke completed");
             Ok(())

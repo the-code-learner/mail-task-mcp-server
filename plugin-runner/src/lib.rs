@@ -85,6 +85,14 @@ struct PluginStore {
     limits: StoreLimits,
 }
 
+/// Dedicated Store for the ONLY host-provided Core import in this development
+/// fixture. No WASI or other Linker imports are installed.
+struct BrokeredImportStore {
+    limits: StoreLimits,
+    read_engagement: Box<dyn Fn() -> Result<u32> + Send + Sync>,
+    imported: bool,
+}
+
 pub struct RunnerEngine {
     engine: Engine,
     plugins: BTreeMap<String, CompiledPlugin>,
@@ -318,6 +326,75 @@ impl RunnerEngine {
         guest.post_return(&mut store)
             .context("extension guest cleanup failed")?;
         Ok(proposal)
+    }
+
+    /// Invoke an actual guest-initiated Component Model host import.
+    ///
+    /// The callback is a trusted Core-only bridge. The guest calls the
+    /// "read-engagement" import with NO resource/capability/tenant arguments.
+    /// The host bridge routes the request over authenticated Unix IPC, where
+    /// Core rechecks its session, actor ACL, scoped grant and domain revision.
+    /// Only one import is allowed per invocation, even for hostile guests.
+    /// Failed/broad/missing Core approval traps without returning data.
+    pub fn invoke_brokered_contact<F>(
+        &self,
+        installation_id: &str,
+        digest: &str,
+        generation: u64,
+        host_read: F,
+    ) -> Result<u32>
+    where
+        F: Fn() -> Result<u32> + Send + Sync + 'static,
+    {
+        let entry = self.plugins.get(installation_id)
+            .context("brokered contact plugin is not installed")?;
+        if entry.identity.artifact_sha256 != digest || entry.identity.generation != generation {
+            return Err(Error::msg("stale brokered contact incarnation"));
+        }
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.limits.linear_memory_bytes)
+            .memories(self.limits.max_memories)
+            .tables(self.limits.max_tables)
+            .instances(16)
+            .build();
+        let mut store = Store::new(&self.engine, BrokeredImportStore {
+            limits, read_engagement: Box::new(host_read), imported: false,
+        });
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(self.limits.fuel_per_call)?;
+        store.set_epoch_deadline(1);
+
+        // A SINGLE narrowly-typed Core import. Never use a default WASI
+        // linker or dynamically define guest-requested capabilities here.
+        let mut linker = Linker::<BrokeredImportStore>::new(&self.engine);
+        linker.instance("postmaster:brokered-contact/contact-read@0.1.0")?
+            .func_wrap("read-engagement", |mut cx, (): ()| {
+                if cx.data().imported {
+                    return Err(Error::msg("contact host import may run only once"));
+                }
+                cx.data_mut().imported = true;
+                let scalar = (cx.data().read_engagement)()
+                    .context("Core contact host import refused")?;
+                if scalar > 5 {
+                    return Err(Error::msg("Core returned out-of-bounds WIT contact scalar"));
+                }
+                Ok((scalar,))
+            })?;
+
+        let instance = linker.instantiate(&mut store, &entry.component)
+            .context("guest requests unapproved WIT host imports")?;
+        let guest = instance.get_typed_func::<(), (u32,)>(
+            &mut store, "evaluate-contact",
+        ).context("brokered contact WIT export missing or mismatch")?;
+        let (candidate,) = guest.call(&mut store, ())
+            .context("guest import denied, trapped or exhausted fuel")?;
+        if !store.data().imported {
+            return Err(Error::msg("guest returned without brokered contact import"));
+        }
+        if !(48..=53).contains(&candidate) {
+            return Err(Error::msg("untrusted guest contact proposal invalid"));
+        }
+        Ok(candidate)
     }
 
     pub fn tick_epoch(&self) {
@@ -567,6 +644,62 @@ mod tests {
         }).unwrap();
         assert!(runner.invoke_extension(
             &id.installation_id, &digest, id.generation, 2, 1,
+        ).is_err());
+    }
+
+    #[test]
+    fn real_component_guest_invokes_only_one_brokered_import() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = wat::parse_str(include_str!("../fixtures/brokered-contact-import.wat"))
+            .expect("valid WIT Component Model import fixture");
+        let sha = digest(&bytes);
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.brokered-contact",
+            installation_id: "inst_brokered123",
+            expected_sha256: &sha, component_bytes: &bytes,
+        }).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let result = runner.invoke_brokered_contact(
+            &id.installation_id, &sha, id.generation,
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(4)
+            },
+        ).unwrap();
+        assert_eq!(result, 52);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(runner.invoke_brokered_contact(
+            &id.installation_id, &sha, id.generation + 1, || Ok(4),
+        ).is_err());
+        assert!(runner.invoke_brokered_contact(
+            &id.installation_id, &"a".repeat(64), id.generation, || Ok(4),
+        ).is_err());
+        assert!(runner.invoke_brokered_contact(
+            &id.installation_id, &sha, id.generation, || Ok(9),
+        ).is_err());
+        assert!(runner.invoke_brokered_contact(
+            &id.installation_id, &sha, id.generation,
+            || Err(Error::msg("Core denies explicit contact read")),
+        ).is_err());
+    }
+
+    #[test]
+    fn brokered_import_guest_cannot_use_unrelated_empty_linker() {
+        let mut runner = RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes = wat::parse_str(include_str!("../fixtures/brokered-contact-import.wat")).unwrap();
+        let sha = digest(&bytes);
+        let id = runner.load(VerifiedWasm {
+            plugin_id: "com.postmaster.brokered-contact",
+            installation_id: "inst_brokered123",
+            expected_sha256: &sha, component_bytes: &bytes,
+        }).unwrap();
+        // An imported Core service is unavailable through all older,
+        // zero-import paths. No implicit capability inheritance.
+        assert!(runner.probe_instantiate(&id.installation_id, &sha).is_err());
+        assert!(runner.invoke_extension(
+            &id.installation_id, &sha, id.generation, 3, 4,
         ).is_err());
     }
 

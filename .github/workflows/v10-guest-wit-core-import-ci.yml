@@ -1,0 +1,83 @@
+name: v10 guest-initiated brokered WIT Core service import (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_guest_core_contact_import_v10.py'
+      - 'src/postmaster/plugin_runner_brokered_import_ipc_v10.py'
+      - 'src/postmaster/plugin_core_contact_read_wit_v10.py'
+      - 'src/postmaster/plugin_runner_ipc_v10.py'
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'src/postmaster/plugin_authority_ledger_v10.py'
+      - 'tests/test_v10_guest_wit_core_import.py'
+      - '.github/workflows/v10-guest-wit-core-import-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-guest-wit-import-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guest-import:
+    name: Real Wasmtime guest-import→authenticated Unix IPC→Core SQLite/ACL/scoped grants
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Static deny production integration and guest ambient access
+        run: |
+          python -m py_compile src/postmaster/plugin_guest_core_contact_import_v10.py src/postmaster/plugin_runner_brokered_import_ipc_v10.py tests/test_v10_guest_wit_core_import.py
+          python - <<'PY'
+          from pathlib import Path
+          wit = Path("plugin-runner/wit/brokered-contact-import.wit").read_text()
+          assert "import contact-read" in wit
+          assert "read-engagement: func()" in wit
+          assert "import-contact" not in wit
+          for production in ("src/postmaster/server.py", "src/postmaster/runtime.py"):
+              code = Path(production).read_text()
+              assert "plugin_guest_core_contact_import_v10" not in code
+              assert "plugin_runner_brokered_import_ipc_v10" not in code
+          print("Guest WIT import is explicit/zero-argument, v9 runtime unmodified")
+          PY
+      - name: Brokered Core service permission preflight and revocation without Wasmtime
+        run: python -m unittest discover -s tests -p 'test_v10_guest_wit_core_import.py' -v
+      - name: Compile actual Rust typed Component Model import and IPC tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Real nonroot Linux guest→host import→Core scoped SQLite read integration
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_guest_wit_core_import.py' -v
+      - name: Preserve real WIT contact read, extension and Core security regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_contact_read_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_wit_extension_real.py' -v
+          python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Runner still refuses production startup
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0
