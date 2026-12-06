@@ -200,7 +200,7 @@ class RealMutualTLSRemoteWitnessTests(unittest.TestCase):
         )
         self._start_server()
 
-    def _start_server(self, port=0, allowed=None):
+    def _start_server(self, port=0, allowed=None, expected_host_header=None):
         self.server = ReferenceMutualTLSWitnessServer(
             store=self.store, bind_host="127.0.0.1", bind_port=port,
             server_cert_file=self.server_cert,
@@ -212,6 +212,7 @@ class RealMutualTLSRemoteWitnessTests(unittest.TestCase):
                     if allowed is None else allowed
                 ),
             },
+            expected_host_header=expected_host_header,
         )
         self.thread = threading.Thread(
             target=self.server.serve_forever,
@@ -500,6 +501,51 @@ class RealMutualTLSRemoteWitnessTests(unittest.TestCase):
         self.store=ReferenceWitnessStore(self.store_path)
         self._start_server()
         self.assertEqual(self.client.read_by_host(),BrokerSnapshotState(1,"a"*64))
+
+    def test_remote_public_TLS_host_is_not_assumed_from_wildcard_bind(self):
+        params=dict(
+            store=self.store,bind_host="0.0.0.0",bind_port=0,
+            server_cert_file=self.server_cert,server_key_file=self.server_key,
+            client_ca_file=self.ca,
+            authorized_clients={
+                _LEDGER:frozenset({self.client_fingerprint}),
+            },
+        )
+        with self.assertRaises(ValueError):
+            ReferenceMutualTLSWitnessServer(**params)
+        for authority in ("", "evil.example/path", "other@example.test",
+                          "bad.example:99999", " evil.example",
+                          "http://evil.example"):
+            with self.subTest(authority=authority):
+                with self.assertRaises(ValueError):
+                    ReferenceMutualTLSWitnessServer(
+                        **{**params, "expected_host_header":authority},
+                    )
+        self._stop_server()
+        self._start_server(expected_host_header="witness.example.test")
+        with self.assertRaises(BrokerWitnessDenied):
+            # The old IP Host is deliberately NOT the pinned public authority.
+            self.client.read_by_host()
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version=ssl.TLSVersion.TLSv1_3
+        context.load_verify_locations(cafile=str(self.ca))
+        context.load_cert_chain(
+            certfile=str(self.client_cert),keyfile=str(self.client_key),
+        )
+        conn=http.client.HTTPSConnection(
+            "127.0.0.1",self.server.address[1],
+            timeout=2,context=context,
+        )
+        try:
+            conn.request(
+                "GET","/v1/ledgers/"+_LEDGER+"/state",
+                headers={"Host":"witness.example.test"},
+            )
+            response=conn.getresponse()
+            self.assertEqual(response.status,200)
+            self.assertIn(b'"sequence":0',response.read())
+        finally:
+            conn.close()
 
     def test_server_ledger_client_certificate_rotation_removes_old_core(self):
         old_client=self.client
