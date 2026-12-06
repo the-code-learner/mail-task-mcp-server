@@ -35,6 +35,8 @@ The future trusted adapter obtains a Core-authenticated `TrustedCaller`, verifie
 - Payload is a bounded canonical JSON object only for a host-defined POST endpoint. The guest cannot supply a raw URL, request method, headers, bearer token, redirect policy, DNS result or transport object.
 - A fresh Core-only lease (128-bit random identifier) is created after rechecking the authority/grant under the SQLite broker's `BEGIN IMMEDIATE` fence. Finalizing that lease consumes it exactly once and repeats the same grant/actor/session/installation checks, so ordinary revocation prevents stale planning.
 
+The Core can explicitly abort a pending lease with `abort_by_host`. Retiring an endpoint purges all its pending leases for that tenant/resource; when a worker is disabled or replaced, the supervisor may cancel **only that exact installation generation** through `retire_installation_by_host`. These cleanup functions never grant privileges or transmit data.
+
 The output `CoreEgressPlan` only describes an already-approved *candidate* method, static URL and bounded body. It is not a network request or an irrevocable right to transmit; no Core socket or secret is exposed. Plan issuance does not create permissions or renew sessions/grants. Revocation between plan finalization and a future remote effect is **not** prevented by a local SQLite transaction; the eventual transport must do another near-I/O authorization and use independently issued, destination-scoped credentials.
 
 ## Tests
