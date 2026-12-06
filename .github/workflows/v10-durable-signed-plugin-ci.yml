@@ -1,0 +1,85 @@
+name: v10 durable signed-plugin trust and restart-recovery security (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_durable_publisher_trust_v10.py'
+      - 'src/postmaster/plugin_signed_package_journal_v10.py'
+      - 'src/postmaster/plugin_durable_signed_installer_v10.py'
+      - 'tests/test_v10_durable_signed_plugin_lifecycle.py'
+      - '.github/workflows/v10-durable-signed-plugin-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-durable-signed-plugin-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  durable-install:
+    name: Cross-process Ed25519 root revocation, crash-safe signed journal and real Wasmtime restart
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Install existing Ed25519 verifier library
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Ensure durable SQLite authority and isolated source-only modules
+        run: |
+          python -m py_compile src/postmaster/plugin_durable_publisher_trust_v10.py src/postmaster/plugin_signed_package_journal_v10.py src/postmaster/plugin_durable_signed_installer_v10.py tests/test_v10_durable_signed_plugin_lifecycle.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_durable_publisher_trust_v10.py").read_text()
+          assert "BEGIN IMMEDIATE" in code and "v10_publisher_trust_audit" in code
+          assert "revoke_by_host" in code and "assert_original_revision" in code
+          journal=Path("src/postmaster/plugin_signed_package_journal_v10.py").read_text()
+          assert "stage_by_host" in journal and "promote_by_host" in journal
+          assert "load_active_verified_by_host" in journal
+          assert "publisher_trust_revision" in journal
+          for p in ("src/postmaster/server.py", "src/postmaster/runtime.py"):
+              live=Path(p).read_text()
+              assert "plugin_signed_package_journal_v10" not in live
+              assert "plugin_durable_signed_installer_v10" not in live
+          print("Persistent host-only SQLite trust and signed package journal, no v9 activation")
+          PY
+      - name: Verify SQLite trust, crash/restart gates, actor approval and cross-process revoke
+        run: python -m unittest discover -s tests -p 'test_v10_durable_signed_plugin_lifecycle.py' -v
+      - name: Compile signed-component Wasmtime Runner
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Real signed external Rust guest after explicit authenticated Core recovery
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_durable_signed_plugin_lifecycle.py' -v
+      - name: Signed original package and earlier Core WIT/grant regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
+          python -m unittest discover -s tests -p 'test_v10_versioned_wit_import_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_wit_typed_multiservice.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_service_registry_bound_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Production Runner startup remains refused
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0
