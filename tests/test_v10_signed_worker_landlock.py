@@ -14,6 +14,8 @@ import sys
 import tempfile
 import unittest
 
+from test_v10_signed_external_wasm_installer import PublisherFixture, A
+
 from postmaster.plugin_signed_wasm_installer_v10 import (
     CoreSignedExternalRunnerLauncher, CoreSignedWasmInstaller,
 )
@@ -108,7 +110,7 @@ class LandlockPolicyTests(unittest.TestCase):
 
 @unittest.skipUnless(READY and KERNEL_OPTIN,
                      "actual signed-WASM Landlock IPC needs opted-in Linux ABI >= 3")
-class SignedLandlockWitTests(unittest.IsolatedAsyncioTestCase):
+class SignedLandlockWitTests(PublisherFixture,unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         from test_v10_signed_external_wasm_installer import RealSignedWasmInstallerTests
         await RealSignedWasmInstallerTests.asyncSetUp(self)
@@ -136,8 +138,7 @@ class SignedLandlockWitTests(unittest.IsolatedAsyncioTestCase):
         RealSignedWasmInstallerTests.approve(self,"priority_view")
         result=await RealSignedWasmInstallerTests.evaluate(self)
         self.assertEqual(result.proposed_scalar,134)
-        self.assertEqual(self.contacts.outbox_for(self.artifact if False else
-            __import__("test_v10_signed_external_wasm_installer").A),[])
+        self.assertEqual(self.contacts.outbox_for(A),[])
 
 
 if __name__=="__main__":
