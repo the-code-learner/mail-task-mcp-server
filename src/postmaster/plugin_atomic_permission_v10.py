@@ -236,6 +236,16 @@ class SqliteAtomicGrantFence:
             # cannot commit until this transaction completes.
             domain_db.execute("BEGIN IMMEDIATE")
             try:
+                # The optional external monotonic whole-broker snapshot fence
+                # is checked UNDER the same attached SQLite write reservation
+                # as the original Core service permission grants. A restored
+                # old grant/owner/session snapshot cannot authorize domain
+                # writes without the independent witness agreeing.
+                witness_check=getattr(
+                    self._broker,"assert_snapshot_under_domain_fence_by_host",None,
+                )
+                if witness_check is not None:
+                    witness_check(domain_db)
                 yield LockedGrantView(domain_db)
                 domain_db.commit()
             except BaseException:
