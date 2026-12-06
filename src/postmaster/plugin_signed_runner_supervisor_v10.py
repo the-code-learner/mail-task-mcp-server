@@ -113,6 +113,18 @@ class CoreSignedRunnerSupervisor:
             install.runner.stop()
             return False
 
+    def _quarantine_by_host(self, install: CoreSignedInstallation) -> None:
+        """Kill one explicitly attached process and revoke its exact authority."""
+        if not isinstance(install,CoreSignedInstallation):
+            raise SignedWasmPackageDenied("trusted Core Runner required")
+        with self._lock:
+            key=(install.tenant_id,install.artifact.installation_id)
+            if self._watched.get(key) is not install:
+                return
+            if install.runner.process.poll() is None:
+                install.runner.stop()
+        self.poll_by_host(install)
+
     def retired_by_host(self, install: CoreSignedInstallation) -> None:
         """Explicit cleanup of old generation after signed upgrade cutover."""
         if not isinstance(install,CoreSignedInstallation):
@@ -161,22 +173,6 @@ class SupervisedRunnerMultiServiceClient(RunnerMultiServiceClient):
             self._supervisor._quarantine_by_host(self._install)
             raise
 
-
-def _quarantine_by_host(
-    self: CoreSignedRunnerSupervisor, install: CoreSignedInstallation,
-) -> None:
-    if not isinstance(install,CoreSignedInstallation):
-        raise SignedWasmPackageDenied("trusted Core Runner required")
-    with self._lock:
-        key=(install.tenant_id,install.artifact.installation_id)
-        if self._watched.get(key) is not install:
-            return
-        if install.runner.process.poll() is None:
-            install.runner.stop()
-    self.poll_by_host(install)
-
-
-CoreSignedRunnerSupervisor._quarantine_by_host = _quarantine_by_host
 
 __all__ = [
     "CoreSignedRunnerSupervisor","SupervisedRunnerMultiServiceClient",
