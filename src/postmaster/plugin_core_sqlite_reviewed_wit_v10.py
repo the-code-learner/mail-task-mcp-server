@@ -686,6 +686,34 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
             self._approved.pop(scope,None)
         return True
 
+    def assert_publisher_key_available_by_host(
+        self,*,tenant_id:str,verified:VerifiedSignedWasm,
+    )->None:
+        """Trusted preflight before staging/showing a signer for review.
+
+        A signed package may remain in an installed host inventory after
+        blocking its publisher key, but must never create a new draft.
+        """
+        if (
+            type(tenant_id) is not str
+            or not TENANT_RE.fullmatch(tenant_id)
+            or not isinstance(verified,VerifiedSignedWasm)
+        ):
+            raise DurableWitReviewDenied(
+                "trusted reviewed signed publisher context required"
+            )
+        self._verifier.assert_verified_current(verified)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._verify_database(db)
+            if self._publisher_fenced(
+                db,tenant_id,verified.manifest.publisher_id,
+                verified.manifest.publisher_key_id,
+            ):
+                raise DurableWitReviewDenied(
+                    "tenant publisher signing key permanently blocked"
+                )
+
     def block_publisher_key_for_tenant_by_host(
         self,*,caller:TrustedCaller,verified:VerifiedSignedWasm,
         host_authenticated:bool,host_is_administrator:bool,
