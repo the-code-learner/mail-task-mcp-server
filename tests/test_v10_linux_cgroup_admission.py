@@ -76,6 +76,8 @@ class LinuxCgroupV2AdmissionTests(unittest.TestCase):
         self.assertEqual((directory/"cgroup.procs").read_text(),
                          str(os.getpid()))
         with mock.patch.object(self.gate,"_verify_root"):
+            self.assertTrue(self.gate.kill_by_host(directory))
+            self.assertEqual((directory/"cgroup.kill").read_text(),"1")
             self.assertFalse(self.gate.retire_by_host(directory))
             (directory/"cgroup.procs").write_text("")
             # In a synthetic filesystem, pseudo files are ordinary files;
@@ -89,6 +91,12 @@ class LinuxCgroupV2AdmissionTests(unittest.TestCase):
             with self.assertRaises(SignedWasmPackageDenied):
                 self.gate.admit_before_wasm(
                     child_pid=os.getpid(),token="b"*24)
+
+    def test_kill_rejects_foreign_and_untracked_cgroup(self):
+        with self.assertRaises(SignedWasmPackageDenied):
+            self.gate.kill_by_host(self.root/("signed-" + "a"*24))
+        with self.assertRaises(SignedWasmPackageDenied):
+            self.gate.kill_by_host(self.root/("signed-" + "a"*24))
 
     def test_cleanup_rejects_foreign_or_parent_paths(self):
         with self.assertRaises(SignedWasmPackageDenied):
@@ -104,6 +112,7 @@ class LinuxCgroupV2AdmissionTests(unittest.TestCase):
         block=src[src.index("        cgroup_directory = None"):src.index("            proc.stdin.close()")]
         self.assertLess(block.index("admit_before_wasm("),
                         block.index("proc.stdin.write(verified.component_bytes)"))
+        self.assertIn("kill_by_host(cgroup_directory)",src)
         self.assertIn("retire_by_host(cgroup_directory)",src)
 
 
