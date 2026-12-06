@@ -1,0 +1,421 @@
+"""Host-owned v10 AES-256-GCM sealed Bearer secrets at rest (opt-in).
+
+This is a Core-only, development-stage persistence adapter, never a guest WIT
+service, MCP tool or deployed config. The 256-bit encryption key must come
+from a separate trusted host/KMS integration: it is NOT stored, derived from
+a user password, printed, or bundled in the SQLite database.
+
+The host binds every ciphertext to its exact tenant, signed installation,
+SHA256, generation, destination, expiry and revision using AEAD associated
+data. Re-encrypting under a different scope or tampering with ciphertext
+cannot silently disclose a token.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import stat
+import threading
+import time
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from .plugin_authority_ledger_v10 import CoreAuthorityLedger
+from .plugin_core_egress_credentials_v10 import (
+    CoreBearerCredentialVault, EgressCredentialDenied,
+)
+from .plugin_scoped_permissions_v10 import ScopedInstallation
+from .plugin_tool_catalog_v10 import VerifiedArtifact
+
+_SCHEMA = 1
+_NONCE_BYTES = 12
+_MAX_ROWS = 1024
+
+
+class SealedCredentialDenied(EgressCredentialDenied):
+    """No plaintext credential was released from trusted Core sealed storage."""
+
+
+@dataclass(frozen=True)
+class CoreSealedCredentialMetadata:
+    tenant_id: str
+    plugin_id: str
+    installation_id: str
+    artifact_sha256: str
+    generation: int
+    destination_id: str
+    revision: int
+    expires_at: int
+
+
+def _aad(meta: CoreSealedCredentialMetadata) -> bytes:
+    return json.dumps({
+        "v": _SCHEMA,
+        "tenant_id":meta.tenant_id,
+        "plugin_id":meta.plugin_id,
+        "installation_id":meta.installation_id,
+        "artifact_sha256":meta.artifact_sha256,
+        "generation":meta.generation,
+        "destination_id":meta.destination_id,
+        "revision":meta.revision,
+        "expires_at":meta.expires_at,
+    },sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+
+
+class CoreAeadSealedCredentialStore:
+    """Host key + owner-only SQLite AEAD envelopes with transactional CAS.
+
+    Two Core processes using the same parent directory and SAME externally
+    provisioned key may read one database; SQLite BEGIN IMMEDIATE protects
+    revision CAS against simultaneous writes. Tokens are decrypted only on a
+    trusted host restoration call.
+    """
+
+    def __init__(
+        self, *, db_path:Path, host_key:bytes, authority:CoreAuthorityLedger,
+    ):
+        if not isinstance(authority,CoreAuthorityLedger):
+            raise TypeError("paired Core signed-installation authority required")
+        if type(host_key) is not bytes or len(host_key)!=32:
+            raise SealedCredentialDenied("32-byte externally provisioned host key required")
+        if os.name!="posix" or not hasattr(os,"getuid") or os.getuid()==0:
+            raise SealedCredentialDenied("nonroot POSIX Core required for sealed store")
+        path=Path(db_path)
+        if not path.is_absolute() or path.name in ("",".",".."):
+            raise SealedCredentialDenied("absolute private Core credential DB path required")
+        parent=path.parent
+        try:
+            meta=os.lstat(parent)
+            if (
+                not stat.S_ISDIR(meta.st_mode)
+                or meta.st_uid!=os.geteuid()
+                or stat.S_IMODE(meta.st_mode)!=0o700
+                or parent.resolve(strict=True)!=parent
+            ):
+                raise SealedCredentialDenied("owned nonsymlink mode-0700 Core directory required")
+            flags=os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW
+            flags|=getattr(os,"O_CLOEXEC",0)
+            try:
+                fd=os.open(str(path),flags,0o600)
+            except FileExistsError:
+                fd=os.open(str(path),
+                           os.O_RDWR|os.O_NOFOLLOW|getattr(os,"O_CLOEXEC",0))
+            try:
+                info=os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode)
+                    or info.st_uid!=os.geteuid()
+                    or stat.S_IMODE(info.st_mode)!=0o600
+                    or info.st_nlink!=1):
+                    raise SealedCredentialDenied("unsafe existing Core credential DB file")
+            finally:
+                os.close(fd)
+        except (OSError,ValueError) as exc:
+            raise SealedCredentialDenied("cannot securely open sealed credential DB") from exc
+        self._path=path
+        self._authority=authority
+        self._lock=threading.RLock()
+        self._key=AESGCM(host_key)
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS v10_core_sealed_bearer (
+                    tenant_id TEXT NOT NULL,
+                    plugin_id TEXT NOT NULL,
+                    installation_id TEXT NOT NULL,
+                    artifact_sha256 TEXT NOT NULL,
+                    generation INTEGER NOT NULL,
+                    destination_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL CHECK(revision>0),
+                    expires_at INTEGER NOT NULL,
+                    nonce BLOB NOT NULL CHECK(length(nonce)=12),
+                    ciphertext BLOB NOT NULL,
+                    PRIMARY KEY (
+                        tenant_id, plugin_id, installation_id,
+                        artifact_sha256, generation, destination_id
+                    )
+                );
+                CREATE TABLE IF NOT EXISTS v10_core_sealed_audit (
+                    id INTEGER PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    installation_id TEXT NOT NULL,
+                    destination_id TEXT NOT NULL,
+                    generation INTEGER NOT NULL,
+                    revision INTEGER NOT NULL,
+                    event TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+            """)
+
+    def _connect(self):
+        db=sqlite3.connect(str(self._path),timeout=2,isolation_level=None)
+        db.row_factory=sqlite3.Row
+        db.execute("PRAGMA busy_timeout=2000")
+        db.execute("PRAGMA secure_delete=ON")
+        db.execute("PRAGMA journal_mode=DELETE")
+        return db
+
+    @staticmethod
+    def _scope(tenant_id:str,artifact:VerifiedArtifact,
+               generation:int,destination_id:str)->ScopedInstallation:
+        try:
+            return CoreBearerCredentialVault._identity(
+                tenant_id,artifact,generation,destination_id,
+            )
+        except (ValueError,EgressCredentialDenied) as exc:
+            raise SealedCredentialDenied("invalid exact Core credential scope") from exc
+
+    @staticmethod
+    def _where(meta:CoreSealedCredentialMetadata):
+        return (
+            meta.tenant_id,meta.plugin_id,meta.installation_id,
+            meta.artifact_sha256,meta.generation,meta.destination_id,
+        )
+
+    @staticmethod
+    def _metadata(identity:ScopedInstallation,destination_id:str,
+                  revision:int,expires_at:int)->CoreSealedCredentialMetadata:
+        return CoreSealedCredentialMetadata(
+            identity.tenant_id,identity.plugin_id,identity.installation_id,
+            identity.artifact_sha256,identity.generation,destination_id,
+            revision,expires_at,
+        )
+
+    def _active(self,identity:ScopedInstallation):
+        artifact=VerifiedArtifact(
+            identity.plugin_id,identity.installation_id,
+            identity.artifact_sha256,
+        )
+        if not self._authority.is_active_installation(
+            artifact,tenant_id=identity.tenant_id,generation=identity.generation,
+        ):
+            raise SealedCredentialDenied("inactive exact Core installation")
+
+    @staticmethod
+    def _approved(actor:str,confirmed:bool):
+        if (type(actor) is not str or not actor or actor.startswith("plugin:")
+            or confirmed is not True):
+            raise SealedCredentialDenied("approved Core host actor required")
+
+    @staticmethod
+    def _expires(expires_at:int):
+        now=int(time.time())
+        if (type(expires_at) is not int or
+            not now+1<expires_at<=now+90*86400):
+            raise SealedCredentialDenied("credential expiry must be bounded and in future")
+
+    def _seal(self,token:str,metadata:CoreSealedCredentialMetadata,
+              aead:AESGCM|None=None)->tuple[bytes,bytes]:
+        raw=CoreBearerCredentialVault._validate_token(token)
+        try:
+            nonce=secrets.token_bytes(_NONCE_BYTES)
+            ciphertext=(self._key if aead is None else aead).encrypt(
+                nonce,bytes(raw),_aad(metadata),
+            )
+            return nonce,ciphertext
+        finally:
+            CoreBearerCredentialVault._wipe(raw)
+
+    def _open(self,row:sqlite3.Row,metadata:CoreSealedCredentialMetadata,
+              aead:AESGCM|None=None)->bytearray:
+        nonce=row["nonce"]
+        ciphertext=row["ciphertext"]
+        if (type(nonce) is not bytes or len(nonce)!=_NONCE_BYTES
+            or type(ciphertext) is not bytes or not 40<=len(ciphertext)<=4096):
+            raise SealedCredentialDenied("invalid sealed credential envelope")
+        try:
+            decoded=bytearray((self._key if aead is None else aead).decrypt(
+                nonce,ciphertext,_aad(metadata),
+            ))
+        except (InvalidTag,ValueError,TypeError) as exc:
+            raise SealedCredentialDenied("credential integrity or scope verification failed") from exc
+        try:
+            # The AES GCM tag already binds the exact record fields. The
+            # textual Bearer grammar is separately checked after decrypt.
+            token=decoded.decode("ascii")
+            CoreBearerCredentialVault._validate_token(token)
+        except (UnicodeDecodeError,EgressCredentialDenied) as exc:
+            CoreBearerCredentialVault._wipe(decoded)
+            raise SealedCredentialDenied("decrypted credential is invalid") from exc
+        return decoded
+
+    @staticmethod
+    def _audit(db,meta,event):
+        db.execute("""
+            INSERT INTO v10_core_sealed_audit (
+                tenant_id,installation_id,destination_id,generation,
+                revision,event,created_at
+            ) VALUES (?,?,?,?,?,?,?)
+        """,(
+            meta.tenant_id,meta.installation_id,meta.destination_id,
+            meta.generation,meta.revision,event,int(time.time()),
+        ))
+
+    def bind_by_host(
+        self, *,tenant_id:str,artifact:VerifiedArtifact,generation:int,
+        destination_id:str,bearer_token:str,expires_at:int,
+        authorized_actor:str,user_confirmed:bool,
+    )->int:
+        self._approved(authorized_actor,user_confirmed)
+        identity=self._scope(tenant_id,artifact,generation,destination_id)
+        self._active(identity)
+        self._expires(expires_at)
+        meta=self._metadata(identity,destination_id,1,expires_at)
+        nonce,cipher=self._seal(bearer_token,meta)
+        with self._lock,self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT COUNT(*) FROM v10_core_sealed_bearer").fetchone()[0]>=_MAX_ROWS:
+                raise SealedCredentialDenied("Core sealed credential capacity exceeded")
+            try:
+                db.execute("""
+                    INSERT INTO v10_core_sealed_bearer VALUES (
+                        ?,?,?,?,?,?,?,?, ?,?
+                    )
+                """,self._where(meta)+(1,expires_at,nonce,cipher))
+            except sqlite3.IntegrityError as exc:
+                raise SealedCredentialDenied("sealed credential already exists") from exc
+            self._audit(db,meta,"bound")
+            return 1
+
+    def rotate_by_host(
+        self, *,tenant_id:str,artifact:VerifiedArtifact,generation:int,
+        destination_id:str,expected_revision:int,bearer_token:str,
+        expires_at:int,authorized_actor:str,user_confirmed:bool,
+    )->int:
+        self._approved(authorized_actor,user_confirmed)
+        identity=self._scope(tenant_id,artifact,generation,destination_id)
+        self._active(identity)
+        self._expires(expires_at)
+        if type(expected_revision) is not int or expected_revision<1:
+            raise SealedCredentialDenied("exact credential revision required")
+        new=self._metadata(identity,destination_id,expected_revision+1,expires_at)
+        nonce,cipher=self._seal(bearer_token,new)
+        with self._lock,self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            result=db.execute("""
+                UPDATE v10_core_sealed_bearer
+                SET revision=?,expires_at=?,nonce=?,ciphertext=?
+                WHERE tenant_id=? AND plugin_id=? AND installation_id=?
+                  AND artifact_sha256=? AND generation=? AND destination_id=?
+                  AND revision=?
+            """,(new.revision,expires_at,nonce,cipher)
+                +self._where(new)+(expected_revision,))
+            if result.rowcount!=1:
+                raise SealedCredentialDenied("stale sealed credential revision")
+            self._audit(db,new,"rotated")
+            return new.revision
+
+    def revoke_by_host(
+        self, *,tenant_id:str,artifact:VerifiedArtifact,generation:int,
+        destination_id:str,expected_revision:int,
+        authorized_actor:str,user_confirmed:bool,
+    )->None:
+        self._approved(authorized_actor,user_confirmed)
+        identity=self._scope(tenant_id,artifact,generation,destination_id)
+        if type(expected_revision) is not int or expected_revision<1:
+            raise SealedCredentialDenied("exact credential revision required")
+        meta=self._metadata(identity,destination_id,expected_revision,0)
+        with self._lock,self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            result=db.execute("""
+                DELETE FROM v10_core_sealed_bearer
+                WHERE tenant_id=? AND plugin_id=? AND installation_id=?
+                  AND artifact_sha256=? AND generation=? AND destination_id=?
+                  AND revision=?
+            """,self._where(meta)+(expected_revision,))
+            if result.rowcount!=1:
+                raise SealedCredentialDenied("sealed credential already retired or rotated")
+            self._audit(db,meta,"revoked")
+
+    def restore_to_volatile_by_host(
+        self, *,tenant_id:str,artifact:VerifiedArtifact,generation:int,
+        destination_id:str,volatile_vault:CoreBearerCredentialVault,
+        authorized_actor:str,user_confirmed:bool,
+    )->int:
+        """Trusted Core recovery only, never a WIT / MCP return path.
+
+        The decrypted Bearer string is transiently copied into a Core-only
+        in-memory vault. This is not secure zeroization of Python strings.
+        """
+        self._approved(authorized_actor,user_confirmed)
+        identity=self._scope(tenant_id,artifact,generation,destination_id)
+        self._active(identity)
+        if (not isinstance(volatile_vault,CoreBearerCredentialVault)
+            or volatile_vault._authority is not self._authority):
+            raise SealedCredentialDenied("paired trusted Core volatile vault required")
+        meta=self._metadata(identity,destination_id,1,0)
+        with self._lock,self._connect() as db:
+            row=db.execute("""
+                SELECT revision,expires_at,nonce,ciphertext
+                FROM v10_core_sealed_bearer
+                WHERE tenant_id=? AND plugin_id=? AND installation_id=?
+                  AND artifact_sha256=? AND generation=? AND destination_id=?
+            """,self._where(meta)).fetchone()
+            if row is None or row["expires_at"]<=int(time.time()):
+                raise SealedCredentialDenied("missing or expired sealed Core credential")
+            original=self._metadata(
+                identity,destination_id,row["revision"],row["expires_at"],
+            )
+            plaintext=self._open(row,original)
+            try:
+                revision=volatile_vault.bind_by_host(
+                    tenant_id=tenant_id,artifact=artifact,generation=generation,
+                    destination_id=destination_id,
+                    bearer_token=plaintext.decode("ascii"),
+                    expires_at=original.expires_at,
+                    authorized_actor=authorized_actor,user_confirmed=user_confirmed,
+                )
+            finally:
+                CoreBearerCredentialVault._wipe(plaintext)
+            self._audit(db,original,"restored")
+            return revision
+
+    def retire_generation_by_host(
+        self, *,tenant_id:str,artifact:VerifiedArtifact,generation:int,
+        authorized_actor:str,user_confirmed:bool,
+    )->int:
+        self._approved(authorized_actor,user_confirmed)
+        identity=self._scope(tenant_id,artifact,generation,"all_destinations")
+        with self._lock,self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows=db.execute("""
+                SELECT destination_id,revision FROM v10_core_sealed_bearer
+                WHERE tenant_id=? AND plugin_id=? AND installation_id=?
+                  AND artifact_sha256=? AND generation=?
+            """,(
+                identity.tenant_id,identity.plugin_id,identity.installation_id,
+                identity.artifact_sha256,identity.generation,
+            )).fetchall()
+            db.execute("""
+                DELETE FROM v10_core_sealed_bearer
+                WHERE tenant_id=? AND plugin_id=? AND installation_id=?
+                  AND artifact_sha256=? AND generation=?
+            """,(
+                identity.tenant_id,identity.plugin_id,identity.installation_id,
+                identity.artifact_sha256,identity.generation,
+            ))
+            for row in rows:
+                self._audit(db,self._metadata(
+                    identity,row["destination_id"],row["revision"],0,
+                ),"retired")
+            return len(rows)
+
+    def metadata_by_host(self)->tuple[CoreSealedCredentialMetadata,...]:
+        """Safe host-only list of scopes and expiry; never ciphertext or token."""
+        with self._lock,self._connect() as db:
+            rows=db.execute("""
+                SELECT tenant_id,plugin_id,installation_id,artifact_sha256,
+                       generation,destination_id,revision,expires_at
+                FROM v10_core_sealed_bearer
+                ORDER BY tenant_id,installation_id,generation,destination_id
+            """).fetchall()
+            return tuple(CoreSealedCredentialMetadata(**dict(r)) for r in rows)
+
+
+__all__=[
+    "CoreAeadSealedCredentialStore","CoreSealedCredentialMetadata",
+    "SealedCredentialDenied",
+]
