@@ -1,6 +1,6 @@
 # Postmaster MCP v10 OSS — signed Rust WASM Landlock filesystem confinement
 
-**Development-only stacked draft after PR #169. This does not enable any installed plugin, production MCP/WebGUI/mail path, Portainer Compose change or SaaS capability.**
+**Development-only stacked draft after PR #169. This does not enable any installed plugin, production MCP/WebGUI/mail path, Portainer Compose change.**
 
 ## Scope and trust boundary
 
