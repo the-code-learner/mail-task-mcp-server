@@ -298,7 +298,12 @@ class CorePinnedHttpsTransport:
         else:
             # DNS in a bounded throwaway process. Its output receives EXACTLY
             # the same public A/AAAA/SSRF checks as the legacy resolver.
-            records=resolve_records_in_subprocess(hostname,deadline.remaining())
+            try:
+                records=resolve_records_in_subprocess(hostname,deadline.remaining())
+            except CoreIsolatedDnsDenied as exc:
+                raise CoreHttpsTransportDenied(
+                    "isolated Core HTTPS DNS lookup refused destination"
+                ) from exc
             deadline.check()
             pinned_ip=_validate_and_pin_dns_records(records)
         planner._verify_live_transport_by_host(pending)
