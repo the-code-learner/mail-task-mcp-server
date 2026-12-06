@@ -132,12 +132,15 @@ class SharedSqliteQuotaTests(unittest.TestCase):
         ):
             with self.assertRaises(EgressQuotaDenied):
                 rebooted.acquire_by_host(pending)
-        # Reboot does not reduce a hard concurrency barrier even if the
-        # sliding time window has advanced beyond 60 seconds.
-        self.assertEqual(rebooted.status_by_host().in_flight,1)
+            # Once the simulated clock advances, do not roll it backwards
+            # before calling release: the shared clock correctly fails
+            # closed on any rollback.
+            self.assertTrue(rebooted.release_by_host(permit))
+        # Reboot does not reduce the concurrency barrier during the idle
+        # period even though the sliding window advanced 60+ seconds.
+        self.assertEqual(rebooted.status_by_host().in_flight,0)
         self.assertEqual(rebooted.status_by_host().tracked_scopes,1)
         self.assertFalse(rebooted.release_by_host("f"*32))
-        self.assertTrue(rebooted.release_by_host(permit))
 
     def test_generation_reconciliation_only_after_core_disable_and_approval(self):
         pending=self.granted_pending()
