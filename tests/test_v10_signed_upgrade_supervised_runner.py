@@ -193,6 +193,26 @@ class RealSignedUpgradeAndRollbackTests(PublisherFixture, unittest.IsolatedAsync
             old.artifact,tenant_id="tenant-a",generation=1,
         ))
 
+    async def test_rollback_flag_cannot_install_unrecorded_lower_signed_version(self):
+        self.upgrade()
+        # A publisher can sign a different lower-version binary, but the
+        # Core must not treat it as an approved historical rollback target.
+        arbitrary=signed_bundle(
+            self.private,self.v2_component,
+            manifest_changes={"plugin_version":"0.9.9"},
+        )
+        with self.assertRaises(SignedWasmPackageDenied):
+            self.upgrader.upgrade_by_host(
+                current=self.installed,package=arbitrary,
+                actor="alice",user_confirmed=True,rollback=True,
+            )
+        self.assertEqual(self.journal.current_by_host(
+            tenant_id="tenant-a",installation_id=INSTALL,
+        ).generation,2)
+        self.assertTrue(self.authority.is_active_installation(
+            self.installed.artifact,tenant_id="tenant-a",generation=2,
+        ))
+
     async def test_validly_signed_but_wrong_wit_binary_fails_without_losing_old(self):
         bad=signed_bundle(
             self.private,b"\x00asm\x0d\x00\x01\x00",
