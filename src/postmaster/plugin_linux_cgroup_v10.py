@@ -90,7 +90,7 @@ class CoreLinuxCgroupV2Admission:
                 raise SignedWasmPackageDenied("configured directory is not cgroup v2")
             controllers = set((self.root / "cgroup.controllers").read_text().split())
             subtree = set((self.root / "cgroup.subtree_control").read_text().split())
-            if not {"memory", "cpu", "pids"}.issubset(controllers | subtree):
+            if not {"memory", "cpu", "pids"}.issubset(controllers) or not {"memory", "cpu", "pids"}.issubset(subtree):
                 raise SignedWasmPackageDenied("memory/cpu/pids controller delegation absent")
         except OSError as exc:
             raise SignedWasmPackageDenied("cgroup v2 delegation unavailable") from exc
