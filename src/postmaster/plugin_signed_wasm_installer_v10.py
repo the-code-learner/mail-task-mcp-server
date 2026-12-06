@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import signal
 import socket
 import stat
 import struct
@@ -62,11 +63,20 @@ class SignedExternalRunnerSession:
 
     def stop(self) -> None:
         if self.process.poll() is None:
-            self.process.terminate()
+            # The signed Runner owns a newly created OS session; terminate
+            # its entire private process group, not only the initial PID.
+            # This dev supervisor does not yet allocate a cgroup namespace.
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
             try:
                 self.process.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                self.process.kill()
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 self.process.wait(timeout=3)
         self.path.unlink(missing_ok=True)
         if self.process.stderr is not None:
@@ -91,12 +101,14 @@ class CoreSignedExternalRunnerLauncher:
         self, verified: VerifiedSignedWasm, *,
         verifier: CoreSignedWasmPackageVerifier,
         connections: int = 1,
+        generation: int = 1,
     ) -> SignedExternalRunnerSession:
         if (
             not isinstance(verified, VerifiedSignedWasm)
             or not isinstance(verifier, CoreSignedWasmPackageVerifier)
             or type(connections) is not int
             or not 1 <= connections <= _MAX_CONNECTIONS
+            or type(generation) is not int or not 1 <= generation <= 1_000_000
             or not hasattr(socket, "SO_PEERCRED")
             or os.getuid() == 0
             or not self._binary.is_file()
@@ -120,17 +132,20 @@ class CoreSignedExternalRunnerLauncher:
             raise SignedWasmPackageDenied("owned nonsymlink private 0700 Runner directory required")
         socket_path = self._directory / ("signed-" + secrets.token_hex(12) + ".sock")
         env = dict(os.environ, POSTMASTER_V10_DEV_ONLY="1")
+        command = [
+            str(self._binary),
+            "--external-component-ipc-smoke",
+            str(socket_path), str(os.getuid()), str(connections + 1),
+            verified.artifact.plugin_id,
+            verified.artifact.installation_id,
+            verified.artifact.artifact_sha256,
+        ]
+        if generation > 1:
+            command.append(str(generation))
         proc = subprocess.Popen(
-            [
-                str(self._binary),
-                "--external-component-ipc-smoke",
-                str(socket_path), str(os.getuid()), str(connections + 1),
-                verified.artifact.plugin_id,
-                verified.artifact.installation_id,
-                verified.artifact.artifact_sha256,
-            ],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, env=env, close_fds=True,
+            start_new_session=True,
         )
         try:
             assert proc.stdin is not None
@@ -162,7 +177,7 @@ class CoreSignedExternalRunnerLauncher:
                     "plugin_id":verified.artifact.plugin_id,
                     "installation_id":verified.artifact.installation_id,
                     "artifact_sha256":verified.artifact.artifact_sha256,
-                    "generation":1,
+                    "generation":generation,
                 }
                 channel.sendall(
                     json.dumps(
@@ -185,9 +200,9 @@ class CoreSignedExternalRunnerLauncher:
                     }
                     or result.get("ok") is not True
                     or type(result.get("generation")) is not int
-                    or result["generation"] != 1
+                    or result["generation"] != generation
                     or type(result.get("engine_revision")) is not int
-                    or result["engine_revision"] != 1
+                    or result["engine_revision"] != generation
                     or result.get("capabilities") != "none"
                 ):
                     raise SignedWasmPackageDenied(
@@ -195,15 +210,21 @@ class CoreSignedExternalRunnerLauncher:
                     )
             verifier.assert_verified_current(verified)
             return SignedExternalRunnerSession(
-                verified.artifact, 1, socket_path, uid, proc,
+                verified.artifact, generation, socket_path, uid, proc,
             )
         except Exception as exc:
             if proc.poll() is None:
-                proc.terminate()
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
                 try:
                     proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     proc.wait(timeout=3)
             socket_path.unlink(missing_ok=True)
             if proc.stderr is not None:
