@@ -1,0 +1,15 @@
+// v10 development-only typed guest-selectable Core service ABI.
+// The slot selector is an untrusted request, NOT a permission or resource ID.
+// 0 = engagement (contacts.list_full), 1 = priority (contacts.priority_view).
+// Core binds each slot to an independently authorized, selected resource.
+// No guest tenant, identity, grant, filesystem, HTTP or SQL handles.
+package postmaster:core-services@0.1.0;
+
+interface scalar-services {
+    read-scalar: func(slot: u32) -> u32;
+}
+
+world multi-service {
+    import scalar-services;
+    export evaluate: func() -> u32;
+}
