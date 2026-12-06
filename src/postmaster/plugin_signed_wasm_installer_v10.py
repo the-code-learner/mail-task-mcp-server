@@ -82,13 +82,22 @@ class SignedExternalRunnerSession:
                     pass
                 self.process.wait(timeout=3)
         self.path.unlink(missing_ok=True)
-        if self.cgroup_admission is not None and self.cgroup_directory is not None:
-            # The worker may have created descendants in other sessions.
-            # cgroup.kill targets every remaining descendant, not only PGID.
-            self.cgroup_admission.kill_by_host(self.cgroup_directory)
-            self.cgroup_admission.retire_by_host(self.cgroup_directory)
-        if self.process.stderr is not None:
-            self.process.stderr.close()
+        try:
+            if self.cgroup_admission is not None and self.cgroup_directory is not None:
+                # Process-group death is NOT enough if a child escaped setsid.
+                # cgroup.kill is kernel-wide for the exact owned cgroup.
+                self.cgroup_admission.kill_by_host(self.cgroup_directory)
+                for attempt in range(20):
+                    if self.cgroup_admission.retire_by_host(self.cgroup_directory):
+                        break
+                    time.sleep(.05)
+                else:
+                    raise SignedWasmPackageDenied(
+                        "signed Runner cgroup remained occupied after kernel kill"
+                    )
+        finally:
+            if self.process.stderr is not None:
+                self.process.stderr.close()
 
 
 class CoreSignedExternalRunnerLauncher:
