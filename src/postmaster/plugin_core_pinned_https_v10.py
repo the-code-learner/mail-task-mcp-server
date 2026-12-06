@@ -24,6 +24,7 @@ from .plugin_core_egress_policy_v10 import (
 from .plugin_core_egress_credentials_v10 import (
     CoreBearerCredentialVault, EgressCredentialDenied,
 )
+from .plugin_core_sealed_credentials_v10 import CoreAeadSealedCredentialStore
 from .plugin_core_egress_quota_v10 import CoreEgressQuotaGate
 
 _MAX_ADDRESSES=16
@@ -180,7 +181,7 @@ class CorePinnedHttpsTransport:
 
     def execute_by_host(self, *, planner: CoreEgressPolicyPlanner,
                         lease: str,
-                        credential_vault: CoreBearerCredentialVault | None = None,
+                        credential_vault: (CoreBearerCredentialVault | CoreAeadSealedCredentialStore | None) = None,
                         quota_gate: CoreEgressQuotaGate | None = None,
                         ) -> CoreHttpsResponse:
         """A trusted Core caller alone can authorize network effects.
@@ -198,7 +199,7 @@ class CorePinnedHttpsTransport:
         # No DNS/TLS connection can be attempted if a host-reviewed Bearer
         # endpoint lacks its exact generation-bound Core credential.
         if endpoint.auth_mode=="bearer":
-            if not isinstance(credential_vault,CoreBearerCredentialVault):
+            if not isinstance(credential_vault,(CoreBearerCredentialVault,CoreAeadSealedCredentialStore)):
                 raise EgressCredentialDenied("Core credential required before network I/O")
             credential_revision=credential_vault._preflight_by_host(pending)
         elif credential_vault is not None:
@@ -226,7 +227,7 @@ class CorePinnedHttpsTransport:
 
     def _execute_pending_after_quota_by_host(
         self, *,planner:CoreEgressPolicyPlanner,pending:_Pending,
-        credential_vault:CoreBearerCredentialVault | None,
+        credential_vault:CoreBearerCredentialVault | CoreAeadSealedCredentialStore | None,
         credential_revision:int | None,
     ) -> CoreHttpsResponse:
         """Trusted execution after single-use auth and optional quota."""
