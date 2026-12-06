@@ -407,7 +407,8 @@ fn multi_service_import(
         }
         let value = o.get("value").and_then(Value::as_u64)
             .ok_or_else(|| Error::msg("invalid typed Core service response"))?;
-        if value > if slot == 0 { 5 } else { 3 } {
+        let max = if slot == 0 { 5 } else { 3 };
+        if value > max {
             return Err(Error::msg("out-of-range Core service response"));
         }
         Ok(value as u32)
