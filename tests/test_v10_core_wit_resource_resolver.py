@@ -224,13 +224,19 @@ class RealCoreSignedWitResourceResolverTests(unittest.TestCase):
     def test_staged_owner_consent_cannot_commit_after_contact_deleted(self):
         self.ui.persist()
         staged=self.ui.stage_owner(0)
+        # Reuse the CSRF from an ALREADY OPEN owner page. After the Core
+        # contact disappears a new GET correctly denies/omits the plan,
+        # but an old browser must also fail the pending POST approval.
+        old_csrf=self.ui.base.csrf()
         with self.contacts._lock,self.contacts._db() as db:
             db.execute(
                 "DELETE FROM crm_fixture_contacts "
                 "WHERE tenant_id=? AND contact_id=?",
                 ("tenant-a","contact_1"),
             )
-        status,body,_=self.ui.base.approve_owner(staged)
+        status,body,_=self.ui.base.approve_owner(
+            staged,csrf=old_csrf,
+        )
         self.assertEqual(status,"403 Forbidden")
         self.assertNotIn("contact_1",body)
         with self.broker._connect() as db:
