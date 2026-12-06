@@ -12,7 +12,7 @@ package or user credentials are accepted via the browser.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass,field
 import hashlib
 import hmac
 from html import escape
@@ -27,6 +27,10 @@ from .plugin_core_sqlite_reviewed_wit_v10 import (
 )
 from .plugin_extension_surfaces_v10 import SurfaceDenied
 from .plugin_signed_wasm_package_v10 import VerifiedSignedWasm
+from .plugin_core_wit_import_catalog_v10 import PinnedWitImportContract
+from .plugin_wit_permission_review_v10 import (
+    CoreSignedWitPermissionReviewer,
+)
 from .plugin_signed_wit_admin_flow_v10 import (
     CoreSignedWitAdminReviewFlow,
 )
@@ -40,6 +44,7 @@ _ACTION_KEYS={
     "/retire": frozenset({"csrf","installation_id","artifact_sha256","review_id","confirm"}),
     "/resume": frozenset({"csrf","installation_id","artifact_sha256","confirm"}),
     "/block-publisher": frozenset({"csrf","installation_id","artifact_sha256","confirm"}),
+    "/permissions": frozenset({"csrf","installation_id","artifact_sha256"}),
 }
 
 
@@ -88,6 +93,20 @@ def _hidden(name:str,value:object)->str:
     )
 
 
+@dataclass(frozen=True,repr=False)
+class HostSelectedWitResourcePlan:
+    """Trusted Core resource selector: NEVER input from a plugin or HTML.
+
+    This preview does not grant anything. For an upgrade, previous must be
+    an original active Core WIT pinned snapshot and old resource tuple.
+    """
+
+    generation:int
+    selected_resources:tuple[str,...]=field(repr=False)
+    previous:PinnedWitImportContract|None=field(default=None,repr=False)
+    previous_resources:tuple[str,...]|None=field(default=None,repr=False)
+
+
 class CoreWitAdminConsoleWSGI:
     """A usable optional HTML frontend; no web routes installed automatically.
 
@@ -101,6 +120,10 @@ class CoreWitAdminConsoleWSGI:
         trusted_identity:Callable[[Mapping],AuthenticatedCoreAdmin|None],
         verified_inventory:Callable[[],tuple[VerifiedSignedWasm,...]],
         allowed_origin:str,csrf_host_key:bytes,
+        permission_reviewer:CoreSignedWitPermissionReviewer|None=None,
+        trusted_resource_selection:Callable[
+            [TrustedCaller,VerifiedSignedWasm],HostSelectedWitResourcePlan,
+        ]|None=None,
     )->None:
         if (
             not isinstance(flow,CoreSignedWitAdminReviewFlow)
@@ -112,6 +135,12 @@ class CoreWitAdminConsoleWSGI:
             or re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[1-9][0-9]{0,4})?",allowed_origin) is None
             or type(csrf_host_key) is not bytes
             or len(csrf_host_key)!=32
+            or ((permission_reviewer is None)!=(trusted_resource_selection is None))
+            or (permission_reviewer is not None and (
+                not isinstance(permission_reviewer,CoreSignedWitPermissionReviewer)
+                or permission_reviewer._reviewed_policy is not policy
+                or not callable(trusted_resource_selection)
+            ))
         ):
             raise TypeError("paired Core admin policy, trusted HTTPS auth middleware and CSRF host key required")
         self._flow=flow
@@ -120,6 +149,8 @@ class CoreWitAdminConsoleWSGI:
         self._inventory=verified_inventory
         self._origin=allowed_origin
         self._csrf_key=csrf_host_key
+        self._permission_reviewer=permission_reviewer
+        self._trusted_resources=trusted_resource_selection
 
     def _auth(self,environ:Mapping)->AuthenticatedCoreAdmin:
         try:
@@ -332,6 +363,12 @@ class CoreWitAdminConsoleWSGI:
                     "artifact_sha256":artifact.artifact_sha256,
                 }
                 parts.append('<div class="actions">')
+                if self._permission_reviewer is not None:
+                    parts.append(self._action_form(
+                        suffix="/permissions",csrf=csrf,
+                        fields=selected,
+                        button_label="Compare selected resource permissions",
+                    ))
                 parts.append(self._action_form(
                     suffix="/resume",csrf=csrf,fields=selected,
                     button_label="Re-attest after restart",confirm=True,
@@ -415,6 +452,82 @@ class CoreWitAdminConsoleWSGI:
                         "review_digest":review["review_digest"]},
                 button_label="Approve this exact contract",confirm=True,
             )+'</article></section>'
+        )
+
+    def _permission_preview(
+        self,identity:AuthenticatedCoreAdmin,form:dict,
+    )->str:
+        """Show per-resource selected grant diff; no new user privileges."""
+        if self._permission_reviewer is None:
+            raise CoreWitAdminConsoleDenied(
+                "Core selected-resource reviewer is not enabled"
+            )
+        verified=self._resolve(identity,form)
+        # A reviewed signed contract must still be current; a publisher
+        # tombstone, replaced service or rollback witness denies preview.
+        self._policy.match_signed_package_by_host(
+            tenant_id=identity.caller.tenant_id,verified=verified,
+        )
+        try:
+            chosen=self._trusted_resources(identity.caller,verified)
+        except Exception as exc:
+            raise CoreWitAdminConsoleDenied(
+                "trusted Core resource inventory unavailable"
+            ) from exc
+        if (
+            not isinstance(chosen,HostSelectedWitResourcePlan)
+            or type(chosen.generation) is not int
+            or not 1<=chosen.generation<=1_000_000
+            or type(chosen.selected_resources) is not tuple
+            or len(chosen.selected_resources)!=len(verified.wit_contract.imports)
+        ):
+            raise CoreWitAdminConsoleDenied(
+                "trusted host-selected resource grant plan required"
+            )
+        plan=self._permission_reviewer.preview_by_host(
+            caller=identity.caller,tenant_id=identity.caller.tenant_id,
+            verified=verified,generation=chosen.generation,
+            selected_resources=chosen.selected_resources,
+            previous=chosen.previous,
+            previous_resources=chosen.previous_resources,
+            host_authenticated=True,host_is_administrator=True,
+        )
+        view=self._permission_reviewer.human_view_by_host(
+            plan,caller=identity.caller,
+            host_authenticated=True,host_is_administrator=True,
+        )
+        rows="".join(
+            "<tr><td><code>"+_e(row["capability"])+"</code></td>"
+            "<td><code>"+_e(row["resource_id"])+"</code></td>"
+            "<td>"+_e(row["scope"])+"</td>"
+            "<td>"+_e(row["visibility"])+"</td>"
+            "<td>"+_e(row["change"])+"</td></tr>"
+            for row in view["requirements"]
+        )
+        removed="".join(
+            "<li><code>"+_e(item["capability"])+"</code> · "
+            +_e(item["resource_id"])+" · "+_e(item["visibility"])+"</li>"
+            for item in view["removed"]
+        ) or "<li>No removed requirements for this review.</li>"
+        return (
+            '<section><h2>Selected-resource permission comparison</h2>'
+            '<div class="warning-panel"><strong>No permissions have been granted.</strong> '
+            'This is a read-only review of the proposed installation, '
+            'not an authorization button. Each selected resource must be '
+            'approved separately by the Core Permission Broker.</div>'
+            '<article class="card"><p>Plugin: <strong>'
+            +_e(view["plugin_id"])+'</strong></p>'
+            '<p>Installation generation: '+str(view["generation"])+'</p>'
+            '<p>Previous generation: '+_e(view["previous_generation"])+'</p>'
+            '<table><thead><tr><th>Capability</th><th>Selected resource</th>'
+            '<th>Scope</th><th>Visibility</th><th>Upgrade change</th></tr></thead>'
+            '<tbody>'+rows+'</tbody></table>'
+            '<h3>Removed requirements</h3><ul>'+removed+'</ul>'
+            '<p class="note">Integrity fingerprint: <span class="mono">'
+            +_e(view["review_digest"])+'</span></p>'
+            '<p class="note">The fingerprint is not an approval token.</p>'
+            '<p class="note">grants_issued=false · requires_explicit_approval=true</p>'
+            '</article></section>'
         )
 
     def _retire(self,identity:AuthenticatedCoreAdmin,form:dict)->str:
@@ -517,6 +630,9 @@ class CoreWitAdminConsoleWSGI:
                 elif suffix=="/resume":
                     title="Contract re-attested"
                     body=self._resume(identity,form)
+                elif suffix=="/permissions":
+                    title="Selected resource grant comparison"
+                    body=self._permission_preview(identity,form)
                 elif suffix=="/block-publisher":
                     verified=self._resolve(identity,form)
                     if not self._flow.block_publisher_key_for_tenant_by_host(
@@ -568,5 +684,5 @@ class CoreWitAdminConsoleWSGI:
 
 __all__=[
     "CoreWitAdminConsoleWSGI","CoreWitAdminConsoleDenied",
-    "AuthenticatedCoreAdmin",
+    "AuthenticatedCoreAdmin","HostSelectedWitResourcePlan",
 ]
