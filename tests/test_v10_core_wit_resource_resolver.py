@@ -17,6 +17,7 @@ from postmaster.plugin_core_wit_resource_resolver_v10 import (
     CoreWitHostResourceResolver,
 )
 from postmaster.plugin_crm_wit_adapter_v10 import ContactStore
+from postmaster.plugin_extension_surfaces_v10 import SurfaceDenied
 from postmaster.plugin_core_egress_policy_v10 import CoreHttpsDestination
 from postmaster.plugin_signed_wit_host_resource_inventory_v10 import (
     CoreHostWitInventoryDenied,
@@ -246,7 +247,7 @@ class RealCoreSignedWitResourceResolverTests(unittest.TestCase):
         self.assertFalse(self.resolver.may_select_by_host(
             "tenant-a","provider.read_scalar","linkedin_api",
         ))
-        with self.assertRaises(Exception):
+        with self.assertRaises((CoreHostWitInventoryDenied,SurfaceDenied)):
             self.ui.inventory.plans_for_tenant_by_host("tenant-a")
         status,html,_=self.ui.base.request(OWNER_PATH)
         self.assertEqual(status,"403 Forbidden")
