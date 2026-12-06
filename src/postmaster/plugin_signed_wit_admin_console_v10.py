@@ -211,7 +211,7 @@ class CoreWitAdminConsoleWSGI:
         fields={k:v[0] for k,v in parsed.items()}
         if not hmac.compare_digest(fields["csrf"],self._csrf(identity)):
             raise CoreWitAdminConsoleDenied("stale or cross-session Core admin CSRF token")
-        if suffix in ("/approve","/retire","/resume") and fields.get("confirm")!="yes":
+        if suffix in ("/approve","/retire","/resume","/block-publisher") and fields.get("confirm")!="yes":
             raise CoreWitAdminConsoleDenied("explicit administrative checkbox confirmation required")
         return fields
 
