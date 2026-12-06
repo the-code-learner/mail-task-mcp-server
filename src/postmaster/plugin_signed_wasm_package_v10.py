@@ -31,7 +31,7 @@ from .plugin_core_wit_import_catalog_v10 import (
     WIT_ABI, WitImportDefinition, WitImportManifest,
 )
 from .plugin_extension_surfaces_v10 import SurfaceDenied
-from .plugin_tool_catalog_v10 import VerifiedArtifact, TENANT_RE
+from .plugin_tool_catalog_v10 import VerifiedArtifact, PLUGIN_RE
 
 _SIGN_DOMAIN = b"postmaster.v10.wasm-package.ed25519\x00"
 _MEMBERS = frozenset({
@@ -172,7 +172,7 @@ class SignedWasmManifest:
             type(obj["format_version"]) is not int
             or obj["format_version"] != 1
             or type(obj["plugin_id"]) is not str
-            or not _ID.fullmatch(obj["plugin_id"])
+            or not PLUGIN_RE.fullmatch(obj["plugin_id"])
             or type(obj["plugin_version"]) is not str
             or not _VERSION.fullmatch(obj["plugin_version"])
             or type(obj["publisher_id"]) is not str
@@ -234,7 +234,7 @@ class CorePublisherTrustStore:
             or type(public_key) is not bytes or len(public_key) != 32
             or type(allowed_plugins) is not tuple
             or not 1 <= len(allowed_plugins) <= 32
-            or any(type(p) is not str or not _ID.fullmatch(p)
+            or any(type(p) is not str or not PLUGIN_RE.fullmatch(p)
                    for p in allowed_plugins)
             or allowed_plugins != tuple(sorted(set(allowed_plugins)))
         ):
