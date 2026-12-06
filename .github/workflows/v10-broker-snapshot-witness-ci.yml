@@ -41,7 +41,8 @@ jobs:
         run: |
           python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_plugin_permissions.py' -v
           python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
-          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_atomic_permission.py' -v
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_atomic_permission_fence.py' -v
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
       - name: Explicitly keep v9 production unmodified
         run: |
           python - <<'PY'
