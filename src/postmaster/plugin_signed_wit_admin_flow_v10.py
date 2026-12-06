@@ -164,6 +164,9 @@ class CoreSignedWitAdminReviewFlow:
         ):
             raise AdminWitReviewDenied("Core administrative review expired or changed actor")
         self._policy._verifier.assert_verified_current(pending.verified)
+        self._policy.assert_publisher_key_available_by_host(
+            tenant_id=caller.tenant_id,verified=pending.verified,
+        )
         self._policy._catalog._check_services(pending.verified.wit_contract)
         if (
             self._policy._builds(pending.verified)!=pending.host_builds
@@ -202,6 +205,9 @@ class CoreSignedWitAdminReviewFlow:
             ):
                 raise AdminWitReviewDenied("unsupported signed WIT administrative review")
             self._policy._verifier.assert_verified_current(verified)
+            self._policy.assert_publisher_key_available_by_host(
+                tenant_id=caller.tenant_id,verified=verified,
+            )
             self._policy._catalog._check_services(verified.wit_contract)
             builds=self._policy._builds(verified)
             services=self._policy._catalog._services
