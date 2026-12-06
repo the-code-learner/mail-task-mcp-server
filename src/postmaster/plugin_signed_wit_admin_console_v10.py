@@ -357,8 +357,16 @@ class CoreWitAdminConsoleWSGI:
         for item in inventory:
             artifact=item.artifact
             row=(
-                '<article class="card"><span class="tag">Verified publisher signature</span>'
-                '<h3>'+_e(artifact.plugin_id)+'</h3>'
+                '<article class="card">'
+                +(
+                    '<span class="tag warning">Publisher signing key blocked</span>'
+                    if (
+                        item.manifest.publisher_id,
+                        item.manifest.publisher_key_id,
+                    ) in blocked else
+                    '<span class="tag">Verified publisher signature</span>'
+                )
+                +'<h3>'+_e(artifact.plugin_id)+'</h3>'
                 '<p>Publisher: <strong>'+_e(item.manifest.publisher_id)+'</strong></p>'
                 '<p class="note">Installation: <span class="mono">'
                 +_e(artifact.installation_id)+'</span></p>'
