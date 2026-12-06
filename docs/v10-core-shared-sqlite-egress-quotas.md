@@ -28,7 +28,7 @@ It removes only that generation's outstanding and historical permits, with a met
 
 ## Tests
 
-`tests/test_v10_core_shared_egress_quota.py` opens independent Core gate objects pointed at the same real SQLite file and verifies that attempt counts and concurrency limits cannot be bypassed by opening more Core instances. It exercises 12 parallel admission attempts, attempted over-quota DNS denial, failed HTTP effect accounting, a simulated crash/large elapsed time that does not free in-flight permits, host-confirmed disabled-generation reconciliation and audit, mismatched quota policy rejection, clock regression refusal, exact scope separation, and filesystem symlink/hardlink/permissions refusal.
+`tests/test_v10_core_shared_egress_quota.py` opens independent Core gate objects pointed at the same real SQLite file and verifies that attempt counts and concurrency limits cannot be bypassed by opening more Core instances. It exercises 12 parallel admission attempts, **an independent second Python interpreter terminated by SIGKILL while holding a real SQLite permit (followed by authorized exact-generation reconciliation)**, attempted over-quota DNS denial, failed HTTP effect accounting, a simulated crash/large elapsed time that does not free in-flight permits, host-confirmed disabled-generation reconciliation and audit, mismatched quota policy rejection, clock regression refusal, exact scope separation, and filesystem symlink/hardlink/permissions refusal.
 
 Dedicated CI reruns prior in-memory quota, scoped permissions, AES-GCM credential persistence and real loopback TLS/CA/SNI tests. There are no internet requests.
 
