@@ -39,6 +39,9 @@ class ReviewedSignedWitContract:
     review_id:str=field(repr=False)
     reviewer_id:str=field(repr=False)
     _publisher_root:object=field(repr=False,compare=False)
+    _service_bindings:tuple[tuple[str,str,object],...]=field(
+        repr=False,compare=False,default=(),
+    )
 
     def metadata_by_host(self)->dict:
         """Trusted host audit metadata, no grant or API credentials."""
@@ -124,6 +127,17 @@ class CoreReviewedSignedWitPolicy:
         # must all match the Core's exact already-registered service schema.
         self._verifier.assert_verified_current(verified)
         self._catalog._check_services(manifest)
+        # Replacing a service implementation while keeping the same scalar
+        # signature MUST invalidate the old host review; otherwise a plugin
+        # would inherit an unreviewed new data reader with unchanged names.
+        services=self._catalog._services
+        with services._lock:
+            bindings=tuple((
+                item.service,item.operation,
+                services._services.get((item.service,item.operation)),
+            ) for item in manifest.imports)
+            if any(binding is None for _,_,binding in bindings):
+                raise SurfaceDenied("reviewed Core service implementation unavailable")
         key=self._key(tenant_id,verified)
         with self._lock:
             if key in self._approved:
@@ -142,6 +156,7 @@ class CoreReviewedSignedWitPolicy:
                 review_id=secrets.token_hex(16),
                 reviewer_id=caller.principal_id,
                 _publisher_root=verified._root,
+                _service_bindings=bindings,
             )
             self._approved[key]=approved
         return approved
@@ -190,6 +205,15 @@ class CoreReviewedSignedWitPolicy:
                 raise SurfaceDenied("Core signed WIT contract review revoked or replaced")
         self._verifier.assert_verified_current(verified)
         self._catalog._check_services(verified.wit_contract)
+        services=self._catalog._services
+        with services._lock:
+            if any(
+                services._services.get((service,operation)) is not original
+                for service,operation,original in review._service_bindings
+            ):
+                raise SurfaceDenied(
+                    "Core service implementation replaced after signed WIT review"
+                )
 
     def retire_by_host(
         self,review:ReviewedSignedWitContract,*,
