@@ -83,6 +83,9 @@ class SignedWitPermissionReview:
     prior_generation:int|None=None
     _verified:VerifiedSignedWasm=field(repr=False,compare=False,default=None)
     _prior:PinnedWitImportContract|None=field(repr=False,compare=False,default=None)
+    _destinations:tuple[tuple[str,CoreHttpsDestination],...]=field(
+        repr=False,compare=False,default=(),
+    )
 
 
 class CoreSignedWitPermissionReviewer:
@@ -214,6 +217,19 @@ class CoreSignedWitPermissionReviewer:
             resources=selected_resources,enforce_current_destinations=True,
         )
         desired_keys=frozenset((r[3],r[4],r[5]) for r in desired)
+        approved_endpoints=[]
+        with self._egress._lock:
+            for _,_,_,capability,resource,_,_ in desired:
+                if capability=="network.http.request":
+                    endpoint=self._egress._destinations.get((tenant_id,resource))
+                    if (
+                        not isinstance(endpoint,CoreHttpsDestination)
+                        or endpoint.method!="GET"
+                    ):
+                        raise SurfaceDenied(
+                            "approved provider HTTPS endpoint changed during review"
+                        )
+                    approved_endpoints.append((resource,endpoint))
         requirements=tuple(
             SignedWitRequirement(
                 slot=slot,service=service,operation=operation,
@@ -248,6 +264,13 @@ class CoreSignedWitPermissionReviewer:
                 for r in requirements
             ],
             "removed":[list(row) for row in removed],
+            # The exact destination policy is hashed, never printed in
+            # agent summaries. A host/path/auth change invalidates approval.
+            "approved_endpoints":[
+                [resource,endpoint.origin,endpoint.path,
+                 endpoint.method,endpoint.auth_mode]
+                for resource,endpoint in approved_endpoints
+            ],
         }
         review_digest=hashlib.sha256(
             _REVIEW_DOMAIN+json.dumps(
@@ -267,6 +290,7 @@ class CoreSignedWitPermissionReviewer:
             requirements=requirements,removed_requirements=removed,
             prior_generation=prior_generation,_verified=verified,
             _prior=previous,
+            _destinations=tuple(approved_endpoints),
         )
 
     def assert_current_by_host(self,plan:SignedWitPermissionReview)->None:
@@ -279,17 +303,15 @@ class CoreSignedWitPermissionReviewer:
         self._catalog._check_services(plan._verified.wit_contract)
         if plan._prior is not None:
             self._catalog.assert_current(plan._prior)
-        for requirement in plan.requirements:
-            if requirement.capability=="network.http.request":
-                with self._egress._lock:
-                    endpoint=self._egress._destinations.get((
-                        plan.tenant_id,requirement.resource_id,
-                    ))
-                if (
-                    not isinstance(endpoint,CoreHttpsDestination)
-                    or endpoint.method!="GET"
-                ):
-                    raise SurfaceDenied("approved external provider destination retired")
+        with self._egress._lock:
+            for resource,original in plan._destinations:
+                endpoint=self._egress._destinations.get((
+                    plan.tenant_id,resource,
+                ))
+                if endpoint is not original or endpoint.method!="GET":
+                    raise SurfaceDenied(
+                        "approved provider endpoint changed after permission review"
+                    )
 
     def human_view_by_host(
         self,plan:SignedWitPermissionReview,*,caller:TrustedCaller,
