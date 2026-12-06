@@ -31,6 +31,7 @@ from .plugin_extension_surfaces_v10 import (
 )
 from .plugin_permissions_v10 import PluginPermissionDenied
 from .plugin_runner_multiservice_ipc_v10 import RunnerMultiServiceClient
+from .plugin_runner_flex_ipc_v10 import RunnerFlexibleServiceClient
 from .plugin_runner_ipc_v10 import RunnerIPCError, RunnerIPCRejected
 from .plugin_scoped_permissions_v10 import ScopedPermissionBroker
 from .plugin_tool_catalog_v10 import TrustedCaller
@@ -85,7 +86,9 @@ class CoreMultiWitServiceAdapter:
             or contacts._fence._broker is not scoped._broker
             or authority._broker is not scoped._broker
             or not isinstance(registry, SurfaceRegistry) or not registry.multi_tenant
-            or not isinstance(runner, RunnerMultiServiceClient)
+            or not isinstance(
+                runner, (RunnerMultiServiceClient,RunnerFlexibleServiceClient),
+            )
             or type(runner_generation) is not int or runner_generation < 1
             or not callable(host_session_for)
             or not callable(actor_may_read) or not callable(actor_may_dispatch)
