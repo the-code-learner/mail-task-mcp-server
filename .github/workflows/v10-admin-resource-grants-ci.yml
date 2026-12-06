@@ -47,7 +47,7 @@ jobs:
                         "requires_explicit_approval=true",
                         '"/permissions": frozenset('):
               assert value.lower() in code.lower(),value
-          for forbidden in ("grant_by_host(", "socket.create_connection(", "subprocess.Popen("):
+          for forbidden in (".grant_by_host(", "socket.create_connection(", "subprocess.Popen("):
               assert forbidden not in code,forbidden
           for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
               assert "plugin_signed_wit_admin_console_v10" not in Path(production).read_text()

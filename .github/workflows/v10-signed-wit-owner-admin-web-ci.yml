@@ -1,0 +1,73 @@
+name: v10 signed JWT admin owner ACL assign/revoke WebUI and owner consent (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_signed_wit_admin_console_v10.py'
+      - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
+      - 'src/postmaster/plugin_signed_wit_owner_assignment_v10.py'
+      - 'tests/test_v10_signed_wit_owner_admin_web.py'
+      - 'docs/v10-owner-assignment-webui.md'
+      - '.github/workflows/v10-signed-wit-owner-admin-web-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-wit-owner-admin-web-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-owner-admin-web:
+    name: RSA signed Access JWT admin owner ACL two-step WSGI + original Core resource owner consents
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ephemeral RS256 Access and Ed25519 publisher test credentials
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Validate strict no-production route opt-in original Core session and resource form
+        run: |
+          python -m py_compile src/postmaster/plugin_signed_wit_admin_console_v10.py src/postmaster/plugin_signed_wit_access_gateway_v10.py src/postmaster/plugin_signed_wit_owner_assignment_v10.py tests/test_v10_signed_wit_owner_admin_web.py
+          python - <<'PY'
+          from pathlib import Path
+          web=Path("src/postmaster/plugin_signed_wit_admin_console_v10.py").read_text()
+          for value in ('"/owner-grant": frozenset(', '"/owner-revoke": frozenset(',
+                        '"/owner-confirm": frozenset(',
+                        '"owner_principal_id","requirement_index"',
+                        '"/save-resources","/owner-confirm"',
+                        "self._owner_acl_stage(",
+                        "self._owner_acl_confirm(",
+                        "flow.stage_revoke_by_host(",
+                        "flow.stage_grant_by_host(",
+                        "flow.commit_by_host(",
+                        "flow.active_assignments_by_host(",
+                        "Revoking this resource owner also revokes",
+                        "No new plugin grants were issued"):
+              assert value in web,value
+          gw=Path("src/postmaster/plugin_signed_wit_access_gateway_v10.py").read_text()
+          for value in ("owner_assignment_flow",
+                        "owner_assignment_flow._inventory is not selected_inventory",
+                        "owner_assignment_flow._admin is not admin_flow",
+                        "owner_assignment_flow._authority is not bridge._authority"):
+              assert value in gw,value
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_signed_wit_owner_assignment_v10" not in Path(production).read_text()
+              assert "plugin_signed_wit_access_gateway_v10" not in Path(production).read_text()
+          PY
+      - name: Real signed WebUI original Core owner ACL and separate 5-grant consent lifecycle
+        run: python -m unittest discover -s tests -p 'test_v10_signed_wit_owner_admin_web.py' -v
+      - name: Original broker owner ACL, real Core contacts, signed JWT gateway and owner consent regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_owner_assignment.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_wit_resource_resolver.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_admin_save_resource_web.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_access_gateway.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_owner_consent_web.py' -v

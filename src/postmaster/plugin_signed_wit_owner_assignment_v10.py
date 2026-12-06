@@ -35,7 +35,7 @@ import threading
 import time
 from typing import Callable
 
-from .plugin_authority_ledger_v10 import CoreAuthorityLedger
+from .plugin_authority_ledger_v10 import CoreAuthorityLedger,_SUBJECT
 from .plugin_extension_surfaces_v10 import SurfaceDenied
 from .plugin_signed_wit_admin_flow_v10 import CoreSignedWitAdminReviewFlow
 from .plugin_signed_wit_host_resource_inventory_v10 import (
@@ -264,7 +264,9 @@ class CoreSignedWitOwnerAssignmentFlow:
             not isinstance(caller,TrustedCaller)
             or not isinstance(owner,TrustedCaller)
             or owner.tenant_id!=caller.tenant_id
-            or owner not in self._checked_owners(caller.tenant_id)
+            or owner.principal_id.startswith("plugin:")
+            or not _SUBJECT.fullmatch(owner.principal_id)
+            or (allowed and owner not in self._checked_owners(caller.tenant_id))
             or type(resource_id) is not str
             or not resource_id or len(resource_id)>128
             or type(allowed) is not bool
@@ -387,7 +389,13 @@ class CoreSignedWitOwnerAssignmentFlow:
         pending=self._snapshot(
             caller=caller,session_id=session_id,request_id=request_id,
         )
-        self._checked_owners(caller.tenant_id)
+        if (
+            pending.allowed
+            and pending.owner not in self._checked_owners(caller.tenant_id)
+        ):
+            raise CoreWitOwnershipDenied(
+                "original owner eligibility changed before granting ownership"
+            )
         if pending.plan is not None:
             self._inventory.assert_current_by_host(pending.plan)
         with self._authority._broker._lock,self._authority._broker._connect() as db:
@@ -446,7 +454,10 @@ class CoreSignedWitOwnerAssignmentFlow:
                 raise CoreWitOwnershipDenied(
                     "original owner ACL review fingerprint mismatch"
                 )
-            if pending.owner not in self._checked_owners(caller.tenant_id):
+            if (
+                pending.allowed
+                and pending.owner not in self._checked_owners(caller.tenant_id)
+            ):
                 raise CoreWitOwnershipDenied(
                     "chosen original resource owner no longer verified by Core"
                 )
@@ -573,13 +584,17 @@ class CoreSignedWitOwnerAssignmentFlow:
     def active_assignments_by_host(
         self,*,caller:TrustedCaller,session_id:str,
     )->tuple[dict,...]:
-        """Only authenticated admin sees CURRENT existing tenant ownership."""
+        """Only authenticated admin sees CURRENT original tenant owner ACLs.
+
+        Including an owner later removed from the verified owner directory
+        is essential for an administrator to REVOKE orphaned authority.
+        No such identity may be newly granted ownership.
+        """
         with self._authority._broker._lock,self._authority._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self._check_admin_under_fence(
                 db,caller=caller,session_id=session_id,
             )
-            trusted=self._checked_owners(caller.tenant_id)
             rows=db.execute(
                 "SELECT principal_id,resource_id,revision FROM "
                 "v10_actor_resource_acl WHERE tenant_id=? "
@@ -591,15 +606,15 @@ class CoreSignedWitOwnerAssignmentFlow:
                 raise CoreWitOwnershipDenied(
                     "too many original resource owner ACLs to display"
                 )
-            allowlist=set(trusted)
             return tuple({
                 "owner_principal_id":row["principal_id"],
                 "resource_id":row["resource_id"],
                 "revision":row["revision"],
                 "capability":_OWNER_CAP,
             } for row in rows
-            if TrustedCaller(row["principal_id"],caller.tenant_id)
-               in allowlist)
+            if type(row["principal_id"]) is str
+            and _SUBJECT.fullmatch(row["principal_id"])
+            and not row["principal_id"].startswith("plugin:"))
 
     def audit_status_by_host(
         self,*,caller:TrustedCaller,session_id:str,

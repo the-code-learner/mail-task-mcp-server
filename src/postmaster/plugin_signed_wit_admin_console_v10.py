@@ -49,6 +49,16 @@ _ACTION_KEYS={
     "/save-resources": frozenset({
         "csrf","installation_id","artifact_sha256","review_digest","confirm",
     }),
+    "/owner-grant": frozenset({
+        "csrf","installation_id","artifact_sha256",
+        "owner_principal_id","requirement_index",
+    }),
+    "/owner-revoke": frozenset({
+        "csrf","owner_principal_id","resource_id",
+    }),
+    "/owner-confirm": frozenset({
+        "csrf","request_id","review_digest","confirm",
+    }),
 }
 
 
@@ -129,7 +139,21 @@ class CoreWitAdminConsoleWSGI:
             [TrustedCaller,VerifiedSignedWasm],HostSelectedWitResourcePlan,
         ]|None=None,
         selected_inventory:object|None=None,
+        owner_assignment_flow:object|None=None,
     )->None:
+        if owner_assignment_flow is not None:
+            from .plugin_signed_wit_owner_assignment_v10 import (
+                CoreSignedWitOwnerAssignmentFlow,
+            )
+            if (
+                not isinstance(owner_assignment_flow,CoreSignedWitOwnerAssignmentFlow)
+                or owner_assignment_flow._admin is not flow
+                or owner_assignment_flow._inventory is not selected_inventory
+                or selected_inventory is None
+            ):
+                raise TypeError(
+                    "trusted signed WIT resource ownership must bind the same original admin and persisted resource inventory"
+                )
         if selected_inventory is not None:
             # Local import deliberately avoids a cycle: the host selection
             # inventory reuses the original HostSelectedWitResourcePlan type.
@@ -173,6 +197,7 @@ class CoreWitAdminConsoleWSGI:
         self._permission_reviewer=permission_reviewer
         self._trusted_resources=trusted_resource_selection
         self._selected_inventory=selected_inventory
+        self._owner_assignment=owner_assignment_flow
 
     def _auth(self,environ:Mapping)->AuthenticatedCoreAdmin:
         try:
@@ -264,7 +289,7 @@ class CoreWitAdminConsoleWSGI:
         fields={k:v[0] for k,v in parsed.items()}
         if not hmac.compare_digest(fields["csrf"],self._csrf(identity)):
             raise CoreWitAdminConsoleDenied("stale or cross-session Core admin CSRF token")
-        if suffix in ("/approve","/retire","/resume","/block-publisher","/save-resources") and fields.get("confirm")!="yes":
+        if suffix in ("/approve","/retire","/resume","/block-publisher","/save-resources","/owner-confirm") and fields.get("confirm")!="yes":
             raise CoreWitAdminConsoleDenied("explicit administrative checkbox confirmation required")
         return fields
 
@@ -290,13 +315,14 @@ class CoreWitAdminConsoleWSGI:
         self,*,suffix:str,csrf:str,fields:dict[str,str],
         button_label:str,danger:bool=False,
         confirm:bool=False,
+        confirm_text:str="I confirm this exact signed contract action",
     )->str:
         hidden=_hidden("csrf",csrf)+"".join(
             _hidden(k,v) for k,v in fields.items()
         )
         checkbox=(
             '<label><input type="checkbox" name="confirm" value="yes" required>'
-            ' I confirm this exact signed contract action</label>'
+            ' '+_e(confirm_text)+'</label>'
             if confirm else ""
         )
         return (
@@ -313,7 +339,15 @@ class CoreWitAdminConsoleWSGI:
             identity.caller.tenant_id,
         )
         blocked={(x["publisher_id"],x["publisher_key_id"]) for x in revoked_keys}
-        inventory=self._inventory_for(identity)
+        try:
+            inventory=self._inventory_for(identity)
+        except SurfaceDenied:
+            if self._owner_assignment is None:
+                raise
+            # Revoking old owner ACL must remain available when a
+            # previously installed publisher is no longer trusted.
+            # Do NOT render an unverified former package.
+            inventory=()
         status=self._policy.audit_status_by_host()
         parts=[
             '<section><h2>Signed packages</h2>'
@@ -323,8 +357,16 @@ class CoreWitAdminConsoleWSGI:
         for item in inventory:
             artifact=item.artifact
             row=(
-                '<article class="card"><span class="tag">Verified publisher signature</span>'
-                '<h3>'+_e(artifact.plugin_id)+'</h3>'
+                '<article class="card">'
+                +(
+                    '<span class="tag warning">Publisher signing key blocked</span>'
+                    if (
+                        item.manifest.publisher_id,
+                        item.manifest.publisher_key_id,
+                    ) in blocked else
+                    '<span class="tag">Verified publisher signature</span>'
+                )
+                +'<h3>'+_e(artifact.plugin_id)+'</h3>'
                 '<p>Publisher: <strong>'+_e(item.manifest.publisher_id)+'</strong></p>'
                 '<p class="note">Installation: <span class="mono">'
                 +_e(artifact.installation_id)+'</span></p>'
@@ -426,6 +468,8 @@ class CoreWitAdminConsoleWSGI:
                     '<p class="note">Blocked by: '
                     +_e(blocked_key["authorized_actor"])+'</p></article>'
                 )
+        if self._owner_assignment is not None:
+            parts.append(self._owner_acl_list(identity,csrf,inventory))
         parts.append(
             '</section><section><h2>Audit integrity</h2><div class="card">'
             '<p>Authenticated review events: <strong>'+str(status["events"])+'</strong></p>'
@@ -435,6 +479,220 @@ class CoreWitAdminConsoleWSGI:
             '</div></section>'
         )
         return "".join(parts)
+
+    def _owner_acl_list(
+        self,identity:AuthenticatedCoreAdmin,csrf:str,
+        packages:tuple[VerifiedSignedWasm,...],
+    )->str:
+        """Show host-verified owners only, plus historical revocation.
+
+        Old ACL revocation must still be offered even if the publisher is
+        blocked, the original contact moved or the signed plugin is gone.
+        New owner assignments require the original currently saved plan.
+        """
+        flow=self._owner_assignment
+        candidates=flow.verified_owners_by_host(
+            caller=identity.caller,session_id=identity.session_id,
+        )
+        active=flow.active_assignments_by_host(
+            caller=identity.caller,session_id=identity.session_id,
+        )
+        current={(r["owner_principal_id"],r["resource_id"]) for r in active}
+        result=[
+            '</section><section><h2>Resource owners</h2>'
+            '<p class="note">Select who is allowed to authorize each resource. '
+            'Assigning an owner does NOT grant any plugin access; the owner '
+            'must approve every requested capability independently.</p>'
+        ]
+        for item in active:
+            result.append(
+                '<article class="card"><span class="tag">Original Core owner ACL</span>'
+                '<p>Owner: <code>'+_e(item["owner_principal_id"])+'</code></p>'
+                '<p>Resource: <code>'+_e(item["resource_id"])+'</code></p>'
+                '<p>Current ACL revision: '+str(item["revision"])+'</p>'
+                +self._action_form(
+                    suffix="/owner-revoke",csrf=csrf,
+                    fields={
+                        "owner_principal_id":item["owner_principal_id"],
+                        "resource_id":item["resource_id"],
+                    },
+                    button_label="Review revoking this resource owner",
+                    danger=True,
+                )+'</article>'
+            )
+        if not active:
+            result.append(
+                '<p class="card">No resources assigned to a verified Core owner yet.</p>'
+            )
+        for verified in packages:
+            try:
+                plan=flow._current_plan(identity.caller,verified)
+            except SurfaceDenied:
+                # A retired or tampered original signing package cannot
+                # OFFER NEW ownership. Historic ACL revoke above remains.
+                continue
+            unique=set()
+            for index,requirement in enumerate(plan.requirements):
+                resource=requirement.resource_id
+                if resource in unique:
+                    continue
+                unique.add(resource)
+                available=[]
+                for owner in candidates:
+                    if (owner.principal_id,resource) in current:
+                        continue
+                    available.append(self._action_form(
+                        suffix="/owner-grant",csrf=csrf,
+                        fields={
+                            "installation_id":verified.artifact.installation_id,
+                            "artifact_sha256":verified.artifact.artifact_sha256,
+                            "owner_principal_id":owner.principal_id,
+                            "requirement_index":str(index),
+                        },
+                        button_label="Review assigning this resource owner",
+                    ))
+                if available:
+                    result.append(
+                        '<article class="card">'
+                        '<h3>Assign host-verified resource owner</h3>'
+                        '<p>Plugin: <code>'+_e(plan.plugin_id)+'</code></p>'
+                        '<p>Selected resource: <code>'+_e(resource)+'</code></p>'
+                        '<p class="note">Saved installation generation: '
+                        +str(plan.generation)+'</p>'
+                        '<div class="actions">'+"".join(available)+'</div>'
+                        '</article>'
+                    )
+        return "".join(result)
+
+    def _owner_acl_stage(
+        self,identity:AuthenticatedCoreAdmin,form:dict,
+        *,revoke:bool,
+    )->str:
+        flow=self._owner_assignment
+        if flow is None:
+            raise CoreWitAdminConsoleDenied(
+                "original owner-ACL administration not enabled"
+            )
+        if revoke:
+            # Historical reductions remain possible after the original
+            # owner was DELETED from the trusted owner directory or the
+            # WIT publisher signing key was blocked. The browser may
+            # select only a CURRENT original Core ACL row, never invent
+            # a new user/resource pair from HTTP fields.
+            existing=[
+                row for row in flow.active_assignments_by_host(
+                    caller=identity.caller,session_id=identity.session_id,
+                )
+                if row["owner_principal_id"]==form["owner_principal_id"]
+                and row["resource_id"]==form["resource_id"]
+            ]
+            if len(existing)!=1:
+                raise CoreWitAdminConsoleDenied(
+                    "original existing resource owner ACL unavailable"
+                )
+            owner=TrustedCaller(
+                existing[0]["owner_principal_id"],identity.caller.tenant_id,
+            )
+            request=flow.stage_revoke_by_host(
+                caller=identity.caller,session_id=identity.session_id,
+                owner=owner,resource_id=form["resource_id"],
+            )
+        else:
+            candidates=flow.verified_owners_by_host(
+                caller=identity.caller,session_id=identity.session_id,
+            )
+            selected=[
+                owner for owner in candidates
+                if owner.principal_id==form["owner_principal_id"]
+            ]
+            if len(selected)!=1:
+                raise CoreWitAdminConsoleDenied(
+                    "original Core verified resource owner unavailable"
+                )
+            owner=selected[0]
+            verified=self._resolve(identity,form)
+            try:
+                index=int(form["requirement_index"])
+            except (TypeError,ValueError) as exc:
+                raise CoreWitAdminConsoleDenied(
+                    "invalid signed selected resource slot"
+                ) from exc
+            request=flow.stage_grant_by_host(
+                caller=identity.caller,session_id=identity.session_id,
+                verified=verified,owner=owner,requirement_index=index,
+            )
+        decision=flow.preview_by_host(
+            caller=identity.caller,session_id=identity.session_id,
+            request_id=request,
+        )
+        granting=decision["allow"]
+        return (
+            '<section><h2>Confirm original resource-owner ACL</h2>'
+            '<div class="warning-panel">'
+            +(
+                'Revoking this resource owner also revokes all previously '
+                'owner-consented plugin grants for this exact owner/resource.'
+                if not granting else
+                'This action gives a verified owner the RIGHT TO APPROVE '
+                'the resource, but grants NO plugin capabilities.'
+            )+'</div><article class="card">'
+            '<p>Owner: <code>'+_e(decision["owner_principal_id"])+'</code></p>'
+            '<p>Resource: <code>'+_e(decision["resource_id"])+'</code></p>'
+            '<p>Capability: <code>'+_e(decision["capability"])+'</code></p>'
+            '<p>Action: <strong>'+("Assign owner" if granting else "Revoke owner")
+            +'</strong></p>'
+            '<p>Original ACL revision: '
+            +str(decision["expected_acl_revision"])+'</p>'
+            '<p class="note">One-time decision fingerprint: <code>'
+            +_e(decision["review_digest"])+'</code></p>'
+            +self._action_form(
+                suffix="/owner-confirm",
+                csrf=self._csrf(identity),
+                fields={
+                    "request_id":decision["request_id"],
+                    "review_digest":decision["review_digest"],
+                },
+                button_label=(
+                    "Confirm this exact resource owner"
+                    if granting else "Confirm revoking this resource owner"
+                ),
+                danger=not granting,confirm=True,
+                confirm_text=(
+                    "I confirm this exact resource-owner ACL change; "
+                    "this is NOT a plugin permission grant"
+                ),
+            )+'</article></section>'
+        )
+
+    def _owner_acl_confirm(
+        self,identity:AuthenticatedCoreAdmin,form:dict,
+    )->str:
+        flow=self._owner_assignment
+        if flow is None:
+            raise CoreWitAdminConsoleDenied(
+                "original resource-owner ACL management unavailable"
+            )
+        receipt=flow.commit_by_host(
+            caller=identity.caller,session_id=identity.session_id,
+            request_id=form["request_id"],
+            displayed_review_digest=form["review_digest"],
+            user_confirmed=True,
+        )
+        return (
+            '<section><article class="card">'
+            '<h2>Original resource owner ACL updated</h2>'
+            '<p>Owner: <code>'+_e(receipt.owner_principal_id)+'</code></p>'
+            '<p>Resource: <code>'+_e(receipt.resource_id)+'</code></p>'
+            '<p>Operation: <strong>'
+            +("Owner assigned" if receipt.allowed else "Owner revoked")
+            +'</strong></p>'
+            '<p>Current ACL revision: '+str(receipt.acl_revision)+'</p>'
+            '<p>Previous consent grants revoked: '
+            +str(receipt.retired_scoped_grants)+'</p>'
+            '<p class="note">No new plugin grants were issued. '
+            'The owner must explicitly approve each selected capability.</p>'
+            '</article></section>'
+        )
 
     def _stage(self,identity:AuthenticatedCoreAdmin,form:dict)->str:
         item=self._resolve(identity,form)
@@ -754,6 +1012,15 @@ class CoreWitAdminConsoleWSGI:
                 elif suffix=="/save-resources":
                     title="Host resource selection saved"
                     body=self._save_selected_resources(identity,form)
+                elif suffix=="/owner-grant":
+                    title="Review selected resource-owner assignment"
+                    body=self._owner_acl_stage(identity,form,revoke=False)
+                elif suffix=="/owner-revoke":
+                    title="Review revoking original resource owner"
+                    body=self._owner_acl_stage(identity,form,revoke=True)
+                elif suffix=="/owner-confirm":
+                    title="Original resource-owner ACL updated"
+                    body=self._owner_acl_confirm(identity,form)
                 elif suffix=="/block-publisher":
                     verified=self._resolve(identity,form)
                     if not self._flow.block_publisher_key_for_tenant_by_host(
