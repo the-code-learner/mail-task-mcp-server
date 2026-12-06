@@ -9,6 +9,8 @@ use std::io::{self, Read, Write};
 use postmaster_plugin_runner::MAX_COMPONENT_BYTES;
 use wasmtime::{Error, Result};
 
+mod seccomp_v10;
+
 const MINIMAL_COMPONENT: &[u8] = b"\0asm\r\0\x01\0";
 
 fn loaded_runner() -> Result<(RunnerEngine, String)> {
@@ -101,6 +103,9 @@ fn external_worker_os_limits() -> Result<()> {
     if no_new_privs != 0 {
         return Err(Error::msg("cannot enforce signed Runner no-new-privileges"));
     }
+    // Deny network sockets, subprocess execution and privileged syscall
+    // families before reading or compiling externally signed guest WASM.
+    seccomp_v10::install_signed_worker_filter()?;
     Ok(())
 }
 
@@ -152,6 +157,34 @@ fn serve_external_signed_wasm(
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd] if cmd == "--seccomp-policy-probe" => {
+            development_opt_in()?;
+            external_worker_os_limits()?;
+            // This CLI runs in a throwaway subprocess under real Linux
+            // seccomp, with no external guest. A violated execve filter
+            // would replace the probe and fail its structured output test.
+            #[cfg(target_os = "linux")]
+            {
+                use std::ffi::CString;
+                let tcp = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+                let tcp_errno = std::io::Error::last_os_error().raw_os_error();
+                let unix = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+                if unix >= 0 { unsafe { libc::close(unix) }; }
+                let cmd = CString::new("/bin/true").unwrap();
+                let argv = [cmd.as_ptr(), std::ptr::null()];
+                let executed = unsafe {
+                    libc::execve(cmd.as_ptr(), argv.as_ptr(), std::ptr::null())
+                };
+                let exec_errno = std::io::Error::last_os_error().raw_os_error();
+                println!("{}",serde_json::json!({
+                    "seccomp_mode":unsafe {libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)},
+                    "ipv4_socket_denied":tcp == -1 && tcp_errno == Some(libc::EPERM),
+                    "unix_socket_allowed":unix >= 0,
+                    "execve_denied":executed == -1 && exec_errno == Some(libc::EPERM),
+                }));
+            }
+            Ok(())
+        }
         [cmd] if cmd == "--self-test" => {
             let (mut runner, digest) = loaded_runner()?;
             runner.probe_instantiate("inst_smoke123", &digest)?;
