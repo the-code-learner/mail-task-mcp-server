@@ -28,7 +28,7 @@ from postmaster.plugin_tool_catalog_v10 import TrustedCaller,VerifiedArtifact
 READY=(os.name=="posix" and hasattr(os,"getuid") and os.getuid()!=0)
 A=TrustedCaller("alice","tenant-a")
 ART=VerifiedArtifact("com.postmaster.egress","inst_egressdemo1","b"*64)
-OTHER=VerifiedArtifact("com.postmaster.egress","inst_otherdemo1","c"*64)
+OTHER=VerifiedArtifact("com.postmaster.egress.secondary","inst_otherdemo1","c"*64)
 TOKEN_A="CoreMasterRotationA"+"A"*48
 TOKEN_B="CoreMasterRotationB"+"B"*48
 
