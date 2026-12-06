@@ -10,6 +10,7 @@ use postmaster_plugin_runner::MAX_COMPONENT_BYTES;
 use wasmtime::{Error, Result};
 
 mod seccomp_v10;
+mod namespaces_v10;
 
 const MINIMAL_COMPONENT: &[u8] = b"\0asm\r\0\x01\0";
 
@@ -132,6 +133,9 @@ fn serve_external_signed_wasm(
     if count < 1 || count > 16 {
         return Err(Error::msg("external signed IPC connection budget exceeded"));
     }
+    // This optional mode establishes an unprivileged private network/IPC/UTS
+    // namespace before Rust is permitted to read ANY guest component bytes.
+    namespaces_v10::enter_if_requested()?;
     external_worker_os_limits()?;
     // The verified WASM component bytes arrive on a bounded anonymous pipe
     // owned by Core; do NOT load from a filesystem path after verification.
@@ -157,6 +161,25 @@ fn serve_external_signed_wasm(
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd] if cmd == "--namespace-isolation-probe" => {
+            development_opt_in()?;
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let old = std::fs::metadata("/proc/self/ns/net")?.ino();
+                let isolated = namespaces_v10::enter_if_requested()?;
+                external_worker_os_limits()?;
+                let new = std::fs::metadata("/proc/self/ns/net")?.ino();
+                println!("{}",serde_json::json!({
+                    "requested":isolated,
+                    "network_isolated":old != new,
+                    "seccomp_mode":unsafe {
+                        libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)
+                    },
+                }));
+            }
+            Ok(())
+        }
         [cmd] if cmd == "--seccomp-policy-probe" => {
             development_opt_in()?;
             external_worker_os_limits()?;
