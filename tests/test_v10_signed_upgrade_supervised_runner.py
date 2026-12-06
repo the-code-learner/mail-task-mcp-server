@@ -215,6 +215,43 @@ class RealSignedUpgradeAndRollbackTests(PublisherFixture, unittest.IsolatedAsync
         )),0)
         self.assertIsNone(old.runner.process.poll())
 
+    async def test_injected_mid_commit_sql_failure_rolls_back_authority_and_old_grants(self):
+        # This is the core security invariant: even a DB failure AFTER
+        # grant revocation and authority UPDATE must roll the entire commit
+        # back, preserving the old signed installation and both grants.
+        self.grant("list_full")
+        self.grant("priority_view")
+        self.assertEqual((await self.evaluate()).proposed_scalar,134)
+        old=self.installed
+        with self.broker._lock,self.broker._connect() as db:
+            db.execute("""
+                CREATE TRIGGER v10_test_fail_bundle_swap
+                BEFORE UPDATE ON v10_signed_packages
+                WHEN NEW.generation>OLD.generation
+                BEGIN SELECT RAISE(FAIL, 'injected signed cutover failure'); END
+            """)
+        try:
+            with self.assertRaises(Exception):
+                self.upgrader.upgrade_by_host(
+                    current=old,package=self.v2,
+                    actor="alice",user_confirmed=True,connections=8,
+                )
+        finally:
+            with self.broker._lock,self.broker._connect() as db:
+                db.execute("DROP TRIGGER IF EXISTS v10_test_fail_bundle_swap")
+        self.assertTrue(self.authority.is_active_installation(
+            old.artifact,tenant_id="tenant-a",generation=1,
+        ))
+        self.assertEqual(self.journal.current_by_host(
+            tenant_id="tenant-a",installation_id=INSTALL,
+        ).generation,1)
+        self.assertEqual(len(self.upgrader.historical_by_host(
+            tenant_id="tenant-a",installation_id=INSTALL,
+        )),0)
+        self.assertIsNone(old.runner.process.poll())
+        self.assertEqual((await self.evaluate()).proposed_scalar,134)
+        self.assertEqual(self.services._leases,{})
+
     async def test_staged_crash_never_changes_old_plugin_or_its_grants(self):
         self.grant("list_full")
         self.grant("priority_view")
