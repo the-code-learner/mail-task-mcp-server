@@ -179,15 +179,6 @@ class _WitnessedConnection(sqlite3.Connection):
         self._old = None
         # Even a trusted accidental use outside the witnessed context must
         # not become an unaudited read/write API.
-        denied = {
-            sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
-            sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_CREATE_INDEX,
-            sqlite3.SQLITE_CREATE_VIEW, sqlite3.SQLITE_CREATE_TRIGGER,
-            sqlite3.SQLITE_DROP_TABLE, sqlite3.SQLITE_DROP_INDEX,
-            sqlite3.SQLITE_DROP_VIEW, sqlite3.SQLITE_DROP_TRIGGER,
-            sqlite3.SQLITE_ALTER_TABLE, sqlite3.SQLITE_SELECT,
-            sqlite3.SQLITE_READ, sqlite3.SQLITE_TRANSACTION,
-        }
         def authorize(action, arg1, arg2, database, source):
             if action in {sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH}:
                 return sqlite3.SQLITE_DENY
@@ -200,7 +191,10 @@ class _WitnessedConnection(sqlite3.Connection):
                     sqlite3.SQLITE_OK if self._internal_transaction
                     else sqlite3.SQLITE_DENY
                 )
-            if action in denied and not self._entered:
+            # All SQL, even PRAGMA database_list and constant SELECT,
+            # is denied before the original witness transaction starts.
+            # A bare Python sqlite cursor must never leak broker metadata.
+            if not self._entered:
                 return sqlite3.SQLITE_DENY
             if action == sqlite3.SQLITE_PRAGMA and (
                 str(arg1).lower() in {"writable_schema", "journal_mode",
