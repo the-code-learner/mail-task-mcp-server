@@ -92,7 +92,7 @@ class SharedPublisherFenceTests(unittest.TestCase):
                 "tenant-a",
             )),1,
         )
-        self.assertEqual(self.fixture.services._leases,{})
+        self.assertEqual(self.fixture.fixture.services._leases,{})
 
     def test_real_child_Core_process_signing_key_block_reaches_original_worker(self):
         if not hasattr(os,"fork"):
@@ -177,7 +177,7 @@ class SharedPublisherFenceTests(unittest.TestCase):
         self.assertFalse(self.fixture.fixture.auth.is_active_installation(
             self.verified.artifact,tenant_id="tenant-a",generation=1,
         ))
-        self.assertEqual(self.fixture.services._leases,{})
+        self.assertEqual(self.fixture.fixture.services._leases,{})
         self.assertEqual(self.policy.reviewed_count_by_host(),0)
 
 
