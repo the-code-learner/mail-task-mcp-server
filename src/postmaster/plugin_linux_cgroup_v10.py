@@ -72,6 +72,7 @@ class CoreLinuxCgroupV2Admission:
         self.root = root
         self.budget = budget
         self._lock = threading.RLock()
+        self._active: set[Path] = set()
 
     def _verify_root(self) -> None:
         if os.name != "posix" or not Path("/proc/self/mountinfo").is_file():
@@ -126,6 +127,7 @@ class CoreLinuxCgroupV2Admission:
                     members = set((directory / "cgroup.procs").read_text().split())
                     if str(child_pid) not in members:
                         raise SignedWasmPackageDenied("kernel did not admit exact Runner PID")
+                    self._active.add(directory)
                     return directory
                 except Exception:
                     try:
@@ -136,17 +138,39 @@ class CoreLinuxCgroupV2Admission:
             except OSError as exc:
                 raise SignedWasmPackageDenied("cannot safely admit signed Runner to cgroup") from exc
 
+    def kill_by_host(self, directory: Path) -> bool:
+        """Kill ALL processes in one Core-created cgroup, including setsid children.
+
+        Fail closed if the cgroup.kill controller is unavailable; never
+        fallback to a recursive process listing or a guessed process PID.
+        """
+        if (not isinstance(directory,Path) or directory.parent != self.root
+            or not re.fullmatch(r"signed-[a-f0-9]{24}",directory.name)):
+            raise SignedWasmPackageDenied("invalid exact cgroup kill target")
+        with self._lock:
+            if directory not in self._active:
+                raise SignedWasmPackageDenied("foreign or retired cgroup cannot be killed")
+            self._verify_root()
+            try:
+                (directory / "cgroup.kill").write_text("1")
+                return True
+            except OSError as exc:
+                raise SignedWasmPackageDenied("kernel cgroup.kill unavailable") from exc
+
     def retire_by_host(self, directory: Path) -> bool:
         """Best effort cleanup only; caller MUST kill and reap child first."""
         if (not isinstance(directory,Path) or directory.parent != self.root
             or not re.fullmatch(r"signed-[a-f0-9]{24}",directory.name)):
             raise SignedWasmPackageDenied("invalid owned Runner cgroup cleanup target")
         with self._lock:
+            if directory not in self._active:
+                raise SignedWasmPackageDenied("foreign or retired cgroup cannot be removed")
             self._verify_root()
             try:
                 if (directory / "cgroup.procs").read_text().strip():
                     return False
                 directory.rmdir()
+                self._active.remove(directory)
                 return True
             except OSError:
                 return False
