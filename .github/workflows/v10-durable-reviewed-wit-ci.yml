@@ -1,0 +1,59 @@
+name: v10 durable authenticated shared signed WIT contract approvals (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py'
+      - 'tests/test_v10_core_sqlite_reviewed_wit.py'
+      - 'docs/v10-durable-reviewed-wit-sqlite.md'
+      - '.github/workflows/v10-durable-reviewed-wit-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-durable-reviewed-wit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  durable-review:
+    name: HMAC SQLite 0600, restart attestation, fork cross-Core revocation and no auto-grants
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ephemeral publisher Ed25519 test library
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Python syntax and no guest/network/production imports
+        run: |
+          python -m py_compile src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py tests/test_v10_core_sqlite_reviewed_wit.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py").read_text()
+          for value in ("BEGIN IMMEDIATE", "host_key:bytes", "O_NOFOLLOW",
+                        "S_IMODE(meta.st_mode)!=0o600",
+                        "resume_by_host","_service_bindings",
+                        "_head_mac","_audit_append", "_row_mac",
+                        "self._file_identity","verified._root",
+                        "self._verify_database(db)", "db.close()"):
+              assert value in code,value
+          for forbidden in ("grant_by_host(", "socket.create_connection(", "subprocess.Popen(",
+                            "requests.get(", "http.client", "pickle.load("):
+              assert forbidden not in code,forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_sqlite_reviewed_wit_v10" not in Path(production).read_text()
+          PY
+      - name: Real owner-only SQLite, HMAC, separate Core object and forked Core process tests
+        run: python -m unittest discover -s tests -p 'test_v10_core_sqlite_reviewed_wit.py' -v
+      - name: Prior in-memory host WIT review and signed four-slot grant regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_reviewed_wit_policy.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_permission_review.py' -v
+          python -m unittest discover -s tests -p 'test_v10_reviewed_wit_progressive_tools.py' -v
