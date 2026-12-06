@@ -296,7 +296,9 @@ class CorePinnedHttpsTransport:
                 status=status,
                 json_value=self._checked_json(raw),
             )
-        except CoreHttpsTransportDenied:
+        except EgressDenied:
+            # Credential/grant revocations subclass PermissionError/OSError.
+            # Do NOT reclassify a denied authority as a network failure.
             raise
         except (OSError,TimeoutError,ssl.SSLError,http.client.HTTPException,
                 ValueError,RuntimeError) as exc:
