@@ -440,13 +440,12 @@ impl RunnerEngine {
         store.set_epoch_deadline(1);
         let mut linker = Linker::<MultiServiceStore>::new(&self.engine);
         linker.instance("postmaster:core-services/scalar-services@0.1.0")?
-            .func_wrap("read-scalar", |mut cx, (slot,): (u32,)| {
+            .func_wrap("read-scalar", |mut cx, (slot,): (u32,)| -> Result<(u32,)> {
                 if slot > 1 {
                     return Err(Error::msg("unsupported WIT install-time slot"));
                 }
                 cx.data_mut().seen[slot as usize] = true;
                 Err(Error::msg("no install-time Core service grants"))
-                    as Result<(u32,)>
             })?;
         let instance = linker.instantiate(&mut store, &entry.component)
             .context("signed component requires unavailable WIT host imports")?;
