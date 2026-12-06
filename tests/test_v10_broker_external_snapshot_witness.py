@@ -237,6 +237,10 @@ class RealBrokerSnapshotWitnessTests(unittest.TestCase):
             conn.execute("CREATE TABLE untracked(a)")
         with self.assertRaises(BrokerWitnessDenied):
             conn.commit()
+        with self.assertRaises(sqlite3.DatabaseError):
+            conn.cursor().execute("PRAGMA database_list")
+        with self.assertRaises(sqlite3.DatabaseError):
+            conn.cursor().execute("SELECT 1")
         before=self.witness.state
         with conn as db:
             with self.assertRaises(sqlite3.DatabaseError):
