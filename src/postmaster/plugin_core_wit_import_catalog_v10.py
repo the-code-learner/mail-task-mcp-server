@@ -160,6 +160,10 @@ class CoreWitImportCatalog:
         # Optional Ed25519 provenance for newly signed external packages;
         # prior fixed development fixtures remain deliberately unaffected.
         self._signed_origins: dict[tuple[str, str], tuple[object, object]] = {}
+        # Host-only dynamic WIT review witness: revocation of a Core-approved
+        # publisher/tenant/manifest immediately denies EVERY later guest WIT
+        # import and final proposal, even for an already-running Rust worker.
+        self._reviewed_origins: dict[tuple[str, str], tuple[object, object, object]] = {}
 
     def _active(self, snap: PinnedWitImportContract) -> bool:
         return self._authority.is_active_installation(
@@ -210,6 +214,7 @@ class CoreWitImportCatalog:
                 raise SurfaceDenied("active WIT contract already pinned; retire first")
             self._pinned[key] = snap
             self._signed_origins.pop(key, None)
+            self._reviewed_origins.pop(key, None)
         return snap
 
     def bind_signed_package_by_host(
@@ -241,6 +246,42 @@ class CoreWitImportCatalog:
             if key in self._signed_origins:
                 raise SurfaceDenied("signed plugin origin already bound")
             self._signed_origins[key] = (verifier, verified)
+
+    def bind_reviewed_policy_by_host(
+        self, *, snapshot: PinnedWitImportContract,
+        policy: object, review: object, verified: object,
+    ) -> None:
+        """Pin original, revocable host decision alongside signed package.
+
+        Trusted Core installer only. No plugin can promote its signed
+        manifest to an approved Core service or user permission.
+        """
+        from .plugin_core_reviewed_wit_policy_v10 import (
+            CoreReviewedSignedWitPolicy, ReviewedSignedWitContract,
+        )
+        from .plugin_signed_wasm_package_v10 import VerifiedSignedWasm
+        if (
+            not isinstance(snapshot, PinnedWitImportContract)
+            or not isinstance(policy, CoreReviewedSignedWitPolicy)
+            or not isinstance(review, ReviewedSignedWitContract)
+            or not isinstance(verified, VerifiedSignedWasm)
+            or snapshot.artifact != verified.artifact
+            or snapshot.manifest != verified.wit_contract
+        ):
+            raise SurfaceDenied("invalid reviewed signed WIT policy binding")
+        policy.assert_current_by_host(
+            review,tenant_id=snapshot.tenant_id,verified=verified,
+        )
+        key=(snapshot.tenant_id,snapshot.artifact.installation_id)
+        with self._lock:
+            if (
+                self._pinned.get(key) is not snapshot
+                or key not in self._signed_origins
+                or self._signed_origins[key][1] is not verified
+                or key in self._reviewed_origins
+            ):
+                raise SurfaceDenied("Core WIT policy binding altered or reused")
+            self._reviewed_origins[key]=(policy,review,verified)
 
     def current_for_host(
         self, *, tenant_id: str,
@@ -274,6 +315,12 @@ class CoreWitImportCatalog:
             if self._pinned.get(key) is not snap:
                 raise SurfaceDenied("WIT contract retired, changed or forged")
             origin = self._signed_origins.get(key)
+            reviewed=self._reviewed_origins.get(key)
+        if reviewed is not None:
+            policy,review,verified=reviewed
+            policy.assert_current_by_host(
+                review,tenant_id=snap.tenant_id,verified=verified,
+            )
         if origin is not None:
             verifier, verified = origin
             verifier.assert_verified_current(verified)
@@ -306,6 +353,7 @@ class CoreWitImportCatalog:
                 return False
             del self._pinned[key]
             self._signed_origins.pop(key, None)
+            self._reviewed_origins.pop(key, None)
         return True
 
     def pinned_count_by_host(self) -> int:
