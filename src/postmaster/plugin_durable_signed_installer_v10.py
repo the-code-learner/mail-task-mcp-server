@@ -111,24 +111,24 @@ class CoreDurableSignedWasmInstaller:
             record,verified=self.journal.load_active_verified_by_host(
                 tenant_id=tenant_id,installation_id=installation_id,
             )
-            if record.generation!=1:
-                raise SignedWasmPackageDenied("development external Runner supports only generation one")
+            if not 1<=record.generation<=1_000_000:
+                raise SignedWasmPackageDenied("unsupported persisted signed Runner generation")
             self.installer._catalog._check_services(verified.wit_contract)
             runner=self.installer._launcher.launch_verified(
                 verified,verifier=self.installer._verifier,
-                connections=connections,
+                connections=connections,generation=record.generation,
             )
             try:
                 self.installer._verifier.assert_verified_current(verified)
                 # Same authority ledger, no activate_installation_by_host:
                 # restart MUST NOT mutate generation or silently renew grants.
                 if not self.installer._authority.is_active_installation(
-                    verified.artifact,tenant_id=tenant_id,generation=1,
+                    verified.artifact,tenant_id=tenant_id,generation=record.generation,
                 ):
                     raise SignedWasmPackageDenied("Core installation changed during signed restart")
                 snap=self.installer._catalog.pin_by_host(
                     tenant_id=tenant_id,artifact=verified.artifact,
-                    generation=1,manifest=verified.wit_contract,
+                    generation=record.generation,manifest=verified.wit_contract,
                     verified_installer=True,
                 )
                 try:
@@ -142,11 +142,11 @@ class CoreDurableSignedWasmInstaller:
                 except BaseException:
                     self.installer._catalog.retire_by_host(
                         tenant_id=tenant_id,artifact=verified.artifact,
-                        generation=1,
+                        generation=record.generation,
                     )
                     raise
                 return CoreSignedInstallation(
-                    verified.artifact,tenant_id,1,
+                    verified.artifact,tenant_id,record.generation,
                     verified.manifest.publisher_id,snap,runner,
                 )
             except BaseException:
