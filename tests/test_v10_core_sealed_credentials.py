@@ -73,7 +73,7 @@ class CoreAeadSealedCredentialTests(unittest.TestCase):
         target._send_with_current_by_host(pending,revision,headers.append)
         return revision,headers[0]
 
-    def test_persists_encrypted_and_restores_exact_volatile_core_scope(self):
+    def test_persists_encrypted_and_reopens_sealed_scope_after_restart(self):
         self.assertEqual(self.bind(),1)
         self.assertEqual(self.db.stat().st_mode & 0o777,0o600)
         # Neither the original value nor its Base64-ish contents may appear
@@ -101,7 +101,7 @@ class CoreAeadSealedCredentialTests(unittest.TestCase):
             audit=db.execute(
                 "SELECT event FROM v10_core_sealed_audit ORDER BY id"
             ).fetchall()
-        self.assertEqual(audit,[("bound",),("restored",)])
+        self.assertEqual(audit,[("bound",),("used",)])
 
     def test_wrong_host_key_refuses_decrypt_no_plaintext_return(self):
         self.bind()
