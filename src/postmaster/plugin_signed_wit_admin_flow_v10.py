@@ -295,10 +295,13 @@ class CoreSignedWitAdminReviewFlow:
                     raise AdminWitReviewDenied(
                         "signed WIT preview digest differs from approved content"
                     )
-                # A staged nonce must never be reusable. Consume BEFORE
-                # any publisher policy write, even on a failed transaction.
-                del self._pending[request_id]
+                # Verify original actor/session, signer and live Core
+                # bindings BEFORE consuming the stage. An unrelated valid
+                # session cannot destroy another administrator's proposal.
                 self._current(pending,caller,session_id)
+                # The verified, one-use nonce is consumed BEFORE any
+                # persistent policy write, including a rejected write.
+                del self._pending[request_id]
                 review=self._policy.review_by_host(
                     caller=caller,tenant_id=caller.tenant_id,
                     verified=pending.verified,host_authenticated=True,
