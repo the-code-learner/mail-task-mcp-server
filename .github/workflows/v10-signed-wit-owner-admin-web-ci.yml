@@ -42,7 +42,7 @@ jobs:
           for value in ('"/owner-grant": frozenset(', '"/owner-revoke": frozenset(',
                         '"/owner-confirm": frozenset(',
                         '"owner_principal_id","requirement_index"',
-                        '"/owner-confirm","/save-resources"',
+                        '"/save-resources","/owner-confirm"',
                         "self._owner_acl_stage(",
                         "self._owner_acl_confirm(",
                         "flow.stage_revoke_by_host(",
