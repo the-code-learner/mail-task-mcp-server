@@ -7,6 +7,8 @@ on:
       - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
       - 'src/postmaster/plugin_linux_cgroup_v10.py'
       - 'tests/test_v10_signed_worker_seccomp.py'
+      - 'tests/test_v10_signed_worker_network_namespace.py'
+      - 'plugin-runner/src/namespaces_v10.rs'
       - 'tests/test_v10_signed_upgrade_supervised_runner.py'
       - 'tests/test_v10_linux_cgroup_*.py'
       - '.github/workflows/v10-signed-seccomp-ci.yml'
@@ -52,6 +54,10 @@ jobs:
         env:
           POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
         run: python -m unittest discover -s tests -p 'test_v10_signed_worker_seccomp.py' -v
+      - name: Network namespace default-off, invalid-marker rejection, optional real-kernel proof
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_worker_network_namespace.py' -v
       - name: Signed upgrade/rollback real Rust IPC and kernel seccomp mode
         env:
           POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
