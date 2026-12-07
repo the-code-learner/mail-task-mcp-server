@@ -190,6 +190,7 @@ def _verify_original_v9_history_pages(
     ).fetchall()
     reason_set={"unsubscribe","hard_bounce","repeated_soft_bounce","manual"}
     all_scopes=set()
+    authenticated_sources={}
     for entry in sources:
         (
             owner,tenant,source_sha,generation,page_count,
@@ -213,6 +214,10 @@ def _verify_original_v9_history_pages(
                 "duplicate original archived suppression source"
             )
         all_scopes.add(scope)
+        authenticated_sources[scope]={
+            "archive_generation":generation,
+            "manifest_hmac":manifest_hmac,
+        }
         pages=db.execute(
             "SELECT generation,page_index,entries_ciphertext,entries_hmac,"
             "row_count FROM v10_core_original_suppression_pages "
@@ -434,6 +439,73 @@ def _verify_original_v9_history_pages(
         raise NativeV10PrivateBackupDenied(
             "orphaned original suppression page in Core private backup"
         )
+    # Newer ORIGINAL Core supports append-only sender deny bindings
+    # without changing older v10 archive backup format/manifest.
+    present={
+        str(x[0]) for x in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+    }
+    if "v10_core_original_suppression_bindings" in present:
+        bindings=db.execute(
+            "SELECT owner_id,tenant_id,account_id,source_sha256,"
+            "archive_generation,archive_manifest_hmac,generation,binding_hmac "
+            "FROM v10_core_original_suppression_bindings "
+            "ORDER BY owner_id,tenant_id,account_id,generation"
+        ).fetchall()
+        generations={}
+        for (
+            owner,tenant,account,source_sha,archive_gen,source_tag,
+            generation,binding_tag,
+        ) in bindings:
+            if (
+                not all(isinstance(v,str) and v for v in (owner,tenant,account))
+                or not isinstance(source_sha,str)
+                or not re.fullmatch(r"[a-f0-9]{64}",source_sha)
+                or type(archive_gen) is not int or archive_gen<1
+                or type(generation) is not int or generation<1
+                or not isinstance(source_tag,str)
+                or not isinstance(binding_tag,str)
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "historical sender guard identity invalid"
+                )
+            source=authenticated_sources.get((owner,tenant,source_sha))
+            if (
+                source is None
+                or source["archive_generation"]!=archive_gen
+                or not hmac.compare_digest(source["manifest_hmac"],source_tag)
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "historical sender guard references absent original pages"
+                )
+            scope=(owner,tenant,account)
+            next_expected=generations.get(scope,0)+1
+            if generation!=next_expected:
+                raise NativeV10PrivateBackupDenied(
+                    "historical sender guard append-only generation gap"
+                )
+            generations[scope]=generation
+            envelope=json.dumps(
+                {
+                    "owner_id":owner,"tenant_id":tenant,
+                    "account_id":account,"source_sha256":source_sha,
+                    "archive_generation":archive_gen,
+                    "archive_manifest_hmac":source_tag,
+                    "generation":generation,
+                },sort_keys=True,ensure_ascii=False,
+                separators=(",",":"),
+            ).encode("utf-8")
+            expected=hmac.new(
+                private_review_key,
+                b"postmaster-v10-review-v1\x00"
+                +b"original-v9-suppression-account-binding-v1\x00"
+                +envelope,hashlib.sha256,
+            ).hexdigest()
+            if not hmac.compare_digest(expected,binding_tag):
+                raise NativeV10PrivateBackupDenied(
+                    "historical sender binding scope/HMAC damaged"
+                )
 
 
 def _inside(path:Path,root:Path)->bool:
@@ -577,6 +649,7 @@ def _complete_native_state(root:Path)->dict:
             have_original_history=(
                 "v10_core_original_suppression_manifests" in tables
                 or "v10_core_original_suppression_pages" in tables
+                or "v10_core_original_suppression_bindings" in tables
             )
             if have_original_history and not {
                 "v10_core_original_suppression_manifests",
@@ -591,6 +664,10 @@ def _complete_native_state(root:Path)->dict:
                 ).fetchone()[0]+db.execute(
                     "SELECT COUNT(*) FROM v10_core_original_suppression_pages"
                 ).fetchone()[0]
+                +(db.execute(
+                    "SELECT COUNT(*) FROM v10_core_original_suppression_bindings"
+                ).fetchone()[0]
+                  if "v10_core_original_suppression_bindings" in tables else 0)
             ) if have_original_history else 0
             key_file=root/_KEY
             if (records or any(sealed.values()) or contact_records
