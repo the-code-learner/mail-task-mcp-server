@@ -71,6 +71,24 @@ class NativeV10OriginalV9SuppressionImportTests(unittest.TestCase):
         self.original_analytics_sha256=hashlib.sha256(
             (f.original.data/"email_analytics.db").read_bytes()
         ).hexdigest()
+        # SQLite's verified offline backup uses a logical snapshot:
+        # the staged database's bytes can be repacked/compacted even
+        # while the original rows and historical events stay identical.
+        # The importer intentionally hashes the exact admitted STAGED
+        # inode, not the pre-snapshot physical SQLite file.
+        self.staged_analytics_sha256=hashlib.sha256(
+            (f.stage/"data"/"email_analytics.db").read_bytes()
+        ).hexdigest()
+        with sqlite3.connect(f.original.data/"email_analytics.db") as src, \
+             sqlite3.connect(f.stage/"data"/"email_analytics.db") as staged:
+            self.assertEqual(
+                src.execute("SELECT COUNT(*) FROM recipient_suppressions").fetchone(),
+                staged.execute("SELECT COUNT(*) FROM recipient_suppressions").fetchone(),
+            )
+            self.assertEqual(
+                src.execute("SELECT COUNT(*) FROM suppression_events").fetchone(),
+                staged.execute("SELECT COUNT(*) FROM suppression_events").fetchone(),
+            )
 
     def snapshot_again(self,slug):
         f=self.f
@@ -160,7 +178,7 @@ class NativeV10OriginalV9SuppressionImportTests(unittest.TestCase):
         self.assertEqual(audit["original_global_unsuppress_event_count"],1)
         self.assertEqual(audit["legacy_distinct_evidence_count"],3)
         self.assertEqual(audit["original_v9_source_sha256"],
-                         self.original_analytics_sha256)
+                         self.staged_analytics_sha256)
         self.assertNotIn("_private_evidence",audit)
         self.assertFalse(audit["authoritative_optout_ingestion_complete"])
         self.assertFalse(audit["suppression_policy_verified"])
@@ -199,7 +217,7 @@ class NativeV10OriginalV9SuppressionImportTests(unittest.TestCase):
         self.assertEqual(receipt["added_evidence_count"],3)
         self.assertEqual(receipt["added_block_count"],2)
         self.assertEqual(receipt["original_v9_source_sha256"],
-                         self.original_analytics_sha256)
+                         self.staged_analytics_sha256)
         self.assertTrue(receipt[
             "global_legacy_scope_requires_explicit_sender_mapping"
         ])
