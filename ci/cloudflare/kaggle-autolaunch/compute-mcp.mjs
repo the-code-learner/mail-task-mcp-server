@@ -335,7 +335,11 @@ export async function pollComputeKaggleJobs(env,{fetchFn=fetch,now=Date.now()}={
         method:'POST',redirect:'manual',headers:{
           Authorization:'Bearer '+env.KAGGLE_API_TOKEN,
           'Content-Type':'application/json',Accept:'application/json'},
-        body:JSON.stringify({userName:env.KAGGLE_USERNAME,kernelSlug:'mcp-'+entry.job_id}),
+        // Match the already-verified read-only original EP2 collector: the
+        // published private kernel version is v1. Without this selector
+        // Kaggle can return a successful HTTP response with JSON null.
+        body:JSON.stringify({userName:env.KAGGLE_USERNAME,
+          kernelSlug:'mcp-'+entry.job_id,versionLabel:'v1'}),
         signal:AbortSignal.timeout(15000),
       });
       if(!r.ok)continue;
