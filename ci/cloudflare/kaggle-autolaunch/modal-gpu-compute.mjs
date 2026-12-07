@@ -185,6 +185,8 @@ const CLAIM_SQL=[
  "WHERE job_id=? AND state='QUEUED' AND source_sha=?",
  "AND (SELECT COUNT(*) FROM compute_modal_gpu_jobs",
  " WHERE state IN ('RESERVED','SUBMITTED','RUNNING','UNCERTAIN'))=0",
+ "AND (SELECT COUNT(*) FROM compute_modal_neural_jobs",
+ " WHERE state IN ('RESERVED','SUBMITTED','RUNNING','UNCERTAIN'))=0",
  "AND EXISTS (SELECT 1 FROM compute_modal_gpu_apps AS g",
  " JOIN compute_modal_workspaces AS a ON a.alias=g.alias",
  " WHERE g.alias=? AND g.enabled=1 AND g.verified=1",
@@ -196,7 +198,9 @@ const CLAIM_SQL=[
  " AND a.verified_available_credit_cents>=?",
  " AND a.metered_cost_cents+?+",
  " (SELECT COALESCE(SUM(reserve_cost_cents),0) FROM compute_modal_gpu_jobs AS earlier",
- "  WHERE earlier.workspace_alias=g.alias AND earlier.cycle=?)<=2300)",
+ "  WHERE earlier.workspace_alias=g.alias AND earlier.cycle=?) +",
+ " (SELECT COALESCE(SUM(reserve_cost_cents),0) FROM compute_modal_neural_jobs AS neural",
+ "  WHERE neural.workspace_alias=g.alias AND neural.cycle=?)<=2300)",
  "RETURNING job_id"
 ].join(' ');
 async function submitCanary(alias,job,reserve,env,{fetchFn=fetch,now=Date.now()}={}){
@@ -243,7 +247,7 @@ export async function processGpuQueue(env,{fetchFn=fetch,now=Date.now()}={}){
    if(!alias){results.push({id:job.job_id,state:'NO_VERIFIED_GPU_BUDGET'});continue;}
    const args=[alias,cents,cycle,now,job.job_id,GPU_DEPLOY_SHA,
      alias,GPU_DEPLOY_SHA,ROUTES[alias].endpoint,cycle,now-FRESH_MS,
-     cycle,now-FRESH_MS,cents+700,cents,cycle];
+     cycle,now-FRESH_MS,cents+700,cents,cycle,cycle];
    let claimed=false;
    try{
      const r=await db.prepare(CLAIM_SQL).bind(...args).all();
