@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {validateModalCpuCanaryJob,proxyHeaders,pingModalSecondary,
+import {validateModalCpuCanaryJob,proxyHeaders,pingModalSecondary,probeModalSecondary,
   submitModalSecondaryCanary,pollModalSecondaryCanaries,
   MODAL_SECONDARY_URL,MODAL_SECONDARY_DEPLOY_SHA,MODAL_CPU_SOURCE_PATH,
   MODAL_CPU_PROOF_SCHEMA} from './modal-secondary-bridge.mjs';
@@ -161,4 +161,37 @@ test('Modal compute globally disabled means no remote status request',async()=>{
  const r=await pollModalSecondaryCanaries({COMPUTE_MODAL_ENABLED:'0'},{fetchFn:async()=>{called++}});
  assert.equal(r.state,'MODAL_DISABLED');
  assert.equal(called,0);
+});
+
+
+test('Probe makes one D1 claim, records VERIFIED and does not enable workspace',async()=>{
+ const actions=[];
+ const db={prepare:sql=>({
+   async first(){return {alias:'modal-secondary',enabled:0,bridge_verified:0,last_verified_ms:null};},
+   bind(...args){return {async run(){actions.push({sql,args});return {success:true,meta:{changes:1}};}};}
+ })};
+ let count=0;
+ const r=await probeModalSecondary({...env,JOBS_DB:db},{now:1796647000000,
+   fetchFn:async()=>{count++;return reply({ok:true,state:'READY',
+     deployment_sha:MODAL_SECONDARY_DEPLOY_SHA,gpu_enabled:false,min_containers:0});}});
+ assert.equal(r.state,'VERIFIED');
+ assert.equal(count,1);
+ assert.equal(actions.length,2);
+ assert.ok(actions[1].sql.includes('bridge_verified=1'));
+ assert.ok(actions.every(x=>!x.sql.includes('enabled=1')));
+});
+
+test('Probe persists only a fixed HTTP status error, without secrets',async()=>{
+ const actions=[];
+ const db={prepare:sql=>({
+   async first(){return {alias:'modal-secondary',enabled:0,bridge_verified:0,last_verified_ms:null};},
+   bind(...args){return {async run(){actions.push({sql,args});return {success:true,meta:{changes:1}};}};}
+ })};
+ const r=await probeModalSecondary({...env,JOBS_DB:db},{now:1796647000000,
+   fetchFn:async()=>new Response('Access denied',{status:401})});
+ assert.equal(r.state,'NOT_VERIFIED');
+ assert.equal(r.reason,'modal-http-401');
+ assert.ok(actions[1].sql.includes('last_probe_error'));
+ assert.deepEqual(actions[1].args,['modal-http-401']);
+ assert.equal(JSON.stringify(actions).includes(env.MODAL_PROXY_TOKEN_SECRET_2),false);
 });
