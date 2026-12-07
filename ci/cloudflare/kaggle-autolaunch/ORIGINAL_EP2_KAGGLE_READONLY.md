@@ -40,3 +40,11 @@ WHERE proof_id='original-ep2-cpu-offload-47692803180-1';
 This is **original Tiny** mHC/KDA/TopK EP2 with CPU AdamW master/moment offload, not 24.03B EP8 training, not four-GPU FSDP2, not convergence or model quality.
 
 The source validator passed **9/9 offline synthetic threat-model tests** on 2026-12-07 (source/rank/GPU/optimizer tampering, auth, provider status strictness, storage redirects, D1 atomic write). A suite pass is **not** a real physical Kaggle result. At registration the D1 `WAITING` value meant the monitor was not yet called, not a provider phase.
+
+## Real provider COMPLETE and exact Kaggle output storage — 2026-12-07
+
+The first LIVE read-only provider status was **COMPLETE** for the *already submitted* notebook, but the result URL host did not match the initial strict allowlist. That read was recorded `state=UNKNOWN`, `error_code=unapproved-provider-output-url`, not physical GPU PASS; no file bytes were read and no second GPU job was submitted.
+
+Worker v38 safely captured **only** the returned output hostname `www.kaggleusercontent.com` and scheme `https`, never the signed URL path/query. Kaggle itself uses this dedicated notebook-output origin; the owner verified it using public Kaggle references. Worker **v39** `0d32dc3c-1b0b-4d47-aa28-25deef665f44` now allows this **exact** HTTPS hostname in its output-only no-bearer, no-redirect path, alongside its earlier exact host allowlist. The 11/11 offline security suite verifies successful Kaggle-hosted JSON parsing and ensures proxy/Kaggle secrets never reach the output storage.
+
+The D1 retry gate was cleared only for this known negative read-only provider output; the existing Durable Object will run the same exact previously submitted kernel's provider output check on its next alarm. If valid CUDA/optimizer evidence is not returned, the registry remains unverified. **Do not declare a physical GPU PASS from the provider's COMPLETE state alone.**
