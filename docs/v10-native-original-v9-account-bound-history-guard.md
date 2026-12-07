@@ -58,10 +58,15 @@ If any sealed original source exists for the actor/project but is not
 mapped to this sender, **`historical_archive_mapped_to_sender=false`
 and `local_suppression_clear=false`**, even when no old source
 recipient matches the draft. The Core checks all old source manifests
-and pages before computing any local clearance. If an operator archives
-a newer original-v9 source after a previous sender mapping, that sender
-becomes incomplete again until the **new** SHA is explicitly bound.
-Old mappings and old global historical snapshots are retained in full.
+and pages before computing any local clearance. If a separately audited
+future transition admits an additional original source, the previous
+sender mapping becomes incomplete until the new SHA is explicitly
+bound. **The current Core does not allow such in-place source changes**:
+its original SMTP quarantine is pinned to the FULL v9 backup manifest.
+A new historical v9 backup with a different source manifest is refused
+before any new source or mapping is written, pending a separately
+engineered safe original-state transition and rollback protocol.
+Old mappings and old global historical snapshots remain intact.
 
 A mapping, an additional source archive, a new local manual proof, or
 an amended original sender mapping changes the private composite
