@@ -76,6 +76,13 @@ mod native {
             libc::SYS_io_uring_register,
             // Prevent obtaining other-process descriptors using a pidfd.
             libc::SYS_pidfd_getfd,
+            // Abstract AF_UNIX datagram sendto can reach another local
+            // process without connect(2). Ancillary sendmsg/recvmsg can
+            // transfer SCM_RIGHTS despite the Core-owned typed IPC. The
+            // signed worker uses read/write on its authenticated stream;
+            // it needs none of these kernel interfaces or socketpair.
+            libc::SYS_sendto, libc::SYS_sendmsg, libc::SYS_sendmmsg,
+            libc::SYS_recvmsg, libc::SYS_recvmmsg, libc::SYS_socketpair,
         ] {
             deny_syscall(&mut f, nr);
         }
@@ -188,6 +195,8 @@ mod native {
                 libc::SYS_connect, libc::SYS_io_uring_setup,
                 libc::SYS_io_uring_enter, libc::SYS_io_uring_register,
                 libc::SYS_pidfd_getfd,
+                libc::SYS_sendto, libc::SYS_sendmsg, libc::SYS_sendmmsg,
+                libc::SYS_recvmsg, libc::SYS_recvmmsg, libc::SYS_socketpair,
             ] {
                 assert!(f.windows(2).any(|p| p[0].k == nr as u32
                     && p[0].code == JMP_JEQ_K && p[1].k == DENY));

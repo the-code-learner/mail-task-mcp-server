@@ -40,6 +40,10 @@ class RealSignedRunnerSeccompTests(unittest.TestCase):
             "io_uring_enter_denied":True,
             "io_uring_register_denied":True,
             "pidfd_getfd_denied":True,
+            "unix_sendto_denied":True,
+            "unix_sendmsg_denied":True,
+            "unix_recvmsg_denied":True,
+            "unix_socketpair_denied":True,
         })
 
     def test_host_test_runner_does_not_inherit_secret_environment(self):
