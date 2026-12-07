@@ -248,14 +248,14 @@ export class KaggleAlarmClock extends DurableObject {
       // Poll accepted MCP Kaggle notebooks; COMPLETE is not proof of test success.
       // Status read errors do not affect legacy Postmaster or cause retries.
       try { await pollComputeKaggleJobs(this.env); }
+      catch (statusError) {
+        console.error('MCP compute status read failed:',
+          statusError instanceof Error ? statusError.message : 'untrusted-error');
+      }
       try { await pollModalSecondaryCanaries(this.env); }
       catch (modalPollError) {
         console.error('MCP Modal CPU polling failed safely:',
           modalPollError instanceof Error ? modalPollError.message : 'untrusted-error');
-      }
-      catch (statusError) {
-        console.error('MCP compute status read failed:',
-          statusError instanceof Error ? statusError.message : 'untrusted-error');
       }
       // Compute queue failure must NEVER block the existing Postmaster tests.
       try {
