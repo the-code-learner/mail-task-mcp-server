@@ -62,6 +62,11 @@ def _walk(root: Path) -> list[Path]:
             mode = p.lstat().st_mode
             if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
                 raise MigrationSafetyError("refusing special source files")
+            if stat.S_ISREG(mode) and p.stat().st_nlink > 1:
+                # A normal copy would turn multiple linked filesystem names
+                # into unrelated files, changing legacy application state.
+                # Require a deliberate separate migration policy instead.
+                raise MigrationSafetyError("hardlinked legacy state needs explicit migration")
             paths.append(p)
     return sorted(paths)
 
@@ -161,6 +166,10 @@ def inventory(roots: dict[str, Path]) -> tuple[list[dict], dict]:
                 digest, size = _fingerprint(path)
             item = {"scope": scope, "path": relative, "kind": kind,
                     "bytes": size, "sha256": digest}
+            if kind != "symlink":
+                # SQLite logical backup creates a NEW file. Its mode must
+                # be explicitly copied or private legacy DBs become 0644.
+                item["mode"] = stat.S_IMODE(path.stat().st_mode)
             if kind == "symlink":
                 item["link_target"] = target_relative
             if kind == "sqlite":
@@ -185,6 +194,9 @@ def _backup_sqlite(source: Path, destination: Path) -> None:
             dst.close()
     finally:
         src.close()
+    # SQLite's backup API copies pages, not POSIX owner permission bits.
+    # Preserve the source database's exact mode before verification.
+    os.chmod(destination, stat.S_IMODE(source.stat().st_mode))
 
 
 def create_offline_backup(roots: dict[str, Path], destination: Path,
@@ -244,6 +256,18 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
         })
         if source_dirs != backup_dirs:
             raise MigrationSafetyError("empty directory structure or modes changed")
+        # A manual --stopped-confirmed flag is not an OS writer lock. Re-read
+        # EVERY original file/SQLite/WAL/hash and folder AFTER the snapshot;
+        # if a stray writer raced us, do NOT issue a success manifest.
+        after_source, after_counts = inventory(roots)
+        after_dirs = _directory_inventory(roots)
+        if (
+            after_source != source or after_counts != counts
+            or after_dirs != source_dirs
+        ):
+            raise MigrationSafetyError(
+                "legacy source files or directories changed during offline backup"
+            )
         expected = {(r["scope"], r["path"]) for r in source if r["kind"] != "sqlite_sidecar"}
         actual = {(r["scope"], r["path"]) for r in backed_up}
         if expected != actual:
@@ -329,6 +353,8 @@ def verify_backup(destination: Path) -> dict:
         raise MigrationSafetyError("original source files missing")
     for key, entry in original.items():
         prev = source[key]
+        if entry.get("mode") != prev.get("mode"):
+            raise MigrationSafetyError("original POSIX file permission bits lost")
         if entry["kind"] != "sqlite" and entry["sha256"] != prev["sha256"]:
             raise MigrationSafetyError("non-DB backup mismatch")
         if entry["kind"] == "sqlite" and entry["table_count"] != prev["table_count"]:

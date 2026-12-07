@@ -104,3 +104,20 @@ WhatsApp is **not** part of the v10 core image. Extract PR #48 into its own plug
 - Version-channel preference recovery from old code volume.
 - Task/SMTP idempotency around cutover (no duplicate sends).
 - Plugin data lifecycle and v10 plugin upgrades with permission reapproval.
+
+## Quiescence and metadata hardening
+
+The operator's stopped-writers confirmation is not a kernel lock. The v10
+backup now re-inventories and SHA-256 hashes **every original source file**,
+including raw SQLite DBs and WAL/SHM sidecars, and all directory modes
+AFTER copying; if a writer changed anything during snapshotting it does
+not issue a success manifest. This is a conservative race detector, NOT
+proof that other processes cannot write after the check: all v9 writers
+must still be stopped under an approved maintenance window.
+
+Every ordinary regular file and logical SQLite backup retains its original
+POSIX mode; a private `0600` account DB must not silently become `0644`
+when copied with SQLite's backup API. The verifier and final stage compare
+original/source/staged permissions. Legacy hardlinked files are rejected
+rather than silently split into unrelated files by a normal copy; these
+require a dedicated preservation adapter.

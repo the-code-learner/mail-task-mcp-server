@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from v10_migration_safety import (
@@ -106,6 +107,44 @@ class V10MigrationFoundationTests(unittest.TestCase):
         empty.mkdir(mode=0o755)
         with self.assertRaises(MigrationSafetyError):
             verify_backup(dest)
+
+    def test_private_sqlite_database_modes_survive_logical_backup_and_stage(self):
+        db=self.data/"knowledge.db"
+        db.chmod(0o600)
+        dest=self.root/"backup"
+        create_offline_backup(self.roots,dest,stopped_confirmed=True)
+        self.assertEqual((dest/"data"/"knowledge.db").stat().st_mode&0o777,0o600)
+        self.assertTrue(verify_backup(dest)["ok"])
+        (dest/"data"/"knowledge.db").chmod(0o644)
+        with self.assertRaises(MigrationSafetyError):
+            verify_backup(dest)
+
+    def test_mutated_source_during_backup_fails_without_success_manifest(self):
+        import v10_migration_safety as safety
+        original=safety._backup_sqlite
+        affected=[False]
+        def concurrently_changed(src,dst):
+            original(src,dst)
+            if not affected[0]:
+                affected[0]=True
+                (self.data/"files"/"asset.bin").write_bytes(
+                    b"external writer changed source during supposedly offline copy"
+                )
+        dest=self.root/"raced-backup"
+        with patch.object(safety,"_backup_sqlite",concurrently_changed):
+            with self.assertRaises(MigrationSafetyError):
+                create_offline_backup(self.roots,dest,stopped_confirmed=True)
+        self.assertTrue(affected[0])
+        self.assertFalse((dest/"postmaster-v9-backup-manifest.json").exists())
+        self.assertTrue(dest.exists())  # partial recovery evidence is retained
+
+    def test_hardlinked_original_files_are_not_silently_split(self):
+        source=self.data/"files"/"asset.bin"
+        import os
+        os.link(source,self.data/"files"/"asset-alias.bin")
+        with self.assertRaises(MigrationSafetyError):
+            inventory(self.roots)
+        self.assertFalse((self.root/"backup").exists())
 
     def test_existing_but_empty_code_volume_is_still_fully_inventoried(self):
         for path in self.code.iterdir():
