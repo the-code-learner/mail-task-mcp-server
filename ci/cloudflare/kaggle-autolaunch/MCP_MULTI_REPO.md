@@ -194,3 +194,26 @@ Implementation deployed from compute feature branch (not merged into Postmaster 
 The Cloudflare GPU dispatcher passed **14/14 offline security/receipt/billing tests**. CORTEX's own GPU Python bridge and hardware probe are included in [merged CORTEX PR #283](https://github.com/the-code-learner/CORTEX/pull/283).
 
 **Operations: never mistake deployed or queued hardware tests for physical CUDA PASS, and never conflate the new GPU canary with full CORTEX-24B model training or the distinct Kaggle native Tiny EP2 neural evidence.**
+
+## General Modal Workbench activation — 2026-12-07 16:12 UTC (verified Cloudflare account)
+
+This supersedes the older fixed `cuda_driver_canary`-only statement **for the separate Workbench**; the original GPU canary and neural dispatchers retain their own schemas and receipt history.
+
+- **Live Postmaster Worker version:** `edd38ff4-7967-4b48-8b4c-b19ee18085fc` at 100%, with `COMPUTE_MODAL_WORKBENCH_ENABLED=1`. Its settings PATCH explicitly retained the `KaggleAlarmClock` sqlite Durable Object export and inherited all 21 other bindings including encrypted secrets and D1. The existing CPU/GPU/neural switches remain unchanged.
+- **Verified private secondary Workbench:** `compute_modal_workbench_apps.modal-secondary` has `enabled=1`, `verified=1`, `error_code=NULL`, source-pinned to CORTEX `6d85d9d9675b8b5bf162fc78b619f84745cf3d46`. This was checked by Cloudflare's own **authenticated** Modal Proxy Token ping: SDK credentials are not HTTP Proxy Tokens.
+- **Python capabilities packaged:** source-pinned reviewed CORTEX Python, pytest, torchrun; per-job CPU/GPU/count, RAM, duration, argv and allowlisted environment; persistent Modal Volumes for dataset/artifact/checkpoint output. This is a general single-node source-snapshot workbench, **not arbitrary uploaded code, multi-node training, or proof of a completed CORTEX-24B run**.
+- **Safety:** no public Worker submit route; exact source and spec SHA, authenticated Proxy Token, atomic monthly D1 cost reservation, per-workspace billing freshness, no charged account, provider-side spending limit, no auto retry of `UNCERTAIN`. Live Workbench max parallel is still 1 and cycle software budget 2300 cents; these are operational caps, not Modal SDK hardware constraints.
+- **First CPU smoke job:** `cortex-run-cpu-validation-dec07b`, `ci/modal/workbench_smoke.py`, 1 CPU, 2 GiB, 300s, 3 AdamW steps, and checkpoint to Modal Volume. At initial submission it was `QUEUED`, **not** a completed CPU or GPU proof. Prior duplicate queued records were removed before dispatch.
+- **GitHub SDK verification distinction:** a GitHub `modal curl` diagnostic returned HTTP 401 because SDK tokens cannot access an endpoint requiring HTTP Proxy Auth. The misleading check was replaced by a read-only SDK-discovery workflow in CORTEX commit [e06cea5](https://github.com/the-code-learner/CORTEX/commit/e06cea541e4cfd42753dfb5da969c58f35cc773c). The Cloudflare authenticated D1 app probe is the source of truth for Workbench endpoint identity and immutable SHA.
+
+Check live state, not the snapshot:
+
+```sql
+SELECT job_id,state,workspace_alias,reserve_cost_cents,error_code,
+       receipt_url,evidence_sha256,finished_ms
+FROM compute_modal_workbench_jobs ORDER BY created_ms DESC LIMIT 10;
+SELECT alias,enabled,verified,approved_sha,last_probe_ms,error_code,
+       max_parallel_jobs,cycle_budget_cents FROM compute_modal_workbench_apps;
+```
+
+The first CPU checkpoint proof must reach `COMPLETE` with verified report SHA-256 before claiming operational training/checkpoint persistence. Verify GPU torchrun and resume separately afterward.
