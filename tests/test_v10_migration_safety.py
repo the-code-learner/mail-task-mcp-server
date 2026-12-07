@@ -25,6 +25,8 @@ class V10MigrationFoundationTests(unittest.TestCase):
         self.code.mkdir()
         (self.data / "mail_accounts.key").write_bytes(b"test secret in private volume")
         (self.data / "files").mkdir()
+        (self.data / "empty-owner-project").mkdir(mode=0o700)
+        (self.code / "empty-workspace-snapshot").mkdir(mode=0o700)
         (self.data / "files" / "asset.bin").write_bytes(b"file bytes must survive")
         (self.code / ".postmaster-runtime-control.json").write_text(
             '{"release_channel":"stable_beta","selector":"v9.8.11-beta.1"}',
@@ -67,6 +69,16 @@ class V10MigrationFoundationTests(unittest.TestCase):
                              "scheduled")
         manifest = json.loads((dest / "postmaster-v9-backup-manifest.json").read_text())
         self.assertEqual(manifest["source_counts"]["sqlite_databases"], 2)
+        self.assertEqual(manifest["format_version"], 2)
+        self.assertTrue((dest / "data" / "empty-owner-project").is_dir())
+        self.assertTrue((dest / "code" / "empty-workspace-snapshot").is_dir())
+        self.assertEqual(
+            (dest / "data" / "empty-owner-project").stat().st_mode & 0o777,
+            0o700,
+        )
+        self.assertEqual(
+            manifest["source_directories"], manifest["backup_directories"],
+        )
 
     def test_independent_backup_verification(self):
         dest = self.root / "backup"
@@ -83,6 +95,17 @@ class V10MigrationFoundationTests(unittest.TestCase):
             verify_backup(dest)
         with self.assertRaises((MigrationSafetyError, OSError)):
             verify_backup(self.root / "unknown")
+
+    def test_rejects_missing_or_permission_changed_empty_snapshot_folder(self):
+        dest = self.root / "backup"
+        create_offline_backup(self.roots, dest, stopped_confirmed=True)
+        empty = dest / "data" / "empty-owner-project"
+        empty.rmdir()
+        with self.assertRaises(MigrationSafetyError):
+            verify_backup(dest)
+        empty.mkdir(mode=0o755)
+        with self.assertRaises(MigrationSafetyError):
+            verify_backup(dest)
 
     def test_requires_offline_operator_confirmation(self):
         dest = self.root / "backup"

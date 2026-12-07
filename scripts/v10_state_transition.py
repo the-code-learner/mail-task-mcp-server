@@ -90,7 +90,7 @@ def _validate_backup(backup: Path, expected_sha256: str) -> dict[str, Any]:
     metadata = json.loads(manifest.read_text(encoding="utf-8"))
     records = metadata.get("backup_manifest")
     if (
-        metadata.get("format_version") != 1
+        metadata.get("format_version") != 2
         or not isinstance(records, list)
         or {r.get("scope") for r in records} != {"data", "code"}
         or not any(r.get("scope") == "data" for r in records)

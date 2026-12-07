@@ -89,3 +89,7 @@ be declared a lossless automatic updater. All CLI output is redacted.
 
 Both paths create a brand-new staging root and never alter the installed
 v9 YAML, Portainer stack, release feed, or external provider data.
+**Backup format v2:** The original safety snapshot now records all empty
+real directories and their permission bits, includes them in its copy and
+independent verifier, and rejects incomplete earlier file-only snapshots.
+A v1 manifest is NOT sufficient evidence for a lossless transition.
