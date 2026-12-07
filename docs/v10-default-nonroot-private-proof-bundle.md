@@ -12,9 +12,12 @@ copies *those already verified original artifacts* into a completely
 NEW owner-private snapshot/rollback/config proof bundle and changes
 UID/GID only in those NEW copies. Before copying it verifies the
 full original rollback, all original backup bytes/SQLite/xattrs/modes,
-and old vs candidate settings. After copying and owner remap, it
-rechecks all records and the SHA-pinned v9 manifest, verifies the
-private environment values and the original source again. A new
+and exact private environment file bytes/modes (without parsing under
+the wrong UID). After copying and owner remap, it rechecks the
+SHA-pinned v9 manifest, private environment byte identities and original
+source again. The native Core, launched as UID 10001, separately verifies
+every original vs candidate environment value before opening the Broker.
+A new
 separate empty security-ledger directory is created owned by the
 future runtime UID. No value is printed or placed in a log.
 

@@ -29,9 +29,8 @@ from v10_migration_safety import (
 )
 from v10_state_transition import _safe_destination,_validate_backup
 from v10_v9_restore_rehearsal import verify_v9_restore_rehearsal
-from v10_external_config_audit import (
-    read_private_env_values,compare_legacy_environment,
-)
+# The real Core preflight parses original/candidate private settings
+# under the mapped runtime UID, not under this one-shot root copier.
 from v10_uid_reowner import _tree_paths,_assert_mapped_owners
 
 
@@ -45,6 +44,30 @@ def _fingerprint(path:Path)->str:
         for chunk in iter(lambda:f.read(1024*1024),b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _private_file_proof(path:Path)->tuple[str,int]:
+    """Root copier checks byte identity/mode, not the original user's UID.
+
+    The canonical read_private_env_values() intentionally requires the
+    CURRENT caller to own the 0600 file; root in this one-shot copying
+    container does not own original user env mounts. The full semantic
+    literal env comparison is performed by v10 Core AS UID10001 on the
+    newly mapped copies before creating its broker/security ledger.
+    """
+    info=path.lstat()
+    mode=stat.S_IMODE(info.st_mode)
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_nlink!=1
+        or mode&0o077
+        or not mode&0o400
+        or info.st_size>256*1024
+    ):
+        raise V10OwnerProofBundleDenied(
+            "original private application config requires exclusive owner access"
+        )
+    return _fingerprint(path),mode
 
 
 def _inventory(root:Path)->tuple:
@@ -93,11 +116,8 @@ def prepare_private_oci_proof_bundle(
         original_backup,original_rollback,
         expected_manifest_sha256=pinned_manifest_sha256,
     )
-    old=read_private_env_values(old_private_env)
-    proposed=read_private_env_values(candidate_private_env)
-    compare_legacy_environment(old,proposed)
-    old_hash=_fingerprint(old_private_env)
-    new_hash=_fingerprint(candidate_private_env)
+    old_hash,old_mode=_private_file_proof(old_private_env)
+    new_hash,new_mode=_private_file_proof(candidate_private_env)
     expected={
         "snapshot":_inventory(original_backup),
         "rollback":_inventory(original_rollback),
@@ -130,8 +150,8 @@ def prepare_private_oci_proof_bundle(
             raise V10OwnerProofBundleDenied(
                 "new snapshot or rollback copy lost bytes, SQLite, modes or xattrs"
             )
-        if (_fingerprint(private/"old.env")!=old_hash
-            or _fingerprint(private/"new.env")!=new_hash):
+        if (_private_file_proof(private/"old.env")!=(old_hash,old_mode)
+            or _private_file_proof(private/"new.env")!=(new_hash,new_mode)):
             raise V10OwnerProofBundleDenied(
                 "original external private environment changed during copy"
             )
@@ -149,24 +169,23 @@ def prepare_private_oci_proof_bundle(
         )
         if (_inventory(dest/"snapshot")!=expected["snapshot"]
             or _inventory(dest/"rollback")!=expected["rollback"]
-            or _fingerprint(private/"old.env")!=old_hash
-            or _fingerprint(private/"new.env")!=new_hash):
+            or _private_file_proof(private/"old.env")!=(old_hash,old_mode)
+            or _private_file_proof(private/"new.env")!=(new_hash,new_mode)):
             raise V10OwnerProofBundleDenied(
                 "owner mapping changed original backup or private configuration"
             )
-        if (read_private_env_values(private/"old.env")!=old
-            or read_private_env_values(private/"new.env")!=proposed):
-            raise V10OwnerProofBundleDenied(
-                "new nonroot Core private configuration differs from original"
-            )
+        # Literal old/new settings are checked only after launch as
+        # UID10001 by the real core origin gate, which refuses a missing
+        # or changed key/value before constructing its broker ledger.
+        # This copier proves exact original bytes+permissions instead.
         # Originals must remain cryptographically verifiable too.
         _validate_backup(original_backup,pinned_manifest_sha256)
         verify_v9_restore_rehearsal(
             original_backup,original_rollback,
             expected_manifest_sha256=pinned_manifest_sha256,
         )
-        if (_fingerprint(old_private_env)!=old_hash
-            or _fingerprint(candidate_private_env)!=new_hash):
+        if (_private_file_proof(old_private_env)!=(old_hash,old_mode)
+            or _private_file_proof(candidate_private_env)!=(new_hash,new_mode)):
             raise V10OwnerProofBundleDenied(
                 "original private application settings changed during copy"
             )
