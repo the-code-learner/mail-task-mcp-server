@@ -84,15 +84,33 @@ async function loadReviewedSource() {
   renderSource(value, 't4');
   return value;
 }
+function notebookPayload(renderedCode) {
+  invariant(typeof renderedCode === 'string' && renderedCode.length > 500,
+    'empty-reviewed-notebook-code');
+  return JSON.stringify({
+    cells: [{
+      cell_type: 'code', id: 'postmaster-v10-suite',
+      execution_count: null, metadata: {}, outputs: [],
+      source: renderedCode,
+    }],
+    metadata: {
+      kernelspec: {display_name: 'Python 3', language: 'python', name: 'python3'},
+      language_info: {name: 'python'},
+    },
+    nbformat: 4, nbformat_minor: 5,
+  });
+}
 function kernelRequest(owner, profile, source) {
   const isCpu = profile === 'cpu';
-  const slug = isCpu ? 'postmaster-v10-cpu-security' : 'postmaster-v10-t4-compute';
+  const slug = isCpu
+    ? 'postmaster-v10-cpu-security-notebook'
+    : 'postmaster-v10-t4-compute-notebook';
   const result = {
     slug: owner + '/' + slug,
-    newTitle: isCpu ? 'Postmaster v10 CPU security' : 'Postmaster v10 T4 compute',
-    text: renderSource(source, profile),
+    newTitle: isCpu ? 'Postmaster v10 CPU security notebook' : 'Postmaster v10 T4 compute notebook',
+    text: notebookPayload(renderSource(source, profile)),
     language: 'python',
-    kernelType: 'script',
+    kernelType: 'notebook',
     isPrivate: true,
     enableInternet: true,
     enableGpu: !isCpu,
