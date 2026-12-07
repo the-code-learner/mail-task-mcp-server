@@ -110,9 +110,16 @@ export async function fetchOriginalNative2DKaggleSource(job,project,env,fetchFn=
     approved_sha:project.approved_sha,
     source_path:job.source_path,
   };
-  const runner=await fetchPinnedPrivateGitHubPython(pinned,env,fetchFn);
-  const bundle=await fetchPinnedPrivateGitHubOriginal2DBundle(pinned,env,fetchFn);
-  const preload=await makeSourcePrelude(bundle);
+  // No raw provider error strings are logged: a failed runner fetch,
+  // upstream/transitive source closure or gzip notebook preflight has
+  // a distinct fixed admission category, BEFORE any provider POST.
+  let runner,bundle,preload;
+  try { runner=await fetchPinnedPrivateGitHubPython(pinned,env,fetchFn); }
+  catch {reject('reviewed-runner-fetch-failed');}
+  try { bundle=await fetchPinnedPrivateGitHubOriginal2DBundle(pinned,env,fetchFn); }
+  catch {reject('reviewed-original-closure-fetch-failed');}
+  try { preload=await makeSourcePrelude(bundle); }
+  catch {reject('reviewed-original-gzip-preflight-failed');}
   return{kind:'original-native-2d-bundle-v1',runner,preload,
          file_count:bundle.file_count,
          approved_sha:project.approved_sha};
