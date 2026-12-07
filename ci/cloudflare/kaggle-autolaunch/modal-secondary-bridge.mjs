@@ -114,7 +114,7 @@ export async function probeModalSecondary(env,{fetchFn=fetch,now=Date.now()}={})
   try {
     const evidence=await pingModalSecondary(env,fetchFn);
     const updated=await db.prepare(
-      "UPDATE compute_modal_workspaces SET bridge_verified=1,last_verified_ms=? " +
+      "UPDATE compute_modal_workspaces SET bridge_verified=1,last_verified_ms=?,last_probe_error=NULL " +
       "WHERE alias='modal-secondary' AND enabled=0 AND bridge_verified=0",
     ).bind(now).run();
     if (!updated.success || Number(updated.meta?.changes)!==1)
@@ -123,8 +123,19 @@ export async function probeModalSecondary(env,{fetchFn=fetch,now=Date.now()}={})
   } catch(e) {
     // Sanitize: never record Proxy Tokens, request/response bodies, or headers.
     const msg=String(e?.message||e);
-    return {state:'NOT_VERIFIED',reason:msg.startsWith('modal-secondary-denied:')
-      ? msg.slice(23,110) : 'provider-temporarily-unavailable'};
+    const reason=msg.startsWith('modal-secondary-denied:')
+      ? msg.slice(23,110) : 'provider-temporarily-unavailable';
+    // Store only a bounded, structured, secret-free error category. The
+    // remote HTTP response, credentials and private source are never stored.
+    const safe=/^(?:modal-http-[0-9]{3}|modal-ping-proof-mismatch|proxy-credentials-unavailable-or-invalid|oversized-modal-response|invalid-json-payload|provider-temporarily-unavailable)$/;
+    const diagnostic=safe.test(reason)?reason:'provider-temporarily-unavailable';
+    try {
+      await db.prepare(
+        "UPDATE compute_modal_workspaces SET last_probe_error=? " +
+        "WHERE alias='modal-secondary' AND enabled=0 AND bridge_verified=0",
+      ).bind(diagnostic).run();
+    } catch { /* diagnostic failure cannot change provider or quota state */ }
+    return {state:'NOT_VERIFIED',reason:diagnostic};
   }
 }
 
