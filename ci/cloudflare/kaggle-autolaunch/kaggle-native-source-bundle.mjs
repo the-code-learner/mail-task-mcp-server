@@ -123,6 +123,15 @@ export async function fetchOriginalNative2DKaggleSource(job,project,env,fetchFn=
     // permission/rate limit, malformed source metadata or blob mismatch
     // WITHOUT logging network response text, App JWTs, signed URLs or source.
     const distinct=[
+      ['original-native-graphql-http-403','graphql-read-forbidden'],
+      ['original-native-graphql-http-429','graphql-rate-limited'],
+      ['original-native-graphql-http-','graphql-http-unavailable'],
+      ['original-native-graphql-invalid-query-result','graphql-query-invalid'],
+      ['original-native-graphql-source-not-complete','graphql-blob-truncated'],
+      ['original-native-graphql-source-size-or-utf8','graphql-utf8-length'],
+      ['original-native-graphql-original-git-blob-mismatch','graphql-blob-sha'],
+      ['original-native-graphql-response-oversized','graphql-response-oversize'],
+      ['original-native-graphql-unsafe-batch','graphql-batch-denied'],
       ['original-native-import-closure-too-large','closure-file-limit'],
       ['original-native-total-bytes-over-budget','closure-byte-limit'],
       ['original-native-source-unavailable-404','github-file-missing'],
