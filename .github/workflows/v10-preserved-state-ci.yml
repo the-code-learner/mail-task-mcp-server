@@ -1,0 +1,32 @@
+name: v10 fresh install and lossless migration staging tests (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_migration_safety.py'
+      - 'scripts/v10_state_transition.py'
+      - 'tests/test_v10_migration_safety.py'
+      - 'tests/test_v10_state_transition.py'
+      - '.github/workflows/v10-preserved-state-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: v10-migration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  staged-state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax compile and original v9 snapshot tests
+        run: |
+          python -m py_compile scripts/v10_state_transition.py scripts/v10_migration_safety.py
+          python -m unittest discover -s tests -p 'test_v10_migration_safety.py' -v
+      - name: Fresh install, v9 staging and rollback-preservation regressions
+        run: python -m unittest discover -s tests -p 'test_v10_state_transition.py' -v

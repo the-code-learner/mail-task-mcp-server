@@ -44,7 +44,12 @@ def _walk(root: Path) -> list[Path]:
     if not root.is_dir() or root.is_symlink():
         raise MigrationSafetyError("source root missing or symbolic link")
     paths: list[Path] = []
-    for folder, dirs, filenames in os.walk(root, followlinks=False):
+    for folder, dirs, filenames in os.walk(
+        root, followlinks=False,
+        onerror=lambda exc: (_ for _ in ()).throw(
+            MigrationSafetyError("cannot scan complete offline source volume")
+        ),
+    ):
         for d in list(dirs):
             p = Path(folder) / d
             if p.is_symlink():
@@ -59,6 +64,35 @@ def _walk(root: Path) -> list[Path]:
                 raise MigrationSafetyError("refusing special source files")
             paths.append(p)
     return sorted(paths)
+
+
+def _directory_inventory(roots: dict[str, Path]) -> list[dict]:
+    """Record all real directories (including EMPTY) and permission bits.
+
+    Existing v9 users may have empty project/skill folders. A file-only
+    manifest loses them silently; version-2 snapshots MUST preserve them.
+    Symlinked directories remain represented as files by _walk().
+    """
+    result = []
+    for scope, root in roots.items():
+        for folder, dirs, _ in os.walk(
+            root, followlinks=False,
+            onerror=lambda exc: (_ for _ in ()).throw(
+                MigrationSafetyError("cannot enumerate complete directory structure")
+            ),
+        ):
+            for name in dirs:
+                path = Path(folder) / name
+                if path.is_symlink():
+                    continue
+                metadata = path.lstat()
+                if not stat.S_ISDIR(metadata.st_mode):
+                    raise MigrationSafetyError("unexpected source directory type")
+                result.append({
+                    "scope": scope, "path": path.relative_to(root).as_posix(),
+                    "mode": stat.S_IMODE(metadata.st_mode),
+                })
+    return sorted(result, key=lambda x: (x["scope"], x["path"]))
 
 
 def _paths(roots: dict[str, Path], target: Path | None = None) -> None:
@@ -165,9 +199,13 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
     # run only with the application stopped. SQLite itself handles WAL state
     # through its read-only backup API; don't copy live sidecars separately.
     source, counts = inventory(roots)
+    source_dirs = _directory_inventory(roots)
     dest.mkdir(mode=0o700, parents=True)
     os.chmod(dest, 0o700)
     try:
+        # Preserve empty scopes as well as empty subdirectories.
+        for scope in roots:
+            (dest / scope).mkdir(mode=0o700)
         for record in source:
             if record["kind"] == "sqlite_sidecar":
                 continue
@@ -187,17 +225,35 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
                 copied_hash, _ = _fingerprint(target)
                 if source_hash != record["sha256"] or copied_hash != source_hash:
                     raise MigrationSafetyError("source changed or backup copy mismatch")
+        # Reconstruct missing/empty folders and restore exact modes AFTER
+        # files have been copied, so restrictive source modes never block
+        # the safety copy itself.
+        for item in source_dirs:
+            (dest / item["scope"] / item["path"]).mkdir(
+                parents=True, exist_ok=True,
+            )
+        for item in sorted(
+            source_dirs, key=lambda x: x["path"].count("/"), reverse=True,
+        ):
+            os.chmod(dest / item["scope"] / item["path"], item["mode"])
         backed_up, backup_counts = inventory({
             scope: dest / scope for scope in roots
         })
+        backup_dirs = _directory_inventory({
+            scope: dest / scope for scope in roots
+        })
+        if source_dirs != backup_dirs:
+            raise MigrationSafetyError("empty directory structure or modes changed")
         expected = {(r["scope"], r["path"]) for r in source if r["kind"] != "sqlite_sidecar"}
         actual = {(r["scope"], r["path"]) for r in backed_up}
         if expected != actual:
             raise MigrationSafetyError("backup file inventory mismatch")
         metadata = {
-            "format_version": 1,
+            "format_version": 2,
             "created_at_utc_epoch": int(time.time()),
             "source_counts": counts,
+            "source_directories": source_dirs,
+            "backup_directories": backup_dirs,
             "backup_counts": backup_counts,
             "source_manifest": source,
             "backup_manifest": backed_up,
@@ -226,8 +282,10 @@ def verify_backup(destination: Path) -> dict:
     if metadata_path.is_symlink() or not metadata_path.is_file():
         raise MigrationSafetyError("missing or unsafe backup manifest")
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    if metadata.get("format_version") != 1:
-        raise MigrationSafetyError("unsupported backup format")
+    if metadata.get("format_version") != 2:
+        # Legacy file-only snapshots cannot prove preservation of empty
+        # folders or their permissions. Recreate an offline v2 backup.
+        raise MigrationSafetyError("complete version-2 backup required")
     manifest = metadata.get("backup_manifest")
     if not isinstance(manifest, list):
         raise MigrationSafetyError("invalid backup manifest")
@@ -236,6 +294,14 @@ def verify_backup(destination: Path) -> dict:
         raise MigrationSafetyError("unexpected backup scope")
     # Inventory performs independent hashes + SQLite consistency checks.
     current, counts = inventory({scope: root / scope for scope in scopes})
+    dirs = _directory_inventory({scope: root / scope for scope in scopes})
+    original_dirs = metadata.get("source_directories")
+    if (
+        not isinstance(original_dirs, list)
+        or dirs != metadata.get("backup_directories")
+        or dirs != original_dirs
+    ):
+        raise MigrationSafetyError("backup empty directories or permissions were modified")
     original = {(r["scope"], r["path"]): r for r in manifest}
     observed = {(r["scope"], r["path"]): r for r in current}
     if len(original) != len(manifest) or original != observed:
