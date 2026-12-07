@@ -12,6 +12,9 @@ on:
       - 'scripts/v10_external_config_audit.py'
       - 'tests/test_v10_external_config_audit.py'
       - 'scripts/v10_install_preflight.py'
+      - 'scripts/v10_candidate_stager.py'
+      - 'src/postmaster/plugin_core_origin_gate_v10.py'
+      - 'tests/test_v10_core_origin_gate.py'
       - 'tests/test_v10_install_preflight.py'
       - 'scripts/v10_discover_volumes.py'
       - 'tests/test_v10_volume_discovery.py'
@@ -99,6 +102,10 @@ jobs:
         run: |
           python -m py_compile tests/test_v10_full_real_app_upgrade_pipeline.py
           python -m unittest discover -s tests -p 'test_v10_full_real_app_upgrade_pipeline.py' -v
+      - name: Real unified v10 Core origin gate with verified fresh/upgrade, version-3 rollback and denied plugin activation
+        run: |
+          python -m py_compile scripts/v10_candidate_stager.py src/postmaster/plugin_core_origin_gate_v10.py
+          python -m unittest discover -s tests -p 'test_v10_core_origin_gate.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
