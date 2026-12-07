@@ -191,6 +191,8 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
       'training/public_upstream_code_corpus.py',
       'training/native_tiny_fim_ablation.py',
       'tests/test_original_public_upstream_code_neural.py',
+      ...(approved_sha==='01566dcc9330c6c548fd920609152f11a8b8f4ff'
+         ? [] : ['tests/test_original_public_upstream_code_eight_rank.py']),
       ...['requests','flask','pytest','httpx'].flatMap(id=>[
         'tests/fixtures/upstream_real_code_v1/'+id+'/sample.py',
         'tests/fixtures/upstream_real_code_v1/'+id+'/LICENSE.txt'
