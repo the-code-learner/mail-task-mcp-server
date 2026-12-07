@@ -228,6 +228,86 @@ async fn main() -> Result<()> {
             }));
             Ok(())
         }
+        [cmd, socket_parent, secret_file] if cmd == "--combined-kernel-denial-probe" => {
+            development_opt_in()?;
+            // This CLI is strictly a locally provisioned kernel test, NEVER
+            // a guest import or default Runner startup. Both trusted host
+            // markers must be explicit or nothing is isolated/run.
+            if !matches!(
+                std::env::var("POSTMASTER_V10_REQUIRE_NETWORK_NAMESPACE").as_deref(),
+                Ok("1")
+            ) || !matches!(
+                std::env::var("POSTMASTER_V10_REQUIRE_LANDLOCK").as_deref(),
+                Ok("1")
+            ) {
+                return Err(Error::msg("combined kernel probe requires both host isolation policies"));
+            }
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let private = Path::new(socket_parent);
+                let socket_path = private.join("combined-kernel.sock");
+                let namespaces = ["user", "net", "ipc", "uts"];
+                let before: Vec<u64> = namespaces.iter().map(|name| {
+                    std::fs::metadata(format!("/proc/self/ns/{name}"))
+                        .map(|m| m.ino())
+                }).collect::<std::io::Result<Vec<_>>>()?;
+                let parent = parent_liveness_v10::arm_core_parent_from_host()?;
+                fd_guard_v10::require_clean_inherited_fds()?;
+                if !namespaces_v10::enter_if_requested()? {
+                    return Err(Error::msg("combined kernel network namespace not enforced"));
+                }
+                let after: Vec<u64> = namespaces.iter().map(|name| {
+                    std::fs::metadata(format!("/proc/self/ns/{name}"))
+                        .map(|m| m.ino())
+                }).collect::<std::io::Result<Vec<_>>>()?;
+                if after.iter().zip(before.iter()).any(|(new, old)| new == old) {
+                    return Err(Error::msg("combined kernel namespace separation failed"));
+                }
+                external_worker_os_limits()?;
+                if !landlock_v10::enforce_if_requested(&socket_path)? {
+                    return Err(Error::msg("combined kernel Landlock not enforced"));
+                }
+                parent_liveness_v10::assert_parent_still_armed(parent)?;
+                let secret_denied = matches!(
+                    std::fs::read(secret_file),
+                    Err(ref e) if e.kind() == std::io::ErrorKind::PermissionDenied
+                );
+                let tcp = unsafe {libc::socket(libc::AF_INET,libc::SOCK_STREAM,0)};
+                let tcp_errno = std::io::Error::last_os_error().raw_os_error();
+                let ipv6 = unsafe {libc::socket(libc::AF_INET6,libc::SOCK_STREAM,0)};
+                let ipv6_errno = std::io::Error::last_os_error().raw_os_error();
+                let connect = unsafe {
+                    libc::connect(-1,std::ptr::null(),0)
+                };
+                let connect_errno = std::io::Error::last_os_error().raw_os_error();
+                let unix = std::os::unix::net::UnixListener::bind(&socket_path);
+                let unix_allowed = unix.is_ok();
+                drop(unix);
+                if unix_allowed { let _=std::fs::remove_file(&socket_path); }
+                println!("{}",serde_json::json!({
+                    "parent_death_sigkill":true,
+                    "private_user_namespace":true,
+                    "private_network_namespace":true,
+                    "private_ipc_namespace":true,
+                    "private_uts_namespace":true,
+                    "landlock_secret_denied":secret_denied,
+                    "private_unix_socket_allowed":unix_allowed,
+                    "tcp_denied":tcp == -1 && tcp_errno == Some(libc::EPERM),
+                    "ipv6_denied":ipv6 == -1 && ipv6_errno == Some(libc::EPERM),
+                    "connect_denied":connect == -1 && connect_errno == Some(libc::EPERM),
+                    "no_new_privileges":unsafe {
+                        libc::prctl(libc::PR_GET_NO_NEW_PRIVS,0,0,0,0)
+                    } == 1,
+                    "seccomp_mode":unsafe {
+                        libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)
+                    },
+                }));
+                Ok(())
+            }
+            #[cfg(not(target_os = "linux"))]
+            { Err(Error::msg("combined kernel isolation requires Linux")) }
+        }
         [cmd] if cmd == "--namespace-isolation-probe" => {
             development_opt_in()?;
             #[cfg(target_os = "linux")]
