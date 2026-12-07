@@ -40,7 +40,7 @@ function makeReport(){
  }));
  return {
   schema:'cortex-native-ep2-kaggle-t4x2-offload-v1',source_sha:SHA,
-  passed:true,gpu_proof_passed:true,cuda:true,nccl:true,
+  passed:true,gpu_proof_passed:true,ep_cpu_adamw_offload:true,cuda:true,nccl:true,
   gpu_count:2,pytest_returncode:0,torch_version:'2.11.0+cu130',gpu_names:names,
   original_native_ep2_evidence:{
    schema:'cortex-native-ep2-full-mhc-kda-topk-gradient-adamw-v1-ep-adamw-cpu-offload-v1',
@@ -81,6 +81,7 @@ test('exact source, original GPU, gradients and CPU offload proof admitted',()=>
 test('forged GPU, owner, source, optimizer, rank and heldout are denied',()=>{
  const bad=[
   r=>{r.gpu_proof_passed=false;},
+  r=>{r.ep_cpu_adamw_offload=false;},
   r=>{r.source_sha='0'.repeat(40);},
   r=>{r.original_native_ep2_evidence.global_experts=31;},
   r=>{r.original_native_ep2_evidence.same_weight_full_model_gradients_passed=false;},
