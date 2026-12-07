@@ -46,8 +46,9 @@ def _container_args(
     security_dir:Path,backup:Path|None=None,old_env:Path|None=None,
     rollback:Path|None=None,pin:str|None=None,
     verify_only:bool=False,
+    default_image_uid:bool=False,
 )->list[str]:
-    uid,gid=os.geteuid(),os.getegid()
+    uid,gid=(10001,10001) if default_image_uid else (os.geteuid(),os.getegid())
     if uid==0:
         raise AssertionError("CI must not use root for original v9 migration")
     command=[
@@ -62,6 +63,11 @@ def _container_args(
         "--mount",f"type=bind,src={env_file},dst=/private-config/v10.env,readonly",
         "--mount",f"type=bind,src={security_dir},dst=/private-core",
     ]
+    if default_image_uid:
+        # Docker MUST use its baked USER 10001:10001, not a trusted
+        # host override. Runtime UID checks continue to use 10001.
+        offset=command.index("--user")
+        del command[offset:offset+2]
     if mode=="upgrade":
         if not (backup and old_env and rollback and pin):
             raise AssertionError("real v9 snapshot, env and rollback required")
@@ -95,13 +101,15 @@ def _container_args(
 async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                          security_dir:Path,backup:Path|None=None,
                          old_env:Path|None=None,rollback:Path|None=None,
-                         pin:str|None=None)->dict:
+                         pin:str|None=None,
+                         default_image_uid:bool=False)->dict:
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client
     args=_container_args(
         image=image,mode=mode,stage=stage,
         env_file=env_file,security_dir=security_dir,
         backup=backup,old_env=old_env,rollback=rollback,pin=pin,
+        default_image_uid=default_image_uid,
     )
     params=StdioServerParameters(
         command="docker",args=args,
@@ -161,6 +169,9 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
     parent=fixture.original.root/"throwaway-reowned-candidate"
     parent.mkdir(mode=0o700)
     ready=parent/"runtime-ready"
+    private_parent=fixture.original.root/"throwaway-private-proof"
+    private_parent.mkdir(mode=0o700)
+    private_ready=private_parent/"runtime-proof"
     base=[
         "docker","run","--rm","--network=none","--read-only",
         "--security-opt=no-new-privileges",
@@ -219,6 +230,79 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         )
         if duplicate.returncode==0:
             raise AssertionError("UID mapper overwrote existing runtime candidate")
+        # Re-owner COPY of the original backup, rollback and old/new
+        # Portainer env: exact old source paths/keys remain mounted :ro.
+        # This lets the true image-default UID 10001 re-run the full
+        # original preflight, not merely read a mapped data folder.
+        bundle_job=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--security-opt=no-new-privileges",
+            "--cap-drop=ALL","--cap-add=CHOWN","--cap-add=FOWNER",
+            "--cap-add=DAC_OVERRIDE","--user","0:0",
+            "--mount",f"type=bind,src={backup},dst=/original-v9-backup,readonly",
+            "--mount",f"type=bind,src={fixture.rollback},dst=/original-v9-rollback,readonly",
+            "--mount",f"type=bind,src={fixture.old_env},dst=/original-old.env,readonly",
+            "--mount",f"type=bind,src={fixture.new_env},dst=/original-new.env,readonly",
+            "--mount",f"type=bind,src={private_parent},dst=/new-proof-only",
+            "--entrypoint","python",image,
+            "/app/scripts/v10_uid_proof_bundle.py",
+            "--original-backup","/original-v9-backup",
+            "--original-rollback","/original-v9-rollback",
+            "--old-private-env","/original-old.env",
+            "--candidate-env","/original-new.env",
+            "--manifest-sha256",pin,
+            "--destination","/new-proof-only/runtime-proof",
+            "--target-uid","10001","--target-gid","10001",
+        ],capture_output=True,text=True,timeout=140,check=False)
+        if bundle_job.returncode!=0:
+            # Only redacted phase names from the guarded converter are
+            # displayed; never print any private env value/file path.
+            details=json.loads(bundle_job.stdout or "{}")
+            raise AssertionError(
+                "full copy-only original backup/env UID proof bundle denied: "
+                +str(details.get("failed_step","unknown"))
+            )
+        result=json.loads(bundle_job.stdout)
+        if (
+            result.get("ok") is not True
+            or result.get("original_v9_rollback_verified") is not True
+            or result.get("live_cutover_authorized") is not False
+        ):
+            raise AssertionError("nonroot private v9 rollback/key bundle not verified")
+        if private_ready.stat().st_uid!=10001:
+            raise AssertionError("new private backup/rollback bundle not owned by runtime UID")
+        runtime=asyncio.run(_exercise_mcp(
+            image=image,mode="upgrade",stage=ready,
+            env_file=private_ready/"private"/"new.env",
+            security_dir=private_ready/"security",
+            backup=private_ready/"snapshot",
+            old_env=private_ready/"private"/"old.env",
+            rollback=private_ready/"rollback",
+            pin=pin,default_image_uid=True,
+        ))
+        if runtime.get("mcp_tools")!=4:
+            raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
+        # The CI host UID 1001 correctly CANNOT traverse the new 0700
+        # directory belonging to OCI user 10001. Do NOT chmod it just
+        # for inspection or use host root to bypass the boundary:
+        # prove ownership+readability inside a *second* unprivileged,
+        # isolated container running as the image's baked UID10001.
+        broker_probe=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--mount",f"type=bind,src={private_ready},dst=/private-proof,readonly",
+            "--entrypoint","python",image,"-c",
+            "import os,stat,pathlib;"
+            "p=pathlib.Path('/private-proof/security/authority.sqlite');"
+            "s=p.stat();"
+            "assert os.geteuid()==10001 and s.st_uid==10001;"
+            "assert stat.S_ISREG(s.st_mode) and not (s.st_mode&0o077);"
+            "print('private original Core broker owned only by OCI UID10001')",
+        ],capture_output=True,text=True,timeout=60,check=False)
+        if broker_probe.returncode!=0:
+            raise AssertionError(
+                "OCI default user did not retain private original Core broker ownership"
+            )
         if verify_backup(backup).get("ok") is not True:
             raise AssertionError("original v9 snapshot changed during privileged test")
         return {
@@ -226,6 +310,9 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
             "original_v9_snapshot_untouched":True,
             "live_old_volumes_ever_chowned":False,
             "target_readable_by_default_oci_uid":True,
+            "full_v9_upgrade_mcp_boot_under_default_uid10001":True,
+            "original_private_env_values_preserved":True,
+            "original_v9_rollback_mounts_read_only":True,
             "existing_candidate_reuse_denied":True,
             "live_cutover_authorized":False,
         }
@@ -233,15 +320,16 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         # Cleanup confined ONLY to CI disposable parent, not v9 volume.
         # UID10001 files cannot be removed by host CI UID1001 without
         # an ephemeral-test-only owner restoration.
-        if ready.exists():
-            if parent.resolve().parent!=fixture.original.root.resolve():
-                raise AssertionError("unsafe CI cleanup target")
-            cleanup=subprocess.run([
-                "sudo","-n","chown","-R",
-                f"{os.geteuid()}:{os.getegid()}",str(parent),
-            ],capture_output=True,text=True,timeout=45,check=False)
-            if cleanup.returncode!=0:
-                raise AssertionError("disposable CI temp copy cleanup failed")
+        for sandbox in (parent,private_parent):
+            if sandbox.exists():
+                if sandbox.resolve().parent!=fixture.original.root.resolve():
+                    raise AssertionError("unsafe CI cleanup target")
+                cleanup=subprocess.run([
+                    "sudo","-n","chown","-R",
+                    f"{os.geteuid()}:{os.getegid()}",str(sandbox),
+                ],capture_output=True,text=True,timeout=45,check=False)
+                if cleanup.returncode!=0:
+                    raise AssertionError("disposable CI temp copy cleanup failed")
 
 
 def _candidate_env(path:Path)->None:
