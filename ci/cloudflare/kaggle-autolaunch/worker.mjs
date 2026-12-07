@@ -244,9 +244,15 @@ export class KaggleAlarmClock extends DurableObject {
     let stop = false;
     try {
       // Account-authenticated MCP/D1 queue; no public HTTP launch API.
-      const compute = await processComputeQueue(this.env);
-      if (compute.processed)
-        console.log('MCP compute queue:', JSON.stringify(compute));
+      // Compute queue failure must NEVER block the existing Postmaster tests.
+      try {
+        const compute = await processComputeQueue(this.env);
+        if (compute.processed)
+          console.log('MCP compute queue:', JSON.stringify(compute));
+      } catch (computeError) {
+        console.error('MCP compute queue failed safely:',
+          computeError instanceof Error ? computeError.message : 'untrusted-error');
+      }
       const result = await launchScheduled({
         cron: CONFIG.cron, scheduledTime: Date.now(),
       }, this.env);

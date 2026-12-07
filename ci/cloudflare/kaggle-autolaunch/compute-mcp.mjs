@@ -187,11 +187,13 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
     "SELECT j.*,p.github_repo,p.approved_sha AS project_sha,p.enabled,p.max_kaggle_gpu_seconds,"+
     "p.allow_modal,p.allow_internet FROM compute_jobs j JOIN compute_projects p "+
     "ON p.project_id=j.project_id WHERE j.state='QUEUED' AND j.not_before_ms<=? "+
-    "ORDER BY j.created_ms ASC LIMIT ?",
-  ).bind(now,Math.max(1,Math.min(4,maxJobs))).all();
+    "AND (? = 1 OR j.provider <> 'modal') ORDER BY j.created_ms ASC LIMIT 12",
+  ).bind(now,env.COMPUTE_MODAL_ENABLED==='1' ? 1 : 0).all();
   if (!r.success) throw new Error('compute-queue-read-failed');
   const results=[];
+  let attempted=0;
   for(const job of r.results||[]) {
+    if(attempted >= Math.max(1,Math.min(4,maxJobs))) break;
     const project={project_id:job.project_id, github_repo:job.github_repo,
       approved_sha:job.project_sha,enabled:job.enabled,
       allow_modal:job.allow_modal,allow_internet:job.allow_internet,
@@ -208,6 +210,7 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
       claimed=lock.success && lock.results?.length===1;
     } catch(e){results.push({id:job.job_id,state:'CLAIM_ERROR'});continue;}
     if (!claimed){results.push({id:job.job_id,state:'BUDGET_OR_DUPLICATE'});continue;}
+    attempted += 1;
     try {
       const receipt=job.provider==='kaggle' ? await submitKaggle(job,project,source,env,fetchFn)
         : await submitModal(job,project,env,fetchFn);
