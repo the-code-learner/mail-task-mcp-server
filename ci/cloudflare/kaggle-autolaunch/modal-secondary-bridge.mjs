@@ -6,7 +6,7 @@
 export const MODAL_SECONDARY_URL =
   'https://andanotheroneandanotherone--cortex-24b-modal-secondary-bridge.us-east.modal.run';
 export const MODAL_SECONDARY_DEPLOY_SHA =
-  'f3ad3d51e656a3f1a979946998a05c980bce8eda';
+  '9cc657ff52fe379447774bd824bed6c59b43ec93';
 export const MODAL_CPU_SOURCE_PATH = 'ci/modal/private_cpu_canary.py';
 export const MODAL_CPU_PROOF_SCHEMA = 'cortex-private-repo-modal-cpu-v1';
 const CALL_ID = /^fc-[a-zA-Z0-9-]{3,90}$/;
