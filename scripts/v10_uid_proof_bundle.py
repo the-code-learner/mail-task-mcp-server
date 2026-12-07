@@ -108,6 +108,7 @@ def prepare_private_oci_proof_bundle(
     )
     dest=_safe_destination(destination,sources)
     dest.mkdir(mode=0o700)
+    stage="copy_private_sources"
     try:
         private=dest/"private"
         private.mkdir(mode=0o700)
@@ -123,6 +124,7 @@ def prepare_private_oci_proof_bundle(
         shutil.copy2(candidate_private_env,private/"new.env")
         security=dest/"security"
         security.mkdir(mode=0o700)
+        stage="verify_copied_private_sources"
         if (_inventory(dest/"snapshot")!=expected["snapshot"]
             or _inventory(dest/"rollback")!=expected["rollback"]):
             raise V10OwnerProofBundleDenied(
@@ -133,11 +135,13 @@ def prepare_private_oci_proof_bundle(
             raise V10OwnerProofBundleDenied(
                 "original external private environment changed during copy"
             )
+        stage="copy_only_owner_mapping"
         # Change only NEW bundle. After this operation, default nonroot
         # Core can read its own copied backup/rollback and secrets.
         for path in _tree_paths(dest):
             os.chown(path,target_uid,target_gid,follow_symlinks=False)
         _assert_mapped_owners(_tree_paths(dest),target_uid,target_gid)
+        stage="post_owner_integrity_verification"
         _validate_backup(dest/"snapshot",pinned_manifest_sha256)
         verify_v9_restore_rehearsal(
             dest/"snapshot",dest/"rollback",
@@ -166,6 +170,7 @@ def prepare_private_oci_proof_bundle(
             raise V10OwnerProofBundleDenied(
                 "original private application settings changed during copy"
             )
+        stage="private_receipt_write"
         receipt=dest/".postmaster-v10-owner-proof.json"
         with receipt.open("x",encoding="utf-8") as file:
             json.dump({
@@ -192,9 +197,11 @@ def prepare_private_oci_proof_bundle(
             "live_cutover_authorized":False,
         }
     except Exception as exc:
-        raise V10OwnerProofBundleDenied(
+        denied=V10OwnerProofBundleDenied(
             "new owner-mapped proof bundle partial and NOT usable"
-        ) from exc
+        )
+        denied.failed_step=stage
+        raise denied from exc
 
 
 def main(argv:list[str]|None=None)->int:
@@ -225,6 +232,7 @@ def main(argv:list[str]|None=None)->int:
         print(json.dumps({
             "ok":False,"error_type":type(exc).__name__,
             "detail":"original proof/config owner transition incomplete",
+            "failed_step":getattr(exc,"failed_step","input_validation"),
             "candidate_test_only":True,
             "live_cutover_authorized":False,
         },sort_keys=True))

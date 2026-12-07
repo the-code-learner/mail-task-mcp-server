@@ -255,7 +255,13 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
             "--target-uid","10001","--target-gid","10001",
         ],capture_output=True,text=True,timeout=140,check=False)
         if bundle_job.returncode!=0:
-            raise AssertionError("full copy-only original backup/env UID proof bundle denied")
+            # Only redacted phase names from the guarded converter are
+            # displayed; never print any private env value/file path.
+            details=json.loads(bundle_job.stdout or "{}")
+            raise AssertionError(
+                "full copy-only original backup/env UID proof bundle denied: "
+                +str(details.get("failed_step","unknown"))
+            )
         result=json.loads(bundle_job.stdout)
         if (
             result.get("ok") is not True
