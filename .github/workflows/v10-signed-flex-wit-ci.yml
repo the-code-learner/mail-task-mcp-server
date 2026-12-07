@@ -58,10 +58,16 @@ jobs:
                         "validate_flex_abi","invoke_flex_services",
                         "guest omitted","duplicate signed WIT scalar import"):
               assert value in lib,value
-          for value in ("peer_uid(","pinned_digest",
-                        "manifest_sha256","validate_manifest_guard",
+          for value in ("authenticated_core_peer(","trusted_core_parent_pid",
+                        "pinned_digest","manifest_sha256","validate_manifest_guard",
                         "parse_maxima","signed-bounded-core-services-only"):
               assert value in wire,value
+          # Original Core, not another same-UID process, must be the sender.
+          core_ipc=Path("plugin-runner/src/ipc.rs").read_text()
+          for value in ("SO_PEERCRED","credentials.pid","credentials.uid",
+                        "libc::getppid()","peer_pid == pinned_parent_pid",
+                        "authenticated_core_peer("):
+              assert value in core_ipc,value
           core=Path("src/postmaster/plugin_signed_bounded_wit_v10.py").read_text()
           for value in ("catalog.assert_current",
                         "services.open_by_host",

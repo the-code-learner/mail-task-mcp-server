@@ -58,7 +58,7 @@ pub(crate) fn private_listener(path: &Path) -> Result<UnixListener> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn peer_uid(stream: &UnixStream) -> Result<u32> {
+pub(crate) fn peer_credentials(stream: &UnixStream) -> Result<(libc::pid_t, u32)> {
     let mut credentials = std::mem::MaybeUninit::<libc::ucred>::uninit();
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let rc = unsafe {
@@ -77,12 +77,43 @@ pub(crate) fn peer_uid(stream: &UnixStream) -> Result<u32> {
         return Err(Error::msg("invalid kernel peer credential structure"));
     }
     let credentials = unsafe { credentials.assume_init() };
-    Ok(credentials.uid)
+    Ok((credentials.pid, credentials.uid))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn peer_uid(_stream: &UnixStream) -> Result<u32> {
+pub(crate) fn peer_credentials(_stream: &UnixStream) -> Result<(libc::pid_t, u32)> {
     Err(Error::msg("Linux SO_PEERCRED required"))
+}
+
+/// Pin the process that originally spawned this Runner. This is a private
+/// single-Core process IPC protocol, not a multi-worker shared-user socket.
+pub(crate) fn trusted_core_parent_pid() -> Result<libc::pid_t> {
+    #[cfg(target_os = "linux")]
+    {
+        let pid = unsafe { libc::getppid() };
+        if pid <= 1 {
+            return Err(Error::msg("signed Runner has no trusted Core parent PID"));
+        }
+        Ok(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(Error::msg("signed Core PID binding requires Linux"))
+    }
+}
+
+/// SO_PEERCRED PID and UID MUST match the original Core parent, while the
+/// Runner is still the actual child of that pinned PID. This prevents a
+/// sibling process using the same numeric UID from invoking Core WIT IPC.
+pub(crate) fn authenticated_core_peer(
+    stream: &UnixStream, allowed_uid: u32,
+    pinned_parent_pid: libc::pid_t,
+) -> Result<bool> {
+    let (peer_pid, peer_uid) = peer_credentials(stream)?;
+    Ok(peer_uid == allowed_uid
+       && peer_pid == pinned_parent_pid
+       && pinned_parent_pid > 1
+       && unsafe {libc::getppid()} == pinned_parent_pid)
 }
 
 pub(crate) fn reject(code: &str) -> Value {
@@ -101,7 +132,7 @@ fn surface_kind_id(value: &str) -> Option<u32> {
     }
 }
 
-/// Strict, bounded Core-request handler. Caller UID is authenticated outside
+/// Strict, bounded Core-request handler. Caller UID+PID is authenticated outside
 /// this function, and this function never loads or changes plugin state.
 pub(crate) fn handle(request: &Value, runner: &RunnerEngine) -> Value {
     let Some(o) = request.as_object() else {
@@ -485,11 +516,14 @@ pub(crate) fn reply(stream: &mut UnixStream, value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn serve_connection(mut stream: UnixStream, runner: &RunnerEngine, allowed_uid: u32) -> Result<()> {
+fn serve_connection(
+    mut stream: UnixStream, runner: &RunnerEngine, allowed_uid: u32,
+    pinned_parent_pid: libc::pid_t,
+) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    if peer_uid(&stream)? != allowed_uid {
-        // Peer is rejected before receiving or parsing application data.
+    if !authenticated_core_peer(&stream, allowed_uid, pinned_parent_pid)? {
+        // Same-UID non-Core processes are rejected BEFORE application data.
         reply(&mut stream, &reject("unauthorized_peer"))?;
         return Ok(());
     }
@@ -531,11 +565,12 @@ pub fn serve_smoke_n(
     if allowed_uid == 0 {
         return Err(Error::msg("IPC smoke refuses root as caller"));
     }
+    let parent_pid = trusted_core_parent_pid()?;
     let listener = private_listener(path)?;
     let _cleanup = SocketCleanup(path.to_owned());
     for _ in 0..connections {
         let (stream, _) = listener.accept()?;
-        serve_connection(stream, runner, allowed_uid)?;
+        serve_connection(stream, runner, allowed_uid, parent_pid)?;
     }
     Ok(())
 }
@@ -544,6 +579,18 @@ pub fn serve_smoke_n(
 mod tests {
     use super::*;
     use crate::{SandboxLimits, VerifiedWasm};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unix_peer_credentials_are_kernel_pid_and_uid_not_just_uid() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let (pid, uid) = peer_credentials(&client).unwrap();
+        assert_eq!(pid, std::process::id() as libc::pid_t);
+        assert_eq!(uid, unsafe {libc::getuid()});
+        // A socket connected from this Rust process must never impersonate
+        // the distinct parent process that started this test executable.
+        assert!(!authenticated_core_peer(&client, uid, trusted_core_parent_pid().unwrap()).unwrap());
+    }
     use sha2::{Digest, Sha256};
 
     #[test]
