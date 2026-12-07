@@ -217,3 +217,11 @@ SELECT alias,enabled,verified,approved_sha,last_probe_ms,error_code,
 ```
 
 The first CPU checkpoint proof must reach `COMPLETE` with verified report SHA-256 before claiming operational training/checkpoint persistence. Verify GPU torchrun and resume separately afterward.
+
+### First live Workbench CPU proof — 2026-12-07 16:16 UTC
+
+The account-authenticated D1 Workbench ledger now records **`cortex-run-cpu-validation-dec07b` COMPLETE**, source SHA `6d85d9d9675b8b5bf162fc78b619f84745cf3d46`, provider receipt `modal:workbench:modal-secondary:fc-01M98MM67D3NNKH6Z19R8PBVAP`, 13-cent software reservation and result SHA-256 `e35de19633ffec1ca797438d65edcb96ad4a17440c06546b83fea833e04eded0`. Independent rehash of the exact 1161 D1 JSON bytes matched the stored SHA; the in-Worker source/spec and Python-generated proof checks also passed. No GPU was requested.
+
+The real 5.442-second subprocess returned 0 after 3 PyTorch AdamW smoke steps. The Modal Volume report lists `checkpoints/tiny-adamw-state.pt` (10,617 bytes, SHA-256 `c9ccbf2ef250b47ce8655fbe467bc4c2c970a6bb106c0685599af1605a9eb0ef`), `metrics.json` (552 bytes) and `combined.log` (555 bytes). A second **read-only independent Modal SDK Volume rehash** is provided by [CORTEX workflow](https://github.com/the-code-learner/CORTEX/blob/main/.github/workflows/modal-workbench-cpu-volume-proof.yml); check its actual run result before claiming that additional independent storage check passed.
+
+A separate original-source `torchrun` 2×T4 job `cortex-run-t4x2-torchrun-dec07a` has been queued through the same authenticated Cloudflare D1 mechanism. At registration it was `QUEUED`, not a GPU PASS. Never duplicate/retry its provider call or equate queued with completed. Resume and distributed-NCCL evidence remain separate validation gates.
