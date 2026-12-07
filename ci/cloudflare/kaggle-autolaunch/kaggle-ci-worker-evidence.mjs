@@ -4,7 +4,8 @@ const HEX40=/^[a-f0-9]{40}$/,HEX64=/^[a-f0-9]{64}$/;
 const RECIPES={
 'ci/kaggle/cortex_native_ep2_worker_snapshot.py':['cortex_ep2_native_cold_worker_proof.json','cortex-worker-source-pinned-original-MHC3-KDA-TopK-E32-EP2-2step-COLD-v1'],
 'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':['cortex_mtp_source_ci_proof.json','cortex-worker-original-mhc3-mtp-19tests-5matched-ablation-v1'],
-'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':['cortex_source_code_ci_proof.json','cortex-worker-source-manifest-documents-ci-v1']
+'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':['cortex_source_code_ci_proof.json','cortex-worker-source-manifest-documents-ci-v1'],
+'ci/kaggle/cortex_native_2d_cpu_worker_runner.py':['cortex_2d_cpu_original_native_bundle_proof.json','cortex-worker-original-source-full-2D-native-4and8rank-ci-v1']
 };
 function fail(s){throw new Error('kaggle-ci:'+s);}
 function canonical(x){
@@ -43,6 +44,28 @@ function verify(o,j){
     !Number.isSafeInteger(o.source_modules_git_blob_sha1_verified)||
     o.source_modules_git_blob_sha1_verified<15)
     fail('ep2-neural-model-or-resume');
+ }else if(j.source_path==='ci/kaggle/cortex_native_2d_cpu_worker_runner.py'){
+  const four=o.original_rank_evidence?.DP2EP2;
+  const eight=o.original_rank_evidence?.DP1EP8;
+  if(j.profile!=='cpu'||o.approved_source_sha!==j.approved_sha||
+    !HEX64.test(o.source_bundle_sha256)||o.original_full_trainer_git_sha_covered!==true||
+    o.original_2D_trainer_complete!==true||o.real_os_rank_count_total_independent_gates!==12||
+    o.real_original_cpu_pytest_passed!==6||
+    o.root_tied_shared_dp2_fsdp2!==true||o.dp1_singleton_not_interrank_fsdp2!==true||
+    o.original_training_adamw_and_checkpoint_verified!==true||
+    o.code_repo_split_source_manifest_verified!==true||
+    o.physical_cuda_gpu_count!==0||o.original_24b_trained!==false||
+    o.external_corpus_licenses_verified!==false||o.github_actions_used!==false||
+    !four||!eight||
+    four.test_count!==5||four.actual_os_ranks!==4||four.original_mhc_streams!==3||
+    four.global_experts!==32||!HEX64.test(four.original_distributed_proof_sha256)||
+    four.strict_native_optimizer_cold_resume!==true||four.source_tamper_fail_closed!==true||
+    four.real_cuda_used!==false||
+    eight.test_count!==1||eight.actual_os_ranks!==8||eight.original_mhc_streams!==3||
+    eight.global_experts!==32||!HEX64.test(eight.original_distributed_proof_sha256)||
+    eight.strict_native_optimizer_cold_resume!==true||
+    eight.source_tamper_fail_closed!==true||eight.real_cuda_used!==false)
+    fail('complete-original-2d-four-eight-rank-native-proof');
  }else if(j.source_path==='ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py'){
   if(j.profile!=='cpu'||o.approved_sha!==j.approved_sha||
     o.original_git_blobs_verified!==5||o.original_pytest_passed!==14||
@@ -174,7 +197,8 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "WHERE j.provider='kaggle' AND j.state IN ('COMPLETE','FAILED') "+
   "AND j.source_path IN ('ci/kaggle/cortex_native_ep2_worker_snapshot.py',"+
   "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py',"+
-  "'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py') "+
+  "'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py',"+
+  "'ci/kaggle/cortex_native_2d_cpu_worker_runner.py') "+
   "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count<5) OR (j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
   "ORDER BY j.created_ms ASC LIMIT 2").all();
  if(!q.success)return {state:'D1_READ_ERROR',checked:0};
