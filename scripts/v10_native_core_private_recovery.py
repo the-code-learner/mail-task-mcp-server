@@ -27,6 +27,9 @@ import stat
 from urllib.parse import quote
 
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from datetime import datetime
 
 from v10_migration_safety import (
     MigrationSafetyError,inventory,_directory_inventory,
@@ -174,6 +177,278 @@ def _validate_original_v9_contact_archive(payload:object,source_sha:str)->tuple[
         saved+=status=="saved"
         ignored+=status=="ignored"
     return saved,ignored
+
+
+def _verify_signed_adapter_batches(
+    db:sqlite3.Connection,cipher:Fernet,private_review_key:bytes,
+    tables:set[str],
+)->None:
+    """Independently verify entire signed feed, all deny proofs, and cursor.
+
+    Import NONE of the live Core, plugin or provider adapter modules.
+    A detached private snapshot must authenticate the same signatures,
+    original owner/account, per-batch content, chain HMAC, cursor and
+    sender evidence as the running Core. Older v10 snapshots without
+    this table remain valid UNLESS signed-source proofs survive without
+    their signing records.
+    """
+    def canonical(value:dict)->bytes:
+        return json.dumps(
+            value,sort_keys=True,ensure_ascii=False,separators=(",",":"),
+        ).encode("utf-8")
+    def tag(domain:bytes,value:dict)->str:
+        return hmac.new(
+            private_review_key,
+            b"postmaster-v10-review-v1\x00"+domain+b"\x00"
+            +canonical(value),
+            hashlib.sha256,
+        ).hexdigest()
+    proof_prefix="provider-signed-v1-"
+    local_proofs={}
+    if "v10_core_local_optouts" in tables:
+        for owner,tenant,account,ciphertext in db.execute(
+            "SELECT owner_id,tenant_id,account_id,entries_ciphertext "
+            "FROM v10_core_local_optouts"
+        ):
+            try:
+                payload=json.loads(cipher.decrypt(bytes(ciphertext)))
+            except (InvalidToken,UnicodeDecodeError,ValueError,TypeError) as exc:
+                raise NativeV10PrivateBackupDenied(
+                    "sealed private signed-source optout proof unavailable"
+                ) from exc
+            for entry in payload["items"]:
+                if entry["evidence_ref"].startswith(proof_prefix):
+                    local_proofs.setdefault((owner,tenant,account),set()).add((
+                        entry["address"],entry["source_kind"],
+                        entry["evidence_ref"],
+                    ))
+    if "v10_core_signed_provider_batches" not in tables:
+        if local_proofs:
+            raise NativeV10PrivateBackupDenied(
+                "signed sender optout proof exists without signed batch ledger"
+            )
+        return
+    cols=(
+        "owner_id","tenant_id","account_id","provider_id","feed_id",
+        "sequence","source_sha256","previous_source_sha256",
+        "cursor_before","cursor_after","public_key_hex",
+        "entries_ciphertext","entries_hmac","receipt_hmac","created_unix",
+    )
+    batches=db.execute(
+        "SELECT "+",".join(cols)+" FROM v10_core_signed_provider_batches "
+        "ORDER BY owner_id,tenant_id,account_id,provider_id,feed_id,sequence"
+    ).fetchall()
+    groups={}
+    signed_proofs={}
+    for entry in batches:
+        row=dict(zip(cols,entry))
+        owner=row["owner_id"]
+        tenant=row["tenant_id"]
+        account=row["account_id"]
+        provider=row["provider_id"]
+        feed=row["feed_id"]
+        sequence=row["sequence"]
+        source=row["source_sha256"]
+        prior_source=row["previous_source_sha256"]
+        public=row["public_key_hex"]
+        if (
+            not all(isinstance(v,str) and v for v in (
+                owner,tenant,account,provider,feed,
+            ))
+            or type(sequence) is not int or not 1<=sequence<=2000
+            or type(row["created_unix"]) is not int or row["created_unix"]<0
+            or not isinstance(public,str)
+            or not re.fullmatch(r"[a-f0-9]{64}",public)
+            or not isinstance(source,str)
+            or not re.fullmatch(r"[a-f0-9]{64}",source)
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "signed adapter source private record identity invalid"
+            )
+        scope=(owner,tenant,account,provider,feed)
+        previous=groups.get(scope)
+        if (
+            sequence!=((previous["sequence"]+1) if previous else 1)
+            or prior_source!=(
+                previous["source_sha256"] if previous else ""
+            )
+            or row["cursor_before"]!=(
+                previous["cursor_after"] if previous else ""
+            )
+            or (previous and previous["public_key_hex"]!=public)
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "signed provider missing batch, cursor or signer drift"
+            )
+        try:
+            plaintext=cipher.decrypt(bytes(row["entries_ciphertext"]))
+            doc=json.loads(plaintext)
+            if (
+                not isinstance(doc,dict)
+                or set(doc)!={"payload","signature_hex"}
+                or canonical(doc)!=plaintext
+            ):
+                raise ValueError("signed source was not canonical")
+            payload=doc["payload"]
+            signature=doc["signature_hex"]
+            if (
+                not isinstance(payload,dict)
+                or set(payload)!={
+                    "format","actor_id","project_id","account_id",
+                    "provider_id","feed_id","sequence",
+                    "previous_source_sha256","cursor_before",
+                    "cursor_after","events",
+                }
+                or type(payload["format"]) is not int or payload["format"]!=1
+                or payload["actor_id"]!=owner
+                or payload["project_id"]!=tenant
+                or payload["account_id"]!=account
+                or payload["provider_id"]!=provider
+                or payload["feed_id"]!=feed
+                or type(payload["sequence"]) is not int
+                or payload["sequence"]!=sequence
+                or payload["previous_source_sha256"]!=prior_source
+                or payload["cursor_before"]!=row["cursor_before"]
+                or payload["cursor_after"]!=row["cursor_after"]
+                or not isinstance(payload["cursor_after"],str)
+                or not re.fullmatch(r"[A-Za-z0-9_.:@/-]{1,128}",
+                                    payload["cursor_after"])
+                or not isinstance(payload["cursor_before"],str)
+                or (
+                    payload["cursor_before"]!=""
+                    and not re.fullmatch(r"[A-Za-z0-9_.:@/-]{1,128}",
+                                         payload["cursor_before"])
+                )
+                or payload["cursor_before"]==payload["cursor_after"]
+                or (sequence==1 and (
+                    prior_source!="" or payload["cursor_before"]!=""
+                ))
+                or not isinstance(signature,str)
+                or not re.fullmatch(r"[a-f0-9]{128}",signature)
+                or not isinstance(payload["events"],list)
+                or not 1<=len(payload["events"])<=2000
+                or hashlib.sha256(canonical(payload)).hexdigest()!=source
+            ):
+                raise ValueError("signed source schema or scope mismatch")
+            Ed25519PublicKey.from_public_bytes(
+                bytes.fromhex(public)
+            ).verify(
+                bytes.fromhex(signature),
+                b"postmaster-v10-owner-pinned-provider-feed-v1\x00"
+                +canonical(payload),
+            )
+            proofs=signed_proofs.setdefault((owner,tenant,account),set())
+            seen_events=set()
+            kinds={
+                "unsubscribe":"provider_unsubscribe",
+                "spam_complaint":"provider_spam_complaint",
+                "hard_bounce":"provider_hard_bounce",
+            }
+            for event in payload["events"]:
+                if (
+                    not isinstance(event,dict)
+                    or set(event)!={
+                        "event_id","recipient","kind","event_at",
+                    }
+                    or not isinstance(event["event_id"],str)
+                    or not re.fullmatch(
+                        r"[A-Za-z0-9][A-Za-z0-9_.:@-]{7,127}",
+                        event["event_id"],
+                    )
+                    or event["event_id"] in seen_events
+                    or not isinstance(event["recipient"],str)
+                    or not _LOCAL_ADDRESS.fullmatch(event["recipient"])
+                    or event["recipient"]!=event["recipient"].casefold()
+                    or not isinstance(event["kind"],str)
+                    or event["kind"] not in kinds
+                    or not isinstance(event["event_at"],str)
+                    or not re.fullmatch(
+                        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
+                        r"(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})",
+                        event["event_at"],
+                    )
+                ):
+                    raise ValueError("signed source event malformed")
+                seen_events.add(event["event_id"])
+                instant=datetime.fromisoformat(
+                    event["event_at"].replace("Z","+00:00")
+                )
+                if (
+                    instant.utcoffset() is None
+                    or not 1970<=instant.year<=2100
+                ):
+                    raise ValueError("signed source invalid event time")
+                identity={
+                    "actor_id":owner,"project_id":tenant,
+                    "account_id":account,"provider_id":provider,
+                    "feed_id":feed,"sequence":sequence,
+                    "source_sha256":source,"event":event,
+                }
+                proof=(
+                    event["recipient"],kinds[event["kind"]],
+                    proof_prefix+hashlib.sha256(
+                        canonical(identity)
+                    ).hexdigest(),
+                )
+                if proof in proofs:
+                    raise ValueError("signed event proof replayed")
+                proofs.add(proof)
+            expected_entries=tag(
+                b"original-owner-signed-provider-source-v1",{
+                    "owner_id":owner,"tenant_id":tenant,
+                    "account_id":account,"provider_id":provider,
+                    "feed_id":feed,"sequence":sequence,
+                    "source_sha256":source,
+                    "previous_source_sha256":prior_source,
+                    "cursor_before":row["cursor_before"],
+                    "cursor_after":row["cursor_after"],
+                    "public_key_hex":public,
+                    "created_unix":row["created_unix"],
+                    "content_sha256":hashlib.sha256(plaintext).hexdigest(),
+                },
+            )
+            if (
+                not isinstance(row["entries_hmac"],str)
+                or not hmac.compare_digest(
+                    expected_entries,row["entries_hmac"]
+                )
+            ):
+                raise ValueError("signed source HMAC mismatch")
+            expected_receipt=tag(
+                b"original-owner-signed-provider-receipt-v1",{
+                    "owner_id":owner,"tenant_id":tenant,
+                    "account_id":account,"provider_id":provider,
+                    "feed_id":feed,"sequence":sequence,
+                    "source_sha256":source,
+                    "previous_source_sha256":prior_source,
+                    "cursor_before":row["cursor_before"],
+                    "cursor_after":row["cursor_after"],
+                    "public_key_hex":public,
+                    "entries_hmac":row["entries_hmac"],
+                    "previous_receipt_hmac":(
+                        previous["receipt_hmac"] if previous else ""
+                    ),
+                },
+            )
+            if (
+                not isinstance(row["receipt_hmac"],str)
+                or not hmac.compare_digest(
+                    expected_receipt,row["receipt_hmac"]
+                )
+            ):
+                raise ValueError("signed adapter receipt HMAC mismatch")
+        except (
+            InvalidSignature,InvalidToken,TypeError,ValueError,
+            KeyError,UnicodeDecodeError,
+        ) as exc:
+            raise NativeV10PrivateBackupDenied(
+                "independent signed adapter HMAC/Ed25519 chain recovery failed"
+            ) from exc
+        groups[scope]=row
+    if local_proofs!=signed_proofs:
+        raise NativeV10PrivateBackupDenied(
+            "signed external source and preserved original recipient proofs disagree"
+        )
 
 
 def _verify_original_v9_history_pages(
@@ -660,6 +935,12 @@ def _complete_native_state(root:Path)->dict:
                 raise NativeV10PrivateBackupDenied(
                     "sealed historical source tables incomplete"
                 )
+            signed_batch_rows=(
+                db.execute(
+                    "SELECT COUNT(*) FROM v10_core_signed_provider_batches"
+                ).fetchone()[0]
+                if "v10_core_signed_provider_batches" in tables else 0
+            )
             archived_history_rows=(
                 db.execute(
                     "SELECT COUNT(*) FROM v10_core_original_suppression_manifests"
@@ -673,7 +954,7 @@ def _complete_native_state(root:Path)->dict:
             ) if have_original_history else 0
             key_file=root/_KEY
             if (records or any(sealed.values()) or contact_records
-                or archived_history_rows) and (
+                or archived_history_rows or signed_batch_rows) and (
                 not key_file.is_file() or key_file.is_symlink()
             ):
                 raise NativeV10PrivateBackupDenied(
@@ -828,6 +1109,9 @@ def _complete_native_state(root:Path)->dict:
                             raise NativeV10PrivateBackupDenied(
                                 "native sealed recipient/opt-out policy HMAC mismatch"
                             )
+                _verify_signed_adapter_batches(
+                    db,cipher,private_review_key,tables,
+                )
             if "v10_original_smtp_quarantine" in tables:
                 changed=db.execute(
                     "SELECT COUNT(*) FROM v10_original_smtp_quarantine "
