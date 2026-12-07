@@ -306,10 +306,10 @@ class NativeV10OriginalContactsSnapshotTests(unittest.TestCase):
             "--host-audit-legacy-contacts",confirmed=True,
         )
         self.assertEqual(audit_with_confirmation.returncode,2)
-        with sqlite3.connect(self.private/"authority.sqlite") as db:
-            self.assertEqual(db.execute(
-                "SELECT COUNT(*) FROM v10_core_original_contacts_snapshots"
-            ).fetchone()[0],0)
+        # Invalid operator or mutually exclusive modes fail BEFORE
+        # opening a new native Core Broker. Do not construct an empty
+        # SQLite file just to query a table that must not exist.
+        self.assertFalse((self.private/"authority.sqlite").exists())
 
     def test_bad_original_v9_contact_record_fails_without_partial_archive(self):
         with sqlite3.connect(self.f.original.data/"contacts-v984.db") as db:
