@@ -280,3 +280,38 @@ changes, check prior verified proof and register a new D1 project/job.**
 Zero GitHub Actions, zero GPU seconds and no Modal allocations occurred in
 these CPU CI gates. The 2027 credit-reset condition for Modal remains a
 separate account/billing decision and does not authorize December GPU.
+
+## Source-exact 24B pre-GPU proof and global 8-rank sampler — 2026-12-08
+
+**Sixth independent original Kaggle CPU CI gate PASSED**: immutable
+CORTEX source SHA `c787fe90f87948325242ec901f6c6849b52e3117`, job
+`cortex-fi-ci-c787fe90f879`, 50 genuine real Python-source/PyTorch
+CPU tests and strict `CPU_PROOF_VERIFIED`. Evidence SHA-256
+`40047a1056c0a616524b134133c4e3764b73b2bd18a45672869e4526fd488512`.
+The original 24.03B neural coding pilots now use a single CPU-only
+RAM/disk source-preflight adapter before CUDA/NCCL allocation; the source
+loader and four external authentic Git-origin corpus proofs passed on CPU.
+This does **not** certify the modified 24B model running physically on GPUs.
+[Verified Kaggle execution](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-c787fe90f879).
+
+**Seventh reviewed source pinned, newly registered**: immutable SHA
+`20c447b623ed1fa69903828f7d5887e9af098756`, branch
+`research/original-24b-disjoint-source-rank-sampling-20261208`,
+D1 project `cortex-fi-20c447b623ed`, job
+`cortex-fi-ci-20c447b623ed`. It adds optional source-SHA-keyed
+**globally no-collision eight-rank byte-window selection** across RAM and
+disk, and independently rechecks original **nine GitBlob SHA1 code pins**
+BEFORE physical 24B neural GPU startup. The existing 50-case Kaggle
+source suite now tests both new components using four genuine upstream
+Git sources and rejects a forged, freshly reissued manifest with
+modified source bytes. Source state at D1 registration: **QUEUED**,
+**NOT** yet `CPU_PROOF_VERIFIED`. Zero GPU seconds, no internet and
+Modal disallowed. Reuse Worker without redeployment or secret changes.
+
+The permanent source-exact ledger in CORTEX is
+`research_results/CORTEX_NO_ACTIONS_ORIGINAL_SOURCE_CI_LEDGER_20261208.json`,
+containing six prior immutable **verified** source SHA/evidence hash pairs.
+Never add an unverified seventh job to that ledger, treat provider
+`COMPLETE` as a PASS, retry an uncertain provider job or run any
+GitHub Actions. Modal physical eight-H200 source training still needs a
+separate credit/reset and source-approved hardware gate.
