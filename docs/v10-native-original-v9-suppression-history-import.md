@@ -38,7 +38,13 @@ configuration. On top of that gate the importer:
 
 - Uses the verified immutable/query-only SQLite reader, NEVER
   constructs the old `ReliabilityStore`, `MailBridge` or tracker.
-- Independently SHA-256 fingerprints the exact staged analytics inode.
+- Independently SHA-256 fingerprints the exact **admitted staged**
+  analytics SQLite inode; SQLite's consistent offline backup may
+  repack physical database pages, so the digest is of the pinned
+  **staged copy**, not necessarily byte-identical to the original live
+  v9 SQLite file. The untouched original source is verified separately,
+  and original-v9 suppression row counts are compared across both
+  copies in the integration regression.
 - Requires BOTH complete original source table schemas and refuses
   malformed recipient, unknown action, unexpected reason or truncated
   event inventory. An older v9 without these tables is UNKNOWN,
