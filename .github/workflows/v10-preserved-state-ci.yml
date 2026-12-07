@@ -18,6 +18,8 @@ on:
       - 'tests/test_v10_native_imap_headers.py'
       - 'src/postmaster/v10_core_host_policy_import.py'
       - 'src/postmaster/v10_core_host_optout_import.py'
+      - 'src/postmaster/v10_core_legacy_suppression_import.py'
+      - 'tests/test_v10_native_legacy_suppression_import.py'
       - 'tests/test_v10_native_host_optout_import.py'
       - 'tests/test_v10_native_host_policy_import.py'
       - 'scripts/v10_state_transition.py'
