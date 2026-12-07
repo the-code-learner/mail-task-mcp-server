@@ -103,9 +103,14 @@ separate Core-private Broker path. Add:
 
 The strict trusted-host argument/owner/path checks and independent
 Ed25519 verification complete BEFORE creating the Core security DB.
-No MCP agent, plugin or WIT guest can supply these host flags or
-self-authorize a source signing key. `--stdio` and all other native
-host import modes are mutually exclusive.
+For a signed source with syntactically valid but nonexistent original
+account ID, exact existence is checked against the pinned original
+read-only MailAccountStore **after the new private Core opens**;
+the account is refused with ZERO signed batch and ZERO opt-out proof
+rows, even if an empty Core database was initialized. No MCP agent,
+plugin or WIT guest can supply these host flags or self-authorize
+a source signing key. `--stdio` and all other native host import
+modes are mutually exclusive.
 
 On the first imported batch, sequence MUST equal 1 and both previous
 SHA and cursor_before MUST be empty. A new accepted batch MUST:
