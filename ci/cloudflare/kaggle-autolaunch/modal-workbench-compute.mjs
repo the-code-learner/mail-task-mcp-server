@@ -205,11 +205,12 @@ const ALLRESERVES=[
  "(SELECT COALESCE(SUM(reserve_cost_cents),0) FROM compute_modal_workbench_jobs",
  " WHERE workspace_alias=? AND cycle=?) AS reserved"
 ].join(' ');
-export function chooseWorkbenchAccount(rows,{now=Date.now(),reserve,existing={}}={}){
+export function chooseWorkbenchAccount(rows,{now=Date.now(),reserve,existing={},sourceSha}={}){
+ if(!HEX40.test(sourceSha||''))fail('unapproved-source-for-account-selection');
  const cycle=cycleOf(now);
  const valid=(rows||[]).filter(a=>{
   const route=WORKBENCH_ROUTES[a?.alias],used=existing[a.alias]||0;
-  return route&&a.app_url===route.endpoint&&HEX40.test(a.approved_sha||'')&&
+  return route&&a.app_url===route.endpoint&&a.approved_sha===sourceSha&&
    a.eligible_from_cycle===route.cycle&&route.cycle<=cycle&&
    a.app_enabled===1&&a.app_verified===1&&
    a.workspace_enabled===1&&a.workspace_verified===1&&
@@ -316,7 +317,7 @@ export async function processWorkbenchQueue(env,{fetchFn=fetch,now=Date.now()}={
    catch{ /* missing one ledger must never admit that account */ }
   }
   const eligible=candidates.filter(a=>isInt(known[a.alias]));
-  const account=chooseWorkbenchAccount(eligible,{now,reserve,existing:known});
+  const account=chooseWorkbenchAccount(eligible,{now,reserve,existing:known,sourceSha:job.source_sha});
   if(!account){out.push({id:job.job_id,state:'NO_VERIFIED_CREDIT_OR_SOURCE'});continue;}
   const alias=account.alias,route=WORKBENCH_ROUTES[alias];
   const args=[alias,reserve,cycle,now,job.job_id,job.source_sha,job.spec_json,
