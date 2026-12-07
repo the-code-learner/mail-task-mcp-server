@@ -4,6 +4,7 @@
  * Host Worker polls this D1 queue from a Durable Object alarm. Modal is OFF.
  */
 import { fetchPinnedPrivateGitHubPython } from './github-app-source.mjs';
+import { validateModalCpuCanaryJob, submitModalSecondaryCanary, probeModalSecondary } from './modal-secondary-bridge.mjs';
 const GITHUB_RAW = 'https://raw.githubusercontent.com/';
 const KAGGLE_API = 'https://api.kaggle.com/v1/kernels.KernelsApiService/';
 const MAX_SOURCE = 128 * 1024;
@@ -31,12 +32,9 @@ export function validateComputeJob(job, project) {
     if (job.planned_gpu_seconds !== (job.profile === 't4' ? job.timeout_seconds : 0))
       invalid('kaggle-budget-mismatch');
   } else if (job.provider === 'modal' && job.profile === 'remote') {
-    if (job.planned_gpu_seconds !== 0 || project.allow_modal !== 1) invalid('modal-not-approved');
-    const url = allowedModalEndpoint(job.modal_endpoint);
-    if (!url) invalid('modal-untrusted-host');
-    const p = JSON.parse(job.modal_payload_json || '{}');
-    if (!p || Array.isArray(p) || typeof p !== 'object' || JSON.stringify(p).length > 4096)
-      invalid('modal-invalid-payload');
+    // Modal bridge is a single SHA-pinned CORTEX CPU canary, never a generic
+    // remote Python/GPU launcher. Reject any other D1-provided Modal payload.
+    validateModalCpuCanaryJob(job,project);
   } else invalid('unknown-provider-or-profile');
   return true;
 }
@@ -135,6 +133,8 @@ WHERE job_id=? AND state='QUEUED' AND
       WHERE modal_for_project.project_id=compute_jobs.project_id
       AND modal_for_project.provider='modal' AND modal_for_project.state IN ('RESERVED','SUBMITTED','RUNNING'))
     < (SELECT max_modal_jobs FROM compute_projects WHERE project_id=compute_jobs.project_id)
+    AND (SELECT enabled FROM compute_modal_workspaces WHERE alias='modal-secondary')=1
+    AND (SELECT bridge_verified FROM compute_modal_workspaces WHERE alias='modal-secondary')=1
   ))
   AND (provider <> 'kaggle' OR (
     (SELECT legacy_reserved_gpu_seconds FROM compute_global_budget WHERE id=1)
@@ -208,27 +208,9 @@ async function submitKaggle(job, project, source, env, fetchFn) {
 }
 
 async function submitModal(job, project, env, fetchFn) {
-  if (env.COMPUTE_MODAL_ENABLED !== '1' ||
-      typeof env.MODAL_PROXY_TOKEN_ID !== 'string' ||
-      typeof env.MODAL_PROXY_TOKEN_SECRET !== 'string')
-    throw new Error('modal-proxy-adapter-disabled');
-  const url=allowedModalEndpoint(job.modal_endpoint);
-  if (!url) throw new Error('modal-untrusted-host');
-  const p=JSON.parse(job.modal_payload_json || '{}');
-  const response=await fetchFn(url, {method:'POST',redirect:'manual',headers:{
-    'Modal-Key':env.MODAL_PROXY_TOKEN_ID,
-    'Modal-Secret':env.MODAL_PROXY_TOKEN_SECRET,
-    'Content-Type':'application/json',Accept:'application/json'},
-    body:JSON.stringify({project_id:job.project_id,job_id:job.job_id,
-      github_repo:project.github_repo,approved_sha:project.approved_sha,
-      source_path:job.source_path, payload:p}),
-    signal:AbortSignal.timeout(25000),
-  });
-  if (!response.ok) throw new Error('modal-http-'+response.status);
-  const result=await response.json();
-  if (!result || typeof result.job_id!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(result.job_id))
-    throw new Error('modal-no-async-job-receipt');
-  return {versionNumber:1,url:'modal:job:'+result.job_id};
+  // All Modal HTTP calls go only to the pinned secondary-workspace endpoint.
+  // Never send GitHub credentials or raw private source in the payload.
+  return submitModalSecondaryCanary(job,project,env,fetchFn);
 }
 
 /**
@@ -240,6 +222,10 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
   if (!env.JOBS_DB || typeof env.JOBS_DB.prepare !== 'function')
     return {state:'NO_COMPUTE_DB',processed:0};
   const db=env.JOBS_DB;
+  // One-time authenticated CPU-only bridge ping. This cannot submit a job:
+  // D1 workspace remains disabled until its evidence is checked externally.
+  try { await probeModalSecondary(env,{fetchFn,now}); }
+  catch { /* transient ping failure leaves quota gates shut */ }
   const r=await db.prepare(
     "SELECT j.*,p.github_repo,p.approved_sha AS project_sha,p.enabled,p.max_kaggle_gpu_seconds,"+
     "p.allow_modal,p.allow_internet FROM compute_jobs j JOIN compute_projects p "+
