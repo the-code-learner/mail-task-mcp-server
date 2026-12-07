@@ -44,6 +44,7 @@ from .v10_core_mail_drafts import NativeV10MailDrafts
 from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
 from .v10_core_mail_send_review import NativeV10MailSendReview
 from .v10_core_recipient_policy import NativeV10RecipientPolicy
+from .v10_core_imap_headers import NativeV10ImapHeaderRead
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -66,6 +67,7 @@ class NativeV10CoreSettings:
     rollback_rehearsal: Path | None = None
     pinned_manifest_sha256: str | None = None
     operator_mail_metadata_allowed: bool = False
+    operator_imap_exact_host: str | None = None
 
     def validate(self)->None:
         if (
@@ -78,6 +80,17 @@ class NativeV10CoreSettings:
             or not _ACTOR.fullmatch(self.principal_id)
             or self.principal_id.startswith("plugin:")
             or type(self.operator_mail_metadata_allowed) is not bool
+            or (
+                self.operator_imap_exact_host is not None
+                and (
+                    not self.operator_mail_metadata_allowed
+                    or not isinstance(self.operator_imap_exact_host,str)
+                    or not self.operator_imap_exact_host
+                    or len(self.operator_imap_exact_host)>253
+                    or self.operator_imap_exact_host!=self.operator_imap_exact_host.lower()
+                    or ":" in self.operator_imap_exact_host
+                )
+            )
             or not all(isinstance(x,Path) and x.is_absolute()
                        for x in (self.staged,self.candidate_environment,
                                  self.broker_db))
@@ -233,6 +246,14 @@ class NativeV10Core:
         self._caller=caller
         self._lock=threading.RLock()
         self.migrated=reader
+        # IMAP network I/O is opt-in AND pinned to one trusted original
+        # hostname. Nothing connects during Core boot. No SMTP client.
+        self.imap_headers=(
+            NativeV10ImapHeaderRead(
+                reader=reader,caller=caller,
+                operator_exact_host=settings.operator_imap_exact_host,
+            ) if settings.operator_imap_exact_host is not None else None
+        )
         # A local instance-global mail operator may prepare draft-only
         # mail in original private Core security storage. This never
         # opens a v9 mail constructor, SMTP socket, or automatic scheduler.
@@ -315,6 +336,8 @@ class NativeV10Core:
                 "explicit_host_recipient_policy_supported":
                     self.recipient_policy is not None,
                 "implicit_old_sent_contact_recipient_approval":False,
+                "explicit_imap_header_read_enabled":self.imap_headers is not None,
+                "imap_mail_body_download_enabled":False,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -378,6 +401,16 @@ class NativeV10Core:
         def postmaster_knowledge_get(item_id:str)->dict[str,Any]:
             """Read one own-project original memory/skill with bounded content."""
             return self.migrated.knowledge_get(item_id=item_id)
+
+        if self.imap_headers is not None:
+            @app.tool()
+            def postmaster_imap_recent_headers(
+                account_id:str,limit:int=10,
+            )->dict[str,Any]:
+                """Only EXAMINE + BODY.PEEK original inbox headers; no links or body."""
+                return self.imap_headers.recent_headers(
+                    account_id=account_id,limit=limit,
+                )
 
         if self.settings.operator_mail_metadata_allowed:
             @app.tool()
@@ -531,6 +564,10 @@ def main(argv:list[str]|None=None)->int:
         "--operator-mail-metadata",action="store_true",
         help="trusted local process owner explicitly allows GLOBAL mail metadata",
     )
+    parser.add_argument(
+        "--operator-imap-exact-host",
+        help="HOST-ONLY opt-in to a single original IMAP hostname for TLS read-only header lookup",
+    )
     parser.add_argument("--backup",type=Path)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--old-private-env",type=Path)
@@ -550,6 +587,7 @@ def main(argv:list[str]|None=None)->int:
             rollback_rehearsal=args.rollback_rehearsal,
             pinned_manifest_sha256=args.manifest_sha256,
             operator_mail_metadata_allowed=args.operator_mail_metadata,
+            operator_imap_exact_host=args.operator_imap_exact_host,
         ))
         if args.verify_only:
             print(json.dumps(boot.status(),sort_keys=True))

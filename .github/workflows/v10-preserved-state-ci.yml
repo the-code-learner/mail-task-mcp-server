@@ -11,6 +11,8 @@ on:
       - 'tests/test_v10_native_draft_hmac_migration.py'
       - 'src/postmaster/v10_core_recipient_policy.py'
       - 'tests/test_v10_native_recipient_policy.py'
+      - 'src/postmaster/v10_core_imap_headers.py'
+      - 'tests/test_v10_native_imap_headers.py'
       - 'scripts/v10_state_transition.py'
       - 'tests/test_v10_migration_safety.py'
       - 'tests/test_v10_state_transition.py'
@@ -168,6 +170,10 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_recipient_policy.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_recipient_policy.py' -v
+      - name: Exact-host TLS-only native original IMAP read-only PEEK headers and private Fernet compatibility
+        run: |
+          python -m py_compile src/postmaster/v10_core_imap_headers.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_imap_headers.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py

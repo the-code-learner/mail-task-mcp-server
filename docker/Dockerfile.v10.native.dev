@@ -33,6 +33,7 @@ COPY src/postmaster/v10_core_mail_drafts.py /app/src/postmaster/
 COPY src/postmaster/v10_core_legacy_mail_quarantine.py /app/src/postmaster/
 COPY src/postmaster/v10_core_mail_send_review.py /app/src/postmaster/
 COPY src/postmaster/v10_core_recipient_policy.py /app/src/postmaster/
+COPY src/postmaster/v10_core_imap_headers.py /app/src/postmaster/
 COPY src/postmaster/plugin_authority_ledger_v10.py /app/src/postmaster/
 COPY src/postmaster/plugin_core_origin_gate_v10.py /app/src/postmaster/
 COPY src/postmaster/plugin_permissions_v10.py /app/src/postmaster/
