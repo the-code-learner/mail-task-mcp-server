@@ -136,6 +136,10 @@ class NativeV10SuppressionRegistry:
         # bindings; this is attached only by the exact original Core
         # after all sealed original sources have been validated.
         self._historical_archive=None
+        # The original host alone can attach the separately
+        # HMAC-verified signed adapter source chain. NEVER a guest
+        # owner-grant or tool invocation.
+        self._signed_provider=None
         self._check()
         with broker._lock,broker._connect() as db:
             db.executescript("""
@@ -170,6 +174,21 @@ class NativeV10SuppressionRegistry:
                 "original global history guard cannot be replaced or delegated"
             )
         self._historical_archive=archive
+
+    def attach_signed_provider(self,ledger:object)->None:
+        from .v10_core_signed_provider_ledger import NativeV10SignedProviderLedger
+        if (
+            self._signed_provider is not None
+            or not isinstance(ledger,NativeV10SignedProviderLedger)
+            or ledger._registry is not self
+            or ledger._drafts is not self._drafts
+            or ledger._broker is not self._broker
+            or ledger._caller!=self._caller
+        ):
+            raise NativeV10SuppressionDenied(
+                "signed provider receipts cannot be delegated or replaced"
+            )
+        self._signed_provider=ledger
 
     def _check(self)->None:
         self._drafts._check()
@@ -620,6 +639,20 @@ class NativeV10SuppressionRegistry:
             historical=archive._evaluate_for_sender_in_tx(
                 db,account_id=account_id,recipients=recipients,
             )
+        # The owner-pinned offline adapter MAY contribute additional
+        # deny proofs, NEVER consent. Authenticate every signed batch
+        # and complete proof relationship in this exact draft/review
+        # snapshot before any local clearance can be reported.
+        if self._signed_provider is not None:
+            signed=self._signed_provider._evaluate_for_sender_in_tx(
+                db,account_id=account_id,
+            )
+        else:
+            signed={
+                "signed_provider_feed_count":0,
+                "signed_provider_feed_not_live_provider_auth":True,
+                "_projection_hmac":"",
+            }
         combined=local_blocks|historical["_historical_blocked_addresses"]
         blocked=sum(address in combined for address in recipients)
         # Exact old development v10 receipt bytes stay unchanged until
@@ -634,6 +667,16 @@ class NativeV10SuppressionRegistry:
                     "local_generation":generation,
                     "local_hmac":digest,
                     "original_history_hmac":historical["_projection_hmac"],
+                }),
+            )
+        if signed["_projection_hmac"]:
+            digest=self._drafts._review_hmac(
+                b"signed-provider-local-optout-review-composite-v1",
+                _bytes({
+                    "account_id":account_id,
+                    "local_generation":generation,
+                    "local_or_legacy_hmac":digest,
+                    "signed_feed_hmac":signed["_projection_hmac"],
                 }),
             )
         known_local=bool(
@@ -673,6 +716,10 @@ class NativeV10SuppressionRegistry:
                 "historical_binding_revision"
             ],
             "all_roles_checked_including_bcc":True,
+            "owner_pinned_signed_provider_feed_count":
+                signed["signed_provider_feed_count"],
+            "owner_pinned_adapter_is_not_authenticated_live_provider_api":True,
+            "external_provider_optouts_reconciled":False,
             "authoritative_optout_ingestion_complete":False,
             "suppression_policy_verified":False,
         }
