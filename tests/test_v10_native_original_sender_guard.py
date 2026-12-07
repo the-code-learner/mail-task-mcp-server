@@ -301,29 +301,35 @@ class NativeV10LargeV9SenderBindingTests(unittest.TestCase):
                 stopped_confirmed=True,
             )
 
-    def test_new_original_source_archive_revokes_complete_sender_mapping(self):
+    def test_changed_original_v9_snapshot_cannot_bypass_existing_mail_quarantine_pin(self):
         f=self.fixture
         self.assertEqual(f.cli().returncode,0)
         self.assertEqual(self.bind().returncode,0)
-        core=f.core()
-        draft=self.draft(core)
-        prepared=core.mail_send_review.prepare(
+        original=f.core()
+        draft=self.draft(original)
+        earlier=original.mail_send_review.prepare(
             draft_id=draft,expected_draft_revision=1,
-            idempotency_key="original-history-mapping-before-new-v9-snapshot",
+            idempotency_key="original-history-mapping-before-changed-v9-pin",
         )
-        self.assertTrue(core.suppression_registry.check_draft(
+        self.assertTrue(original.suppression_registry.check_draft(
             draft_id=draft,
         )["historical_archive_mapped_to_sender"])
         previous_sha=self.source_sha
-        previous_source_hmac=None
         with sqlite3.connect(f.private/"authority.sqlite") as db:
             previous_source_hmac=db.execute(
                 "SELECT manifest_hmac FROM v10_core_original_suppression_manifests "
                 "WHERE source_sha256=?",(previous_sha,),
             ).fetchone()[0]
-        # Independent offline second ORIGINAL v9 global source snapshot;
-        # the previous original source remains in the first pinned
-        # encrypted archive and cannot be overwritten by this import.
+            old_binding=db.execute(
+                "SELECT archive_manifest_hmac,binding_hmac "
+                "FROM v10_core_original_suppression_bindings"
+            ).fetchone()
+        # A second ORIGINAL v9 global backup is legitimate and may
+        # contain new suppress events. However the same native Core
+        # already pinned its prior original SMTP quarantine ledger to
+        # the previous FULL v9 manifest. The existing safety gate MUST
+        # NOT permit replacing that source in-place. A future explicit
+        # origin/rollback-aware transition protocol is required.
         original_v9_db=f.f.original.data/"email_analytics.db"
         db=sqlite3.connect(original_v9_db)
         try:
@@ -342,41 +348,56 @@ class NativeV10LargeV9SenderBindingTests(unittest.TestCase):
         finally:
             db.close()
         gc.collect()
-        f.resnapshot("v9-newly-discovered-global-history-source")
-        updated_sha=hashlib.sha256(
+        f.resnapshot("new-original-v9-source-must-stay-quarantined")
+        new_sha=hashlib.sha256(
             (f.f.stage/"data"/"email_analytics.db").read_bytes()
         ).hexdigest()
-        self.assertNotEqual(updated_sha,previous_sha)
-        new_archive=f.cli(
+        self.assertNotEqual(new_sha,previous_sha)
+        refused=f.cli(
             "--host-archive-legacy-suppression-pages",generation=1,
         )
-        self.assertEqual(new_archive.returncode,0,msg=new_archive.stderr)
-        self.assertEqual(json.loads(new_archive.stdout)["archive_generation"],2)
-        still=core.suppression_registry.check_draft(draft_id=draft)
-        self.assertFalse(still["historical_archive_mapped_to_sender"])
-        self.assertEqual(still["historical_archive_source_count"],2)
-        self.assertEqual(still["historical_archive_mapped_source_count"],1)
-        self.assertFalse(still["local_suppression_clear"])
-        self.assertFalse(core.mail_send_review.list()["requests"][0][
-            "local_suppression_snapshot_still_current"
-        ])
-        rebound=self.bind(generation=1,source_sha=updated_sha)
-        self.assertEqual(rebound.returncode,0,msg=rebound.stderr)
-        self.assertEqual(json.loads(rebound.stdout)["history_binding_generation"],2)
-        complete=f.core()
-        verified=complete.suppression_registry.check_draft(draft_id=draft)
-        self.assertTrue(verified["historical_archive_mapped_to_sender"])
-        self.assertEqual(verified["historical_archive_mapped_source_count"],2)
-        self.assertEqual(verified["historical_blocked_recipient_count"],3)
+        self.assertEqual(refused.returncode,2)
+        error=json.loads(refused.stderr)
+        self.assertEqual(
+            error["error_type"],"NativeV10LegacyMailHandoffDenied",
+        )
+        self.assertFalse(error["live_cutover_authorized"])
+        self.assertNotIn("later@safe.example",refused.stderr+refused.stdout)
+        # A new source cannot be attached without first being
+        # independently admitted by the old pin. No stale mapping
+        # or brand-new history is silently treated as complete.
+        refused_binding=self.bind(
+            generation=1,source_sha=new_sha,
+        )
+        self.assertEqual(refused_binding.returncode,2)
+        self.assertEqual(
+            json.loads(refused_binding.stderr)["error_type"],
+            "NativeV10LegacyMailHandoffDenied",
+        )
         with sqlite3.connect(f.private/"authority.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_original_suppression_manifests"
+            ).fetchone()[0],1)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_original_suppression_bindings"
+            ).fetchone()[0],1)
             self.assertEqual(db.execute(
                 "SELECT manifest_hmac FROM v10_core_original_suppression_manifests "
                 "WHERE source_sha256=?",(previous_sha,),
             ).fetchone()[0],previous_source_hmac)
             self.assertEqual(db.execute(
-                "SELECT COUNT(*) FROM v10_core_original_suppression_bindings"
-            ).fetchone()[0],2)
-        self.assertFalse(complete.status()["mail_send_enabled"])
+                "SELECT archive_manifest_hmac,binding_hmac "
+                "FROM v10_core_original_suppression_bindings"
+            ).fetchone(),old_binding)
+        # The existing reviewed original SOURCE stays byte-identical.
+        # It never authorizes contact or SMTP; a NEW original source
+        # must take a separately designed audited handoff path.
+        old=original.suppression_registry.check_draft(draft_id=draft)
+        self.assertTrue(old["historical_archive_mapped_to_sender"])
+        self.assertFalse(old["local_suppression_clear"])
+        self.assertEqual(earlier["request_id"],
+                         original.mail_send_review.list()["requests"][0]["request_id"])
+        self.assertFalse(original.status()["mail_send_enabled"])
         self.assertTrue(verify_backup(f.f.original.backup)["ok"])
 
 
