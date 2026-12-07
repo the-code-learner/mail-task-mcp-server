@@ -18,6 +18,7 @@ sys.path.insert(0,str(ROOT/"tests"))
 
 from postmaster.v10_core_standalone import NativeV10Core,NativeV10CoreSettings
 from postmaster.v10_core_suppression_registry import NativeV10SuppressionDenied
+from postmaster.v10_core_mail_drafts import NativeV10MailDraftDenied
 from postmaster.v10_core_mail_send_review import NativeV10MailReviewDenied
 from test_v10_full_real_app_upgrade_pipeline import CompleteOriginalStateToCandidateUpgrade
 from v10_migration_safety import verify_backup
@@ -228,6 +229,37 @@ class NativeV10OptOutEvidenceTests(unittest.TestCase):
                 destination=self.f.original.root/"invalid-corrupt-local-optout-snapshot",
                 stopped_confirmed=True,
             )
+
+    def test_missing_original_fernet_key_never_recreated_with_policy_only_or_optouts(self):
+        for kind in ("policy-only","optout-only"):
+            with self.subTest(kind=kind):
+                private=self.f.original.root/("missing-original-key-"+kind)
+                private.mkdir(mode=0o700)
+                original=self.core(private=private)
+                if kind=="policy-only":
+                    self.allow(original)
+                else:
+                    self.append(original)
+                key=private/"v10-mail-drafts-fernet.key"
+                self.assertTrue(key.is_file())
+                with sqlite3.connect(private/"authority.sqlite") as db:
+                    # Remove the old draft key-format marker to prove the
+                    # actual sealed recipient/opt-out row independently
+                    # prevents a new key even when there are ZERO drafts.
+                    self.assertEqual(db.execute(
+                        "SELECT COUNT(*) FROM v10_core_mail_drafts"
+                    ).fetchone()[0],0)
+                    db.execute("DELETE FROM v10_core_mail_draft_key_format")
+                key.unlink()
+                with self.assertRaises(NativeV10MailDraftDenied):
+                    self.core(private=private)
+                self.assertFalse(key.exists())
+                with sqlite3.connect(private/"authority.sqlite") as db:
+                    table=("v10_core_recipient_policy" if kind=="policy-only"
+                           else "v10_core_local_optouts")
+                    self.assertEqual(db.execute(
+                        "SELECT COUNT(*) FROM "+table
+                    ).fetchone()[0],1)
 
     def test_copying_sealed_optout_into_another_project_fails_scope_hmac(self):
         core=self.core()
