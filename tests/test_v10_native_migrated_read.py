@@ -68,17 +68,17 @@ class V10OriginalDomainReadonlyServices(unittest.TestCase):
         )
         fs.save_text(
             owner_id="original-owner",project_id="original-project",
-            filename="note.txt",text="Original project note: keep every byte",
+            filename="note.txt",content="Original project note: keep every byte",
             file_id="original-text-note-id",
         )
         fs.save_text(
             owner_id="different-owner",project_id="original-project",
-            filename="other-owner.txt",text="NOT AUTHORIZED OWNER",
+            filename="other-owner.txt",content="NOT AUTHORIZED OWNER",
             file_id="different-owner-file",
         )
         fs.save_text(
             owner_id="original-owner",project_id="different-project",
-            filename="other-project.txt",text="NOT AUTHORIZED PROJECT",
+            filename="other-project.txt",content="NOT AUTHORIZED PROJECT",
             file_id="different-project-file",
         )
         kn=KnowledgeStore(db_path=str(original.data/"knowledge.db"))
