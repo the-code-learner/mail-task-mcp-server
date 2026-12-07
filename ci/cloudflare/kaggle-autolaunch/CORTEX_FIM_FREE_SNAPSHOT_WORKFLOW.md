@@ -279,3 +279,31 @@ configurations**; it is not measured latency or full 24B trained quality.
 The fourth source-lock disk-streaming test is still independent and needs
 its own final `CPU_PROOF_VERIFIED` row, even though its source is based on
 the now-verified third snapshot.
+
+## Source streaming and full native four/eight-rank training gate
+
+The revised, bounded disk source `ba998d2dd426cc7f9838c940b8512e21f1f37618`
+was submitted by the existing Worker to the private Kaggle CPU notebook
+[mcp-cortex-fi-ci-ba998d2dd426](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-ba998d2dd426).
+Submission does not yet prove the new SHA-chunk disk/manifest/streaming
+Tiny source tests or matched cold restart; see its independent D1 proof.
+
+A *further* source revision on branch
+`research/native-2d-fsdp2-streaming-source-20261207` now integrates the
+same SHA-verified disk windows with the original
+`training/mhc_dp2ep2_native_checkpoint.py` true distributed trainer.
+Its existing source-original 4rank DP2EP2 shared FSDP2 E32 test performs
+uninterrupted RAM training versus 2-step disk-backed checkpoint plus
+fresh-rank 2-step disk restart. The independent 8rank DP1EP8 E32 test
+also does 3-step RAM versus 1+2-step disk cold optimizer/model restart.
+Both must refuse changed real Git upstream code before DCP deserialization
+and attain exact original model/optimizer and heldout SHA/CE equality.
+The original DCP fingerprint intentionally excludes loader implementation
+but includes immutable source bytes, so cross-reader cold resumption cannot
+mask data changes. The fixed 50-test Kaggle recipe will require both
+source-attested result fields before output.
+
+**Do not register the native distributed source snapshot as verified solely
+because earlier CPU Tiny source tests passed.** The next immutable SHA is
+reviewed independently and requires a separate Kaggle CPU receipt. Neither
+new work triggers GitHub Actions, a Modal allocation nor GPU reservations.
