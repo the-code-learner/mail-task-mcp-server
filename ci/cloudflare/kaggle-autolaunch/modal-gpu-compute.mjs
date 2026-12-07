@@ -4,7 +4,7 @@
  * Single global in-flight GPU job; UNCERTAIN never retries or refunds.
  * Prices: vendor USD/sec observed 2026-12-07; reserve 150% + $0.10 + 1c.
  */
-export const GPU_DEPLOY_SHA='77b1bec576075267bc96c3a44a2cf26de6424ad5';
+export const GPU_DEPLOY_SHA='1e4e0a8de57fc6886cf56c056a05aa67b01d4356';
 export const GPU_SOURCE_PATH='ci/modal/private_gpu_canary.py';
 export const GPU_PROOF_SCHEMA='cortex-private-modal-cuda-driver-v1';
 const MAX_JOB_CENTS=200,MAX_CYCLE_CENTS=2300,FRESH_MS=21600000;
@@ -17,12 +17,12 @@ export const GPU_RATES_USD_SEC=Object.freeze({
 });
 const ROUTES=Object.freeze({
  'modal-primary':Object.freeze({
-  endpoint:'https://the-code-learner--cortex-24b-modal-primary-gpu-bridge.us-east.modal.run',
-  app:'cortex-24b-modal-primary-gpu',key:'MODAL_PROXY_TOKEN_ID',
+  endpoint:'https://the-code-learner--cortex24b-gpu1-bridge.us-east.modal.run',
+  app:'cortex24b-gpu1',key:'MODAL_PROXY_TOKEN_ID',
   secret:'MODAL_PROXY_TOKEN_SECRET',cycle:'2027-01',priority:2}),
  'modal-secondary':Object.freeze({
-  endpoint:'https://andanotheroneandanotherone--cortex-24b-modal-secondary-gpu-bridge.us-east.modal.run',
-  app:'cortex-24b-modal-secondary-gpu',key:'MODAL_PROXY_TOKEN_ID_2',
+  endpoint:'https://andanotheroneandanotherone--cortex24b-gpu2-bridge.us-east.modal.run',
+  app:'cortex24b-gpu2',key:'MODAL_PROXY_TOKEN_ID_2',
   secret:'MODAL_PROXY_TOKEN_SECRET_2',cycle:'2026-12',priority:1})
 });
 export function modalGpuRoutes(){return ROUTES;}
