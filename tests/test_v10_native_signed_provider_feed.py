@@ -352,7 +352,9 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
         broken=(
             {"actor_id":"another-owner"},
             {"project_id":"other-project"},
-            {"account_id":"arbitrary-third-party-account"},
+            # A syntactically valid but nonexistent original sender is
+            # resolved by the original READ-ONLY mail account index only
+            # AFTER Core boot; it has a separate zero-proof test below.
             {"events":[{**base["events"][0],"kind":"resubscribe"}]},
             {"events":[{**base["events"][0],"kind":"open"}]},
             {"events":[base["events"][0],base["events"][0]]},
@@ -375,6 +377,27 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
                 self.assert_no_secrets(failed.stdout+failed.stderr)
                 self.assertFalse((self.old.private/"authority.sqlite").exists())
         self.write(payload=base)
+
+    def test_unknown_original_sender_rejected_with_zero_signed_or_optout_writes(self):
+        # The signed file is structurally valid and cryptographically
+        # authenticated: source account existence must be proved from
+        # the pinned original v9 MailAccountStore, which occurs only
+        # after creating a private new Core Broker. It must still be
+        # impossible to write any batch or recipient evidence.
+        self.payload["account_id"]="arbitrary-third-party-account"
+        self.write()
+        refused=self.cli()
+        self.assertEqual(refused.returncode,2)
+        self.assert_no_secrets(refused.stdout+refused.stderr)
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_signed_provider_batches"
+            ).fetchone()[0],0)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_local_optouts"
+            ).fetchone()[0],0)
+        self.assertFalse(self.old.core().status()["mail_send_enabled"])
+        self.assertTrue(verify_backup(self.old.f.original.backup)["ok"])
 
     def test_full_registry_refuses_partial_signed_batch_without_losing_old_proofs(self):
         core=self.old.core()
