@@ -203,3 +203,32 @@ alone is PASS: only the independent matching
 `compute_kaggle_ci_proofs.state=CPU_PROOF_VERIFIED` is acceptance. Do not
 resubmit a provider-unknown job or modify the approved SHA of an active
 snapshot.
+
+## Source-pinned neural results and disk-streaming fourth snapshot
+
+- **Verified** original cached decoder source
+  `c3250f77d5f3bab5edf2b2f61eccf2018c41cff4`: 50 real Kaggle CPU tests,
+  receipt `compute_kaggle_ci_proofs.state=CPU_PROOF_VERIFIED`, SHA-256
+  `5d7a8a2589d2015b05284d4c964ffe9a948aa537bd48e0cbcd220a24d5f77d55`.
+  This covers actual mHC/KDA/TopK PyTorch cached generation and two real
+  upstream-repository heldout 8-step source FIM seeds. It does NOT prove
+  per-emission full-prefix cache parity, which is an additional newer gate.
+- Third per-token cache gate source `b23bfdffa2cb40a49b0e91cdc5f29fbfff6af652`,
+  Kaggle job `cortex-fi-ci-b23bfdffa2cb`, was running at this update.
+  Do not promote its source-level new parity claims until proven independently.
+- **New P0-B disk-backed read-verified code corpus source**
+  `f1ebc8545eb757aaf1ad4e9c08a02c05b6537792`, research branch
+  `research/native-verified-streaming-corpus-20261207`:
+  new `training/verified_code_streaming.py` stores only SHA-256 file-chunk
+  indices and reads source windows by POSIX `pread`, preserving historical
+  repository-split/manifest IDs and exact seeded FIM/LM coordinates.
+  The existing Kaggle 50-case public-code suite now checks in-memory/disk
+  sample parity, mutation failure and real source Tiny train+MTP+AdamW
+  optimizer cold resume with streaming seed 2028. New D1 project
+  `cortex-fi-f1ebc8545eb7`, job `cortex-fi-ci-f1ebc8545eb7` queued
+  with zero GPU seconds, source-only GitHub SHA, delayed initial admission
+  to limit overlap. **The new source does not have a proof yet.**
+- No new Cloudflare Worker deploy, encrypted binding modification, public
+  endpoint, Modal spend or GitHub Actions was necessary for either new
+  source-only snapshot. For exact details and limits see
+  [disk corpus research dossier](https://github.com/the-code-learner/CORTEX/blob/research/native-verified-streaming-corpus-20261207/docs/CORTEX_NATIVE_VERIFIED_DISK_STREAMING_CORPUS_20261207.md).
