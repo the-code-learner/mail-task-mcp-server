@@ -219,6 +219,7 @@ class NativeV10MailDrafts:
                 material,b"postmaster-v10-private-review-key-v1",
                 hashlib.sha256,
             ).digest()
+            self._migrate_original_idempotency_keys_if_needed()
         except (OSError,ValueError) as exc:
             raise NativeV10MailDraftDenied(
                 "encrypted draft key unavailable; restore previous key"
@@ -241,6 +242,72 @@ class NativeV10MailDrafts:
             b"postmaster-v10-review-v1\x00"+domain+b"\x00"+raw,
             hashlib.sha256,
         ).hexdigest()
+
+    def _migrate_original_idempotency_keys_if_needed(self)->None:
+        """One-time lossless schema-tagged native draft key privacy upgrade.
+
+        Earlier DEVELOPMENT v10 draft prototypes stored client-provided
+        idempotency keys in a plaintext SQLite column. The immutable
+        sender/draft identity, complete Fernet ciphertext and revision
+        must NEVER change. For an existing draft table with no schema
+        marker, transform ONLY the key column into keyed HMACs under one
+        original Core Broker BEGIN IMMEDIATE transaction. A singleton
+        schema marker records completion atomically with the changes;
+        never interpret a guessed h1: key value as already migrated.
+        """
+        with self._broker._lock,self._broker._connect() as db:
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS v10_core_mail_draft_key_format (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    version INTEGER NOT NULL CHECK(version=1)
+                )
+            """)
+            markers=db.execute(
+                "SELECT id,version FROM v10_core_mail_draft_key_format"
+            ).fetchall()
+            if not markers:
+                records=db.execute(
+                    "SELECT id,idempotency_key FROM v10_core_mail_drafts"
+                ).fetchall()
+                for record in records:
+                    original=record["idempotency_key"]
+                    if (
+                        not isinstance(original,str)
+                        or not _KEY.fullmatch(original)
+                        or re.fullmatch(r"h1:[0-9a-f]{64}",original)
+                    ):
+                        raise NativeV10MailDraftDenied(
+                            "original native draft idempotency key invalid"
+                        )
+                    encrypted_hash="h1:"+self._review_hmac(
+                        b"draft-client-idempotency",original.encode("utf-8"),
+                    )
+                    db.execute(
+                        "UPDATE v10_core_mail_drafts SET idempotency_key=? "
+                        "WHERE id=? AND idempotency_key=?",
+                        (encrypted_hash,record["id"],original),
+                    )
+                db.execute(
+                    "INSERT INTO v10_core_mail_draft_key_format(id,version) "
+                    "VALUES(1,1)"
+                )
+            elif len(markers)!=1 or markers[0]["id"]!=1 or markers[0]["version"]!=1:
+                raise NativeV10MailDraftDenied(
+                    "unrecognized original private draft key format"
+                )
+            for item in db.execute(
+                "SELECT idempotency_key FROM v10_core_mail_drafts"
+            ):
+                stored=item["idempotency_key"]
+                if (
+                    not isinstance(stored,str)
+                    or not re.fullmatch(r"h1:[0-9a-f]{64}",stored)
+                ):
+                    raise NativeV10MailDraftDenied(
+                        "native draft idempotency must be HMAC protected"
+                    )
 
     def _load(self,row:sqlite3.Row)->dict:
         try:
@@ -307,12 +374,16 @@ class NativeV10MailDrafts:
         self._reader.assert_mail_account_for_draft(account_id)
         plaintext=_bytes(payload)
         digest=hashlib.sha256(plaintext).hexdigest()
+        private_idempotency="h1:"+self._review_hmac(
+            b"draft-client-idempotency",
+            idempotency_key.encode("utf-8"),
+        )
         with self._broker._lock,self._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing=db.execute(
                 "SELECT * FROM v10_core_mail_drafts "
                 "WHERE tenant_id=? AND owner_id=? AND idempotency_key=?",
-                (self._caller.tenant_id,self._caller.principal_id,idempotency_key),
+                (self._caller.tenant_id,self._caller.principal_id,private_idempotency),
             ).fetchone()
             if existing is not None:
                 if existing["state"]!="draft" or existing["payload_sha256"]!=digest:
@@ -338,7 +409,7 @@ class NativeV10MailDrafts:
                 " VALUES(?,?,?,?,?,?,'draft',1,?,?)",
                 (
                     draft_id,self._caller.principal_id,self._caller.tenant_id,
-                    idempotency_key,digest,self._cipher.encrypt(plaintext),
+                    private_idempotency,digest,self._cipher.encrypt(plaintext),
                     now,now,
                 ),
             )
