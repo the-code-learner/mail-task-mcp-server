@@ -340,8 +340,24 @@ export async function pollComputeKaggleJobs(env,{fetchFn=fetch,now=Date.now()}={
       });
       if(!r.ok)continue;
       const status=(await r.json()).status;
-      const state=status==='COMPLETE'?'COMPLETE':status==='ERROR'?'FAILED':
-        status==='RUNNING'?'RUNNING':null;
+      // Kaggle returns either bare statuses or KernelWorkerStatus-prefixed
+      // enum strings. The old exact-only comparison could leave a terminal
+      // T4 job stuck SUBMITTED forever with no checked evidence.
+      const phase=typeof status==='string' && status.startsWith('KernelWorkerStatus.')
+        ? status.slice('KernelWorkerStatus.'.length) : status;
+      const safePhase=['QUEUED','PREPARING','PENDING','RUNNING',
+        'COMPLETE','ERROR','CANCELLED'].includes(phase) ? phase : 'UNKNOWN';
+      // Read-only provider telemetry. Does not resubmit, refund, retry GPU
+      // or rely on GitHub Actions for status normalization.
+      await db.prepare(
+        'INSERT INTO compute_kaggle_provider_phases '+
+        '(job_id,provider_phase,checked_ms,observation_count) VALUES (?,?,?,1) '+
+        'ON CONFLICT(job_id) DO UPDATE SET provider_phase=excluded.provider_phase,'+
+        'checked_ms=excluded.checked_ms,observation_count=observation_count+1'
+      ).bind(entry.job_id,safePhase,now).run();
+      const state=phase==='COMPLETE'?'COMPLETE':
+        phase==='ERROR'||phase==='CANCELLED'?'FAILED':
+        phase==='RUNNING'?'RUNNING':null;
       if (!state)continue;
       const x=await db.prepare(
         "UPDATE compute_jobs SET state=?, finished_ms=? " +
