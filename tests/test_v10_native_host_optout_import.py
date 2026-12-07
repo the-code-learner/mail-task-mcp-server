@@ -175,14 +175,25 @@ class NativeV10HostOptOutCLIImportTests(unittest.TestCase):
         for kwargs in (
             {"confirmed":False},
             {"operator":False},
-            {"generation":8},
             {"extra":("--operator-imap-exact-host","imap.example.test")},
         ):
             with self.subTest(kwargs=kwargs):
                 rejected=self.cli(**kwargs)
                 self.assertEqual(rejected.returncode,2)
                 self.assertNotIn("hidden@safe.example",rejected.stderr)
-        self.assertFalse((self.private/"authority.sqlite").exists())
+                # Invalid operator or mutually exclusive IMAP modes
+                # must never construct the security Broker.
+                self.assertFalse((self.private/"authority.sqlite").exists())
+        stale=self.cli(generation=8)
+        self.assertEqual(stale.returncode,2)
+        # A stale compare-and-swap is necessarily checked against the
+        # durable NEW Broker transaction after it opens. The DB may be
+        # created, but no evidence generation or partial rows may be
+        # installed. This is not a pre-boot file/permission failure.
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_local_optouts"
+            ).fetchone()[0],0)
         self.assertEqual(self.cli().returncode,0)
         self.payload["blocked_emails"]=["another@safe.example"]
         self.payload["evidence_ref"]="new-independent-optout-event-2026-1208"
