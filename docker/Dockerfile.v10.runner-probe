@@ -1,0 +1,10 @@
+# THROWAWAY Rust Runner smoke image ONLY, not a released v10 image.
+# Runtime ABI matches Ubuntu 24.04 GitHub-hosted CI binary build.
+# Build context MUST contain only the trusted, compiled runner binary.
+FROM ubuntu:24.04
+LABEL org.opencontainers.image.title="Postmaster v10 Rust Runner disposable smoke"
+LABEL org.opencontainers.image.version="development-only"
+WORKDIR /
+COPY --chmod=0555 runner /usr/local/bin/postmaster-plugin-runner
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/postmaster-plugin-runner"]

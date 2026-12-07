@@ -52,6 +52,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_strict_signed_runner_profile.py' -v
           python -m unittest discover -s tests -p 'test_v10_linux_cgroup_admission.py' -v
           python -m unittest discover -s tests -p 'test_v10_cgroup_stage_abort.py' -v
+      - name: Ensure signed Runner OCI image and smoke deny privilege escalation
+        run: python -m unittest discover -s tests -p 'test_v10_runner_oci_smoke.py' -v
       - name: Disposable OCI source policy (not production approval)
         run: |
           python -m unittest discover -s tests -p 'test_v10_oci_candidate_hardening.py' -v
@@ -105,6 +107,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
           python -m unittest discover -s tests -p 'test_v10_runner_real_ipc.py' -v
           python -m unittest discover -s tests -p 'test_v10_signed_upgrade_supervised_runner.py' -v
+      - name: Portable signed Rust Runner inside locked-down, nonroot OCI
+        run: python scripts/v10_runner_oci_smoke.py --runner plugin-runner/target/debug/postmaster-plugin-runner --dockerfile docker/Dockerfile.v10.runner-probe
       - name: Production startup must remain opt-in
         run: |
           if plugin-runner/target/debug/postmaster-plugin-runner; then
