@@ -22,6 +22,33 @@ ACCOUNT_KEYS = frozenset({"MAIL_ACCOUNTS_DB_PATH","MAIL_ACCOUNTS_KEY_PATH"})
 STORE_KEYS = frozenset({"FILE_STORE_DB_PATH","FILE_STORE_ROOT"})
 ANALYTICS_KEYS = frozenset({"EMAIL_ANALYTICS_DB_PATH","EMAIL_ANALYTICS_KEY_PATH"})
 
+# These are the ACTUAL v9 runtime defaults from account_store.py,
+# email_analytics.py and file_store.py, not inferred filename variants.
+# Their correspondence to the real source is enforced by CI AST tests.
+LEGACY_DEFAULTS = {
+    "MAIL_ACCOUNTS_DB_PATH": b"/data/mail_accounts.db",
+    "MAIL_ACCOUNTS_KEY_PATH": b"/data/mail_accounts.key",
+    "FILE_STORE_DB_PATH": b"/data/files.db",
+    "FILE_STORE_ROOT": b"/data/files",
+    "EMAIL_ANALYTICS_DB_PATH": b"/data/email_analytics.db",
+    "EMAIL_ANALYTICS_KEY_PATH": b"/data/email_analytics.key",
+    "SCHEDULER_DB_PATH": b"/data/scheduler.db",
+}
+
+
+def _refuse_shadowed_default(
+    data_root: Path, configured_db: Path, candidates: tuple[str, ...],
+) -> None:
+    """Never claim an empty custom DB while a real default store was skipped."""
+    if configured_db.exists():
+        return
+    for name in candidates:
+        candidate = data_root / name
+        if candidate != configured_db and candidate.exists():
+            raise V10DataAuditDenied(
+                "configured application store unavailable but legacy default data remains"
+            )
+
 
 def _path_on_staged_data(
     old: dict[str,bytes], proposed: dict[str,bytes], key: str,
@@ -134,36 +161,42 @@ def audit_configured_application_stores(
     files_count=0
     tracking_verified=False
     if ACCOUNT_KEYS & old.keys():
-        accounts_present,token_count=_mail_account_tokens(
-            _path_on_staged_data(
-                old,proposed,"MAIL_ACCOUNTS_DB_PATH",
-                b"/data/mail-accounts.db",data_root,
-            ),
-            _path_on_staged_data(
-                old,proposed,"MAIL_ACCOUNTS_KEY_PATH",
-                b"/data/mail-accounts.key",data_root,
-            ),
+        account_db=_path_on_staged_data(
+            old,proposed,"MAIL_ACCOUNTS_DB_PATH",
+            LEGACY_DEFAULTS["MAIL_ACCOUNTS_DB_PATH"],data_root,
         )
+        account_key=_path_on_staged_data(
+            old,proposed,"MAIL_ACCOUNTS_KEY_PATH",
+            LEGACY_DEFAULTS["MAIL_ACCOUNTS_KEY_PATH"],data_root,
+        )
+        _refuse_shadowed_default(
+            data_root,account_db,("mail_accounts.db","mail-accounts.db"),
+        )
+        accounts_present,token_count=_mail_account_tokens(account_db,account_key)
     if STORE_KEYS & old.keys():
-        files_present,files_count=_stored_file_references(
-            _path_on_staged_data(
-                old,proposed,"FILE_STORE_DB_PATH",b"/data/files.db",data_root,
-            ),
-            _path_on_staged_data(
-                old,proposed,"FILE_STORE_ROOT",b"/data/files",data_root,
-            ),
+        files_db=_path_on_staged_data(
+            old,proposed,"FILE_STORE_DB_PATH",
+            LEGACY_DEFAULTS["FILE_STORE_DB_PATH"],data_root,
         )
+        files_root=_path_on_staged_data(
+            old,proposed,"FILE_STORE_ROOT",
+            LEGACY_DEFAULTS["FILE_STORE_ROOT"],data_root,
+        )
+        _refuse_shadowed_default(data_root,files_db,("files.db",))
+        files_present,files_count=_stored_file_references(files_db,files_root)
     if ANALYTICS_KEYS & old.keys():
-        tracking_verified=_analytics_key(
-            _path_on_staged_data(
-                old,proposed,"EMAIL_ANALYTICS_DB_PATH",
-                b"/data/email-analytics.db",data_root,
-            ),
-            _path_on_staged_data(
-                old,proposed,"EMAIL_ANALYTICS_KEY_PATH",
-                b"/data/email-analytics.key",data_root,
-            ),
+        tracking_db=_path_on_staged_data(
+            old,proposed,"EMAIL_ANALYTICS_DB_PATH",
+            LEGACY_DEFAULTS["EMAIL_ANALYTICS_DB_PATH"],data_root,
         )
+        tracking_key=_path_on_staged_data(
+            old,proposed,"EMAIL_ANALYTICS_KEY_PATH",
+            LEGACY_DEFAULTS["EMAIL_ANALYTICS_KEY_PATH"],data_root,
+        )
+        _refuse_shadowed_default(
+            data_root,tracking_db,("email_analytics.db","email-analytics.db"),
+        )
+        tracking_verified=_analytics_key(tracking_db,tracking_key)
     return {
         "ok":True,
         "configured_account_store_present":accounts_present,

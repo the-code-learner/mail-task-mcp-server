@@ -36,6 +36,7 @@ class PrivateExternalConfigurationPreservation(unittest.TestCase):
             "ENABLE_SEND=false\n"
             "SCHEDULER_DB_PATH=/data/scheduler.db\n"
             "FILE_STORE_ROOT=/data/files\n"
+            "MAIL_ACCOUNTS_DB_PATH=/data/mail-accounts.db\n"
             "MAIL_ACCOUNTS_KEY_PATH=/data/mail-accounts.key\n"
         )
         self.new_values=(
@@ -48,6 +49,7 @@ class PrivateExternalConfigurationPreservation(unittest.TestCase):
             "ENABLE_SEND=false\n"
             "SCHEDULER_DB_PATH=/data/scheduler.db\n"
             "FILE_STORE_ROOT=/data/files\n"
+            "MAIL_ACCOUNTS_DB_PATH=/data/mail-accounts.db\n"
             "MAIL_ACCOUNTS_KEY_PATH=/data/mail-accounts.key\n"
             "POSTMASTER_V10_PLUGIN_SDK_LEVEL=1\n"
         )
