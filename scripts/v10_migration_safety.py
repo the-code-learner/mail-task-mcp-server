@@ -133,6 +133,72 @@ def _sqlite_details(path: Path) -> dict:
         conn.close()
 
 
+def _logical_sql_digest(path: Path) -> str:
+    """Full logical SQLite dump from a read-only WAL-aware snapshot.
+
+    Compare the *rows* across pre/post offline inventory; SQLite may
+    checkpoint or add/remove its own WAL/SHM sidecars during read-only
+    verification even if Postmaster has no writers. Raw DB page hashes
+    are not stable under such internal maintenance. Read-only mode
+    honors committed WAL transactions; immutable=1 would silently skip
+    uncheckpointed WAL and is therefore forbidden for SOURCE databases.
+    """
+    uri = "file:" + str(path.resolve()).replace("?", "%3F").replace("#", "%23") + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True, timeout=5)
+    digest = hashlib.sha256()
+    try:
+        con.execute("BEGIN")
+        try:
+            if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise MigrationSafetyError("legacy SQLite source integrity failed")
+            for statement in con.iterdump():
+                digest.update(statement.encode("utf-8"))
+                digest.update(b"\x00")
+        finally:
+            con.rollback()
+    finally:
+        con.close()
+    return digest.hexdigest()
+
+
+def _logical_source_invariant(before: list[dict], after: list[dict]) -> None:
+    def canonical(records):
+        found = {}
+        dbpaths = {
+            (r["scope"],r["path"])
+            for r in records if r["kind"]=="sqlite"
+        }
+        for item in records:
+            scope,relative,kind=item["scope"],item["path"],item["kind"]
+            if kind=="sqlite_sidecar":
+                if not any(
+                    (scope,relative[:-len(suffix)]) in dbpaths
+                    for suffix in SIDECAR_SUFFIXES
+                    if relative.lower().endswith(suffix)
+                ):
+                    raise MigrationSafetyError(
+                        "orphaned unaccounted SQLite journal/sidecar file"
+                    )
+                # Only a self-consistent DB logical backup can preserve
+                # WAL state. Sidecars are not independent user files.
+                continue
+            key=(scope,relative)
+            if key in found:
+                raise MigrationSafetyError("duplicate legacy source file identity")
+            if kind=="sqlite":
+                # Source pages and physical DB size are not semantic state;
+                # every table+row, original schema and file mode ARE.
+                found[key] = {k:v for k,v in item.items()
+                              if k not in ("sha256","bytes")}
+            else:
+                found[key]=item
+        return found
+    if canonical(before)!=canonical(after):
+        raise MigrationSafetyError(
+            "legacy logical records or non-DB files changed during offline backup"
+        )
+
+
 def inventory(roots: dict[str, Path]) -> tuple[list[dict], dict]:
     _paths(roots)
     records: list[dict] = []
@@ -174,6 +240,7 @@ def inventory(roots: dict[str, Path]) -> tuple[list[dict], dict]:
                 item["link_target"] = target_relative
             if kind == "sqlite":
                 item.update(_sqlite_details(path))
+                item["logical_sha256"]=_logical_sql_digest(path)
             records.append(item)
             counts["files"] += 1
             counts["bytes"] += size
@@ -273,10 +340,8 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
         # if a stray writer raced us, do NOT issue a success manifest.
         after_source, after_counts = inventory(roots)
         after_dirs = _directory_inventory(roots)
-        if (
-            after_source != source or after_counts != counts
-            or after_dirs != source_dirs
-        ):
+        _logical_source_invariant(source,after_source)
+        if after_dirs != source_dirs:
             raise MigrationSafetyError(
                 "legacy source files or directories changed during offline backup"
             )
@@ -285,7 +350,7 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
         if expected != actual:
             raise MigrationSafetyError("backup file inventory mismatch")
         metadata = {
-            "format_version": 2,
+            "format_version": 3,
             # The explicit source roots prove an existing-but-empty code
             # volume was inventoried, not silently omitted. File-only
             # manifests cannot represent such valid legacy installations.
@@ -322,10 +387,10 @@ def verify_backup(destination: Path) -> dict:
     if metadata_path.is_symlink() or not metadata_path.is_file():
         raise MigrationSafetyError("missing or unsafe backup manifest")
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    if metadata.get("format_version") != 2:
-        # Legacy file-only snapshots cannot prove preservation of empty
-        # folders or their permissions. Recreate an offline v2 backup.
-        raise MigrationSafetyError("complete version-2 backup required")
+    if metadata.get("format_version") != 3:
+        # Earlier snapshots cannot prove SQLite WAL-aware before/after
+        # logical content parity and full directory preservation.
+        raise MigrationSafetyError("complete version-3 backup required")
     manifest = metadata.get("backup_manifest")
     if not isinstance(manifest, list):
         raise MigrationSafetyError("invalid backup manifest")
@@ -369,8 +434,13 @@ def verify_backup(destination: Path) -> dict:
             raise MigrationSafetyError("original POSIX file permission bits lost")
         if entry["kind"] != "sqlite" and entry["sha256"] != prev["sha256"]:
             raise MigrationSafetyError("non-DB backup mismatch")
-        if entry["kind"] == "sqlite" and entry["table_count"] != prev["table_count"]:
-            raise MigrationSafetyError("database table count mismatch")
+        if entry["kind"] == "sqlite":
+            if (entry["table_count"] != prev["table_count"]
+                or not entry.get("logical_sha256")
+                or entry["logical_sha256"] != prev.get("logical_sha256")):
+                raise MigrationSafetyError(
+                    "SQLite logical rows/schema changed during offline snapshot"
+                )
     return {"ok": True, "verified_files": counts["files"],
             "verified_databases": counts["sqlite_databases"],
             "verified_bytes": counts["bytes"],
