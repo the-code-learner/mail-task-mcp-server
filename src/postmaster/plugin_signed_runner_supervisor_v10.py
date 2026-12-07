@@ -87,7 +87,14 @@ class CoreSignedRunnerSupervisor:
                     generation=install.generation,
                 )
             ):
-                return True
+                try:
+                    # An isolated worker can become unsafe while still alive.
+                    # Never report it as healthy based only on process.poll().
+                    install.runner.assert_strict_kernel_isolation_by_host()
+                except SignedWasmPackageDenied:
+                    pass
+                else:
+                    return True
             self._watched.pop(key,None)
             # If a newer generation took over, never disable or retire it.
             if self.authority.is_active_installation(
@@ -159,6 +166,10 @@ class SupervisedRunnerMultiServiceClient(RunnerMultiServiceClient):
         super().__init__(
             install.runner.path,
             expected_runner_uid=install.runner.uid,
+            trusted_core_preflight=(
+                install.runner.assert_strict_kernel_isolation_by_host
+                if install.runner.strict_isolation else None
+            ),
         )
         self._install=install
         self._supervisor=supervisor
@@ -168,7 +179,7 @@ class SupervisedRunnerMultiServiceClient(RunnerMultiServiceClient):
             raise RunnerIPCRejected("signed WASM worker unavailable")
         try:
             return super().invoke_versioned(*args,**kwargs)
-        except (RunnerIPCError,RunnerIPCRejected):
+        except (RunnerIPCError,RunnerIPCRejected,SignedWasmPackageDenied):
             # A denied WIT grant normally raises SurfaceDenied, which is not
             # treated as a process failure. Invalid IPC/transports fail closed.
             self._supervisor._quarantine_by_host(self._install)

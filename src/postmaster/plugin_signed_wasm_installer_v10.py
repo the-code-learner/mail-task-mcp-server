@@ -59,14 +59,51 @@ class SignedExternalRunnerSession:
     process: subprocess.Popen = field(repr=False)
     cgroup_admission: CoreLinuxCgroupV2Admission | None = field(default=None,repr=False)
     cgroup_directory: Path | None = field(default=None,repr=False)
+    strict_isolation: bool = False
+    original_core_pid: int | None = None
     _stop_lock: threading.RLock = field(default_factory=threading.RLock,repr=False)
     _closed: bool = field(default=False,repr=False)
+
+    def assert_strict_kernel_isolation_by_host(self) -> None:
+        """Recheck strict OS confinement before each host-issued WIT call.
+
+        A previously verified cgroup/namespace can be lost after installation.
+        Such an installation is no longer authorized to receive Core data.
+        This guard is Core-owned, not a guest-granted capability.
+        """
+        if not self.strict_isolation:
+            return
+        if (
+            self._closed or self.process.poll() is not None
+            or self.original_core_pid != os.getpid()
+            or self.cgroup_admission is None
+            or self.cgroup_directory is None
+        ):
+            raise SignedWasmPackageDenied(
+                "strict signed Runner original Core isolation session invalid"
+            )
+        attest_strict_worker_kernel_by_host(
+            child_pid=self.process.pid,
+            core_pid=self.original_core_pid,
+            core_uid=os.getuid(), core_gid=os.getgid(),
+            cgroup_directory=self.cgroup_directory,
+            cgroup_budget=self.cgroup_admission.budget,
+        )
+        if self.process.poll() is not None:
+            raise SignedWasmPackageDenied(
+                "strict signed Runner exited during live kernel recheck"
+            )
 
     def client(self) -> RunnerMultiServiceClient:
         if self.process.poll() is not None:
             raise SurfaceDenied("external Wasmtime process terminated")
+        self.assert_strict_kernel_isolation_by_host()
         return RunnerMultiServiceClient(
             self.path, expected_runner_uid=self.uid,
+            trusted_core_preflight=(
+                self.assert_strict_kernel_isolation_by_host
+                if self.strict_isolation else None
+            ),
         )
 
     def flex_client(self):
@@ -74,8 +111,13 @@ class SignedExternalRunnerSession:
         from .plugin_runner_flex_ipc_v10 import RunnerFlexibleServiceClient
         if self.process.poll() is not None:
             raise SurfaceDenied("external Wasmtime process terminated")
+        self.assert_strict_kernel_isolation_by_host()
         return RunnerFlexibleServiceClient(
             self.path,expected_runner_uid=self.uid,
+            trusted_core_preflight=(
+                self.assert_strict_kernel_isolation_by_host
+                if self.strict_isolation else None
+            ),
         )
 
     def stop(self) -> None:
@@ -370,6 +412,8 @@ class CoreSignedExternalRunnerLauncher:
             return SignedExternalRunnerSession(
                 verified.artifact, generation, socket_path, uid, proc,
                 self._cgroup_admission, cgroup_directory,
+                strict_isolation=self._strict_isolation,
+                original_core_pid=(os.getpid() if self._strict_isolation else None),
             )
         except Exception as exc:
             if proc.poll() is None:

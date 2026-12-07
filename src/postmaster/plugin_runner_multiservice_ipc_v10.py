@@ -32,7 +32,10 @@ def _hex_id(value: object) -> bool:
 class RunnerMultiServiceClient:
     """Trusted Core one-shot transport for two *distinct* guest WIT services."""
 
-    def __init__(self, path: Path, *, expected_runner_uid: int) -> None:
+    def __init__(
+        self, path: Path, *, expected_runner_uid: int,
+        trusted_core_preflight: Callable[[], None] | None = None,
+    ) -> None:
         self.path = Path(path)
         if (
             not self.path.is_absolute()
@@ -40,7 +43,14 @@ class RunnerMultiServiceClient:
             or expected_runner_uid <= 0
         ):
             raise ValueError("absolute socket path and trusted nonroot peer required")
+        if trusted_core_preflight is not None and not callable(trusted_core_preflight):
+            raise TypeError("trusted Core Runner kernel preflight must be callable")
         self.expected_runner_uid = expected_runner_uid
+        self._trusted_core_preflight = trusted_core_preflight
+
+    def _assert_live_core_boundary(self) -> None:
+        if self._trusted_core_preflight is not None:
+            self._trusted_core_preflight()
 
     def invoke(
         self, identity: VerifiedArtifact, *,
@@ -110,6 +120,9 @@ class RunnerMultiServiceClient:
             request_keys.update({"abi", "manifest_sha256"})
             response_keys.update({"abi", "manifest_sha256"})
         message = _encode(request)
+        # Revalidate the exact original Core-managed kernel session BEFORE
+        # opening a transport to the Runner; this must not be a guest flag.
+        self._assert_live_core_boundary()
         seen: set[int] = set()
         rejected: Exception | None = None
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
@@ -142,6 +155,10 @@ class RunnerMultiServiceClient:
                         break
                     slot = response["slot"]
                     seen.add(slot)
+                    # Re-attest before each independently authorized Core
+                    # service read: a stale socket can remain connected after
+                    # worker isolation changes. Never release Core data then.
+                    self._assert_live_core_boundary()
                     try:
                         scalar = read_slot(slot)
                         maximum = 5 if slot == 0 else 3
