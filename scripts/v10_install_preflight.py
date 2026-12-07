@@ -86,6 +86,18 @@ def preflight_upgrade(
         or not data["sqlite_full_content_matches"]
         or not data["nonroot_runtime_posix_owner_access_verified"]
         or not settings["original_stack_config_values_match"]
+        # A previous-version schema may be fully backed up, but is NOT
+        # yet compatible with the new task registry. A green combined
+        # check must never silently discard the migration adapter step.
+        or mail_handoff["legacy_scheduler_schema_needs_adapter"]
+        # An absent declared v9 file/model/database/key path may be an
+        # optional setting, but its intentional absence is not PROVEN.
+        # Require explicit operator reconciliation before acceptance.
+        or state_paths["absent_paths"]>0
+        # Due autonomous mail is preserved, but whether it was transmitted
+        # before the shutdown is an operator-level SMTP fact, not a byte
+        # level invariant; never allow unattended cutover.
+        or mail_handoff["past_due_scheduled_mail_count"]>0
     ):
         raise V10DataAuditDenied("v10 upgrade required evidence incomplete")
     return {
