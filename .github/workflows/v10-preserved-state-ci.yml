@@ -14,6 +14,8 @@ on:
       - 'scripts/v10_install_preflight.py'
       - 'scripts/v10_candidate_stager.py'
       - 'src/postmaster/plugin_core_origin_gate_v10.py'
+      - 'src/postmaster/plugin_core_migrated_files_v10.py'
+      - 'tests/test_v10_core_migrated_files.py'
       - 'tests/test_v10_core_origin_gate.py'
       - 'tests/test_v10_install_preflight.py'
       - 'scripts/v10_discover_volumes.py'
@@ -106,6 +108,10 @@ jobs:
         run: |
           python -m py_compile scripts/v10_candidate_stager.py src/postmaster/plugin_core_origin_gate_v10.py
           python -m unittest discover -s tests -p 'test_v10_core_origin_gate.py' -v
+      - name: Original migrated Stored Files through real v10 Core actor ACL and exact-scoped plugin permission
+        run: |
+          python -m py_compile src/postmaster/plugin_core_migrated_files_v10.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_core_migrated_files.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
