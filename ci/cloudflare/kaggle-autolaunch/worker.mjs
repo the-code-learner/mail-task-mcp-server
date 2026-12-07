@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { processComputeQueue, pollComputeKaggleJobs } from './compute-mcp.mjs';
-import { pollModalSecondaryCanaries } from './modal-secondary-bridge.mjs';
+import { pollDualModalCanaries } from './modal-dual-bridge.mjs';
 
 /**
  * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
@@ -252,7 +252,7 @@ export class KaggleAlarmClock extends DurableObject {
         console.error('MCP compute status read failed:',
           statusError instanceof Error ? statusError.message : 'untrusted-error');
       }
-      try { await pollModalSecondaryCanaries(this.env); }
+      try { await pollDualModalCanaries(this.env); }
       catch (modalPollError) {
         console.error('MCP Modal CPU polling failed safely:',
           modalPollError instanceof Error ? modalPollError.message : 'untrusted-error');
