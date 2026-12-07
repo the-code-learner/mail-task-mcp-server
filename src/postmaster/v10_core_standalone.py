@@ -42,6 +42,7 @@ from .plugin_tool_catalog_v10 import (
 from .v10_core_migrated_read import NativeV10MigratedReader
 from .v10_core_mail_drafts import NativeV10MailDrafts
 from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
+from .v10_core_mail_send_review import NativeV10MailSendReview
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -245,6 +246,13 @@ class NativeV10Core:
             broker=broker,reader=reader,caller=caller,
             expected_original_manifest_sha256=settings.pinned_manifest_sha256,
         )
+        self.mail_send_review=(
+            NativeV10MailSendReview(
+                broker=broker,drafts=self.mail_drafts,
+                quarantine=self.original_smtp_quarantine,
+                caller=caller,
+            ) if self.mail_drafts is not None else None
+        )
         self.catalog=ToolCatalog(
             multi_tenant=True,
             can_discover=self._can_discover,
@@ -296,6 +304,8 @@ class NativeV10Core:
                 "native_encrypted_drafts_enabled":self.mail_drafts is not None,
                 "native_drafts_never_send":True,
                 "original_smtp_handoff_quarantined":True,
+                "outbound_send_review_is_not_approval":True,
+                "new_smtp_transport_disabled":True,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -378,6 +388,32 @@ class NativeV10Core:
                 return self.migrated.tracking_summary(account_id=account_id)
 
         if self.mail_drafts is not None:
+            @app.tool()
+            def postmaster_mail_send_review_prepare(
+                draft_id:str,expected_draft_revision:int,
+                idempotency_key:str,
+            )->dict[str,Any]:
+                """Prepare an exact encrypted draft for HUMAN review only; never send."""
+                return self.mail_send_review.prepare(
+                    draft_id=draft_id,
+                    expected_draft_revision=expected_draft_revision,
+                    idempotency_key=idempotency_key,
+                )
+
+            @app.tool()
+            def postmaster_mail_send_review_list(
+                limit:int=20,offset:int=0,
+            )->dict[str,Any]:
+                """List this host actor/project's NON-SENDABLE review requests."""
+                return self.mail_send_review.list(limit=limit,offset=offset)
+
+            @app.tool()
+            def postmaster_mail_send_review_cancel(
+                request_id:str,
+            )->dict[str,Any]:
+                """Permanently cancel one review; no SMTP action exists."""
+                return self.mail_send_review.cancel(request_id=request_id)
+
             @app.tool()
             def postmaster_mail_draft_create(
                 account_id:str,to:list[str],subject:str,text_body:str,

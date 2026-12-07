@@ -149,6 +149,9 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 required.update({
                     "postmaster_mail_accounts_list",
                     "postmaster_tracking_summary",
+                    "postmaster_mail_send_review_prepare",
+                    "postmaster_mail_send_review_list",
+                    "postmaster_mail_send_review_cancel",
                     "postmaster_mail_draft_create",
                     "postmaster_mail_draft_list",
                     "postmaster_mail_draft_get",
@@ -205,6 +208,34 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 ):
                     raise AssertionError("native Core draft duplicate or SMTP enabled")
                 draft_id=created["draft_id"]
+                review=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_send_review_prepare",
+                    arguments={
+                        "draft_id":draft_id,
+                        "expected_draft_revision":1,
+                        "idempotency_key":"OCI-REVIEW-ONLY-NO-SMTP-REQUEST-001",
+                    },
+                ))
+                again_review=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_send_review_prepare",
+                    arguments={
+                        "draft_id":draft_id,
+                        "expected_draft_revision":1,
+                        "idempotency_key":"OCI-REVIEW-ONLY-NO-SMTP-REQUEST-001",
+                    },
+                ))
+                if (
+                    review.get("request_id")!=again_review.get("request_id")
+                    or review.get("smtp_send_possible") is not False
+                    or review.get("approved_to_send") is not False
+                ):
+                    raise AssertionError("no-send native review idempotency violated")
+                review_list=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_send_review_list",arguments={},
+                ))
+                if len(review_list.get("requests",[]))!=1:
+                    raise AssertionError("native mail review ledger not durable")
+                draft_id=created["draft_id"]
                 preview=_redacted_tools_result(await session.call_tool(
                     "postmaster_mail_draft_get",
                     arguments={"draft_id":draft_id},
@@ -239,6 +270,20 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 ))
                 if changed.get("revision")!=2:
                     raise AssertionError("draft revision CAS not preserved")
+                review_stale=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_send_review_list",arguments={},
+                ))
+                if review_stale["requests"][0]["draft_revision_still_current"] is not False:
+                    raise AssertionError("edited native draft did not stale its review")
+                reviewed_cancel=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_send_review_cancel",
+                    arguments={"request_id":review["request_id"]},
+                ))
+                if (
+                    reviewed_cancel.get("review_state")!="CANCELLED_NO_DELIVERY"
+                    or reviewed_cancel.get("approved_to_send") is not False
+                ):
+                    raise AssertionError("native review cancellation did not stay inert")
                 obsolete=await session.call_tool(
                     "postmaster_mail_draft_discard",
                     arguments={"draft_id":draft_id,"expected_revision":1},
@@ -504,7 +549,7 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         # Five new native Core read-only domain tools coexist with the
         # four original status/progressive-catalog entry points. Stale
         # 4-tool assertions would incorrectly reject a valid OCI boot.
-        if runtime.get("mcp_tools")!=18:
+        if runtime.get("mcp_tools")!=21:
             raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
         # The CI host UID 1001 correctly CANNOT traverse the new 0700
         # directory belonging to OCI user 10001. Do NOT chmod it just
@@ -672,7 +717,7 @@ def main(argv:list[str]|None=None)->int:
             pin=fixture.original.pin,
             operator_mail_metadata=True,
         ))
-        if operator_result.get("mcp_tools")!=18:
+        if operator_result.get("mcp_tools")!=21:
             raise AssertionError("host-only mail metadata and draft opt-in not isolated")
         s3=base/"native-oci-scheduler-owner-authority"
         s3.mkdir(mode=0o700)

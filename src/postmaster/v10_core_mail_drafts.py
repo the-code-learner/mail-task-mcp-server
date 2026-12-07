@@ -14,6 +14,7 @@ Plugins, WIT guests and unauthenticated remote callers get no entrypoint.
 from __future__ import annotations
 
 import hashlib
+import hmac
 from email.message import EmailMessage
 from email.policy import SMTP
 import json
@@ -210,6 +211,14 @@ class NativeV10MailDrafts:
             if len(material)!=44:
                 raise NativeV10MailDraftDenied("invalid Core mail draft key")
             self._cipher=Fernet(material)
+            # Derive a distinct keyed commitment domain for frozen
+            # send-review intents. Only the original Core ever knows
+            # this key; no plaintext idempotency or recipient fingerprint
+            # is stored in the publicly inspectable review table.
+            self._review_secret=hmac.new(
+                material,b"postmaster-v10-private-review-key-v1",
+                hashlib.sha256,
+            ).digest()
         except (OSError,ValueError) as exc:
             raise NativeV10MailDraftDenied(
                 "encrypted draft key unavailable; restore previous key"
@@ -217,6 +226,21 @@ class NativeV10MailDrafts:
 
     def _check(self)->None:
         self._reader._require_local_instance_mail_operator()
+
+    def _review_hmac(self,domain:bytes,raw:bytes)->str:
+        self._check()
+        if (
+            not isinstance(domain,bytes) or not isinstance(raw,bytes)
+            or len(domain)>80 or len(raw)>1024*1024
+        ):
+            raise NativeV10MailDraftDenied(
+                "invalid private send review commitment"
+            )
+        return hmac.new(
+            self._review_secret,
+            b"postmaster-v10-review-v1\x00"+domain+b"\x00"+raw,
+            hashlib.sha256,
+        ).hexdigest()
 
     def _load(self,row:sqlite3.Row)->dict:
         try:
