@@ -187,12 +187,19 @@ export async function refreshWorkbenchApps(env,{fetchFn=fetch,now=Date.now()}={}
    ).bind(a.alias,a.approved_sha,now).run();
    out.push({alias:a.alias,state:result.success&&result.meta?.changes===1?
      'VERIFIED':'NOT_DURABLE'});
-  }catch{
+  }catch(err){
+   const text=String(err?.message||'');
+   const code=text.startsWith('workbench-denied:')?
+     text.slice('workbench-denied:'.length):'provider-unavailable';
+   // Fixed categorical diagnostics ONLY. Never store raw provider response,
+   // signed URLs, request headers, Proxy Tokens or executable source.
+   const reason=/^(?:provider-http-[0-9]{3}|proxy-auth-unavailable|app-identity-or-source-unverified|response-oversize|invalid-provider-json)$/.test(code)
+     ?code:'provider-unavailable';
    await db.prepare(
-     "UPDATE compute_modal_workbench_apps SET enabled=0,verified=0,error_code='app-unverified' "+
+     "UPDATE compute_modal_workbench_apps SET enabled=0,verified=0,error_code=? "+
      "WHERE alias=? AND last_probe_ms=?"
-   ).bind(a.alias,now).run();
-   out.push({alias:a.alias,state:'FAIL_CLOSED'});
+   ).bind(reason,a.alias,now).run();
+   out.push({alias:a.alias,state:'FAIL_CLOSED',reason});
   }
  }
  return {state:'CHECKED',apps:out};
