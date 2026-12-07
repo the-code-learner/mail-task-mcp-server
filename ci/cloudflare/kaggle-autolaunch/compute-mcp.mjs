@@ -131,6 +131,34 @@ async function writeState(db, jobId, state, receipt) {
     throw new Error('compute-state-not-durable');
 }
 
+// Share the actual 30h quota with the ORIGINAL Postmaster scheduler.
+// Both insert into RUN_DB.kaggle_launches. Separate database counters alone
+// cannot guarantee a common quota: the original also sees these reservations.
+async function reserveSharedGpu(env, job, now) {
+  if (job.provider !== 'kaggle' || job.profile !== 't4') return true;
+  if (!env.RUN_DB || typeof env.RUN_DB.prepare !== 'function')
+    throw new Error('shared-Kaggle-D1-budget-unavailable');
+  const r=await env.RUN_DB.prepare(
+    "INSERT OR IGNORE INTO kaggle_launches " +
+    "(slot_id,profile,source_sha,planned_gpu_seconds,state,reserved_at) " +
+    "SELECT ?,'t4',?,?,'RESERVED',? WHERE " +
+    "(SELECT COALESCE(SUM(planned_gpu_seconds),0) FROM kaggle_launches) + ? <= 108000"
+  ).bind('mcp:'+job.job_id,job.approved_sha,job.planned_gpu_seconds,
+    new Date(now).toISOString(),job.planned_gpu_seconds).run();
+  if (!r.success) throw new Error('shared-Kaggle-D1-budget-write-failed');
+  return Number(r.meta?.changes)===1;
+}
+async function closeSharedGpu(env,job,state,receipt) {
+  if (job.provider !== 'kaggle' || job.profile !== 't4') return;
+  const r=await env.RUN_DB.prepare(
+    "UPDATE kaggle_launches SET state=?,response_version=?,response_url=? " +
+    "WHERE slot_id=? AND state='RESERVED'"
+  ).bind(state,receipt?.versionNumber||null,receipt?.url||null,
+    'mcp:'+job.job_id).run();
+  if (!r.success || Number(r.meta?.changes)!==1)
+    throw new Error('shared-Kaggle-receipt-not-durable');
+}
+
 async function submitKaggle(job, project, source, env, fetchFn) {
   if (typeof env.KAGGLE_API_TOKEN !== 'string' || env.KAGGLE_API_TOKEN.length < 20 ||
       typeof env.KAGGLE_USERNAME !== 'string') throw new Error('kaggle-credentials-missing');
@@ -211,12 +239,26 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
     } catch(e){results.push({id:job.job_id,state:'CLAIM_ERROR'});continue;}
     if (!claimed){results.push({id:job.job_id,state:'BUDGET_OR_DUPLICATE'});continue;}
     attempted += 1;
+    let sharedGpuReserved=false;
     try {
+      sharedGpuReserved=await reserveSharedGpu(env,job,now);
+      if (!sharedGpuReserved) {
+        // No provider POST was attempted, so blocking is safe and final.
+        await writeState(db,job.job_id,'BLOCKED',{errorCode:'shared-Kaggle-30h-cap'});
+        results.push({id:job.job_id,state:'GLOBAL_GPU_BUDGET_EXHAUSTED'});
+        continue;
+      }
       const receipt=job.provider==='kaggle' ? await submitKaggle(job,project,source,env,fetchFn)
         : await submitModal(job,project,env,fetchFn);
+      await closeSharedGpu(env,job,'SUBMITTED',receipt);
       await writeState(db,job.job_id,'SUBMITTED',receipt);
       results.push({id:job.job_id,state:'SUBMITTED',provider:job.provider});
     }catch(error){
+      // A network timeout cannot prove if the provider accepted a POST.
+      // Never automatically retry; keep both quota reservations.
+      if (sharedGpuReserved) {
+        try {await closeSharedGpu(env,job,'UNCERTAIN',null);} catch {}
+      }
       await writeState(db,job.job_id,'UNCERTAIN',{
         errorCode:String(error?.message||error).slice(0,140),
       });
