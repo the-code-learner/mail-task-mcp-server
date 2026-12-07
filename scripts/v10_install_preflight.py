@@ -23,6 +23,7 @@ from v10_external_config_audit import (
 from v10_state_transition import V10StageDenied
 from v10_state_path_audit import audit_upgrade_state_paths, audit_fresh_state_paths
 from v10_configured_storage_audit import audit_configured_application_stores
+from v10_v9_restore_rehearsal import verify_v9_restore_rehearsal
 
 
 def preflight_fresh(
@@ -52,6 +53,7 @@ def preflight_upgrade(
     *, staged: Path, original_backup: Path,
     pinned_manifest_sha256: str, old_environment: Path,
     candidate_environment: Path, runtime_uid: int,
+    rollback_rehearsal: Path | None = None,
 ) -> dict:
     """One read-only acceptance gate for volume state AND external settings."""
     data = audit_upgrade(
@@ -67,6 +69,13 @@ def preflight_upgrade(
     )
     application_stores = audit_configured_application_stores(
         old_values,candidate_values,staged/"data",
+    )
+    rollback = (
+        verify_v9_restore_rehearsal(
+            original_backup,rollback_rehearsal,
+            expected_manifest_sha256=pinned_manifest_sha256,
+        )
+        if rollback_rehearsal is not None else None
     )
     if (
         data["install_mode"]!="upgrade" or settings["mode"]!="upgrade"
@@ -101,6 +110,9 @@ def preflight_upgrade(
         "requires_real_v10_runtime_test":True,
         "requires_scheduler_send_idempotency_test":True,
         "requires_portainer_cutover_and_rollback_proof":True,
+        "offline_v9_rollback_rehearsal_verified":bool(
+            rollback and rollback["offline_recovery_files_verified"]
+        ),
         "candidate_test_only":True,
         # No CLI flag can change this. Activation belongs to a separately
         # reviewed image/controller and explicit original owner approval.
@@ -119,6 +131,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--original-backup",type=Path)
     parser.add_argument("--backup-manifest-sha256")
     parser.add_argument("--old-private-env",type=Path)
+    parser.add_argument(
+        "--offline-rollback-rehearsal",type=Path,
+        help="optional already-prepared isolated rollback clone (read-only verify)",
+    )
     args=parser.parse_args(argv)
     try:
         if args.fresh:
@@ -126,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.original_backup is not None
                 or args.backup_manifest_sha256 is not None
                 or args.old_private_env is not None
+                or args.offline_rollback_rehearsal is not None
             ):
                 raise V10StageDenied("fresh setup cannot silently load v9 state")
             report=preflight_fresh(
@@ -145,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
                 old_environment=args.old_private_env,
                 candidate_environment=args.candidate_env,
                 runtime_uid=args.runtime_uid,
+                rollback_rehearsal=args.offline_rollback_rehearsal,
             )
         print(json.dumps(report,sort_keys=True))
         return 0
