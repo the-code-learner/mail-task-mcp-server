@@ -282,8 +282,27 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         ))
         if runtime.get("mcp_tools")!=4:
             raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
-        if (private_ready/"security"/"authority.sqlite").stat().st_uid!=10001:
-            raise AssertionError("default OCI Core broker not persisted as UID10001")
+        # The CI host UID 1001 correctly CANNOT traverse the new 0700
+        # directory belonging to OCI user 10001. Do NOT chmod it just
+        # for inspection or use host root to bypass the boundary:
+        # prove ownership+readability inside a *second* unprivileged,
+        # isolated container running as the image's baked UID10001.
+        broker_probe=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--mount",f"type=bind,src={private_ready},dst=/private-proof,readonly",
+            "--entrypoint","python",image,"-c",
+            "import os,stat,pathlib;"
+            "p=pathlib.Path('/private-proof/security/authority.sqlite');"
+            "s=p.stat();"
+            "assert os.geteuid()==10001 and s.st_uid==10001;"
+            "assert stat.S_ISREG(s.st_mode) and not (s.st_mode&0o077);"
+            "print('private original Core broker owned only by OCI UID10001')",
+        ],capture_output=True,text=True,timeout=60,check=False)
+        if broker_probe.returncode!=0:
+            raise AssertionError(
+                "OCI default user did not retain private original Core broker ownership"
+            )
         if verify_backup(backup).get("ok") is not True:
             raise AssertionError("original v9 snapshot changed during privileged test")
         return {
