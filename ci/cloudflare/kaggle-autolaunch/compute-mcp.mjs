@@ -281,8 +281,23 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
         source=await getPinnedPython(job,project,fetchFn,env);
       }
     } catch(e) {
+      // Source admission rejects before either provider POST or budget
+      // reservation. Keep the queue retryable, but persist ONLY an error
+      // identifier vetted against an exact ASCII enum-like grammar, never
+      // GitHub credentials, HTTP source contents, or provider response JSON.
+      const raw=String(e?.message||e);
+      const safe=/^(?:github-app-source-denied|original-native-source-bundle-denied|compute-invalid):[a-z0-9-]{1,90}$/.test(raw)
+        ? raw : 'unclassified-source-preflight-error';
+      try{
+        await db.prepare(
+          "INSERT INTO compute_source_admission_diagnostics "+
+          "(job_id,error_code,checked_ms,attempts) VALUES (?,?,?,1) "+
+          "ON CONFLICT(job_id) DO UPDATE SET error_code=excluded.error_code,"+
+          "checked_ms=excluded.checked_ms,attempts=attempts+1"
+        ).bind(job.job_id,safe,now).run();
+      }catch{/* never change provider budget or retry semantics */}
       results.push({id:job.job_id,state:'SOURCE_INVALID',
-        detail:String(e?.message||e).slice(0,100)});
+        detail:safe});
       continue;
     }
     let claimed;
