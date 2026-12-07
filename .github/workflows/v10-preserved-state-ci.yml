@@ -1,0 +1,105 @@
+name: v10 fresh install and lossless migration staging tests (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_migration_safety.py'
+      - 'scripts/v10_state_transition.py'
+      - 'tests/test_v10_migration_safety.py'
+      - 'tests/test_v10_state_transition.py'
+      - 'scripts/v10_cutover_audit.py'
+      - 'tests/test_v10_cutover_audit.py'
+      - 'scripts/v10_external_config_audit.py'
+      - 'tests/test_v10_external_config_audit.py'
+      - 'scripts/v10_install_preflight.py'
+      - 'tests/test_v10_install_preflight.py'
+      - 'scripts/v10_discover_volumes.py'
+      - 'tests/test_v10_volume_discovery.py'
+      - 'scripts/v10_state_path_audit.py'
+      - 'tests/test_v10_state_path_audit.py'
+      - 'scripts/v10_configured_storage_audit.py'
+      - 'tests/test_v10_configured_storage_audit.py'
+      - 'tests/test_v10_real_legacy_source_paths.py'
+      - 'tests/test_v10_real_v9_services_roundtrip.py'
+      - 'tests/test_v10_legacy_v7_v8_app_migrations.py'
+      - 'tests/test_v10_full_real_app_upgrade_pipeline.py'
+      - 'scripts/v10_v9_restore_rehearsal.py'
+      - 'src/postmaster/account_store.py'
+      - 'src/postmaster/file_store.py'
+      - 'src/postmaster/email_analytics.py'
+      - 'src/postmaster/scheduler_engine.py'
+      - 'scripts/v10_v9_restore_rehearsal.py'
+      - 'tests/test_v10_v9_restore_rehearsal.py'
+      - 'scripts/v10_scheduled_mail_cutover_audit.py'
+      - 'tests/test_v10_scheduled_mail_cutover_audit.py'
+      - '.github/workflows/v10-preserved-state-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: v10-migration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  staged-state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Discover all legacy mounts and forbid reusing a v9 volume for v10
+        run: |
+          python -m py_compile scripts/v10_discover_volumes.py
+          python -m unittest discover -s tests -p 'test_v10_volume_discovery.py' -v
+      - name: Syntax compile and original v9 snapshot tests
+        run: |
+          python -m py_compile scripts/v10_state_transition.py scripts/v10_migration_safety.py
+          python -m unittest discover -s tests -p 'test_v10_migration_safety.py' -v
+      - name: Fresh install, v9 staging and rollback-preservation regressions
+        run: python -m unittest discover -s tests -p 'test_v10_state_transition.py' -v
+      - name: App-level SQLite, actual Fernet credentials, Stored File blobs, nonroot UID
+        run: |
+          python -m pip install 'cryptography>=45,<51'
+          python -m py_compile scripts/v10_cutover_audit.py tests/test_v10_cutover_audit.py
+          python -m unittest discover -s tests -p 'test_v10_cutover_audit.py' -v
+      - name: Private Portainer environment settings and credentials preservation
+        run: |
+          python -m py_compile scripts/v10_external_config_audit.py
+          python -m unittest discover -s tests -p 'test_v10_external_config_audit.py' -v
+      - name: Path mapping and externally configured application state reconciliation
+        run: |
+          python -m py_compile scripts/v10_state_path_audit.py
+          python -m unittest discover -s tests -p 'test_v10_state_path_audit.py' -v
+      - name: Real legacy v9 account/file/tracking/scheduler stores on isolated restore, all sockets blocked
+        run: |
+          python -m pip install 'croniter>=6,<8'
+          python -m py_compile tests/test_v10_real_v9_services_roundtrip.py
+          python -m unittest discover -s tests -p 'test_v10_real_v9_services_roundtrip.py' -v
+      - name: Real early v7 env account and v8 mail/scheduler additive schema compatibility
+        run: |
+          python -m py_compile tests/test_v10_legacy_v7_v8_app_migrations.py
+          python -m unittest discover -s tests -p 'test_v10_legacy_v7_v8_app_migrations.py' -v
+      - name: Static migration contract against actual legacy runtime DB and key paths
+        run: python -m unittest discover -s tests -p 'test_v10_real_legacy_source_paths.py' -v
+      - name: Custom mail credentials, analytics key and stored-file blob restoration
+        run: |
+          python -m py_compile scripts/v10_configured_storage_audit.py
+          python -m unittest discover -s tests -p 'test_v10_configured_storage_audit.py' -v
+      - name: Prove v9 offline rollback snapshot restores its complete data/code roots
+        run: |
+          python -m py_compile scripts/v10_v9_restore_rehearsal.py
+          python -m unittest discover -s tests -p 'test_v10_v9_restore_rehearsal.py' -v
+      - name: Scheduled email handoff preserves queue and rejects in-doubt SMTP states
+        run: |
+          python -m py_compile scripts/v10_scheduled_mail_cutover_audit.py
+          python -m unittest discover -s tests -p 'test_v10_scheduled_mail_cutover_audit.py' -v
+      - name: End-to-end original v9 stores into v10 stage with full private env, original rollback and fail-closed first install
+        run: |
+          python -m py_compile tests/test_v10_full_real_app_upgrade_pipeline.py
+          python -m unittest discover -s tests -p 'test_v10_full_real_app_upgrade_pipeline.py' -v
+      - name: All-or-nothing original-state and new-install combined gate
+        run: |
+          python -m py_compile scripts/v10_install_preflight.py
+          python -m unittest discover -s tests -p 'test_v10_install_preflight.py' -v
