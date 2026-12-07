@@ -27,10 +27,37 @@ Read-only original incoming Mail Delivery System/MAILER-DAEMON reports
 under `INBOX` include e.g. `551 5.1.1 recipient is not exist`,
 `554 RCPT ... doesn't exist`, `550 Invalid Recipient`,
 `550 5.1.1 account does not exist`, `450 4.7.1 Greylisted`,
-and `550 Relay not permitted`. These messages do NOT establish
-an SMTPUTF8 failure. No literal `SMTPUTF8` error was found via
-the bounded search performed. Some other failures may be transport
-or remote-MX failures. We should not label these DSNs Unicode errors.
+and `550 Relay not permitted`. These DSN messages do NOT
+establish an SMTPUTF8 failure; no literal `SMTPUTF8` string was found
+in the bounded INBOX DSN search. Some other failures may be remote-MX
+or transport problems. We must not label those returned messages as
+Unicode/SMTPUTF8 failures.
+
+**Crucial independent confirmation from the EXISTING Postmaster
+delivery-attempt journal** (read-only `list_tracking_deliveries`, not
+the return emails): **SEVEN permanently failed original delivery
+attempts** record:
+
+```text
+last_error_classification = unsupported_smtp_capability
+attempts[0].detail         = SMTPUTF8 is required but not advertised by the server
+attempts[0].smtp_code      = null
+attempts[0].phase          = auth
+attempt_count              = 1
+```
+
+Four attempts from the original partnerships account were logged
+on **2026-08-23**, two original personal-account attempts on
+**2026-09-25**, and one further personal-account attempt on
+**2026-11-12**. All recorded recipient mailboxes and the affected
+sender identities have ASCII-only address syntax. This directly
+proves an original **local sender-side capability check failure**
+rather than a remote MX bounce or a requirement for Unicode mailbox
+local parts. These were historical unsuccessful attempts and **were
+not re-sent, marked delivered, or authorized** by this investigation.
+The public repository deliberately includes no personal recipient
+lists, message text, raw tracking tokens or mail passwords from the
+real original ledger.
 
 ## Standards and timeline
 
