@@ -70,3 +70,12 @@ The previous `modal-sdk-node` prototype is not deployed; the live bridge is Pyth
 ### Testing
 
 Offline code checks covered exact repository, exact commit and path, CPU-only enforcement, reject untrusted URL and operations, proxy credential type, ping signature, call receipt validation, independently verified SHA256 completion and rejection of forged evidence. Runtime test must separately verify real HTTP proxy-auth ping and real CPU job receipt/result; do not treat an uploaded Worker version as proof of that.
+
+## Diagnostic outcome 2026-12-07 12:46 UTC — REAL proxy authentication
+
+- Deployed Cloudflare Worker version **33**: `18b09786-8d9e-4e13-85e0-d074730df3e8`, identical Postmaster scheduler/Kaggle behavior plus the Modal CPU-only transport.
+- Both `_2` proxy token bindings were found as encrypted Cloudflare secrets and successfully passed the local type/prefix guard. The Durable Object made a genuine HTTPS proxy-authenticated `ping` request.
+- Modal returned **HTTP 401 Unauthorized**. D1 persisted `compute_modal_workspaces.last_probe_error='modal-http-401'` and `bridge_verified=0` — this is **not** a successful HTTP bridge test. The status shows the endpoint did not accept the credentials; incorrect workspace/environment, revoked token, or mismatched ID/secret are possible.
+- Verified Modal deployment workspace from GitHub Actions: **`andanotheroneandanotherone`**, environment **`main`**, app `cortex-24b-modal-secondary`. Create/recreate the Proxy Token in that exact workspace/environment and replace ONLY `MODAL_PROXY_TOKEN_ID_2` and `MODAL_PROXY_TOKEN_SECRET_2` as encrypted secrets on the Cloudflare Worker. Do not copy tokens to messages, logs or repository.
+- Fails closed: `COMPUTE_MODAL_ENABLED=0`, global/project `max_modal_jobs=0`, D1 workspace `enabled=0`, `bridge_verified=0`. `cortex-modal-cpu-20261207a` is retained `QUEUED`, 0 planned GPU seconds, with no Modal receipt or execution.
+- A failed probe is rate-limited to once per hour in D1; after the owner updates the credentials, explicitly clear `last_verified_ms` / `last_probe_error` for this disabled workspace and wait for the next Durable Object alarm. Only enable CPU jobs after a successful authenticated `READY` proof.
