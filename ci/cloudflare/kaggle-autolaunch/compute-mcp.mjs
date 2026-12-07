@@ -1,0 +1,224 @@
+/**
+ * Multi-repo compute queue. Only the authenticated Cloudflare account's
+ * MCP/API access to JOBS_DB may enqueue jobs. There is NO public job route.
+ * Host Worker polls this D1 queue from a Durable Object alarm. Modal is OFF.
+ */
+const GITHUB_RAW = 'https://raw.githubusercontent.com/';
+const KAGGLE_API = 'https://api.kaggle.com/v1/kernels.KernelsApiService/';
+const MAX_SOURCE = 128 * 1024;
+const REPO = /^[A-Za-z0-9_.-]{1,60}\/[A-Za-z0-9_.-]{1,90}$/;
+const SHA = /^[0-9a-f]{40}$/;
+const ID = /^[a-z][a-z0-9-]{2,43}$/;
+const PATH = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))[a-zA-Z0-9_./-]{1,200}\.py$/;
+const MODAL_HOST = /^[a-z0-9-]{3,110}\.modal\.run$/;
+const STATES = new Set(['QUEUED', 'RESERVED', 'SUBMITTED', 'RUNNING', 'COMPLETE', 'FAILED', 'UNCERTAIN', 'BLOCKED']);
+
+export function validateComputeJob(job, project) {
+  const invalid = (reason) => { throw new Error('compute-job-denied:' + reason); };
+  if (!job || !project || !ID.test(job.job_id) || !ID.test(project.project_id) ||
+      job.project_id !== project.project_id || project.enabled !== 1) invalid('unapproved-project');
+  if (!REPO.test(project.github_repo) || !SHA.test(project.approved_sha) ||
+      !PATH.test(job.source_path) || job.approved_sha !== project.approved_sha) invalid('unreviewed-pinned-source');
+  if (typeof job.source_path !== 'string' || job.source_path.includes('//') ||
+      job.source_path.includes('\\') || project.github_repo.includes('..')) invalid('unsafe-source-path');
+  if (!STATES.has(job.state) || job.state !== 'QUEUED') invalid('invalid-state');
+  if (!Number.isSafeInteger(job.timeout_seconds) || job.timeout_seconds < 60 ||
+      job.timeout_seconds > 21600) invalid('timeout');
+  if (!Number.isSafeInteger(job.planned_gpu_seconds) || job.planned_gpu_seconds < 0 ||
+      job.planned_gpu_seconds > 21600) invalid('quota');
+  if (job.provider === 'kaggle' && (job.profile === 'cpu' || job.profile === 't4')) {
+    if (job.planned_gpu_seconds !== (job.profile === 't4' ? job.timeout_seconds : 0))
+      invalid('kaggle-budget-mismatch');
+  } else if (job.provider === 'modal' && job.profile === 'remote') {
+    if (job.planned_gpu_seconds !== 0 || project.allow_modal !== 1) invalid('modal-not-approved');
+    const url = allowedModalEndpoint(job.modal_endpoint);
+    if (!url) invalid('modal-untrusted-host');
+    const p = JSON.parse(job.modal_payload_json || '{}');
+    if (!p || Array.isArray(p) || typeof p !== 'object' || JSON.stringify(p).length > 4096)
+      invalid('modal-invalid-payload');
+  } else invalid('unknown-provider-or-profile');
+  return true;
+}
+
+export function allowedModalEndpoint(raw) {
+  if (typeof raw !== 'string' || raw.length > 240) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || !MODAL_HOST.test(u.hostname) ||
+        u.username || u.password || u.port || u.search || u.hash ||
+        !/^\/[A-Za-z0-9_/-]{0,100}$/.test(u.pathname) ||
+        u.pathname.includes('//')) return null;
+    return u.href;
+  } catch { return null; }
+}
+
+export function notebookFromPython(source) {
+  if (typeof source !== 'string' || source.length < 1 || source.length > MAX_SOURCE ||
+      source.indexOf('\u0000') !== -1) throw new Error('compute-source-rejected');
+  return JSON.stringify({
+    cells: [{cell_type: 'code', id: 'mcp-approved-source', execution_count: null,
+      metadata: {}, outputs: [], source}],
+    metadata: {kernelspec: {display_name:'Python 3', language:'python', name:'python3'},
+      language_info:{name:'python'}},
+    nbformat:4, nbformat_minor:5,
+  });
+}
+
+export function kagglePayload(job, project, owner, source) {
+  if (!ID.test(job.job_id) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{1,39}$/.test(owner))
+    throw new Error('compute-kaggle-owner-or-job');
+  const slug = 'mcp-' + job.job_id;
+  const request = {
+    slug: owner + '/' + slug, newTitle: slug,
+    text: notebookFromPython(source), kernelType:'notebook', language:'python',
+    isPrivate:true, enableInternet: project.allow_internet === 1,
+    enableGpu: job.profile === 't4', enableTpu:false,
+    sessionTimeoutSeconds: job.timeout_seconds,
+    kernelDataSources:[], datasetDataSources:[], competitionDataSources:[],
+    modelDataSources:[], categoryIds:[],
+  };
+  if (job.profile === 't4') request.machineShape = 'NvidiaTeslaT4';
+  return request;
+}
+
+export async function getPinnedPython(job, project, fetchFn = fetch) {
+  validateComputeJob(job,project);
+  const url = GITHUB_RAW + project.github_repo + '/' + project.approved_sha + '/' + job.source_path;
+  const response = await fetchFn(url, {method:'GET', redirect:'manual',
+    headers:{Accept:'text/plain','Cache-Control':'no-store'},
+    signal:AbortSignal.timeout(20000)});
+  if (!response.ok || response.url !== url ||
+      Number(response.headers.get('content-length') || 0) > MAX_SOURCE)
+    throw new Error('compute-pinned-source-unavailable');
+  const source = await response.text();
+  notebookFromPython(source);
+  return source;
+}
+
+const CLAIM = `UPDATE compute_jobs
+SET state='RESERVED', reserved_gpu_seconds=planned_gpu_seconds, attempt_ms=?
+WHERE job_id=? AND state='QUEUED' AND
+  (SELECT enabled FROM compute_projects WHERE project_id=compute_jobs.project_id)=1
+  AND (provider <> 'modal' OR (
+    (SELECT COUNT(*) FROM compute_jobs WHERE provider='modal' AND state IN ('RESERVED','SUBMITTED','RUNNING'))
+    < (SELECT max_modal_jobs FROM compute_global_budget WHERE id=1)
+    AND (SELECT COUNT(*) FROM compute_jobs AS modal_for_project
+      WHERE modal_for_project.project_id=compute_jobs.project_id
+      AND modal_for_project.provider='modal' AND modal_for_project.state IN ('RESERVED','SUBMITTED','RUNNING'))
+    < (SELECT max_modal_jobs FROM compute_projects WHERE project_id=compute_jobs.project_id)
+  ))
+  AND (provider <> 'kaggle' OR (
+    (SELECT legacy_reserved_gpu_seconds FROM compute_global_budget WHERE id=1)
+    + (SELECT COALESCE(SUM(reserved_gpu_seconds),0) FROM compute_jobs WHERE provider='kaggle')
+    + planned_gpu_seconds <= (SELECT max_kaggle_gpu_seconds FROM compute_global_budget WHERE id=1)
+    AND (SELECT COALESCE(SUM(reserved_gpu_seconds),0) FROM compute_jobs AS same_project
+         WHERE same_project.project_id=compute_jobs.project_id AND same_project.provider='kaggle')
+    + planned_gpu_seconds <= (SELECT max_kaggle_gpu_seconds FROM compute_projects
+         WHERE project_id=compute_jobs.project_id)
+  ))
+RETURNING job_id, project_id, provider, profile, reserved_gpu_seconds`;
+
+async function writeState(db, jobId, state, receipt) {
+  if (!['SUBMITTED','UNCERTAIN','FAILED','BLOCKED'].includes(state))
+    throw new Error('invalid-compute-state');
+  const response = await db.prepare(
+    "UPDATE compute_jobs SET state=?, receipt_url=?, receipt_version=?, error_code=?, finished_ms=? " +
+    "WHERE job_id=? AND state='RESERVED'",
+  ).bind(state, receipt?.url || null, receipt?.versionNumber || null,
+    receipt?.errorCode || null,
+    state === 'FAILED' || state === 'BLOCKED' ? Date.now() : null, jobId).run();
+  if (!response.success || Number(response.meta?.changes) !== 1)
+    throw new Error('compute-state-not-durable');
+}
+
+async function submitKaggle(job, project, source, env, fetchFn) {
+  if (typeof env.KAGGLE_API_TOKEN !== 'string' || env.KAGGLE_API_TOKEN.length < 20 ||
+      typeof env.KAGGLE_USERNAME !== 'string') throw new Error('kaggle-credentials-missing');
+  const body=kagglePayload(job,project,env.KAGGLE_USERNAME,source);
+  const r=await fetchFn(KAGGLE_API+'SaveKernel',{
+    method:'POST',redirect:'manual', headers:{
+      Authorization:'Bearer '+env.KAGGLE_API_TOKEN,
+      'Content-Type':'application/json',Accept:'application/json'},
+    body:JSON.stringify(body),signal:AbortSignal.timeout(25000),
+  });
+  if (!r.ok) throw new Error('kaggle-api-http-'+r.status);
+  const data=await r.json();
+  if (!data || data.error || !Number.isSafeInteger(data.versionNumber) ||
+      data.versionNumber<1 || typeof data.url!=='string' ||
+      !/^https:\/\/(www\.)?kaggle\.com\/code\//.test(data.url))
+    throw new Error('kaggle-api-unconfirmed-receipt');
+  return {versionNumber:data.versionNumber,url:data.url};
+}
+
+async function submitModal(job, project, env, fetchFn) {
+  if (env.COMPUTE_MODAL_ENABLED !== '1' ||
+      typeof env.MODAL_PROXY_TOKEN_ID !== 'string' ||
+      typeof env.MODAL_PROXY_TOKEN_SECRET !== 'string')
+    throw new Error('modal-proxy-adapter-disabled');
+  const url=allowedModalEndpoint(job.modal_endpoint);
+  if (!url) throw new Error('modal-untrusted-host');
+  const p=JSON.parse(job.modal_payload_json || '{}');
+  const response=await fetchFn(url, {method:'POST',redirect:'manual',headers:{
+    'Modal-Key':env.MODAL_PROXY_TOKEN_ID,
+    'Modal-Secret':env.MODAL_PROXY_TOKEN_SECRET,
+    'Content-Type':'application/json',Accept:'application/json'},
+    body:JSON.stringify({project_id:job.project_id,job_id:job.job_id,
+      github_repo:project.github_repo,approved_sha:project.approved_sha,
+      source_path:job.source_path, payload:p}),
+    signal:AbortSignal.timeout(25000),
+  });
+  if (!response.ok) throw new Error('modal-http-'+response.status);
+  const result=await response.json();
+  if (!result || typeof result.job_id!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(result.job_id))
+    throw new Error('modal-no-async-job-receipt');
+  return {versionNumber:1,url:'modal:job:'+result.job_id};
+}
+
+/**
+ * Called from the existing Durable Object alarm. This module has NO
+ * HTTP entry point. Jobs are created only by authorized Cloudflare MCP
+ * tools writing D1. No automatic retry of uncertain provider POSTs.
+ */
+export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,maxJobs=2}={}) {
+  if (!env.JOBS_DB || typeof env.JOBS_DB.prepare !== 'function')
+    return {state:'NO_COMPUTE_DB',processed:0};
+  const db=env.JOBS_DB;
+  const r=await db.prepare(
+    "SELECT j.*,p.github_repo,p.approved_sha AS project_sha,p.enabled,p.max_kaggle_gpu_seconds,"+
+    "p.allow_modal,p.allow_internet FROM compute_jobs j JOIN compute_projects p "+
+    "ON p.project_id=j.project_id WHERE j.state='QUEUED' AND j.not_before_ms<=? "+
+    "ORDER BY j.created_ms ASC LIMIT ?",
+  ).bind(now,Math.max(1,Math.min(4,maxJobs))).all();
+  if (!r.success) throw new Error('compute-queue-read-failed');
+  const results=[];
+  for(const job of r.results||[]) {
+    const project={project_id:job.project_id, github_repo:job.github_repo,
+      approved_sha:job.project_sha,enabled:job.enabled,
+      allow_modal:job.allow_modal,allow_internet:job.allow_internet,
+      max_kaggle_gpu_seconds:job.max_kaggle_gpu_seconds};
+    if (job.provider==='modal' && env.COMPUTE_MODAL_ENABLED!=='1') {
+      results.push({id:job.job_id,state:'MODAL_DISABLED'});continue;
+    }
+    let source;
+    try {source=await getPinnedPython(job,project,fetchFn);}
+    catch(e){results.push({id:job.job_id,state:'SOURCE_INVALID',
+      detail:String(e?.message||e).slice(0,100)});continue;}
+    let claimed;
+    try {const lock=await db.prepare(CLAIM).bind(now,job.job_id).all();
+      claimed=lock.success && lock.results?.length===1;
+    } catch(e){results.push({id:job.job_id,state:'CLAIM_ERROR'});continue;}
+    if (!claimed){results.push({id:job.job_id,state:'BUDGET_OR_DUPLICATE'});continue;}
+    try {
+      const receipt=job.provider==='kaggle' ? await submitKaggle(job,project,source,env,fetchFn)
+        : await submitModal(job,project,env,fetchFn);
+      await writeState(db,job.job_id,'SUBMITTED',receipt);
+      results.push({id:job.job_id,state:'SUBMITTED',provider:job.provider});
+    }catch(error){
+      await writeState(db,job.job_id,'UNCERTAIN',{
+        errorCode:String(error?.message||error).slice(0,140),
+      });
+      results.push({id:job.job_id,state:'UNCERTAIN'});
+    }
+  }
+  return {state:'PROCESSED',processed:results.length,results};
+}

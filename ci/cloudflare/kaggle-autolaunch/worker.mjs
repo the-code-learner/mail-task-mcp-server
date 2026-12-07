@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { processComputeQueue } from './compute-mcp.mjs';
 
 /**
  * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
@@ -242,6 +243,10 @@ export class KaggleAlarmClock extends DurableObject {
   async alarm() {
     let stop = false;
     try {
+      // Account-authenticated MCP/D1 queue; no public HTTP launch API.
+      const compute = await processComputeQueue(this.env);
+      if (compute.processed)
+        console.log('MCP compute queue:', JSON.stringify(compute));
       const result = await launchScheduled({
         cron: CONFIG.cron, scheduledTime: Date.now(),
       }, this.env);
@@ -254,7 +259,9 @@ export class KaggleAlarmClock extends DurableObject {
       // DO alarms are at-least-once, not periodic automatically. Re-arm only
       // while the 120-hour window remains open or credentials are missing.
       // D1 UNIQUE lease prevents duplicate CPU/T4 submissions on any retry.
-      if (!stop) await this.ctx.storage.setAlarm(Date.now() + 60 * 60 * 1000);
+      // Keep generic MCP queue alive even after legacy Postmaster window expires.
+      // Five-minute polling needs no extra account Cron Trigger.
+      await this.ctx.storage.setAlarm(Date.now() + 5 * 60 * 1000);
     }
   }
 }
