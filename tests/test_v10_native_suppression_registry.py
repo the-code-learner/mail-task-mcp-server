@@ -229,6 +229,25 @@ class NativeV10OptOutEvidenceTests(unittest.TestCase):
                 stopped_confirmed=True,
             )
 
+    def test_copying_sealed_optout_into_another_project_fails_scope_hmac(self):
+        core=self.core()
+        self.append(core)
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            db.execute(
+                "INSERT INTO v10_core_local_optouts("
+                "owner_id,tenant_id,account_id,generation,"
+                "entries_ciphertext,entries_hmac,updated_unix"
+                ") SELECT ?,tenant_id,account_id,generation,"
+                "entries_ciphertext,entries_hmac,updated_unix "
+                "FROM v10_core_local_optouts WHERE owner_id=?",
+                ("foreign-owner","original-owner"),
+            )
+        # Even with a valid original Fernet ciphertext and private tag,
+        # relabeling actor/project cannot turn a foreign block into
+        # an authenticated local registry.
+        with self.assertRaises(NativeV10SuppressionDenied):
+            self.core(actor="foreign-owner")
+
     def test_additive_legacy_v10_review_columns_preserve_old_receipt(self):
         core=self.core()
         draft=self.draft(core)
