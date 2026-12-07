@@ -244,6 +244,7 @@ def cpu_tests():
         "test_v10_signed_worker_landlock.py",
         "test_v10_signed_worker_network_namespace.py",
         "test_v10_strict_signed_runner_profile.py",
+        "test_v10_strict_hostile_kernel_acceptance.py",
         "test_v10_signed_external_wasm_installer.py",
         "test_v10_signed_upgrade_supervised_runner.py",
         "test_v10_signed_access_owner_wasmtime_full_chain.py",
