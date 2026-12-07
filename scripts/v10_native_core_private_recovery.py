@@ -213,7 +213,7 @@ def _complete_native_state(root:Path)->dict:
 
 
 def _copy_core_files(source:Path,target:Path,source_records:list[dict])->None:
-    target.mkdir(mode=0o700)
+    target.mkdir(mode=0o700,exist_ok=True)
     for folder,dirs,_ in os.walk(source,followlinks=False):
         relative=Path(folder).relative_to(source)
         for name in dirs:
