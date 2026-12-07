@@ -257,7 +257,7 @@ def _complete_native_state(root:Path)->dict:
                             data=plaintext
                         expected=hmac.new(
                             private_review_key,
-                            b"postmaster-v10-review-v1 "+domain+b" "+data,
+                            b"postmaster-v10-review-v1\x00"+domain+b"\x00"+data,
                             hashlib.sha256,
                         ).hexdigest()
                         if not isinstance(tag,str) or not hmac.compare_digest(expected,tag):
