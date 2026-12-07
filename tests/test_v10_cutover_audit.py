@@ -62,6 +62,21 @@ class CompleteVolumePreflight(unittest.TestCase):
         with sqlite3.connect(self.data/"scheduler.db") as db:
             db.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, state TEXT)")
             db.execute("INSERT INTO tasks VALUES ('waiting','pending')")
+            # The positive combined-upgrade fixture must represent a
+            # scheduler with the known safe job registry, even if it has
+            # zero autonomous email jobs. A 'tasks-only' legacy schema is
+            # still preserved, but now correctly REQUIRES an adapter and
+            # must fail the full readiness gate (tested separately).
+            db.execute(
+                "CREATE TABLE jobs ("
+                "id TEXT PRIMARY KEY,action_type TEXT,status TEXT,"
+                "approval_mode TEXT,schedule_type TEXT,next_run_utc TEXT,"
+                "payload_json TEXT)"
+            )
+            db.execute(
+                "CREATE TABLE job_history (id INTEGER PRIMARY KEY,"
+                "job_id TEXT,event_type TEXT)"
+            )
         (self.code/".postmaster-runtime-control.json").write_text(
             json.dumps({"release_channel":"stable_beta","selector":"latest"}),
         )
