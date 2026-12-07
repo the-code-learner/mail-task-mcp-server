@@ -1,0 +1,144 @@
+name: v10 consolidation - Python, Linux Wasmtime and disposable OCI
+
+on:
+  push:
+    branches:
+      - ci/v10-oci-alpha-consolidation-no-actions
+    paths:
+      - '.github/workflows/v10-consolidation-ci.yml'
+      - 'plugin-runner/**'
+      - 'src/postmaster/**'
+      - 'tests/test_v10_*.py'
+      - 'ci/kaggle/**'
+      - 'docker/**'
+      - '.dockerignore'
+      - 'scripts/v10_*.py'
+      - 'requirements.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-consolidation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-security:
+    name: Python provenance, permission and release fail-closed gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax and repository source test collection
+        run: python -m compileall -q src/postmaster ci/kaggle scripts tests
+      - name: Pinning and provenance of real Kaggle notebooks
+        run: python -m unittest discover -s ci/kaggle -p 'test_*.py' -v
+      - name: Static host-only strict Linux Runner acceptance
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_strict_hostile_kernel_acceptance.py' -v
+          python -m unittest discover -s tests -p 'test_v10_strict_signed_runner_profile.py' -v
+          python -m unittest discover -s tests -p 'test_v10_linux_cgroup_admission.py' -v
+          python -m unittest discover -s tests -p 'test_v10_cgroup_stage_abort.py' -v
+      - name: Disposable OCI source policy (not production approval)
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_oci_candidate_hardening.py' -v
+          python -m unittest discover -s tests -p 'test_v10_release_gate.py' -v
+          set +e
+          python scripts/v10_release_safety_check.py --require-release > /tmp/postmaster-v10-release-gate.json
+          code=$?
+          set -e
+          test "$code" -eq 2
+          python -c "import json; d=json.load(open('/tmp/postmaster-v10-release-gate.json')); assert d['release_ready'] is False; assert d['stage']=='NOT_RELEASABLE'; print('Production release correctly refused')"
+
+  signed-wasmtime-linux:
+    name: Real Linux signed Rust/Wasmtime and security probes
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C debuginfo=0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ephemeral signature and host trust test dependency
+        run: python -m pip install 'cryptography>=45,<51'
+      - name: Compile real Wasmtime and execute all Rust unit tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build signed, test-only Runner binary
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Live nonroot namespace and Landlock feature detection
+        run: python scripts/v10_ci_kernel_capabilities.py --runner plugin-runner/target/debug/postmaster-plugin-runner --github-env "$GITHUB_ENV"
+      - name: Real seccomp and explicit namespace/Landlock denial tests
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_worker_seccomp.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_worker_network_namespace.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_worker_landlock.py' -v
+          python -m unittest discover -s tests -p 'test_v10_strict_hostile_kernel_acceptance.py' -v
+          python -m unittest discover -s tests -p 'test_v10_linux_cgroup_kernel_optin.py' -v
+      - name: Ed25519-signed external WASM and brokered IPC regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
+          python -m unittest discover -s tests -p 'test_v10_runner_real_ipc.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_upgrade_supervised_runner.py' -v
+      - name: Production startup must remain opt-in
+        run: |
+          if plugin-runner/target/debug/postmaster-plugin-runner; then
+            echo "Unsafe implicit signed plugin startup" >&2
+            exit 1
+          fi
+
+  disposable-oci:
+    name: Build local nonroot candidate and run true MCP HTTP smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify development-only isolated Compose profile
+        run: |
+          docker compose -f docker/v10-candidate.compose.yaml config --quiet
+          python -m unittest discover -s tests -p 'test_v10_oci_candidate_hardening.py' -v
+      - name: Build non-published local v10 candidate image
+        run: |
+          docker build -f docker/Dockerfile.v10.candidate -t postmaster-v10-candidate-local:dev .
+          docker image inspect postmaster-v10-candidate-local:dev --format '{{.Id}}'
+      - name: Verify image cannot start as root and has no Docker socket
+        run: |
+          docker run --rm --entrypoint python postmaster-v10-candidate-local:dev -c "import os; from pathlib import Path; assert os.geteuid()==10001; assert not Path('/var/run/docker.sock').exists(); assert not Path('/opt/postmaster').exists(); print('Nonroot, no ambient docker socket or source bootstrap')"
+      - name: Launch only the opt-in disposable sandbox on loopback
+        run: docker compose -f docker/v10-candidate.compose.yaml --profile v10-candidate-only up -d --no-build
+      - name: Real MCP initialize, tools/list and readonly build_status
+        run: python scripts/v10_container_mcp_smoke.py --url http://127.0.0.1:18887 --wait-seconds 110
+      - name: Diagnose only synthetic local container on failure
+        if: failure()
+        run: |
+          docker compose -f docker/v10-candidate.compose.yaml --profile v10-candidate-only ps || true
+          docker compose -f docker/v10-candidate.compose.yaml --profile v10-candidate-only logs --tail 60 --no-color || true
+      - name: Destroy ephemeral OCI container (including on failure)
+        if: always()
+        run: docker compose -f docker/v10-candidate.compose.yaml --profile v10-candidate-only down --remove-orphans || true
