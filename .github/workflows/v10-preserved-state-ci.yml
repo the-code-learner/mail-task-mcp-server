@@ -235,6 +235,10 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_sender_coverage_audit.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_all_sender_coverage.py' -v
+      - name: Native private provider unsubscribe, spam complaint, hard bounce evidence with old v9 sender, no provider network and HMAC recovery
+        run: |
+          python -m py_compile src/postmaster/v10_core_host_provider_optout_import.py src/postmaster/v10_core_suppression_registry.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_provider_optout_import.py' -v
       - name: Combined original-credential IMAP host, local opt-outs, revision fence and private recovery (no sockets)
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_combined_mail_capabilities.py' -v
