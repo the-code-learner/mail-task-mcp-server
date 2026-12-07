@@ -24,6 +24,7 @@ from .v10_core_original_suppression_pages import (
     NativeV10OriginalSuppressionPagesDenied,
 )
 from .v10_core_suppression_registry import NativeV10SuppressionRegistry
+from .v10_core_legacy_suppression_import import NativeV10LegacySuppressionDenied
 
 _MAX_ACCOUNTS=10000
 _ACCOUNT_ID=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
@@ -152,7 +153,8 @@ class NativeV10SenderCoverageAudit:
                 staged_sha=inventory["source_sha"]
                 scanned_global_rows=len(inventory["items"])
                 source_scanned=True
-            except NativeV10OriginalSuppressionPagesDenied:
+            except (NativeV10OriginalSuppressionPagesDenied,
+                    NativeV10LegacySuppressionDenied):
                 source_limited_or_unavailable=True
         else:
             source_limited_or_unavailable=True
