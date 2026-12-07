@@ -294,11 +294,12 @@ class NativeV10EncryptedMailDraftTests(unittest.TestCase):
                     await session.initialize()
                     tools=await session.list_tools()
                     names={t.name for t in tools.tools}
-                    self.assertEqual(len(names),17)
+                    self.assertEqual(len(names),18)
                     for name in (
                         "postmaster_mail_draft_create",
                         "postmaster_mail_draft_list",
                         "postmaster_mail_draft_get",
+                        "postmaster_mail_draft_preview_mime",
                         "postmaster_mail_draft_revise",
                         "postmaster_mail_draft_discard",
                     ):
@@ -317,6 +318,16 @@ class NativeV10EncryptedMailDraftTests(unittest.TestCase):
                         existing["message"]["text_body"],
                         "Private native v10 draft text: UNIQUE-FIXTURE-CONTENT",
                     )
+                    mime=decode(await session.call_tool(
+                        "postmaster_mail_draft_preview_mime",
+                        arguments={"draft_id":draft_id},
+                    ))
+                    self.assertFalse(mime["smtp_send_possible"])
+                    self.assertFalse(mime["smtp_send_authorized"])
+                    self.assertEqual(mime["bcc_recipient_count"],1)
+                    self.assertEqual(len(mime["mime_sha256"]),64)
+                    self.assertNotIn("Bcc:",mime["mime_text_excerpt"])
+                    self.assertNotIn("hidden@example.test",mime["mime_text_excerpt"])
                     listed=decode(await session.call_tool(
                         "postmaster_mail_draft_list",arguments={},
                     ))

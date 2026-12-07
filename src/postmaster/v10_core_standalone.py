@@ -404,6 +404,13 @@ class NativeV10Core:
                 return self.mail_drafts.get(draft_id=draft_id)
 
             @app.tool()
+            def postmaster_mail_draft_preview_mime(
+                draft_id:str,
+            )->dict[str,Any]:
+                """Render deterministic draft MIME headers/body excerpt locally; no sending."""
+                return self.mail_drafts.preview_mime(draft_id=draft_id)
+
+            @app.tool()
             def postmaster_mail_draft_revise(
                 draft_id:str,expected_revision:int,
                 account_id:str,to:list[str],subject:str,
