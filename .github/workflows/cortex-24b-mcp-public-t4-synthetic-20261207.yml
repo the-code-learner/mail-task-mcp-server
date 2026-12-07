@@ -1,0 +1,43 @@
+name: CORTEX-24B Postmaster Compute MCP public synthetic T4 source CPU-preflight gradients
+on:
+  push:
+    branches:
+      - research/cortex-24b-compute-mcp-bootstrap-20261207
+    paths:
+      - .github/workflows/cortex-24b-mcp-public-t4-synthetic-20261207.yml
+      - ci/cloudflare/kaggle-autolaunch/project-runners/cortex-24b-t4-smoke.py
+permissions:
+  contents: read
+jobs:
+  public_GPU_source_no_private_data_CPU_torch_gradient_preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify the exact immutable PUBLIC source URL is accessible without GitHub API token, as required by the live Cloudflare Worker
+        env:
+          GH_PINNED_SOURCE: https://raw.githubusercontent.com/the-code-learner/mail-task-mcp-server/abab2826b19b9b1ba429b4bb6eea1a83f6a1e4b8/ci/cloudflare/kaggle-autolaunch/project-runners/cortex-24b-t4-smoke.py
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 25 \
+            "$GH_PINNED_SOURCE" \
+            --output /tmp/cortex-24b-cloudflare-public-t4-source-validated.py
+          cmp /tmp/cortex-24b-cloudflare-public-t4-source-validated.py \
+            ci/cloudflare/kaggle-autolaunch/project-runners/cortex-24b-t4-smoke.py
+          python -m py_compile /tmp/cortex-24b-cloudflare-public-t4-source-validated.py
+          echo "CORTEX_POSTMASTER_PUBLIC_T4_SOURCE_UNAUTHENTICATED_SHA_PIN_REACHABLE=TRUE"
+      - name: Install public CPU-only PyTorch runtime for gradient preflight; NO GPU/Kaggle/Modal provider submission from GitHub
+        run: |
+          set -euo pipefail
+          python -m pip install -q --retries 2 --timeout 40 \
+            torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Truly update two independent synthetic neural audio/video towers with real PyTorch backward gradients on CPU; source can later run on actual GPU if Worker approves
+        run: |
+          set -euo pipefail
+          python ci/cloudflare/kaggle-autolaunch/project-runners/cortex-24b-t4-smoke.py --preflight
+          echo "This does not certify T4 hardware: live Cloudflare Worker Kaggle provider read-only result must supply CUDA/T4 ranks and actual physical GPU telemetry." >> "$GITHUB_STEP_SUMMARY"
