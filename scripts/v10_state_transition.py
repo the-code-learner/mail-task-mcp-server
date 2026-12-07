@@ -92,7 +92,10 @@ def _validate_backup(backup: Path, expected_sha256: str) -> dict[str, Any]:
     if (
         metadata.get("format_version") != 2
         or not isinstance(records, list)
-        or {r.get("scope") for r in records} != {"data", "code"}
+        or metadata.get("source_scopes") != ["code", "data"]
+        or not {r.get("scope") for r in records}.issubset({"data", "code"})
+        # Require meaningful old user data, so an accidental NEW/EMPTY
+        # volume is not silently treated as a successful v9 upgrade.
         or not any(r.get("scope") == "data" for r in records)
         or (backup / "data").is_symlink()
         or (backup / "code").is_symlink()

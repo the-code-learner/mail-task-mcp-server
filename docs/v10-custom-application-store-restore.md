@@ -24,3 +24,8 @@ Outstanding acceptance: actual v10 runtime service-level semantics,
 Portainer secret mounts, hostname/TLS and scheduled mail deduplication.
 Offline success always returns `live_cutover_authorized=false`.
 No existing v9 data/YAML/container is modified.
+**Empty legacy code volume edge case:** the version-2 offline backup
+records source scope identity independently of file records. A real but
+empty v9 code volume is preserved; a missing or unrecorded code volume
+is rejected. The upgrade still refuses an empty data volume falsely
+presented as an already used v9 instance.

@@ -250,6 +250,10 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
             raise MigrationSafetyError("backup file inventory mismatch")
         metadata = {
             "format_version": 2,
+            # The explicit source roots prove an existing-but-empty code
+            # volume was inventoried, not silently omitted. File-only
+            # manifests cannot represent such valid legacy installations.
+            "source_scopes": sorted(roots),
             "created_at_utc_epoch": int(time.time()),
             "source_counts": counts,
             "source_directories": source_dirs,
@@ -289,9 +293,14 @@ def verify_backup(destination: Path) -> dict:
     manifest = metadata.get("backup_manifest")
     if not isinstance(manifest, list):
         raise MigrationSafetyError("invalid backup manifest")
-    scopes = {r["scope"] for r in manifest}
-    if not scopes or not all(isinstance(x, str) and x in {"data", "code"} for x in scopes):
-        raise MigrationSafetyError("unexpected backup scope")
+    if metadata.get("source_scopes") != ["code", "data"]:
+        raise MigrationSafetyError("complete v9 data/code volume scopes not recorded")
+    scopes = set(metadata["source_scopes"])
+    if any(
+        not isinstance(item, dict) or item.get("scope") not in scopes
+        for item in manifest
+    ):
+        raise MigrationSafetyError("unexpected backup file scope")
     # Inventory performs independent hashes + SQLite consistency checks.
     current, counts = inventory({scope: root / scope for scope in scopes})
     dirs = _directory_inventory({scope: root / scope for scope in scopes})

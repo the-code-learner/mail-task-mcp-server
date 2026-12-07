@@ -107,6 +107,25 @@ class V10MigrationFoundationTests(unittest.TestCase):
         with self.assertRaises(MigrationSafetyError):
             verify_backup(dest)
 
+    def test_existing_but_empty_code_volume_is_still_fully_inventoried(self):
+        for path in self.code.iterdir():
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+            elif path.is_dir():
+                import shutil
+                shutil.rmtree(path)
+        dest=self.root/"backup"
+        create_offline_backup(self.roots,dest,stopped_confirmed=True)
+        self.assertTrue((dest/"code").is_dir())
+        metadata=json.loads(
+            (dest/"postmaster-v9-backup-manifest.json").read_text()
+        )
+        self.assertEqual(metadata["source_scopes"],["code","data"])
+        self.assertTrue(verify_backup(dest)["ok"])
+        (dest/"code").rmdir()
+        with self.assertRaises((MigrationSafetyError,OSError)):
+            verify_backup(dest)
+
     def test_requires_offline_operator_confirmation(self):
         dest = self.root / "backup"
         with self.assertRaises(MigrationSafetyError):
