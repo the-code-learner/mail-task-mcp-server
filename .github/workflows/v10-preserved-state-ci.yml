@@ -201,6 +201,10 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_legacy_suppression_import.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_legacy_suppression_import.py' -v
+      - name: Original v9 instance-global saved and ignored Contacts archived encrypted (NOT unsubscribe or SMTP)
+        run: |
+          python -m py_compile src/postmaster/v10_core_legacy_contacts_archive.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_legacy_contacts_archive.py' -v
       - name: Combined original-credential IMAP host, local opt-outs, revision fence and private recovery (no sockets)
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_combined_mail_capabilities.py' -v
