@@ -258,9 +258,21 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
       results.push({id:job.job_id,state:'MODAL_DISABLED'});continue;
     }
     let source;
-    try {source=await getPinnedPython(job,project,fetchFn,env);}
-    catch(e){results.push({id:job.job_id,state:'SOURCE_INVALID',
-      detail:String(e?.message||e).slice(0,100)});continue;}
+    try {
+      if (job.provider==='modal') {
+        // The Modal CPU proof source was already packaged into an immutable,
+        // separately verified Modal deployment. Never re-download or transmit
+        // arbitrary Python at submission; enforce the exact pinned job instead.
+        validateComputeJob(job,project);
+        source=null;
+      } else {
+        source=await getPinnedPython(job,project,fetchFn,env);
+      }
+    } catch(e) {
+      results.push({id:job.job_id,state:'SOURCE_INVALID',
+        detail:String(e?.message||e).slice(0,100)});
+      continue;
+    }
     let claimed;
     try {const lock=await db.prepare(CLAIM).bind(now,job.job_id).all();
       claimed=lock.success && lock.results?.length===1;
