@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { processComputeQueue, pollComputeKaggleJobs } from './compute-mcp.mjs';
 import { pollDualModalCanaries } from './modal-dual-bridge.mjs';
+import { pollExistingKaggleEp2 } from './kaggle-original-ep2-readonly.mjs';
 
 /**
  * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
@@ -251,6 +252,12 @@ export class KaggleAlarmClock extends DurableObject {
       catch (statusError) {
         console.error('MCP compute status read failed:',
           statusError instanceof Error ? statusError.message : 'untrusted-error');
+      }
+      // Strict read-only monitor for the ONE already-submitted original Tiny
+      // mHC/KDA/TopK EP2 Kaggle 2-T4 CPU-AdamW-offload notebook. Never pushes.
+      try { await pollExistingKaggleEp2(this.env); }
+      catch {
+        console.error('CORTEX existing Kaggle EP2 read-only collector failed safely');
       }
       try { await pollDualModalCanaries(this.env); }
       catch (modalPollError) {
