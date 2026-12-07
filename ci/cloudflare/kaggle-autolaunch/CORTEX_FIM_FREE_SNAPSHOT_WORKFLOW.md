@@ -307,3 +307,35 @@ source-attested result fields before output.
 because earlier CPU Tiny source tests passed.** The next immutable SHA is
 reviewed independently and requires a separate Kaggle CPU receipt. Neither
 new work triggers GitHub Actions, a Modal allocation nor GPU reservations.
+
+## Fourth 50-case proof PASS; fifth true native 4+8-rank neural CI registered
+
+- Source **`ba998d2dd426cc7f9838c940b8512e21f1f37618`**
+  (`cortex-fi-ci-ba998d2dd426`) reached Kaggle provider `COMPLETE` and
+  **independent `CPU_PROOF_VERIFIED`**: all 50 original PyTorch+real Git
+  code tests passed, including source SHA-chunk disk streaming, deterministic
+  RAM/disk FIM sampling parity, in-place source-tamper rejection, native
+  three-stream training seed 2028 and strict original AdamW cold resume.
+  Canonical evidence SHA-256:
+  `7e7c4b208298236f3921a633cdfd3a55b740dcc5d951bc838d3512e23c9c9064`.
+  [Provider notebook](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-ba998d2dd426).
+- The prior superseded unsubmitted draft project
+  `cortex-fi-f1ebc8545eb7` is DISABLED and its never-admitted job was
+  additionally parked at `not_before_ms=4070908800000` so it does not
+  repeatedly fill the Worker queue. No Kaggle submission or GPU cost.
+- **New true original native 2D experiment** reviewed SHA
+  `eb5d00d1ae57b057bd4fbd2edf887a851d33027d`, research branch
+  `research/native-2d-fsdp2-streaming-source-20261207`, is now registered
+  as project `cortex-fi-eb5d00d1ae57`, CPU-only job
+  `cortex-fi-ci-eb5d00d1ae57`. The unique new immutable source extends
+  the disk loader to the ORIGINAL 139 KB distributed neural trainer and
+  checks a true 4-rank DP2EP2 shared FSDP2 E32 **RAM-trained native DCP**
+  restarted on verified disk source in fresh ranks, plus an 8-rank DP1EP8
+  E32 RAM-origin checkpoint restored on verified disk, both with full
+  optimizer and heldout SHA/CE exactness. Source-file mutation must be
+  rejected before DCP deserialization. Current state at registration:
+  **QUEUED, UNVERIFIED**, no GPU reservation. The Worker v4 remains unchanged.
+
+This fifth neural proof is stronger than the previously verified tiny
+single-process disk loader; do not call it successful until its own exact
+`compute_kaggle_ci_proofs.state=CPU_PROOF_VERIFIED` and evidence hash exist.
