@@ -150,3 +150,139 @@ export async function fetchPinnedPrivateGitHubPython(
   if (!source || source.includes('\0')) fail('private-source-invalid-python');
   return source;
 }
+
+
+/** Reviewed original CORTEX FSDP2/EP expert + 4/8rank test transitive source.
+ *
+ * One short-lived private GitHub App installation token is used ONLY inside
+ * this Worker for the exact approved immutable commit. Never passes a token
+ * to D1, Kaggle, Python, Modal or notebook artifacts. Git blob SHA-1 is
+ * checked for EACH file, including full 138K original 2D neural trainer.
+ *
+ * Unlike fetchPinnedPrivateGitHubPython (single-script 128 KiB gate),
+ * this separate whitelist accepts only the 4/8-rank native CPU CI roots,
+ * bounded total module count and source bytes, and never an arbitrary path
+ * list from D1. No source download at all until authenticated queue admits
+ * this single reviewed CI recipe.
+ */
+export async function fetchPinnedPrivateGitHubOriginal2DBundle(
+  {github_repo,approved_sha,source_path},env,fetchFn=fetch
+) {
+  if(github_repo!=='the-code-learner/CORTEX'||
+    source_path!=='ci/kaggle/cortex_native_2d_cpu_worker_runner.py'||
+    !COMMIT_SHA.test(approved_sha)||
+    env.GITHUB_APP_ALLOWED_REPO!==github_repo)
+    fail('original-native-2d-bundle-not-allowlisted');
+
+  const roots=[
+    'training/mhc_dp2ep2_native_checkpoint.py',
+    'tests/test_mhc_original_four_rank_repo_heldout_cold_resume.py',
+    'tests/test_mhc_native_four_gloo_authoritative_streamed_EP_v3.py',
+    'tests/test_mhc_original_eight_rank_repo_heldout_cold_resume.py',
+    'tests/test_mhc_native_eight_gloo_dp1ep8_sequential_v3.py',
+    'cortex/__init__.py','cortex/attention/__init__.py','training/__init__.py'
+  ];
+  const installId=String(env.GITHUB_APP_INSTALLATION_ID||'');
+  if(!/^[1-9]\d{0,15}$/.test(installId))fail('original-native-installation-invalid');
+  const jwt=await makeAppJwt(env);
+  const grant=await fetchFn(GITHUB_API+'/app/installations/'+installId+'/access_tokens',{
+    method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),
+    headers:{...GH_HEADERS,Authorization:'Bearer '+jwt,
+      'Content-Type':'application/json'},
+    body:JSON.stringify({repositories:['CORTEX'],permissions:{contents:'read'}})
+  });
+  if(!grant.ok||grant.redirected)fail('original-native-token-rejected');
+  if(Number(grant.headers?.get('content-length')||0)>16000)
+    fail('original-native-token-oversized');
+  const token=await grant.json();
+  if(typeof token?.token!=='string'||token.token.length<20||
+    token.permissions?.contents!=='read'||
+    Date.parse(token.expires_at)<Date.now()+30000)
+    fail('original-native-token-unrestricted');
+
+  const validPath=p=>/^(?:cortex|training|tests)\/[a-zA-Z0-9_/-]+\.py$/.test(p)&&
+    !p.includes('//')&&!p.split('/').includes('..')&&p.length<=195;
+  const dirs=['cortex','cortex/attention','training','tests'];
+  function dependencies(path,source){
+    const dependencies=[];
+    const dotted=/(?:^|\n)\s*(?:from|import)\s+((?:cortex|training)(?:\.[A-Za-z0-9_]+)+)\b/g;
+    for(const match of source.matchAll(dotted)) {
+      const file=match[1].replace(/\./g,'/')+'.py';
+      if(validPath(file))dependencies.push(file);
+    }
+    const current=path.slice(0,path.lastIndexOf('/'));
+    const relative=/(?:^|\n)\s*from\s+(\.{1,2})([A-Za-z0-9_.]*)\s+import\s+/g;
+    for(const match of source.matchAll(relative)){
+      if(!['cortex','cortex/attention','training'].includes(current))continue;
+      const dir=match[1]==='..'?current.slice(0,current.lastIndexOf('/')):current;
+      if(!dir||!match[2])continue;
+      const file=dir+'/'+match[2].replace(/\./g,'/')+'.py';
+      if(validPath(file))dependencies.push(file);
+    }
+    return dependencies;
+  }
+  const sources=new Map();
+  const requested=new Set(roots);
+  let byteCount=0;
+  async function getOne(file){
+    if(!validPath(file))fail('original-native-source-unsafe-path');
+    const [owner,repo]=github_repo.split('/');
+    const path=file.split('/').map(encodeURIComponent).join('/');
+    const u=GITHUB_API+'/repos/'+owner+'/'+repo+'/contents/'+path+
+      '?ref='+approved_sha;
+    const r=await fetchFn(u,{
+      method:'GET',redirect:'manual',signal:AbortSignal.timeout(20000),
+      headers:{...GH_HEADERS,Authorization:'Bearer '+token.token},
+    });
+    if(!r.ok||r.redirected)fail('original-native-source-unavailable-'+r.status);
+    if(Number(r.headers?.get('content-length')||0)>500000)
+      fail('original-native-source-response-too-large');
+    const body=await r.json();
+    if(body?.type!=='file'||body.encoding!=='base64'||
+      !Number.isSafeInteger(body.size)||body.size<1||body.size>300000||
+      !/^[a-f0-9]{40}$/.test(body.sha||'')||
+      typeof body.content!=='string')
+      fail('original-native-source-size-or-blob-denied');
+    const bytes=b64bytes(body.content);
+    if(bytes.length!==body.size)fail('original-native-source-length-mismatch');
+    const header=new TextEncoder().encode('blob '+bytes.length+'\0');
+    const hash=new Uint8Array(await crypto.subtle.digest('SHA-1',
+      concat(header,bytes)));
+    const hex=[...hash].map(n=>n.toString(16).padStart(2,'0')).join('');
+    if(hex!==body.sha)fail('original-native-source-git-sha-failed');
+    let source;
+    try{source=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+    catch{fail('original-native-source-nonutf8');}
+    if(source.includes('\0'))fail('original-native-source-null-byte');
+    return {path:file,sha:hex,source,bytes:bytes.length};
+  }
+  // Snapshot all transitive original CORTEX Python imports from a single
+  // commit; no branch checkout, public raw fallback, pip install or notebook
+  // Internet needed. Concurrency is bounded to six provider requests.
+  while(true){
+    const next=[...requested].filter(x=>!sources.has(x)).slice(0,6);
+    if(next.length===0)break;
+    if(requested.size>90)fail('original-native-import-closure-too-large');
+    const fetched=await Promise.all(next.map(getOne));
+    for(const item of fetched){
+      sources.set(item.path,item);
+      byteCount+=item.bytes;
+      if(byteCount>1800000)fail('original-native-total-bytes-over-budget');
+      for(const path of dependencies(item.path,item.source))
+        requested.add(path);
+    }
+  }
+  if(sources.size<22||sources.size>90||
+     !sources.has('training/mhc_dp2ep2_native_checkpoint.py')||
+     sources.get('training/mhc_dp2ep2_native_checkpoint.py').bytes<125000||
+     !sources.has('tests/test_mhc_original_four_rank_repo_heldout_cold_resume.py')||
+     !sources.has('tests/test_mhc_original_eight_rank_repo_heldout_cold_resume.py'))
+    fail('original-native-full-2d-import-graph-incomplete');
+  return {
+    approved_sha,
+    file_count:sources.size,
+    total_bytes:byteCount,
+    files:[...sources.values()].sort((a,b)=>a.path.localeCompare(b.path))
+      .map(x=>({path:x.path,sha:x.sha,source:x.source}))
+  };
+}
