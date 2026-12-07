@@ -143,6 +143,45 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
             },
         )
 
+    def checkpoint_cli(self,*,mode="export",path=None,sha=None,
+                       operator=True,confirmed=None):
+        """External file is independent of BOTH original and Core backups."""
+        f=self.old.f
+        command=[
+            sys.executable,"-m","postmaster.v10_core_standalone",
+            "--upgrade","--stage",str(f.stage),
+            "--candidate-env",str(f.new_env),
+            "--broker-db",str(self.old.private/"authority.sqlite"),
+            "--runtime-uid",str(os.geteuid()),
+            "--tenant","original-project","--principal","original-owner",
+            "--backup",str(f.original.backup),
+            "--manifest-sha256",f.original.pin,
+            "--old-private-env",str(f.old_env),
+            "--rollback-rehearsal",str(f.rollback),
+        ]
+        if operator:
+            command.append("--operator-mail-metadata")
+        command.extend([
+            "--host-export-signed-provider-head" if mode=="export"
+            else "--host-verify-signed-provider-head",
+            "--provider-head-checkpoint-file",
+            str(path or self.old.source/"signed-provider-head-0001.json"),
+        ])
+        if sha is not None:
+            command.extend(["--pinned-provider-head-sha256",sha])
+        if confirmed is None:
+            confirmed=(mode=="export")
+        if confirmed:
+            command.append("--operator-confirmed")
+        return subprocess.run(
+            command,capture_output=True,text=True,check=False,timeout=120,
+            env={
+                "PATH":os.environ.get("PATH","/usr/bin:/bin"),
+                "PYTHONPATH":str(ROOT/"src"),
+                "PYTHONDONTWRITEBYTECODE":"1",
+            },
+        )
+
     def assert_no_secrets(self,output):
         for hidden in (
             "to@safe.example","copy@safe.example","hidden@safe.example",
@@ -215,6 +254,14 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
         self.assertEqual(repeated.returncode,0,msg=repeated.stderr)
         self.assertFalse(json.loads(repeated.stdout)["new_source_added"])
         self.assertEqual(json.loads(repeated.stdout)["added_independent_proofs"],0)
+        checkpoint=self.checkpoint_cli()
+        self.assertEqual(checkpoint.returncode,0,msg=checkpoint.stderr)
+        first_pin=json.loads(checkpoint.stdout)["external_head_sha256"]
+        first_flags=(
+            "--provider-head-checkpoint-file",
+            str(self.old.source/"signed-provider-head-0001.json"),
+            "--pinned-provider-head-sha256",first_pin,
+        )
         second_event={
             "event_id":"signed-second-batch-0004",
             "recipient":"different@safe.example",
@@ -229,9 +276,13 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
             "events":[second_event],
         })
         second_sha=self.write()
-        bad=self.cli(expected_sequence=0,local_generation=1)
+        bad=self.cli(
+            expected_sequence=0,local_generation=1,extra=first_flags,
+        )
         self.assertEqual(bad.returncode,2)
-        accepted=self.cli(expected_sequence=1,local_generation=1)
+        accepted=self.cli(
+            expected_sequence=1,local_generation=1,extra=first_flags,
+        )
         self.assertEqual(accepted.returncode,0,msg=accepted.stderr)
         self.assertEqual(json.loads(accepted.stdout)["signed_feed_sequence"],2)
         self.assertEqual(json.loads(accepted.stdout)["source_sha256"],second_sha)
@@ -253,6 +304,14 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
         attacker=Ed25519PrivateKey.generate()
         self.signer=attacker
         self.write_key()
+        head2_file=self.old.source/"signed-provider-head-0002.json"
+        second_checkpoint=self.checkpoint_cli(path=head2_file)
+        self.assertEqual(second_checkpoint.returncode,0,msg=second_checkpoint.stderr)
+        second_pin=json.loads(second_checkpoint.stdout)["external_head_sha256"]
+        head2_flags=(
+            "--provider-head-checkpoint-file",str(head2_file),
+            "--pinned-provider-head-sha256",second_pin,
+        )
         self.payload.update({
             "sequence":3,
             "previous_source_sha256":second_sha,
@@ -260,7 +319,9 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
             "cursor_after":"cursor-000003",
         })
         self.write()
-        rejected=self.cli(expected_sequence=2,local_generation=2)
+        rejected=self.cli(
+            expected_sequence=2,local_generation=2,extra=head2_flags,
+        )
         self.assertEqual(rejected.returncode,2)
         with sqlite3.connect(self.old.private/"authority.sqlite") as db:
             self.assertEqual(db.execute(
@@ -271,6 +332,14 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
 
     def test_second_feed_id_fork_and_gap_are_forbidden(self):
         self.assertEqual(self.cli().returncode,0)
+        checkpoint=self.checkpoint_cli()
+        self.assertEqual(checkpoint.returncode,0,msg=checkpoint.stderr)
+        pin=json.loads(checkpoint.stdout)["external_head_sha256"]
+        flags=(
+            "--provider-head-checkpoint-file",
+            str(self.old.source/"signed-provider-head-0001.json"),
+            "--pinned-provider-head-sha256",pin,
+        )
         self.payload.update({
             "sequence":2,
             "previous_source_sha256":self.source_sha,
@@ -278,14 +347,18 @@ class NativeV10PinnedSignedProviderFeedTests(unittest.TestCase):
             "cursor_after":"cursor-000002",
         })
         self.write()
-        self.assertEqual(self.cli(expected_sequence=2,local_generation=1).returncode,2)
+        self.assertEqual(self.cli(
+            expected_sequence=2,local_generation=1,extra=flags,
+        ).returncode,2)
         self.payload.update({
             "sequence":1,"previous_source_sha256":"",
             "cursor_before":"","cursor_after":"reset-cursor-0001",
             "feed_id":"forked-provider-feed-02",
         })
         self.write()
-        self.assertEqual(self.cli(expected_sequence=0,local_generation=1).returncode,2)
+        self.assertEqual(self.cli(
+            expected_sequence=0,local_generation=1,extra=flags,
+        ).returncode,2)
         with sqlite3.connect(self.old.private/"authority.sqlite") as db:
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM v10_core_signed_provider_batches"

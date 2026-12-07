@@ -21,6 +21,8 @@ on:
       - 'src/postmaster/v10_core_host_provider_optout_import.py'
       - 'src/postmaster/v10_core_host_signed_provider_import.py'
       - 'src/postmaster/v10_core_signed_provider_ledger.py'
+      - 'src/postmaster/v10_core_signed_provider_witness.py'
+      - 'tests/test_v10_native_external_provider_head.py'
       - 'tests/test_v10_native_signed_provider_feed.py'
       - 'tests/test_v10_native_provider_optout_import.py'
       - 'src/postmaster/v10_core_legacy_suppression_import.py'
