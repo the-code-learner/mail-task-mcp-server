@@ -42,6 +42,17 @@ VALUES ('modal-primary',
  'https://the-code-learner--cortex24b-gpu1-bridge.us-east.modal.run',
  '1e4e0a8de57fc6886cf56c056a05aa67b01d4356','2027-01',0,0);
 
+
+-- Audit any operator-only correction to a provider receipt, without
+-- changing or resubmitting the existing FunctionCall.
+CREATE TABLE IF NOT EXISTS compute_modal_gpu_audit_events (
+ event_id TEXT PRIMARY KEY NOT NULL,
+ job_id TEXT NOT NULL REFERENCES compute_modal_gpu_jobs(job_id),
+ observed_ms INTEGER NOT NULL,
+ event_type TEXT NOT NULL,
+ note TEXT NOT NULL
+);
+
 -- Do not infer successful GPU access from preconfigured registry entries.
 -- The Durable Object must first cryptographically verify the exact deployment,
 -- then the operator must enable GPU dispatch only under real monthly billing.
