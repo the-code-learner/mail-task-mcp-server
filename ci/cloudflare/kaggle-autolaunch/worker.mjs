@@ -4,6 +4,7 @@ import { pollDualModalCanaries } from './modal-dual-bridge.mjs';
 import { pollExistingKaggleEp2 } from './kaggle-original-ep2-readonly.mjs';
 import { refreshGpuApps, processGpuQueue, pollGpuJobs } from './modal-gpu-compute.mjs';
 import { refreshNeuralApp, processNeuralQueue, pollNeuralJobs } from './modal-neural-compute.mjs';
+import { refreshWorkbenchApps, processWorkbenchQueue, pollWorkbenchJobs } from './modal-workbench-compute.mjs';
 
 /**
  * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
@@ -289,6 +290,18 @@ export class KaggleAlarmClock extends DurableObject {
         if (neural.processed)
           console.log('CORTEX neural GPU queue:', JSON.stringify(neural));
       } catch { console.error('CORTEX neural GPU dispatch failed closed'); }
+      // General approved-source experiments: Python, pytest, torchrun,
+      // per-job CPU/GPU/memory/duration and durable Modal Volume outputs.
+      // Source and spend are checked on both the CPU Modal endpoint and D1.
+      try { await refreshWorkbenchApps(this.env); }
+      catch { console.error('CORTEX workbench app authentication failed closed'); }
+      try { await pollWorkbenchJobs(this.env); }
+      catch { console.error('CORTEX workbench receipt monitoring failed safely'); }
+      try {
+        const batch = await processWorkbenchQueue(this.env);
+        if (batch.processed)
+          console.log('CORTEX workbench:', JSON.stringify(batch));
+      } catch { console.error('CORTEX workbench budget admission denied'); }
       // Compute queue failure must NEVER block the existing Postmaster tests.
       try {
         const compute = await processComputeQueue(this.env);
@@ -319,12 +332,15 @@ export class KaggleAlarmClock extends DurableObject {
       // fast polling loop. A failed D1 lookup falls back to five minutes.
       let nextDelay = 5 * 60 * 1000;
       try {
-        if (this.env.COMPUTE_MODAL_GPU_ENABLED === '1' && this.env.JOBS_DB) {
+        if ((this.env.COMPUTE_MODAL_GPU_ENABLED === '1' ||
+             this.env.COMPUTE_MODAL_WORKBENCH_ENABLED === '1') && this.env.JOBS_DB) {
           const pending = await this.env.JOBS_DB.prepare(
             "SELECT " +
             "(SELECT COUNT(*) FROM compute_modal_gpu_jobs WHERE " +
             "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) + " +
             "(SELECT COUNT(*) FROM compute_modal_neural_jobs WHERE " +
+            "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) + " +
+            "(SELECT COUNT(*) FROM compute_modal_workbench_jobs WHERE " +
             "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) AS n"
           ).first();
           if (Number(pending?.n) > 0) nextDelay = 60 * 1000;
