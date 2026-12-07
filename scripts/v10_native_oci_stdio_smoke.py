@@ -310,7 +310,10 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
             rollback=private_ready/"rollback",
             pin=pin,default_image_uid=True,
         ))
-        if runtime.get("mcp_tools")!=4:
+        # Five new native Core read-only domain tools coexist with the
+        # four original status/progressive-catalog entry points. Stale
+        # 4-tool assertions would incorrectly reject a valid OCI boot.
+        if runtime.get("mcp_tools")!=9:
             raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
         # The CI host UID 1001 correctly CANNOT traverse the new 0700
         # directory belonging to OCI user 10001. Do NOT chmod it just
