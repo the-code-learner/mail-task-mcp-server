@@ -136,7 +136,7 @@ def _proofs(payload:dict)->list[dict]:
         result.append({
             "address":event["recipient"],
             "source_kind":_KINDS[event["kind"]],
-            "evidence_ref":"provider-v1-"+hashlib.sha256(
+            "evidence_ref":"provider-signed-v1-"+hashlib.sha256(
                 _bytes(identity),
             ).hexdigest(),
         })
