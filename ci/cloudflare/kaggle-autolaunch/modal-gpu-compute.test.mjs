@@ -188,3 +188,34 @@ test('status receipt SHA256 accepted after the original physical report only',as
  assert.match(x.results[0].evidence_sha256,/^[a-f0-9]{64}$/);
  assert.equal(db.updates[0].args[0],'COMPLETE');
 });
+
+
+test('duplicate D1 GPU lease never calls provider',async()=>{
+ const db=mockDb({reserveClaim:false});
+ const x=await processGpuQueue({...env,JOBS_DB:db},{now:dec,
+  fetchFn:async()=>{throw Error('must never contact provider');}});
+ assert.equal(x.results[0].state,'BUDGET_OR_DUPLICATE');
+ assert.equal(db.updates.length,0);
+});
+test('untrusted provider GPU quote cannot launch GPU and retains reservation',async()=>{
+ const db=mockDb(),calls=[];
+ const x=await processGpuQueue({...env,JOBS_DB:db},{
+  now:dec,fetchFn:async(url,opt)=>{
+   calls.push(JSON.parse(opt.body).op);
+   return response({ok:true,state:'QUOTED',deployment_sha:GPU_DEPLOY_SHA,
+     gpu:'T4',count:1,timeout_seconds:60,estimated_max_cents:999999});
+  }});
+ assert.equal(x.results[0].state,'UNCERTAIN');
+ assert.deepEqual(calls,['quote_gpu']);
+ assert.equal(db.updates[0].args[0],'provider-response-untrusted');
+});
+test('counterfeit CUDA proof is FAILED, never COMPLETE',async()=>{
+ const db=mockDb(),proof=await goodPhysicalProof();
+ proof.gpu_names=['an imaginary GPU'];
+ const x=await pollGpuJobs({...env,JOBS_DB:db},{now:dec,
+  fetchFn:async()=>response({ok:true,state:'COMPLETE',
+    call_id:'fc-mock123456',result:proof})});
+ assert.equal(x.results[0].state,'FAILED');
+ assert.equal(x.results[0].evidence_sha256,null);
+ assert.equal(db.updates[0].args[4],'physical-gpu-proof-invalid');
+});
