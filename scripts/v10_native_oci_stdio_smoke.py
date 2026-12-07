@@ -151,6 +151,7 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                     "postmaster_mail_accounts_list",
                     "postmaster_tracking_summary",
                     "postmaster_mail_recipient_policy_check",
+                    "postmaster_mail_suppression_check",
                     "postmaster_mail_send_review_prepare",
                     "postmaster_mail_send_review_list",
                     "postmaster_mail_send_review_cancel",
@@ -241,6 +242,19 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 ):
                     raise AssertionError(
                         "old Sent history incorrectly approved v10 recipients"
+                    )
+                suppression=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_suppression_check",
+                    arguments={"draft_id":draft_id},
+                ))
+                if (
+                    suppression.get("local_suppression_snapshot_configured") is not False
+                    or suppression.get("local_suppression_clear") is not False
+                    or suppression.get("authoritative_optout_ingestion_complete") is not False
+                    or suppression.get("smtp_send_possible") is not False
+                ):
+                    raise AssertionError(
+                        "native Core assumed local optouts imported or delivery allowed"
                     )
                 review=_redacted_tools_result(await session.call_tool(
                     "postmaster_mail_send_review_prepare",
@@ -583,7 +597,7 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         # Five new native Core read-only domain tools coexist with the
         # four original status/progressive-catalog entry points. Stale
         # 4-tool assertions would incorrectly reject a valid OCI boot.
-        if runtime.get("mcp_tools")!=22:
+        if runtime.get("mcp_tools")!=23:
             raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
         # TRUE v10->v10 private Core recovery at the actual OCI baked UID
         # with absolutely NO root/chown in backup/restore containers.
@@ -691,7 +705,7 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
             operator_mail_metadata=True,
             verify_restored_private_state=True,
         ))
-        if restored_runtime.get("mcp_tools")!=22:
+        if restored_runtime.get("mcp_tools")!=23:
             raise AssertionError("default UID10001 Core failed after private restore")
         # A missing HMAC/key or cipher mismatch must NEVER be silently
         # repaired by creating a fresh empty Core. The full source
@@ -876,7 +890,7 @@ def main(argv:list[str]|None=None)->int:
             pin=fixture.original.pin,
             operator_mail_metadata=True,
         ))
-        if operator_result.get("mcp_tools")!=22:
+        if operator_result.get("mcp_tools")!=23:
             raise AssertionError("host-only mail metadata and draft opt-in not isolated")
         s3=base/"native-oci-scheduler-owner-authority"
         s3.mkdir(mode=0o700)
