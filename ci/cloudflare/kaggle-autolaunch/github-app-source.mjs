@@ -168,8 +168,12 @@ export async function fetchPinnedPrivateGitHubPython(
 export async function fetchPinnedPrivateGitHubOriginal2DBundle(
   {github_repo,approved_sha,source_path},env,fetchFn=fetch
 ) {
+  const reviewedPublicCode=(source_path===
+    'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py');
   if(github_repo!=='the-code-learner/CORTEX'||
-    source_path!=='ci/kaggle/cortex_native_2d_cpu_worker_runner.py'||
+    !['ci/kaggle/cortex_native_2d_cpu_worker_runner.py',
+      'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py']
+      .includes(source_path)||
     !COMMIT_SHA.test(approved_sha)||
     env.GITHUB_APP_ALLOWED_REPO!==github_repo)
     fail('original-native-2d-bundle-not-allowlisted');
@@ -182,6 +186,17 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
     'tests/test_mhc_native_eight_gloo_dp1ep8_sequential_v3.py',
     'cortex/__init__.py','cortex/attention/__init__.py','training/__init__.py'
   ];
+  if(reviewedPublicCode){
+    roots.push(
+      'training/public_upstream_code_corpus.py',
+      'training/native_tiny_fim_ablation.py',
+      'tests/test_original_public_upstream_code_neural.py',
+      ...['requests','flask','pytest','httpx'].flatMap(id=>[
+        'tests/fixtures/upstream_real_code_v1/'+id+'/sample.py',
+        'tests/fixtures/upstream_real_code_v1/'+id+'/LICENSE.txt'
+      ])
+    );
+  }
   const installId=String(env.GITHUB_APP_INSTALLATION_ID||'');
   if(!/^[1-9]\d{0,15}$/.test(installId))fail('original-native-installation-invalid');
   const jwt=await makeAppJwt(env);
@@ -200,7 +215,8 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
     Date.parse(token.expires_at)<Date.now()+30000)
     fail('original-native-token-unrestricted');
 
-  const validPath=p=>/^(?:cortex|training|tests)\/[a-zA-Z0-9_/-]+\.py$/.test(p)&&
+  const validPath=p=>(/^(?:cortex|training|tests)\/[a-zA-Z0-9_/-]+\.py$/.test(p)||
+    (reviewedPublicCode&&/^tests\/fixtures\/upstream_real_code_v1\/(?:requests|flask|pytest|httpx)\/LICENSE\.txt$/.test(p)))&&
     !p.includes('//')&&!p.split('/').includes('..')&&p.length<=195;
   const dirs=['cortex','cortex/attention','training','tests'];
   function dependencies(path,source){
