@@ -232,22 +232,53 @@ function signedOutput(raw){
    u.username||u.password||u.port||u.hash)fail('untrusted-output-host');
  return u.href;
 }
+/** Strict bounded multi-page Kaggle output discovery. Large original neural
+ * notebooks can expose >100 source/__pycache__ files even when the proof is
+ * one small JSON object. Collect ONLY exact filename hits, NEVER mirror or
+ * fetch arbitrary output/source. Every provider call is authenticated and
+ * the output proof still receives the identical SHA/source/schema checks.
+ * One original notebook is never re-submitted in this function.
+ */
+async function listExactEvidenceFiles(j,env,fetchFn,wanted){
+ const items=[];
+ const seen=new Set();
+ let pageToken=null;
+ for(let page=0;page<6;page++){
+  const payload={userName:env.KAGGLE_USERNAME,
+    kernelSlug:'mcp-'+j.job_id,versionLabel:'v1',pageSize:100};
+  if(pageToken!==null)payload.pageToken=pageToken;
+  const response=await fetchFn(API+'ListKernelSessionOutput',{
+   method:'POST',redirect:'manual',headers:{
+     Authorization:'Bearer '+env.KAGGLE_API_TOKEN,
+     'Content-Type':'application/json',Accept:'application/json'
+   },body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
+  if(!response.ok||response.redirected||
+     Number(response.headers.get('content-length')||0)>100000)
+    fail('provider-list-not-verified');
+  const data=await response.json();
+  if(!Array.isArray(data?.files))
+    fail('provider-list-files-missing');
+  if(data.files.length>100)
+    fail('provider-list-page-over-limit');
+  for(const entry of data.files){
+    if(entry&&typeof entry==='object'&&
+       String(entry.fileName||entry.file_name||'').split('/').pop()===wanted){
+      items.push(entry);
+      if(items.length>1)fail('missing-or-ambiguous-proof');
+    }
+  }
+  const next=data.nextPageToken??data.next_page_token??null;
+  if(next===null||next==='')return items;
+  if(typeof next!=='string'||next.length>2048||
+     !/^[A-Za-z0-9._~+%/=-]+$/.test(next)||seen.has(next))
+    fail('provider-list-pagination-token-invalid');
+  seen.add(next);pageToken=next;
+ }
+ fail('provider-list-pagination-over-limit');
+}
 async function readEvidence(j,env,fetchFn){
- const response=await fetchFn(API+'ListKernelSessionOutput',{
-  method:'POST',redirect:'manual',headers:{
-    Authorization:'Bearer '+env.KAGGLE_API_TOKEN,
-    'Content-Type':'application/json',Accept:'application/json'
-  },body:JSON.stringify({userName:env.KAGGLE_USERNAME,
-     kernelSlug:'mcp-'+j.job_id,versionLabel:'v1',pageSize:100}),
-  signal:AbortSignal.timeout(15000)});
- if(!response.ok||response.redirected||
-   Number(response.headers.get('content-length')||0)>100000)
-   fail('provider-list-not-verified');
- const data=await response.json(),wanted=RECIPES[j.source_path][0];
- if(!Array.isArray(data?.files)||data.files.length>100||data.nextPageToken)
-   fail('provider-list-invalid');
- const items=data.files.filter(f=>f&&
-   String(f.fileName||f.file_name||'').split('/').pop()===wanted);
+ const wanted=RECIPES[j.source_path][0];
+ const items=await listExactEvidenceFiles(j,env,fetchFn,wanted);
  if(items.length!==1)fail('missing-or-ambiguous-proof');
  // Provider-signed storage URL only. NEVER forward Kaggle API credentials.
  const res=await fetchFn(signedOutput(items[0].url),{
