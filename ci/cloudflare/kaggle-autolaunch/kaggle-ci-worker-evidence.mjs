@@ -95,6 +95,11 @@ function verify(o,j){
     pytest:'c3f1657fce94589bd1ec7cead810639047f3d359',
     httpx:'ab79d16a3f4c6c894c028d1f7431811e8711b42b'
   };
+  const exactExternalMap=(value,expected)=>value&&
+    typeof value==='object'&&!Array.isArray(value)&&
+    JSON.stringify(Object.keys(value).sort())===
+      JSON.stringify(Object.keys(expected).sort())&&
+    Object.keys(expected).every(key=>value[key]===expected[key]);
   const matched=o.matched_fim_runs;
   if(j.profile!=='cpu'||o.approved_original_cortex_sha!==j.approved_sha||
     !HEX64.test(o.source_bundle_sha256)||o.real_public_upstream_repository_count!==4||
@@ -102,8 +107,8 @@ function verify(o,j){
     o.real_public_upstream_git_content_sha_verified!==true||
     JSON.stringify(o.repo_disjoint_train)!=='["pytest","requests"]'||
     JSON.stringify(o.repo_disjoint_heldout)!=='["flask","httpx"]'||
-    JSON.stringify(o.verified_upstream_original_git_blob_sha1)!==JSON.stringify(sourceExpected)||
-    JSON.stringify(o.verified_upstream_original_license_sha1)!==JSON.stringify(licenseExpected)||
+    !exactExternalMap(o.verified_upstream_original_git_blob_sha1,sourceExpected)||
+    !exactExternalMap(o.verified_upstream_original_license_sha1,licenseExpected)||
     !HEX64.test(o.source_manifest_sha256)||!HEX64.test(o.train_code_sha256)||
     !HEX64.test(o.heldout_code_sha256)||o.train_code_sha256===o.heldout_code_sha256||
     o.real_original_4rank_mhc3_dp2ep2_fsdp2_E32_optimizer_cold!==true||
