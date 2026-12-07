@@ -193,3 +193,21 @@ test('unrecognized provider storage reports ONLY URL hostname/scheme, never sign
  assert.equal(JSON.stringify(writes).includes('PRIVATE_SENTINEL'),false);
  assert.equal(JSON.stringify(r).includes('DO_NOT_LOG'),false);
 });
+
+test('Kaggle-hosted HTTPS output uses exact www.kaggleusercontent.com, never bearer',async()=>{
+ const calls=[];
+ const fn=async(url,opt)=>{
+   calls.push({url,headers:opt.headers});
+   if(url.endsWith('/GetKernelSessionStatus'))return asResponse({status:'COMPLETE'});
+   if(url.endsWith('/ListKernelSessionOutput'))return asResponse({files:[{
+     fileName:FILE,url:'https://www.kaggleusercontent.com/kf/1234/opaque-token/path/ep2.json'
+   }]});
+   if(url.startsWith('https://www.kaggleusercontent.com/'))return asResponse(makeReport());
+   throw Error('unexpected network URL');
+ };
+ const x=await inspectExistingKaggleEp2(env,{fetchFn:fn});
+ assert.equal(x.state,'GPU_PROOF_VERIFIED');
+ assert.equal(calls.length,3);
+ assert.equal(calls[2].headers?.Authorization,undefined);
+ assert.ok(calls.slice(0,2).every(c=>c.headers.Authorization==='Bearer '+SECRET));
+});
