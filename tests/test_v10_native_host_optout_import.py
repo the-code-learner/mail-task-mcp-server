@@ -156,20 +156,41 @@ class NativeV10HostOptOutCLIImportTests(unittest.TestCase):
         self.assertTrue(verify_backup(self.f.original.backup)["ok"])
         self.assertFalse(after.status()["mail_send_enabled"])
 
-    def test_exact_duplicate_replay_no_new_generation_or_provenance_loss(self):
+    def test_exact_duplicate_replay_and_new_provenance_saved_losslessly(self):
         self.assertEqual(self.cli().returncode,0)
         again=self.cli(generation=1)
         self.assertEqual(again.returncode,0,msg=again.stderr)
         self.assertEqual(json.loads(again.stdout)["added_block_count"],0)
+        self.assertEqual(json.loads(again.stdout)["added_evidence_count"],0)
         self.assertEqual(json.loads(again.stdout)["suppression_generation"],1)
         self.payload["evidence_ref"]="different-new-optout-evidence-2026-1208"
         self.write()
         distinct=self.cli(generation=1)
-        self.assertEqual(distinct.returncode,2)
-        self.assertNotIn(self.payload["evidence_ref"],distinct.stderr)
-        self.assertEqual(self.core().suppression_registry._get_in_tx(
-            self.core().broker._connect(),account_id="migration-mail-account",
-        )["generation"],1)
+        self.assertEqual(distinct.returncode,0,msg=distinct.stderr)
+        parsed=json.loads(distinct.stdout)
+        self.assertEqual(parsed["suppression_generation"],2)
+        self.assertEqual(parsed["added_block_count"],0)
+        self.assertEqual(parsed["added_evidence_count"],1)
+        self.assertNotIn(self.payload["evidence_ref"],distinct.stdout+distinct.stderr)
+        core=self.core()
+        with core.broker._lock,core.broker._connect() as db:
+            row=core.suppression_registry._get_in_tx(
+                db,account_id="migration-mail-account",
+            )
+            data=core.suppression_registry._validated_row(row)
+        self.assertEqual(data["format"],2)
+        self.assertEqual(
+            {item["evidence_ref"] for item in data["items"]},
+            {
+                "original-human-optout-evidence-2026-1207",
+                "different-new-optout-evidence-2026-1208",
+            },
+        )
+        self.assertEqual(self.cli(generation=1).returncode,2)
+        repeat=self.cli(generation=2)
+        self.assertEqual(repeat.returncode,0,msg=repeat.stderr)
+        self.assertEqual(json.loads(repeat.stdout)["added_evidence_count"],0)
+        self.assertEqual(json.loads(repeat.stdout)["suppression_generation"],2)
 
     def test_stale_generation_operator_or_imap_mixed_mode_rejected(self):
         for kwargs in (
