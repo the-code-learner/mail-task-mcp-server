@@ -339,3 +339,17 @@ new work triggers GitHub Actions, a Modal allocation nor GPU reservations.
 This fifth neural proof is stronger than the previously verified tiny
 single-process disk loader; do not call it successful until its own exact
 `compute_kaggle_ci_proofs.state=CPU_PROOF_VERIFIED` and evidence hash exist.
+
+## First real native distributed RAM→disk DCP job: provider submitted
+
+Exact original source `eb5d00d1ae57b057bd4fbd2edf887a851d33027d`,
+job `cortex-fi-ci-eb5d00d1ae57`, reached **SUBMITTED** (not PASS) and
+Kaggle returned the private [notebook receipt](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-eb5d00d1ae57).
+The 50-case approved source recipe includes both distinct real 4rank DP2EP2
+and 8rank DP1EP8 tests of fresh-rank resume after **switching data loading
+from verified RAM to SHA-verified disk**. The report's `real_original_4rank_ram_to_verified_disk_DCP_cold_resume_exact`
+and `real_original_8rank_ram_to_verified_disk_DCP_cold_resume_exact`
+are guarded by the original neural tests; Cloudflare still requires the
+independent source SHA + exact 50-test + canonical proof receipt before
+promoting results. The Postmaster Worker binary/22 bindings remain
+unchanged. No GitHub Actions, Modal or CUDA allocation.
