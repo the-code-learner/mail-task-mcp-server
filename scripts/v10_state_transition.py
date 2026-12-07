@@ -226,7 +226,7 @@ def _compare_backup_records(backup_records: list[dict], stage_data: Path) -> int
     if expected.keys() != observed.keys():
         raise V10StageDenied("migration did not preserve complete file identities")
     fields = (
-        "kind", "bytes", "sha256", "link_target",
+        "kind", "bytes", "sha256", "mode", "link_target",
         "sqlite_user_version", "table_count", "integrity",
     )
     for key, original in expected.items():
