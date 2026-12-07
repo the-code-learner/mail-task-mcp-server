@@ -105,7 +105,10 @@ export function kagglePayload(job, project, owner, source) {
 
 export async function getPinnedPython(job, project, fetchFn = fetch, env = {}) {
   validateComputeJob(job,project);
-  if (job.source_path==='ci/kaggle/cortex_native_2d_cpu_worker_runner.py') {
+  if ([
+    'ci/kaggle/cortex_native_2d_cpu_worker_runner.py',
+    'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py'
+  ].includes(job.source_path)) {
     const source=await fetchOriginalNative2DKaggleSource(job,project,env,fetchFn);
     notebookFromPython(source.runner);
     return source;
