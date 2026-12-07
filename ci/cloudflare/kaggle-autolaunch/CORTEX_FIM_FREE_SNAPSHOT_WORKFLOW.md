@@ -118,3 +118,33 @@ completion metric is tiny and heldout-source-specific; it does not prove that
 CORTEX writes functional source code or that MTP improves accuracy/speed.
 Large datasets, 24B model pretraining and physical distributed GPU neural
 restarts require distinct source-based approvals and verified hardware gates.
+
+## First real no-Actions snapshot dispatch — 2026-12-07
+
+- Exact immutable CORTEX source SHA:
+  `ca80e4cbb435937805b9a678b0b40dd6c62b0923`.
+- Registered D1 project `cortex-fi-ca80e4cbb435`, enabled with zero
+  GPU seconds, no internet and Modal disabled. Job
+  `cortex-fi-ci-ca80e4cbb435` uses Kaggle CPU and 3600s timeout.
+- Cloudflare first accepted/actually submitted the job to the Kaggle notebook
+  [mcp-cortex-fi-ci-ca80e4cbb435](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-ca80e4cbb435).
+  Its source was fetched by the account's private GitHub App using the new
+  four-upstream-source native 2D bundle recipe (not publicly downloadable).
+  **Provider SUBMITTED is not CPU_PROOF_VERIFIED.** Check the D1 proof row
+  before declaring a PyTorch test pass.
+- Actual live Worker content uploaded directly by the authorized Cloudflare
+  API, with unchanged 22 existing bindings and zero GitHub Actions:
+  * version `083b3a8e-2fb7-4618-add7-90d795926adb`: new v4 FIM source/proof
+    and historic v3 compatibility;
+  * version `fd0c0265-861d-48ef-8271-4dda10b7208d`: bounded 60s
+    CI CPU proof polling only when a recent eligible Kaggle job is active;
+    otherwise preserve five-minute low-cost idle cadence.
+- Historical v3 verified proof remains accepted. Independent offline V8
+  verifier regression accepted the new v4 schema and rejected eight hostile
+  proof mutations: ten of ten checks passed. The future/old-schema Node
+  test source is in `kaggle-ci-v4-offline.test.mjs`, to be run with
+  `node --test` on a non-GitHub-Actions CPU runner as part of normal CI.
+
+Do **not** deploy a new version or register a fresh job solely because a
+provider is still running. Once this pinned snapshot is `CPU_PROOF_VERIFIED`,
+reuse it as the reference until actual source changes require a new SHA.
