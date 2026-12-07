@@ -302,6 +302,7 @@ class NativeV10SignedProviderLedger:
         self,*,verified:dict,expected_feed_sequence:int,
         expected_suppression_generation:int,authorized_operator:str,
         operator_confirmed:bool,
+        external_witness_doc:dict|None=None,
     )->dict:
         self._drafts._reader._require_local_instance_mail_operator()
         if (
@@ -338,7 +339,7 @@ class NativeV10SignedProviderLedger:
         self._drafts._reader.assert_mail_account_for_draft(account)
         with self._broker._lock,self._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            self._verify_all_in_tx(db)
+            present_signed=self._verify_all_in_tx(db)
             # A second feed_id for one original owner/account/provider
             # would silently fork/reset the source cursor. Refuse until
             # an explicit separately audited rekey/transition exists.
@@ -395,6 +396,26 @@ class NativeV10SignedProviderLedger:
                     "approved_to_send":False,"smtp_send_possible":False,
                     "live_cutover_authorized":False,
                 }
+            # Source updates after the FIRST batch must be grounded
+            # against the owner-retained OUTSIDE-CORE checkpoint of
+            # the last complete signed feed set. This denies a stale
+            # valid rollback image with sequence 1 when an external
+            # sequence 2 head was previously pinned. A one-time old
+            # development v10 signed state can be checkpointed by
+            # the owner before the next append with no migration loss.
+            if present_signed["source_count"]:
+                if external_witness_doc is None:
+                    raise NativeV10SignedProviderLedgerDenied(
+                        "independent externally pinned signed source head required before next append"
+                    )
+                from .v10_core_signed_provider_witness import _verify_in_tx
+                _verify_in_tx(
+                    self,db,external_witness_doc,exact=True,
+                )
+            elif external_witness_doc is not None:
+                raise NativeV10SignedProviderLedgerDenied(
+                    "external head pin cannot match absent first signed source"
+                )
             if (
                 expected_feed_sequence!=prior_seq
                 or payload["sequence"]!=prior_seq+1
@@ -508,6 +529,7 @@ class NativeV10SignedProviderLedger:
             "added_independent_proofs":len(verified["evidence"]),
             "source_sha256":verified["source_sha256"],
             "all_prior_signed_batches_and_proofs_intact":True,
+            "independent_head_checkpoint_required_before_next_append":True,
             "owner_approved_adapter_signer_pinned":True,
             "signed_export_does_not_verify_live_provider_api":True,
             "external_provider_optouts_reconciled":False,
