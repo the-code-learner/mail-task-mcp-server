@@ -1,0 +1,41 @@
+name: v10 native OCI fresh and prior-installation MCP stdio E2E (no publish)
+
+on:
+  pull_request:
+    paths:
+      - 'docker/Dockerfile.v10.native.dev'
+      - 'scripts/v10_native_oci_stdio_smoke.py'
+      - 'src/postmaster/v10_core_standalone.py'
+      - 'src/postmaster/plugin_core_origin_gate_v10.py'
+      - '.github/workflows/v10-native-oci-boot.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-native-oci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-oci-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build once, never push, true native v10 Core (not v9 runtime)
+        run: |
+          set -eu
+          docker build -f docker/Dockerfile.v10.native.dev -t postmaster-v10-native:ci .
+      - name: Assert default nonroot and no v9 mail/runtime/update code in OCI
+        run: |
+          set -eu
+          docker run --rm --network none --read-only --entrypoint python postmaster-v10-native:ci -c             "import os,importlib.util; from pathlib import Path;              assert os.geteuid()==10001;              assert importlib.util.find_spec('postmaster.server') is None;              assert importlib.util.find_spec('postmaster.runtime') is None;              assert importlib.util.find_spec('postmaster.mail_bridge') is None;              assert Path('/app/scripts/v10_install_preflight.py').is_file();              print('actual native OSS v10 Core only, no old mail engine')"
+      - name: Real original v9 stores + fresh startup through no-network Docker and MCP SDK
+        run: |
+          set -eu
+          python -m pip install 'mcp>=2,<3' 'cryptography>=45,<51' 'croniter>=6,<8'
+          python scripts/v10_native_oci_stdio_smoke.py --image postmaster-v10-native:ci
