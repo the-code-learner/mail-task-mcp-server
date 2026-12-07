@@ -260,3 +260,22 @@ This replacement applies ONLY to an unsubmitted job. An UNKNOWN,
 SUBMITTED, RUNNING or provider-UNCERTAIN job must NEVER be rewritten,
 released, or resubmitted to claim that it used a newer SHA. Old receipts
 stay permanently tied to the SHA they actually executed.
+
+## Per-token original mHC/KDA/TopK cache proof — fully accepted
+
+The third original CORTEX source snapshot `b23bfdffa2cb40a49b0e91cdc5f29fbfff6af652`,
+Kaggle job `cortex-fi-ci-b23bfdffa2cb`, has now independently reached
+**`CPU_PROOF_VERIFIED`** with all **50** source-locked PyTorch/real-upstream
+neural cases passing. SHA-256 evidence:
+`ce7164aa54aeffd29fcc97c476c5d3bfc1030274ef9e79c0df284c7668283115`.
+The canonical receipt explicitly records
+`real_heldout_per_token_full_prefix_cache_parity_verified=true` and both
+original independent seed reports carry
+`per_token_full_prefix_cache_parity=true` on genuine heldout repository
+bytes. This proves per-token greedy equivalence **only for the tested Tiny
+configurations**; it is not measured latency or full 24B trained quality.
+
+[Original accepted Kaggle notebook](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-b23bfdffa2cb).
+The fourth source-lock disk-streaming test is still independent and needs
+its own final `CPU_PROOF_VERIFIED` row, even though its source is based on
+the now-verified third snapshot.
