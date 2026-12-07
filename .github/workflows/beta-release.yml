@@ -51,6 +51,10 @@ jobs:
           from pathlib import Path
 
           requested=os.environ["REQUESTED_BETA"].strip().removeprefix("v")
+          # This release publisher serves v9 deployments only. The old
+          # beta-enabled runtime sees higher-major GitHub prereleases.
+          if not requested.startswith("9."):
+              raise SystemExit("v10+ beta releases MUST use the separate v10 distribution feed")
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*",requested):
               raise SystemExit("Beta must be an explicit X.Y.Z-beta.N tag")
           declared=Path("VERSION").read_text(encoding="utf-8").strip()

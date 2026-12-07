@@ -4,6 +4,8 @@
 
 # Postmaster MCP
 
+> **Deployment transition (in development):** Postmaster v9 continues to use the current `postmaster-mcp.yml` until the v10 release is ready. The v10 plan preserves that v9 Compose bootstrap as **`postmaster-mcp-v9-legacy.yml` (deprecated, only for v9.x)**, while **`postmaster-mcp.yml` becomes the canonical v10.0.0+ deployment** only at the separately approved v10 cutover. The draft `postmaster-mcp-v10.candidate.yml` is **NOT DEPLOYABLE**. Existing beta installations must be inventoried and backed up, with all DBs, encryption keys, Stored Files and settings preserved before changing YAML. See [v10 YAML transition plan](docs/v10-yaml-transition-plan.md) and [migration safety draft](docs/v10-migration-safety-draft.md).
+
 **Self-hosted MCP control plane for email, persistent tasks, project context and AI-assisted workflows.**
 
 Postmaster MCP connects MCP-capable AI clients to one or more IMAP/SMTP mailboxes while keeping credentials, recipient policy, task state, analytics, memories, skills and project context on your own server.
