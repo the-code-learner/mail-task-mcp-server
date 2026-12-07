@@ -80,6 +80,12 @@ def compare_legacy_environment(
 ) -> dict:
     if not isinstance(previous,dict) or not previous or not isinstance(proposed,dict):
         raise V10ExternalConfigDenied("complete old and new stack configurations required")
+    if set(proposed)&V9_BOOTSTRAP_ONLY:
+        # Even if the old and new values match, a v9 source selector cannot
+        # be carried into the independent v10 OCI bootstrap environment.
+        raise V10ExternalConfigDenied(
+            "candidate v10 configuration still includes v9-only updater controls"
+        )
     original_keys=set(previous)-V9_BOOTSTRAP_ONLY
     if not original_keys:
         raise V10ExternalConfigDenied("legacy configuration contains no application settings")

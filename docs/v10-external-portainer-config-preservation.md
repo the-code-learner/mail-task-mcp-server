@@ -49,3 +49,6 @@ other external state cannot be proven from env alone. These still require
 an operator-controlled application-level and v10 deployment acceptance.
 `authorized_for_live_cutover` always remains false; no release or
 Portainer YAML change is made by this branch.
+The proposed v10 configuration must contain **none** of the legacy
+source-download/transport selector variables. Their presence is rejected
+rather than merely ignored, preventing a silent v9 bootstrap downgrade.

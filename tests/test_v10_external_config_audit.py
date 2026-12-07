@@ -66,6 +66,12 @@ class PrivateExternalConfigurationPreservation(unittest.TestCase):
         self.assertFalse(result["authorized_for_live_cutover"])
         self.assertTrue(result["requires_external_secret_mount_audit"])
 
+    def test_old_v9_bootstrap_controls_must_not_appear_in_v10_candidate(self):
+        new=read_private_env_values(self.new)
+        new["POSTMASTER_VERSION"]=b"latest"
+        with self.assertRaises(V10ExternalConfigDenied):
+            compare_legacy_environment(read_private_env_values(self.old),new)
+
     def test_changed_password_or_mail_provider_fails_closed(self):
         original=read_private_env_values(self.old)
         for key in ("MAIL_PASSWORD","IMAP_HOST","SCHEDULER_DB_PATH"):
