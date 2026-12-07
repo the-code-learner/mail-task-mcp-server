@@ -39,6 +39,7 @@ from .plugin_scoped_permissions_v10 import ScopedPermissionBroker
 from .plugin_tool_catalog_v10 import (
     CatalogDenied,ToolCatalog,ToolEntry,TrustedCaller,TENANT_RE,
 )
+from .v10_core_migrated_read import NativeV10MigratedReader
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -216,6 +217,13 @@ class NativeV10Core:
             settings.principal_id,settings.tenant_id,
         )
         self._lock=threading.RLock()
+        # This reader holds ONLY the preflight-verified copied state,
+        # never the original v9 installation. Project group + actor are
+        # bound to the host trusted stdio process, never MCP arguments.
+        self.migrated=NativeV10MigratedReader(
+            gate=gate,evidence=evidence,caller=self._caller,
+            candidate_environment=settings.candidate_environment,
+        )
         self.catalog=ToolCatalog(
             multi_tenant=True,
             can_discover=self._can_discover,
@@ -279,7 +287,9 @@ class NativeV10Core:
                 "This independent Postmaster OSS v10 Core is an offline "
                 "installation/migration verification preview. It never "
                 "sends email or executes plugins. Original migrated "
-                "data and plugin grants are not visible through MCP."
+                "data is accessible only through native read-only Core "
+                "tools with exact trusted actor and project-group checks. "
+                "Plugin grants and privileged mail send remain disabled."
             ),
         )
 
@@ -287,6 +297,33 @@ class NativeV10Core:
         def postmaster_core_status()->dict[str,Any]:
             """Get redacted v10 Core origin, migration and safety status."""
             return self.status()
+
+        @app.tool()
+        def postmaster_files_list(limit:int=20,offset:int=0)->dict[str,Any]:
+            """List exactly this host actor's original project-group Stored Files."""
+            return self.migrated.files_list(limit=limit,offset=offset)
+
+        @app.tool()
+        def postmaster_file_read_text(file_id:str)->dict[str,Any]:
+            """Read only one own-project original UTF-8 text file with SHA proof."""
+            return self.migrated.file_read_text(file_id=file_id)
+
+        @app.tool()
+        def postmaster_scheduler_list(limit:int=20,offset:int=0)->dict[str,Any]:
+            """List retained own-project scheduled jobs without payload or sending."""
+            return self.migrated.scheduler_list(limit=limit,offset=offset)
+
+        @app.tool()
+        def postmaster_knowledge_list(
+            kind:str|None=None,limit:int=20,offset:int=0,
+        )->dict[str,Any]:
+            """List own-project original saved memories and skills (metadata only)."""
+            return self.migrated.knowledge_list(kind=kind,limit=limit,offset=offset)
+
+        @app.tool()
+        def postmaster_knowledge_get(item_id:str)->dict[str,Any]:
+            """Read one own-project original memory/skill with bounded content."""
+            return self.migrated.knowledge_get(item_id=item_id)
 
         @app.tool()
         def postmaster_tool_search(
