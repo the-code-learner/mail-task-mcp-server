@@ -14,6 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from v10_configured_storage_audit import (
     audit_configured_application_stores, _mail_account_tokens,
     _stored_file_references, _analytics_key, LEGACY_DEFAULTS,
+    load_exact_original_tracking_hmac_key,
 )
 from v10_cutover_audit import V10DataAuditDenied
 from v10_migration_safety import create_offline_backup
@@ -163,6 +164,20 @@ class RealCustomStorePreservation(unittest.TestCase):
     def test_modified_custom_blob_and_metadata_detected(self):
         blob=next((self.stage/"data"/"user-uploads"/"blobs").glob("*/*"))
         blob.write_bytes(b"corrupted")
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+
+    def test_raw_binary_v9_tracking_hmac_key_preserves_whitespace_edges(self):
+        path=self.stage/"data"/"tracking"/"hmac.key"
+        # Exactly 32 bytes including a valid leading TAB and trailing LF.
+        # The previous .strip() could falsely deny it or CHANGE the key.
+        original=b"\t"+b"Q"*30+b"\n"
+        self.assertEqual(len(original),32)
+        path.write_bytes(original)
+        self.assertTrue(self.verify()["configured_analytics_key_verified"])
+        self.assertEqual(load_exact_original_tracking_hmac_key(path),original)
+        self.assertNotEqual(original.strip(),original)
+        path.write_bytes(b"Q"*31)
         with self.assertRaises(V10DataAuditDenied):
             self.verify()
 
