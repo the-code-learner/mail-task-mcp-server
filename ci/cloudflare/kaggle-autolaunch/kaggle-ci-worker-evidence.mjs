@@ -113,6 +113,53 @@ async function readEvidence(j,env,fetchFn){
  if(await sha(canon)!==obj.proof_sha256)fail('provider-self-sha-invalid');
  return {json:JSON.stringify(obj),sha256:await sha(raw)};
 }
+/** Read a bounded Kaggle-produced unittest log after a terminal ERROR.
+ * Only logs, no credential forwarding and no raw notebook/code acquisition.
+ */
+async function readFailureTrace(j,env,fetchFn){
+ const allowed={
+  'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':'native-mtp-pytest.log',
+  'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':'source-data-ci.log'
+ };
+ const wanted=allowed[j.source_path];
+ if(!wanted)return {state:'NO_ALLOWED_TEST_LOG',tail:null,digest:null};
+ const response=await fetchFn(API+'ListKernelSessionOutput',{
+  method:'POST',redirect:'manual',headers:{
+    Authorization:'Bearer '+env.KAGGLE_API_TOKEN,
+    'Content-Type':'application/json',Accept:'application/json'
+  },body:JSON.stringify({userName:env.KAGGLE_USERNAME,
+     kernelSlug:'mcp-'+j.job_id,versionLabel:'v1',pageSize:100}),
+  signal:AbortSignal.timeout(15000)
+ });
+ if(!response.ok||response.redirected||
+   Number(response.headers.get('content-length')||0)>100000)
+   return{state:'PROVIDER_LIST_UNAVAILABLE',tail:null,digest:null};
+ const listing=await response.json();
+ if(!Array.isArray(listing?.files)||listing.files.length>100)
+   return{state:'PROVIDER_LIST_INVALID',tail:null,digest:null};
+ const candidates=listing.files.filter(f=>f&&
+   String(f.fileName||f.file_name||'').split('/').pop()===wanted);
+ if(candidates.length!==1)
+   return{state:'NO_TEST_LOG_IN_OUTPUT',tail:null,digest:null};
+ const url=signedOutput(candidates[0].url);
+ const output=await fetchFn(url,{method:'GET',redirect:'manual',
+   headers:{Accept:'text/plain'},signal:AbortSignal.timeout(15000)});
+ if(!output.ok||output.redirected||
+   Number(output.headers.get('content-length')||0)>100000)
+   return{state:'TEST_LOG_FETCH_UNAVAILABLE',tail:null,digest:null};
+ const raw=await output.text();
+ if(raw.length>100000)
+   return{state:'TEST_LOG_OVERSIZE',tail:null,digest:null};
+ const digest=await sha(raw);
+ // Do not store arbitrary notebook code/credentials, only diagnostic lines.
+ const lines=raw.split('\n').filter(l=>
+   /(?:Error|Traceback|FAILED|AssertionError|ModuleNotFoundError|ImportError|RuntimeError|[0-9]+ passed|[0-9]+ failed|^E\s)/.test(l))
+   .slice(-25).join('\n').slice(-6500).replace(
+    /(?:ghp_|github_pat_|kaggle_api_key|Bearer\s+)[A-Za-z0-9_+=./-]{8,}/gi,
+    '[REDACTED_TOKEN]');
+ return{state:'TEST_LOG_DIAGNOSED',tail:lines,digest};
+}
+
 /** Rechecks completed kernels until verified or bounded terminal unverified.
  * This never launches Kaggle, Modal or GitHub Actions and never releases quota.
  */
@@ -134,7 +181,19 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
  const results=[];
  for(const j of q.results||[]){
   let state,code=null,body=null,hash=null;
-  if(j.state==='FAILED'){state='PROVIDER_FAILED';code='provider-terminal-failure';}
+  if(j.state==='FAILED'){
+   state='PROVIDER_FAILED';code='provider-terminal-failure';
+   try{
+    const diag=await readFailureTrace(j,env,fetchFn);
+    await db.prepare(
+      "INSERT INTO compute_kaggle_ci_diagnostics "+
+      "(job_id,state,output_sha256,log_tail,checked_ms) "+
+      "VALUES (?,?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET "+
+      "state=excluded.state,output_sha256=excluded.output_sha256,"+
+      "log_tail=excluded.log_tail,checked_ms=excluded.checked_ms"
+    ).bind(j.job_id,diag.state,diag.digest,diag.tail,now).run();
+   }catch{/* never retry/repost failed neural job on diagnostic outage */}
+  }
   else{
    try{const item=await readEvidence(j,env,fetchFn);
      state=j.profile==='t4'?'GPU_PROOF_VERIFIED':'CPU_PROOF_VERIFIED';
