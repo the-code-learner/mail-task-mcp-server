@@ -100,6 +100,72 @@ def _directory_inventory(roots: dict[str, Path]) -> list[dict]:
     return sorted(result, key=lambda x: (x["scope"], x["path"]))
 
 
+def _xattr_inventory(roots: dict[str, Path]) -> list[dict]:
+    """Opaque SHA-256 of Linux user.* metadata for files, dirs and roots.
+
+    Non-user xattrs include ACLs, Linux file capabilities and trusted
+    security labels. Silently dropping them could change access rights
+    and security boundaries: refuse the backup until an explicit adapter
+    supports them. Never log attribute values or names.
+    """
+    observed=[]
+    for scope,root in roots.items():
+        entries=[root]+_walk(root)
+        for folder,dirs,_ in os.walk(
+            root,followlinks=False,
+            onerror=lambda exc: (_ for _ in ()).throw(
+                MigrationSafetyError("cannot scan all xattr-bearing directories")
+            ),
+        ):
+            entries.extend(
+                Path(folder)/name for name in dirs
+                if not (Path(folder)/name).is_symlink()
+            )
+        for path in entries:
+            try:
+                names=sorted(os.listxattr(path,follow_symlinks=False))
+                if not names:
+                    continue
+                digest=hashlib.sha256()
+                for name in names:
+                    if not name.startswith("user."):
+                        raise MigrationSafetyError(
+                            "ACL, capability or security xattr needs explicit migration"
+                        )
+                    value=os.getxattr(path,name,follow_symlinks=False)
+                    encoded=name.encode("utf-8")
+                    digest.update(len(encoded).to_bytes(4,"big"))
+                    digest.update(encoded)
+                    digest.update(len(value).to_bytes(8,"big"))
+                    digest.update(value)
+                observed.append({
+                    "scope":scope,
+                    "path":path.relative_to(root).as_posix(),
+                    "count":len(names),
+                    "sha256":digest.hexdigest(),
+                })
+            except OSError as exc:
+                raise MigrationSafetyError(
+                    "cannot verify all original extended filesystem attributes"
+                ) from exc
+    return sorted(observed,key=lambda r:(r["scope"],r["path"]))
+
+
+def _copy_user_xattrs(source: Path, destination: Path) -> None:
+    try:
+        for name in os.listxattr(source,follow_symlinks=False):
+            if not name.startswith("user."):
+                raise MigrationSafetyError(
+                    "unsafe ACL/capability cannot be silently copied"
+                )
+            value=os.getxattr(source,name,follow_symlinks=False)
+            os.setxattr(destination,name,value,follow_symlinks=False)
+    except OSError as exc:
+        raise MigrationSafetyError(
+            "original extended filesystem attributes cannot be preserved"
+        ) from exc
+
+
 def _paths(roots: dict[str, Path], target: Path | None = None) -> None:
     resolved = {key: p.resolve(strict=True) for key, p in roots.items()}
     for key, root in resolved.items():
@@ -291,6 +357,7 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
     # through its read-only backup API; don't copy live sidecars separately.
     source, counts = inventory(roots)
     source_dirs = _directory_inventory(roots)
+    source_xattrs = _xattr_inventory(roots)
     dest.mkdir(mode=0o700, parents=True)
     os.chmod(dest, 0o700)
     try:
@@ -316,6 +383,7 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
                 copied_hash, _ = _fingerprint(target)
                 if source_hash != record["sha256"] or copied_hash != source_hash:
                     raise MigrationSafetyError("source changed or backup copy mismatch")
+            _copy_user_xattrs(original,target)
         # Reconstruct missing/empty folders and restore exact modes AFTER
         # files have been copied, so restrictive source modes never block
         # the safety copy itself.
@@ -327,12 +395,23 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
             source_dirs, key=lambda x: x["path"].count("/"), reverse=True,
         ):
             os.chmod(dest / item["scope"] / item["path"], item["mode"])
+            _copy_user_xattrs(
+                roots[item["scope"]]/item["path"],
+                dest/item["scope"]/item["path"],
+            )
+        for scope in roots:
+            _copy_user_xattrs(roots[scope],dest/scope)
         backed_up, backup_counts = inventory({
             scope: dest / scope for scope in roots
         })
         backup_dirs = _directory_inventory({
             scope: dest / scope for scope in roots
         })
+        backup_xattrs = _xattr_inventory({
+            scope: dest / scope for scope in roots
+        })
+        if source_xattrs != backup_xattrs:
+            raise MigrationSafetyError("original extended metadata was lost")
         if source_dirs != backup_dirs:
             raise MigrationSafetyError("empty directory structure or modes changed")
         # A manual --stopped-confirmed flag is not an OS writer lock. Re-read
@@ -340,7 +419,12 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
         # if a stray writer raced us, do NOT issue a success manifest.
         after_source, after_counts = inventory(roots)
         after_dirs = _directory_inventory(roots)
+        after_xattrs = _xattr_inventory(roots)
         _logical_source_invariant(source,after_source)
+        if after_xattrs != source_xattrs:
+            raise MigrationSafetyError(
+                "legacy source extended attributes changed during snapshot"
+            )
         if after_dirs != source_dirs:
             raise MigrationSafetyError(
                 "legacy source files or directories changed during offline backup"
@@ -359,6 +443,8 @@ def create_offline_backup(roots: dict[str, Path], destination: Path,
             "source_counts": counts,
             "source_directories": source_dirs,
             "backup_directories": backup_dirs,
+            "source_user_xattrs": source_xattrs,
+            "backup_user_xattrs": backup_xattrs,
             "backup_counts": backup_counts,
             "source_manifest": source,
             "backup_manifest": backed_up,
@@ -405,6 +491,12 @@ def verify_backup(destination: Path) -> dict:
     # Inventory performs independent hashes + SQLite consistency checks.
     current, counts = inventory({scope: root / scope for scope in scopes})
     dirs = _directory_inventory({scope: root / scope for scope in scopes})
+    attributes = _xattr_inventory({scope: root / scope for scope in scopes})
+    source_attrs=metadata.get("source_user_xattrs")
+    copied_attrs=metadata.get("backup_user_xattrs")
+    if (not isinstance(source_attrs,list) or not isinstance(copied_attrs,list)
+        or attributes!=source_attrs or attributes!=copied_attrs):
+        raise MigrationSafetyError("backup extended user metadata absent or changed")
     original_dirs = metadata.get("source_directories")
     if (
         not isinstance(original_dirs, list)

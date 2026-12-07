@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import os
 import sqlite3
 import sys
 import tempfile
@@ -174,6 +175,44 @@ class V10MigrationFoundationTests(unittest.TestCase):
         with self.assertRaises(MigrationSafetyError):
             inventory(self.roots)
         self.assertFalse((self.root/"backup").exists())
+
+    def test_user_xattrs_on_sqlite_file_regular_file_and_empty_folder_survive(self):
+        target_file=self.data/"files"/"asset.bin"
+        target_db=self.data/"knowledge.db"
+        target_folder=self.data/"empty-owner-project"
+        name="user.postmaster-test"
+        try:
+            for path,payload in (
+                (target_file,b"original-file-xattr\x00"),
+                (target_db,b"sqlite-owner-metadata"),
+                (target_folder,b"empty-project-identity"),
+            ):
+                os.setxattr(path,name,payload)
+        except (OSError,AttributeError) as exc:
+            self.skipTest("local filesystem lacks user xattr support")
+        dest=self.root/"backup-with-xattrs"
+        create_offline_backup(self.roots,dest,stopped_confirmed=True)
+        for path,payload in (
+            (target_file,b"original-file-xattr\x00"),
+            (target_db,b"sqlite-owner-metadata"),
+            (target_folder,b"empty-project-identity"),
+        ):
+            self.assertEqual(
+                os.getxattr(dest/"data"/path.relative_to(self.data),name),
+                payload,
+            )
+        self.assertTrue(verify_backup(dest)["ok"])
+        os.removexattr(dest/"data"/"files"/"asset.bin",name)
+        with self.assertRaises(MigrationSafetyError):
+            verify_backup(dest)
+
+    def test_unreviewed_security_acl_xattrs_fail_before_creating_backup(self):
+        dest=self.root/"backup-rejected-xattrs"
+        with patch("v10_migration_safety.os.listxattr",
+                   return_value=["security.capability"]):
+            with self.assertRaises(MigrationSafetyError):
+                create_offline_backup(self.roots,dest,stopped_confirmed=True)
+        self.assertFalse(dest.exists())
 
     def test_existing_but_empty_code_volume_is_still_fully_inventoried(self):
         for path in self.code.iterdir():

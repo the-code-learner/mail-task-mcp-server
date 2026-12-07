@@ -17,6 +17,7 @@ import sys
 
 from v10_migration_safety import (
     MigrationSafetyError, _directory_inventory, inventory,
+    _xattr_inventory,
 )
 from v10_cutover_audit import semantic_sqlite_digest
 from v10_state_transition import (
@@ -46,6 +47,8 @@ def verify_v9_restore_rehearsal(
     old_directories=metadata["backup_directories"]
     if _directory_inventory(roots)!=old_directories:
         raise V10RollbackRehearsalDenied("rollback empty folders/permissions lost")
+    if _xattr_inventory(roots)!=metadata.get("backup_user_xattrs"):
+        raise V10RollbackRehearsalDenied("rollback original extended metadata lost")
     if counts!=metadata["backup_counts"]:
         raise V10RollbackRehearsalDenied("rollback file inventory counts changed")
     checked_sqlite=0

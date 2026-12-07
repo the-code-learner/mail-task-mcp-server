@@ -54,6 +54,21 @@ class InstallPathsPreserveAllState(unittest.TestCase):
             db.execute("CREATE TABLE contacts (contact_id TEXT, email TEXT)")
             db.execute("INSERT INTO contacts VALUES ('c1','person@example.test')")
         self.roots={"data":self.data,"code":self.code}
+        self.has_user_xattrs=False
+        try:
+            os.setxattr(
+                self.data/"files"/"blob",
+                "user.postmaster-stage",
+                b"stored-file-metadata",
+            )
+            os.setxattr(
+                self.code/".postmaster-runtime-control.json",
+                "user.postmaster-stage",
+                b"release-channel-proof",
+            )
+            self.has_user_xattrs=True
+        except (OSError,AttributeError):
+            pass
         self.backup=self.root/"backup"
         create_offline_backup(self.roots,self.backup,stopped_confirmed=True)
         self.pinned=hashlib.sha256(
@@ -116,6 +131,28 @@ class InstallPathsPreserveAllState(unittest.TestCase):
         self.assertEqual((self.code/"current"/"VERSION").read_text(),
                          "v9.8.12-beta.3")
         self.assertEqual((self.data/"files"/"blob").read_bytes(),b"binary storage 00\x00")
+
+    def test_stage_preserves_xattrs_in_data_and_archived_v9_code(self):
+        if not self.has_user_xattrs:
+            self.skipTest("filesystem does not permit user extended attributes")
+        staged,_=self.upgrade()
+        self.assertEqual(
+            os.getxattr(
+                staged/"data"/"files"/"blob",
+                "user.postmaster-stage",
+            ),b"stored-file-metadata",
+        )
+        self.assertEqual(
+            os.getxattr(
+                staged/"data"/CODE_ARCHIVE/".postmaster-runtime-control.json",
+                "user.postmaster-stage",
+            ),b"release-channel-proof",
+        )
+        os.removexattr(staged/"data"/"files"/"blob","user.postmaster-stage")
+        with self.assertRaises(V10StageDenied):
+            verify_upgrade_stage(
+                self.backup,staged,expected_manifest_sha256=self.pinned,
+            )
 
     def test_backup_manifest_must_match_external_pinned_digest(self):
         (self.backup/"postmaster-v9-backup-manifest.json").write_text(

@@ -149,3 +149,19 @@ SQLite database files can vary. Orphan sidecars fail. The logical backup
 DB is separately normalized to DELETE journal mode. Source DB is NOT
 checkpointed by the tool. A live concurrent writer with changed logical
 rows still fails, but stopping all actual writers remains mandatory.
+
+## Extended Linux metadata and ACL fail-closed policy
+
+Original volumes may contain `user.*` extended filesystem attributes
+on database files, binary blobs, empty folders or the volume roots.
+These are business data too. The version-3 snapshot now preserves them
+(including SQLite logical backups), records opaque SHA-256 metadata
+fingerprints in the private manifest, and independently verifies them
+after backup, staging and the isolated original-v9 rollback rehearsal.
+Any dropped/changed `user.*` attribute blocks candidate acceptance.
+
+Linux `system.posix_acl_*`, `security.capability`, `trusted.*` and any other
+non-user attributes can change process rights or owner access. They are
+NOT silently discarded, translated or copied; the migration fails closed
+and requires an audited ACL/label-specific adapter. No actual user
+attribute values/names are emitted through the CLI or Actions logs.
