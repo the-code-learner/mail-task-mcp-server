@@ -276,6 +276,7 @@ class NativeV10MailDrafts:
                     if (
                         not isinstance(original,str)
                         or not _KEY.fullmatch(original)
+                        or re.fullmatch(r"h1:[0-9a-f]{64}",original)
                     ):
                         raise NativeV10MailDraftDenied(
                             "original native draft idempotency key invalid"
