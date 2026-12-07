@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'scripts/v10_migration_safety.py'
+      - 'scripts/v10_native_core_private_recovery.py'
+      - 'tests/test_v10_native_core_private_recovery.py'
       - 'scripts/v10_state_transition.py'
       - 'tests/test_v10_migration_safety.py'
       - 'tests/test_v10_state_transition.py'
@@ -146,6 +148,10 @@ jobs:
       - name: Deterministic native Core MIME preview, original sender, no Bcc or SMTP
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_mime_preview.py' -v
+      - name: OFFLINE native v10 Core new-state backup and independent Fernet/key/permission restore
+        run: |
+          python -m py_compile scripts/v10_native_core_private_recovery.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_core_private_recovery.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
