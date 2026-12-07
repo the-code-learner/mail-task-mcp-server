@@ -1,0 +1,42 @@
+# Disposable, explicit profile ONLY; never mount live v9 volumes.
+x-postmaster-deployment:
+  schema_version: 2
+  status: development-only-not-releasable
+  migration_performed: false
+  public_registry_publish: false
+services:
+  v10-candidate:
+    profiles: [v10-candidate-only]
+    image: postmaster-v10-candidate-local:dev
+    pull_policy: never
+    init: true
+    restart: 'no'
+    read_only: true
+    user: '10001:10001'
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 1024m
+    tmpfs:
+      - /data:rw,mode=0700,uid=10001,gid=10001
+      - /tmp:rw,mode=1777,nosuid,noexec
+    ports:
+      - '127.0.0.1:18887:8000'
+    environment:
+      MAIL_EMAIL: v10-ci@example.invalid
+      MAIL_PASSWORD: disposable-test-only
+      IMAP_HOST: imap.example.invalid
+      SMTP_HOST: smtp.example.invalid
+      ENABLE_SEND: 'false'
+      CONTEXT_SEMANTIC_ENABLED: 'false'
+      CONTEXT_MODEL_AUTO_PREPARE: 'false'
+      CONTEXT_DB_PATH: /data/knowledge.db
+      SCHEDULER_DB_PATH: /data/scheduler.db
+      MAIL_ACCOUNTS_DB_PATH: /data/mail_accounts.db
+      MAIL_ACCOUNTS_KEY_PATH: /data/mail_accounts.key
+      EMAIL_ANALYTICS_DB_PATH: /data/email_analytics.db
+      EMAIL_ANALYTICS_KEY_PATH: /data/email_analytics.key
+      RECIPIENT_POLICY_DB_PATH: /data/recipient_policy.db
+      FILE_STORE_DB_PATH: /data/files.db
+      FILE_STORE_ROOT: /data/files
