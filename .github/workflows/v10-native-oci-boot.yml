@@ -21,6 +21,8 @@ on:
       - 'src/postmaster/v10_core_legacy_suppression_import.py'
       - 'src/postmaster/v10_core_legacy_contacts_archive.py'
       - 'src/postmaster/v10_core_original_suppression_pages.py'
+      - 'src/postmaster/v10_core_sender_coverage_audit.py'
+      - 'tests/test_v10_native_all_sender_coverage.py'
       - 'tests/test_v10_native_original_suppression_pages.py'
       - 'tests/test_v10_native_original_sender_guard.py'
       - 'tests/test_v10_native_legacy_contacts_archive.py'
