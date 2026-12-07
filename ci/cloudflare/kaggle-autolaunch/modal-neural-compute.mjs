@@ -282,12 +282,35 @@ export async function verifyNeuralProof(result,job){
         .every(k=>p[k]===true)||
       !Number.isFinite(p.source_heldout_validation_loss)||
       !(p.source_heldout_validation_loss>0&&p.source_heldout_validation_loss<100)||
+      !SHA64.test(p.source_manifest_digest||'')||
+      !SHA64.test(p.train_sha256||'')||
+      !SHA64.test(p.val_sha256||'')||
+      p.train_sha256===p.val_sha256||
+      p.nonexpert_weights_replicated_not_fsdp!==true||
+      p.tied_257_vocab_row_updated!==true||
+      p.cuda_peak_includes_full_dense_oracle_and_validation!==true||
+      p.not_a_24b_or_fused_or_fully_sharded_model!==true||
       !Array.isArray(p.ranks)||p.ranks.length!==2||
       !SHA64.test(result.original_report_sha256||''))
      deny('original-ep2-neural-report-invalid');
    for(let rank=0;rank<2;rank++){
      const x=p.ranks[rank],t=x?.ep_cpu_adamw_transfer_telemetry;
      if(!x||x.rank!==rank||x.device!=='cuda:'+rank||
+        x.backend!=='nccl'||x.cuda_available!==true||
+        x.nccl_available!==true||
+        x.shared_parameters_replicated!==true||
+        x.expert_parameters_disjoint!==true||
+        x.full_dense_reference_in_same_process!==true||
+        x.global_source_train_tokens!==16||
+        !Number.isFinite(x.elapsed_distributed_plus_dense_reference_seconds)||
+        x.elapsed_distributed_plus_dense_reference_seconds<=0||
+        !Number.isSafeInteger(x.device_total_vram_bytes)||
+        x.device_total_vram_bytes!==result.gpu_vram_bytes[rank]||
+        !Number.isSafeInteger(x.peak_allocated_bytes)||
+        !Number.isSafeInteger(x.peak_reserved_bytes)||
+        x.peak_allocated_bytes<=0||
+        x.peak_allocated_bytes>x.peak_reserved_bytes||
+        x.peak_reserved_bytes>x.device_total_vram_bytes||
         x.gpu_name!==result.gpu_names[rank]||
         x.ep_cpu_adamw_offload!==true||
         JSON.stringify(x.owned_global_expert_ids_per_layer)!==
@@ -296,7 +319,7 @@ export async function verifyNeuralProof(result,job){
         !['cpu_master_weight_bytes','cpu_adamw_moment_bytes',
           'cuda_gradient_to_cpu_logical_bytes',
           'cpu_weight_to_cuda_logical_bytes'].every(k=>
-          Number.isInteger(t[k])&&t[k]>0)||
+          Number.isSafeInteger(t[k])&&t[k]>0)||
         t.cpu_master_grads_retained_after_step!==0)
        deny('original-neural-per-rank-optimizer-invalid');
    }
