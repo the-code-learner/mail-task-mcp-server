@@ -194,6 +194,12 @@ def _normalize_staged_record(item: dict[str, Any]) -> tuple[tuple[str, str], dic
         if not linked.startswith(prefix):
             raise V10StageDenied("legacy code symlink escaped its archive")
         record["link_target"] = linked[len(prefix):]
+        # The relocated link text is relative to the archived code root.
+        # Symlink fingerprints are SHA256 of normalized target paths,
+        # not target file bytes. Recompute the virtual original digest.
+        record["sha256"] = hashlib.sha256(
+            record["link_target"].encode("utf-8")
+        ).hexdigest()
     return (scope, rel), record
 
 
