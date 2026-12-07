@@ -240,6 +240,7 @@ def _verify_signed_adapter_batches(
     ).fetchall()
     groups={}
     signed_proofs={}
+    seen_all_ids={}
     for entry in batches:
         row=dict(zip(cols,entry))
         owner=row["owner_id"]
@@ -339,6 +340,7 @@ def _verify_signed_adapter_batches(
             )
             proofs=signed_proofs.setdefault((owner,tenant,account),set())
             seen_events=set()
+            entire_source_ids=seen_all_ids.setdefault(scope,set())
             kinds={
                 "unsubscribe":"provider_unsubscribe",
                 "spam_complaint":"provider_spam_complaint",
@@ -369,7 +371,10 @@ def _verify_signed_adapter_batches(
                     )
                 ):
                     raise ValueError("signed source event malformed")
+                if event["event_id"] in entire_source_ids:
+                    raise ValueError("signed source event ID replayed across batches")
                 seen_events.add(event["event_id"])
+                entire_source_ids.add(event["event_id"])
                 instant=datetime.fromisoformat(
                     event["event_at"].replace("Z","+00:00")
                 )
