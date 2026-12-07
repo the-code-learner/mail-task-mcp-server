@@ -1,0 +1,374 @@
+"""Independent Postmaster OSS v10 Core MCP process — staged, stdio-only.
+
+Unlike the earlier OCI v9 packaging prototype, this entrypoint does not
+import or start the old Postmaster v9 mail/runtime/WebGUI. It actually
+instantiates v10's original Permission Broker, CoreAuthorityLedger and
+progressive multi-tenant ToolCatalog AFTER a real v10 fresh/upgrade source
+admission. Four stable MCP tools operate through the official MCP SDK.
+
+This opt-in developmental Core intentionally cannot run community plugins,
+send email, auto-publish releases, grant itself capabilities, or expose an
+unauthenticated HTTP MCP server. The stdio channel must be owned by the
+trusted local invoking MCP client. The configured host actor/tenant are
+process-launch values, NOT fields accepted from an MCP caller.
+
+Only after external Portainer/OCI kernel isolation #136, verified durable
+identity + bearer/auth transport, migrations of all business services and
+idempotent scheduler support can this become a production v10 entrypoint.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import sys
+import threading
+from typing import Any
+
+from .plugin_authority_ledger_v10 import CoreAuthorityLedger
+from .plugin_core_origin_gate_v10 import (
+    CoreV10OriginDenied,CoreV10OriginGate,CoreV10CandidateEvidence,
+)
+from .plugin_permissions_v10 import PermissionBroker
+from .plugin_scoped_permissions_v10 import ScopedPermissionBroker
+from .plugin_tool_catalog_v10 import (
+    CatalogDenied,ToolCatalog,ToolEntry,TrustedCaller,TENANT_RE,
+)
+
+_ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
+
+
+class NativeV10CoreDenied(PermissionError):
+    """No unaudited state or plugin action is admitted during v10 boot."""
+
+
+@dataclass(frozen=True)
+class NativeV10CoreSettings:
+    mode: str
+    staged: Path
+    candidate_environment: Path
+    broker_db: Path
+    runtime_uid: int
+    tenant_id: str
+    principal_id: str
+    original_backup: Path | None = None
+    original_environment: Path | None = None
+    rollback_rehearsal: Path | None = None
+    pinned_manifest_sha256: str | None = None
+
+    def validate(self)->None:
+        if (
+            self.mode not in ("fresh","upgrade")
+            or type(self.runtime_uid) is not int
+            or self.runtime_uid <= 0
+            or not isinstance(self.tenant_id,str)
+            or not TENANT_RE.fullmatch(self.tenant_id)
+            or not isinstance(self.principal_id,str)
+            or not _ACTOR.fullmatch(self.principal_id)
+            or self.principal_id.startswith("plugin:")
+            or not all(isinstance(x,Path) and x.is_absolute()
+                       for x in (self.staged,self.candidate_environment,
+                                 self.broker_db))
+        ):
+            raise NativeV10CoreDenied("invalid trusted v10 Core boot settings")
+        old=(self.original_backup,self.original_environment,
+             self.rollback_rehearsal,self.pinned_manifest_sha256)
+        if self.mode=="fresh" and any(v is not None for v in old):
+            raise NativeV10CoreDenied(
+                "new v10 installation must not reuse legacy settings"
+            )
+        if self.mode=="upgrade" and (
+            any(not isinstance(v,Path) or not v.is_absolute()
+                for v in old[:3])
+            or not isinstance(old[3],str)
+            or len(old[3])!=64
+        ):
+            raise NativeV10CoreDenied(
+                "previous v9 installation requires exact backup, env and rollback"
+            )
+
+
+def _safe_broker_db(path:Path, *, forbidden:tuple[Path,...])->None:
+    """Never allow Broker DDL to target a copied account/FileStore/v9 DB."""
+    if not isinstance(path,Path) or not path.is_absolute():
+        raise NativeV10CoreDenied("absolute independent Core broker DB required")
+    if not path.name.endswith(".sqlite") or len(path.name)>120:
+        raise NativeV10CoreDenied("dedicated .sqlite Core broker filename required")
+    resolved=path.resolve(strict=False)
+    for other in forbidden:
+        protected=other.resolve(strict=False)
+        if (resolved==protected or protected in resolved.parents
+            or resolved in protected.parents):
+            raise NativeV10CoreDenied("Core security state overlaps user/backup data")
+    node=path
+    while True:
+        if node.is_symlink():
+            raise NativeV10CoreDenied("Core broker path contains symlink")
+        if node==node.parent:
+            break
+        node=node.parent
+    parent=path.parent
+    if not parent.is_dir():
+        raise NativeV10CoreDenied(
+            "dedicated Core broker directory must already exist"
+        )
+    s=parent.stat()
+    if (
+        not stat.S_ISDIR(s.st_mode)
+        or s.st_uid!=os.geteuid()
+        or stat.S_IMODE(s.st_mode)&0o077
+    ):
+        raise NativeV10CoreDenied(
+            "dedicated original Core broker directory must be owner-private"
+        )
+    if path.exists():
+        s=path.stat()
+        if (
+            not stat.S_ISREG(s.st_mode)
+            or s.st_uid!=os.geteuid()
+            or stat.S_IMODE(s.st_mode)&0o077
+            or not(stat.S_IMODE(s.st_mode)&0o200)
+            or s.st_nlink!=1
+        ):
+            raise NativeV10CoreDenied("existing Core broker identity/mode unsafe")
+        # Fail before any DDL if a persistent Core security store is corrupt.
+        try:
+            uri="file:"+str(path).replace("?","%3F").replace("#","%23")+"?mode=ro"
+            with sqlite3.connect(uri,uri=True,timeout=5) as db:
+                if db.execute("PRAGMA quick_check").fetchone()[0]!="ok":
+                    raise NativeV10CoreDenied("existing Core broker SQLite is damaged")
+        except sqlite3.Error as exc:
+            raise NativeV10CoreDenied(
+                "existing Core broker state must be recovered explicitly"
+            ) from exc
+
+
+class NativeV10Core:
+    """Real source-gated original v10 Core Broker + MCP catalog, no v9 mail."""
+
+    def __init__(
+        self, *,settings:NativeV10CoreSettings,
+        gate:CoreV10OriginGate|None=None,
+    )->None:
+        if not isinstance(settings,NativeV10CoreSettings):
+            raise NativeV10CoreDenied("host-issued Core startup settings required")
+        settings.validate()
+        if os.name!="posix" or os.geteuid()!=settings.runtime_uid:
+            raise NativeV10CoreDenied(
+                "v10 Core must run as its exact configured nonroot UID"
+            )
+        gate=gate or CoreV10OriginGate()
+        if not isinstance(gate,CoreV10OriginGate):
+            raise NativeV10CoreDenied("original v10 migration gate required")
+        # Nonroot, detached from original v9 code/data; no v9 account or
+        # outgoing SMTP client constructors are ever imported here.
+        if settings.mode=="fresh":
+            evidence=gate.assess_fresh_by_host(
+                staged=settings.staged,
+                candidate_environment=settings.candidate_environment,
+                runtime_uid=settings.runtime_uid,
+            )
+        else:
+            evidence=gate.assess_upgrade_by_host(
+                staged=settings.staged,
+                candidate_environment=settings.candidate_environment,
+                runtime_uid=settings.runtime_uid,
+                original_backup=settings.original_backup,
+                original_environment=settings.original_environment,
+                rollback_rehearsal=settings.rollback_rehearsal,
+                pinned_manifest_sha256=settings.pinned_manifest_sha256,
+            )
+        gate.assert_current_candidate_by_host(evidence)
+        _safe_broker_db(settings.broker_db,forbidden=tuple(
+            p for p in (
+                settings.staged,settings.original_backup,
+                settings.rollback_rehearsal,
+                settings.candidate_environment,settings.original_environment,
+            ) if p is not None
+        ))
+        # Create PRIVATE SQLite, not the historical v9 /data/files.db etc.
+        # The temporary process umask is restored even if SQLite fails.
+        original_mask=os.umask(0o077)
+        try:
+            broker=PermissionBroker(settings.broker_db)
+            authority=CoreAuthorityLedger(broker)
+            scoped=ScopedPermissionBroker(broker)
+        finally:
+            os.umask(original_mask)
+        if not settings.broker_db.is_file():
+            raise NativeV10CoreDenied("v10 Core security database not created")
+        if stat.S_IMODE(settings.broker_db.stat().st_mode)&0o077:
+            raise NativeV10CoreDenied("Core broker file not owner-private")
+        self.settings=settings
+        self.gate=gate
+        self.evidence=evidence
+        self.broker=broker
+        self.authority=authority
+        self.scoped=scoped
+        # The trusted stdio process is the identity boundary. The guest
+        # cannot choose or mutate tenant/principal via tool arguments.
+        self._caller=TrustedCaller(
+            settings.principal_id,settings.tenant_id,
+        )
+        self._lock=threading.RLock()
+        self.catalog=ToolCatalog(
+            multi_tenant=True,
+            can_discover=self._can_discover,
+            can_invoke=self._can_invoke,
+            execute=self._deny_execution,
+        )
+
+    def _can_discover(self,caller:TrustedCaller,entry:ToolEntry)->bool:
+        return (
+            isinstance(caller,TrustedCaller)
+            and caller==self._caller
+            and entry.tenant_id==caller.tenant_id
+            and self.authority.is_active_installation(
+                entry.identity,tenant_id=caller.tenant_id,
+                generation=entry.generation,
+            )
+        )
+
+    @staticmethod
+    def _can_invoke(caller:TrustedCaller,entry:ToolEntry)->bool:
+        # Absolutely no arbitrary action until an exact, real Runner
+        # privilege boundary and owner grants are established.
+        return False
+
+    @staticmethod
+    def _deny_execution(*args:object,**kwargs:object)->None:
+        raise NativeV10CoreDenied(
+            "v10 signed Runner and owner grants not activated in stdio preview"
+        )
+
+    def status(self)->dict[str,Any]:
+        with self._lock:
+            self.gate.assert_current_candidate_by_host(self.evidence)
+            return {
+                "ok":True,
+                "core_version":"10-development",
+                "installation_origin":self.evidence.installation_origin,
+                "candidate_test_only":True,
+                "original_v9_rollback_verified":
+                    self.evidence.original_v9_restore_verified,
+                "preserved_email_jobs":self.evidence.preserved_email_jobs,
+                "original_data_store_read_only":True,
+                "mcp_transport":"stdio",
+                "mcp_network_listener":False,
+                "remote_identity_configured":False,
+                "mail_send_enabled":False,
+                "untrusted_plugin_execution_enabled":False,
+                "live_cutover_authorized":False,
+            }
+
+    def build_mcp(self):
+        """Actual MCP SDK process with stable *progressive* Core host tools."""
+        from mcp.server.fastmcp import FastMCP
+
+        app=FastMCP(
+            "postmaster-v10-oss-core-staging",
+            instructions=(
+                "This independent Postmaster OSS v10 Core is an offline "
+                "installation/migration verification preview. It never "
+                "sends email or executes plugins. Original migrated "
+                "data and plugin grants are not visible through MCP."
+            ),
+        )
+
+        @app.tool()
+        def postmaster_core_status()->dict[str,Any]:
+            """Get redacted v10 Core origin, migration and safety status."""
+            return self.status()
+
+        @app.tool()
+        def postmaster_tool_search(
+            query:str="",category:str|None=None,
+            plugin_id:str|None=None,limit:int=8,cursor:str|None=None,
+        )->dict[str,Any]:
+            """Search the host-authenticated, tenant-isolated progressive tool catalog."""
+            self.gate.assert_current_candidate_by_host(self.evidence)
+            return self.catalog.search(
+                self._caller,query,category=category,
+                plugin_id=plugin_id,limit=limit,cursor=cursor,
+            )
+
+        @app.tool()
+        def postmaster_tool_describe(tool_id:str)->dict[str,Any]:
+            """Describe a verified plugin tool; empty until sandbox admission."""
+            self.gate.assert_current_candidate_by_host(self.evidence)
+            return self.catalog.describe(self._caller,tool_id)
+
+        @app.tool()
+        async def postmaster_tool_invoke(
+            tool_id:str,arguments:dict[str,Any],
+            expected_schema_digest:str,
+        )->Any:
+            """Invoke only a separately admitted signed tool (currently always denied)."""
+            self.gate.assert_current_candidate_by_host(self.evidence)
+            return await self.catalog.invoke(
+                self._caller,tool_id,arguments,expected_schema_digest,
+            )
+        return app
+
+
+def main(argv:list[str]|None=None)->int:
+    parser=argparse.ArgumentParser(description=__doc__)
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fresh",action="store_true")
+    mode.add_argument("--upgrade",action="store_true")
+    parser.add_argument("--stage",type=Path,required=True)
+    parser.add_argument("--candidate-env",type=Path,required=True)
+    parser.add_argument("--broker-db",type=Path,required=True)
+    parser.add_argument("--runtime-uid",type=int,required=True)
+    parser.add_argument("--tenant",required=True)
+    parser.add_argument("--principal",required=True)
+    parser.add_argument("--backup",type=Path)
+    parser.add_argument("--manifest-sha256")
+    parser.add_argument("--old-private-env",type=Path)
+    parser.add_argument("--rollback-rehearsal",type=Path)
+    proto=parser.add_mutually_exclusive_group(required=True)
+    proto.add_argument("--stdio",action="store_true")
+    proto.add_argument("--verify-only",action="store_true")
+    args=parser.parse_args(argv)
+    try:
+        boot=NativeV10Core(settings=NativeV10CoreSettings(
+            mode="fresh" if args.fresh else "upgrade",
+            staged=args.stage,candidate_environment=args.candidate_env,
+            broker_db=args.broker_db,runtime_uid=args.runtime_uid,
+            tenant_id=args.tenant,principal_id=args.principal,
+            original_backup=args.backup,
+            original_environment=args.old_private_env,
+            rollback_rehearsal=args.rollback_rehearsal,
+            pinned_manifest_sha256=args.manifest_sha256,
+        ))
+        if args.verify_only:
+            print(json.dumps(boot.status(),sort_keys=True))
+            return 0
+        # stdio is a local trusted IPC. There is deliberately NO 0.0.0.0
+        # HTTP listener, bearer shortcut, WebGUI, SMTP or Docker socket.
+        boot.build_mcp().run(transport="stdio")
+        return 0
+    except Exception as exc:
+        # No file paths or passwords are logged; avoid stdout because it
+        # carries MCP JSON-RPC messages for the stdio transport.
+        print(json.dumps({
+            "ok":False,
+            "error_type":type(exc).__name__,
+            "detail":"v10 Core origin/security startup denied",
+            "live_cutover_authorized":False,
+        }),file=sys.stderr)
+        return 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
+
+
+__all__=[
+    "NativeV10Core","NativeV10CoreSettings","NativeV10CoreDenied","main",
+]

@@ -18,6 +18,8 @@ on:
       - 'src/postmaster/plugin_core_migrated_files_v10.py'
       - 'tests/test_v10_core_migrated_files.py'
       - 'tests/test_v10_core_origin_gate.py'
+      - 'src/postmaster/v10_core_standalone.py'
+      - 'tests/test_v10_native_core_stdio_boot.py'
       - 'tests/test_v10_install_preflight.py'
       - 'scripts/v10_discover_volumes.py'
       - 'tests/test_v10_volume_discovery.py'
@@ -113,6 +115,11 @@ jobs:
         run: |
           python -m py_compile src/postmaster/plugin_core_migrated_files_v10.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_core_migrated_files.py' -v
+      - name: Native v10 Core real MCP stdio boot, fresh and v9 upgrade, bounded Core broker
+        run: |
+          python -m pip install 'mcp>=2,<3'
+          python -m py_compile src/postmaster/v10_core_standalone.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_core_stdio_boot.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
