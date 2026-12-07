@@ -1,0 +1,140 @@
+# Compute MCP — multi-repository Kaggle & Modal orchestration
+
+> **Operational guide; evidence checked 2026-12-07 14:07 UTC.** The previous URL pinned to commit `a488ff5128856958907653a410ffbe08938c6f23` is **immutable** and continues to show an older architecture. Use this document on the default branch or the active compute feature branch for current instructions. Recheck Cloudflare D1 before treating this snapshot as live state.
+
+## Authentication contract
+
+**Account-authenticated Cloudflare API/MCP ONLY.** Other AI agents must connect this authorized Cloudflare account with the `cloudflareAPI` MCP connector. No public job submit, status, admin or secret endpoint is exposed; Worker HTTP returns 404 and the `workers.dev` route is disabled. Being able to guess a Worker URL or D1 UUID grants no access. This is Cloudflare account-level authorization, **not** per-project RBAC.
+
+The GitHub App adapter permits private-source reads **only** from `the-code-learner/CORTEX` at an approved immutable 40-hex commit, with `contents:read`. It uses a short-lived installation token and checks the Git blob SHA-1 for the retrieved Python source (maximum 128 KiB). GitHub App credentials and installation tokens never enter D1, Kaggle, Modal or notebook logs. **There is no public raw-GitHub fallback for CORTEX.**
+
+Modal SDK credentials are not Modal HTTP Proxy Auth credentials. The SDK token pairs are only for deployment; the Worker uses encrypted `wk-` / `ws-` Proxy Tokens to call protected Modal endpoints. Never copy secrets to chat, GitHub source, notebooks or D1.
+
+## Cloudflare resources
+
+| Resource | Identifier / binding |
+| --- | --- |
+| Worker | `postmaster-v10-kaggle-autolaunch` |
+| Last checked deployed Worker version | `7f4b1b71-d8d5-4530-91b6-bd4c83b0e1c0` (100%) |
+| Compute queue D1 | `postmaster-compute-mcp` / `JOBS_DB` / `b364098a-920c-4349-ab1d-8f47f9472a86` |
+| Shared Postmaster quota D1 | `postmaster-v10-kaggle-launches` / `RUN_DB` / `e5601388-b983-4cfa-8ff3-6b41ceb53fb8` |
+| Scheduler | Existing SQLite `KaggleAlarmClock` Durable Object; about five-minute alarm polling, no public submission route |
+| CORTEX project | `cortex-24b` → private `the-code-learner/CORTEX` |
+| Approved pinned Modal source SHA | `9cc657ff52fe379447774bd824bed6c59b43ec93` |
+| Private CPU canary in Modal image | `ci/modal/private_cpu_canary.py` |
+| Generic source transfer | One `.py` script, <=128 KiB; **not** a multi-file 24B training checkout |
+
+The compute project is enabled and currently has `allow_modal=1` and `max_modal_jobs=1`; the global budget likewise has `max_modal_jobs=1`. `COMPUTE_MODAL_ENABLED=1` enables strict account/source/billing checks. **Neither flag allows arbitrary Python, GPUs or 24B training.**
+
+## Actual status at the evidence snapshot
+
+| Check | Evidence and limitations |
+| --- | --- |
+| GitHub App private → Kaggle CPU | `cortex-private-app-cpu-20261207a` marked `COMPLETE` by the queue; check the underlying Kaggle output before claiming script-level assertions passed |
+| Modal secondary Python SDK app | Deployed as `cortex-24b-modal-secondary`; the [GitHub Actions deployment](https://github.com/the-code-learner/CORTEX/actions/runs/47833733272) tested its private-source CPU canary |
+| Modal secondary HTTPS Proxy Auth | `modal-secondary`: `bridge_verified=1`, `enabled=1` after granting the token access to Modal environment `main` |
+| Secondary account billing | December 2026: `metered_cost_cents=1`, `billed_cost_cents=0`, `verified_available_credit_cents=2999` (calculated allowance estimate, **not a guaranteed billing cap**) |
+| Modal primary | `modal-primary`: `enabled=0` and `bridge_verified=0`, ineligible until `2027-01`; December SDK deployment was rejected by the workspace spending limit |
+| End-to-end Cloudflare → Modal CPU | `cortex-modal-cpu-20261207a` still `QUEUED`, no provider receipt, no confirmed execution at 14:07 UTC — **NOT a passing end-to-end job yet** |
+| Modal GPU | **NOT IMPLEMENTED / NOT ENABLED** in either Python endpoint |
+| Kaggle T4 | Existing independent quota-protected path; provider `COMPLETE` does not prove a specific CUDA assertion passed |
+
+**Important code/deployment distinction:** The live Worker can lag behind feature-branch fixes. A 2026-12-07 change to avoid downloading private GitHub Python again for the already packaged Modal canary was committed to the compute branch, but this exact fix was **not verified deployed** when this snapshot was written. Consult the active Cloudflare version before declaring it live.
+
+## Instructions for a second authorized AI agent
+
+1. Connect the authorized `cloudflareAPI` MCP app. Use its account-authenticated D1 REST query action, **not Worker public HTTP**.
+2. Select a registered or expressly authorized `project_id` matching `[a-z][a-z0-9-]{2,43}`, exact `owner/repo`, approved lowercase 40-hex commit and safe relative Python `.py` path. For **private** repositories, an explicit allowlisted credential integration is required; the existing CORTEX GitHub App cannot read arbitrary private repositories.
+3. For a **new public** project, start with `enabled=1`, `allow_internet=0`, `max_kaggle_gpu_seconds=0`, `allow_modal=0` and `max_modal_jobs=0`. Do not alter global budgets to onboard a project.
+4. Insert an idempotently named job (`job_id` matches the project ID pattern). For Kaggle CPU use `provider=kaggle`, `profile=cpu` and `planned_gpu_seconds=0`. `created_ms` and `not_before_ms` are Unix **milliseconds** (use `Date.now()`).
+5. Read the D1 job state, then independently inspect provider output or a cryptographically checked canary result. **Never blindly retry an UNCERTAIN request.**
+
+Example within an authorized `cloudflareAPI.execute` action:
+
+```javascript
+const db = 'b364098a-920c-4349-ab1d-8f47f9472a86';
+const r = await cloudflare.request({
+  method: 'POST',
+  path: '/accounts/' + accountId + '/d1/database/' + db + '/query',
+  body: { sql: 'SELECT project_id, github_repo, approved_sha, enabled, allow_modal, max_modal_jobs FROM compute_projects ORDER BY project_id' },
+});
+return {success:r.success, rows:r.result?.[0]?.results ?? []};
+```
+
+Parameter-bind values; **never interpolate untrusted strings into SQL**. Register a **new public** project:
+
+```sql
+INSERT INTO compute_projects
+(project_id, github_repo, approved_sha, enabled, allow_internet,
+ max_kaggle_gpu_seconds, allow_modal, max_modal_jobs, created_ms)
+VALUES (?, ?, ?, 1, 0, 0, 0, 0, ?);
+```
+
+Bind `[projectId, githubRepo, exact40HexSha, Date.now()]`. Then queue a public pinned CPU Kaggle script:
+
+```sql
+INSERT INTO compute_jobs
+(job_id, project_id, approved_sha, source_path, provider, profile,
+ timeout_seconds, planned_gpu_seconds, created_ms, not_before_ms)
+VALUES (?, ?, ?, ?, 'kaggle', 'cpu', 3600, 0, ?, ?);
+```
+
+Bind `[jobId, projectId, exact40HexSha, approvedPythonPath, Date.now(), Date.now()]`. Do not enqueue duplicate jobs or reuse a job ID.
+
+Read-only operational queries:
+
+```sql
+SELECT job_id, project_id, provider, profile, state, reserved_gpu_seconds,
+       receipt_url, receipt_version, error_code, attempt_ms, finished_ms
+FROM compute_jobs ORDER BY created_ms DESC LIMIT 20;
+
+SELECT alias, enabled, bridge_verified, eligible_from_cycle,
+       usage_cycle, usage_checked_ms, metered_cost_cents,
+       billed_cost_cents, verified_available_credit_cents, last_probe_error
+FROM compute_modal_workspaces ORDER BY priority DESC;
+
+SELECT id, max_kaggle_gpu_seconds, max_modal_jobs
+FROM compute_global_budget WHERE id=1;
+```
+
+## Shared quotas and provider admission
+
+### Kaggle
+
+For `profile=t4`, approved `planned_gpu_seconds` must equal `timeout_seconds` (maximum 21600 seconds per job), and the project needs an explicit GPU allowance. The dispatcher reserves GPU time in both the project/job D1 ledger and Postmaster `RUN_DB.kaggle_launches`. All repositories share the same **30-hour** Kaggle budget. Uncertain provider submissions retain their reservations and are not automatically retried.
+
+### Modal (CPU-only, two independent workspaces)
+
+The only approved Modal job presently uses `provider='modal'`, `profile='remote'`, `planned_gpu_seconds=0`, exact source SHA `9cc657ff52fe379447774bd824bed6c59b43ec93` and source path `ci/modal/private_cpu_canary.py`. Its serialized payload must exactly match `{"op":"submit_cpu_canary"}` and its endpoint must match a pinned workspace route. **No arbitrary source upload, GPU or generic workload is supported.**
+
+| Registry alias | Workspace | HTTPS proxy token bindings | Earliest eligible cycle |
+| --- | --- | --- | --- |
+| `modal-secondary` | `andanotheroneandanotherone` | `MODAL_PROXY_TOKEN_ID_2` / `MODAL_PROXY_TOKEN_SECRET_2` | `2026-12` |
+| `modal-primary` | `the-code-learner` | `MODAL_PROXY_TOKEN_ID` / `MODAL_PROXY_TOKEN_SECRET` | `2027-01` |
+
+The Modal Python SDK credentials `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` (primary) and `MODAL_TOKEN_ID_2` / `MODAL_TOKEN_SECRET_2` (secondary) belong to the separate **deployment** path. Proxy Tokens must be authorized for each workspace's existing `main` environment.
+
+The dual router prefers the **primary** only after its app is actually deployed, authenticated, and separately checked for the **new** monthly billing cycle; otherwise it may use the eligible **secondary** workspace. Credits and quota counters are never combined or transferred. Fail-closed checks cover stale/missing billing, unauthorized Proxy Token, wrong deployment SHA, positive billed cost and conservative metered-cost allowance below $25 of the reported $30/month with a $5 buffer. These software gates are **not a substitute for provider-side spending limits**.
+
+The primary app's GitHub Actions workflow is scheduled monthly for **03:17 UTC on day 1**, starting with the January 2027 eligible cycle. Actions are used for **deployment only**, not recurring job execution. The primary Modal endpoint in D1 is currently an intended deployment target, **not** proof that the primary app exists. Its December deployment failed because the primary workspace hit its spend limit.
+
+### Job state and result semantics
+
+`QUEUED` → `RESERVED` → `SUBMITTED` / `RUNNING` → `COMPLETE` or `FAILED`. Other states are `BLOCKED` and `UNCERTAIN`. An `UNCERTAIN` submission might have been accepted by the provider but lack a durable receipt: **never automatically retry**.
+
+A Modal `fc-...` call receipt means submitted, not completed. The polling route checks the exact workspace and call ID, immutable deployed SHA, CPU-only proof fields, and a Python-generated SHA-256 proof before accepting `COMPLETE`. The private CPU canary proves only CPU execution of pinned private code — **not a CUDA run or completed CORTEX-24B training**. A training-capable GPU bridge, multi-file inputs, checkpoints, persistent artifacts and verified usage reservations are still missing.
+
+## Implementation and runbooks
+
+**The live compute modules have been deployed from a feature branch; the default branch may not yet include their implementation.** Inspect the active Cloudflare Worker version as well as:
+
+- [Worker Durable Object entrypoint](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/worker.mjs)
+- [Multi-repository compute dispatcher](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/compute-mcp.mjs)
+- [CORTEX private GitHub App adapter](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/github-app-source.mjs)
+- [Dual Modal CPU router and billing checks](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/modal-dual-bridge.mjs)
+- [GitHub App setup guide](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/PRIVATE_GITHUB_APP_SETUP.md)
+- [Modal second workspace runbook](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/MODAL_SECOND_WORKSPACE.md)
+- [Private CORTEX Modal Python endpoint](https://github.com/the-code-learner/CORTEX/blob/main/ci/modal/cortex_modal_bridge.py)
+- [CORTEX deployment runbook](https://github.com/the-code-learner/CORTEX/blob/main/ci/modal/README.md)
+
+Historical SHA-pinned documents remain valid historical snapshots, **not the source of truth for live availability**.
