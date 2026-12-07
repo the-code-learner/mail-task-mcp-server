@@ -29,12 +29,21 @@ function verify(o,j){
    j.approved_sha==='7e537dee5cb4e5475fe8551fa80eb36e95464de4');
  const fimV1=(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py' &&
    j.approved_sha==='340ecccc8c9688c5ab72a96c81a75d03ab190bf8');
- const expectedSchema=fimV3
-   ? 'cortex-worker-original-mhc3-FIM-29tests-sparse-migration-two-seed-training-v3'
-   : (fimV2 ? 'cortex-worker-original-mhc3-FIM-27tests-migration-two-seed-training-v2'
-     : RECIPES[j.source_path]?.[1]);
+ const publicV1=(j.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py' &&
+   j.approved_sha==='01566dcc9330c6c548fd920609152f11a8b8f4ff');
+ const publicV2=(j.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py' &&
+   j.approved_sha==='b74c1769a22d4a50f8dbffade6ebd76ce5b1f79d');
+ const expectedSchema=publicV2
+   ? 'cortex-worker-original-four-upstream-repos-native-4and8rank-FIM-v2'
+   : (fimV3
+       ? 'cortex-worker-original-mhc3-FIM-29tests-sparse-migration-two-seed-training-v3'
+       : (fimV2
+          ? 'cortex-worker-original-mhc3-FIM-27tests-migration-two-seed-training-v2'
+          : RECIPES[j.source_path]?.[1]));
  if(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py' &&
     !fimV1&&!fimV2&&!fimV3)fail('unreviewed-fim-immutable-snapshot');
+ if(j.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py' &&
+    !publicV1&&!publicV2)fail('unreviewed-public-upstream-neural-source-sha');
  if(!o||Array.isArray(o)||typeof o!=='object'||
    !RECIPES[j.source_path]||o.schema!==expectedSchema||
    !HEX40.test(j.approved_sha)||!HEX64.test(o.proof_sha256))
@@ -115,7 +124,15 @@ function verify(o,j){
     o.real_external_code_128_heldout_windows_sha_equal!==true||
     !Number.isFinite(o.real_external_code_mean_heldout_lm_loss)||
     o.real_external_code_mean_heldout_lm_loss<=0||
-    o.real_original_cpu_pytests_passed!==10||
+    o.real_original_cpu_pytests_passed!==(publicV2?11:10)||
+    (publicV2 && (
+      o.real_original_8rank_mhc3_dp1ep8_E32_optimizer_cold!==true||
+      o.native_DP1_singleton_not_interrank_FSDP2!==true||
+      o.total_true_OS_processes_in_independent_neural_gates!==12||
+      !HEX64.test(o.real_original_eight_rank_proof_sha256)||
+      o.real_eight_rank_64_heldout_windows_sha_equal!==true||
+      !Number.isFinite(o.real_eight_rank_mean_upstream_heldout_lm_loss)||
+      o.real_eight_rank_mean_upstream_heldout_lm_loss<=0))||
     o.native_8step_two_seed_matched_external_FIM_MTP!==true||
     !Array.isArray(matched)||matched.length!==2||
     matched[0]?.seed!==2027||matched[1]?.seed!==2028||
