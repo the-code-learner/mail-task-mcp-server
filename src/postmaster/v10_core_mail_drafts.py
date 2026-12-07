@@ -169,10 +169,32 @@ class NativeV10MailDrafts:
             existing=int(db.execute(
                 "SELECT COUNT(*) FROM v10_core_mail_drafts"
             ).fetchone()[0])
+            # The SAME Fernet key authenticates private recipient policy,
+            # local opt-out evidence, review receipts and HMAC migration
+            # markers, even when NO draft row has ever been created.
+            # Restoring only SQLite while silently minting a new key
+            # would orphan this material. Never create that false state.
+            protected_tables={
+                "v10_core_mail_draft_key_format",
+                "v10_core_recipient_policy",
+                "v10_core_local_optouts",
+                "v10_mail_send_review_requests",
+            }
+            known_tables={
+                str(row[0]) for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            original_key_references=0
+            for table in sorted(protected_tables & known_tables):
+                original_key_references+=int(db.execute(
+                    "SELECT COUNT(*) FROM "+table,
+                ).fetchone()[0])
         if not key_path.exists():
-            if existing:
+            if existing or original_key_references:
                 raise NativeV10MailDraftDenied(
-                    "encrypted drafts cannot open with missing original Core key"
+                    "original Core key missing but encrypted/HMAC state remains; "
+                    "restore the exact original key, never replace it"
                 )
             # O_EXCL means concurrent Core boot cannot overwrite an
             # existing key; never follow a key-file symlink.
