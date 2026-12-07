@@ -138,3 +138,26 @@ A Modal `fc-...` call receipt means submitted, not completed. The polling route 
 - [CORTEX deployment runbook](https://github.com/the-code-learner/CORTEX/blob/main/ci/modal/README.md)
 
 Historical SHA-pinned documents remain valid historical snapshots, **not the source of truth for live availability**.
+
+## Live compute continuation — 2026-12-07 14:25 UTC
+
+This section supersedes earlier `2026-12-07 14:07 UTC` snapshot rows where a Modal CPU job was still QUEUED.
+
+- **Actual Modal CPU end-to-end: PASS.** `cortex-modal-cpu-20261207a` reached `COMPLETE` in authenticated Cloudflare D1 with exact private CORTEX SHA, trusted provider receipt `modal:call:modal-secondary:fc-01M98DTKMEZ1M9QDGARYXHZN73` and independently checked SHA-256 CPU proof. **No CUDA/GPU or 24B training** was performed.
+- **Worker v37**, ID `8b0a880f-7a7e-4a92-b896-e2652b7f5880`, deployed 100%, includes the Modal prepackaged-source fix, all previous private GitHub/Kaggle/Modal quota bindings, and the original **Kaggle 2×T4 EP2 CPU-offload proof read-only collector**. The collector does not submit/restart a notebook, request GPU or trigger GitHub Actions.
+- Kaggle existing notebook identity `itsameeee/cortex-ep2-t4x2-cpu-offload-47692803180-1`, original CORTEX SHA `3d499885ace4243f7b6d1188998c52cbadbb22de`. Account-authenticated D1 proof ledger `compute_external_kaggle_proofs` stores exact source/provider identity, status and (only after strict validation) a signed JSON report digest. See [EP2 monitor operator runbook](ORIGINAL_EP2_KAGGLE_READONLY.md), [idempotent D1 schema](compute_external_kaggle_proofs.sql) and [9/9 offline admission tests](kaggle-original-ep2-readonly.test.mjs).
+- **At initial monitor registration:** `state=WAITING` indicates *not yet polled*, **not** Kaggle's phase and **not** physical CUDA PASS. A provider `COMPLETE` without the complete two-real-T4/NCCL/original mHC3/KDA/TopK/AdamW offload source proof is `PROVIDER_COMPLETE_UNVERIFIED`. Never duplicate the already-submitted notebook.
+- The advanced original CORTEX research source and evidence are on stacked private research branches (not necessarily main): [research handoff](https://github.com/the-code-learner/CORTEX/blob/research/av-exact-sync-audio-video-cpu-20261206/docs/CORE_CLOUDFLARE_MODAL_KAGGLE_ORIGINAL_EP2_HANDOFF_20261207.md). Full 24.03B original 8-H200 partial training/checkpoint evidence is separate from the pending Tiny EP2 2-T4 job.
+
+Use the read-only evidence query below. GPU evidence is **only** accepted in state `GPU_PROOF_VERIFIED`:
+
+```sql
+SELECT proof_id,state,provider_phase,last_checked_ms,error_code,
+       evidence_sha256,
+       CASE WHEN evidence_json IS NULL THEN 0
+            ELSE length(evidence_json) END evidence_bytes
+FROM compute_external_kaggle_proofs
+WHERE proof_id='original-ep2-cpu-offload-47692803180-1';
+```
+
+**No change** to Kaggle 30h shared quota semantics, Modal CPU-only admission, or provider spending limits.
