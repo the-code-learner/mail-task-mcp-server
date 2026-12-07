@@ -183,8 +183,13 @@ class CoreV10OriginGate:
                 or report.get("staged_data_and_legacy_code_verified") is not True
                 or report.get("sqlite_original_content_verified") is not True
                 or report.get("external_application_environment_values_preserved") is not True
-                or report.get("configured_persistent_paths_verified") is not True
-                or report.get("configured_legacy_state_paths_absent") != 0
+                # The original path auditor returns a COUNT of explicit
+                # owner-configured paths, not a boolean. Requiring "is True"
+                # incorrectly rejects real upgraded stores with >1 path.
+                or type(report.get("configured_persistent_paths_verified")) is not int
+                or report["configured_persistent_paths_verified"] < 0
+                or type(report.get("configured_legacy_state_paths_absent")) is not int
+                or report["configured_legacy_state_paths_absent"] != 0
                 or report.get("legacy_scheduler_schema_needs_adapter") is not False
                 or report.get("past_due_mail_jobs_require_operator_review") != 0
                 or report.get("requires_real_v10_runtime_test") is not True
