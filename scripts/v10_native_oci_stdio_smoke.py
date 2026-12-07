@@ -135,6 +135,7 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
             names={x.name for x in listing.tools}
             required={
                 "postmaster_core_status",
+                "postmaster_legacy_mail_handoff",
                 "postmaster_files_list",
                 "postmaster_file_read_text",
                 "postmaster_scheduler_list",
@@ -242,6 +243,26 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                     "postmaster_mail_draft_list",arguments={},
                 )).get("drafts")!=[]:
                     raise AssertionError("discarded draft leaked to active list")
+            original_handoff=_redacted_tools_result(await session.call_tool(
+                "postmaster_legacy_mail_handoff",arguments={},
+            ))
+            expected_legacy_jobs=(
+                1 if mode=="upgrade" and actor=="default"
+                and tenant=="scheduled-migration-project" else 0
+            )
+            if (
+                original_handoff.get("scoped_total")!=expected_legacy_jobs
+                or original_handoff.get("automatic_replay_allowed") is not False
+                or original_handoff.get("smtp_send_possible") is not False
+            ):
+                raise AssertionError("original scheduled SMTP job handoff not quarantined")
+            if expected_legacy_jobs:
+                if (
+                    original_handoff["original_v9_mail_jobs"][0][
+                        "handoff_state"
+                    ]!="QUARANTINED_NEVER_EXECUTE"
+                ):
+                    raise AssertionError("original v9 SMTP job became dispatchable")
             files=_redacted_tools_result(await session.call_tool(
                 "postmaster_files_list",arguments={},
             ))
@@ -471,7 +492,7 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         # Five new native Core read-only domain tools coexist with the
         # four original status/progressive-catalog entry points. Stale
         # 4-tool assertions would incorrectly reject a valid OCI boot.
-        if runtime.get("mcp_tools")!=16:
+        if runtime.get("mcp_tools")!=17:
             raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
         # The CI host UID 1001 correctly CANNOT traverse the new 0700
         # directory belonging to OCI user 10001. Do NOT chmod it just
@@ -639,7 +660,7 @@ def main(argv:list[str]|None=None)->int:
             pin=fixture.original.pin,
             operator_mail_metadata=True,
         ))
-        if operator_result.get("mcp_tools")!=16:
+        if operator_result.get("mcp_tools")!=17:
             raise AssertionError("host-only mail metadata and draft opt-in not isolated")
         s3=base/"native-oci-scheduler-owner-authority"
         s3.mkdir(mode=0o700)

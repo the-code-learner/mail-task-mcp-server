@@ -41,6 +41,7 @@ from .plugin_tool_catalog_v10 import (
 )
 from .v10_core_migrated_read import NativeV10MigratedReader
 from .v10_core_mail_drafts import NativeV10MailDrafts
+from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -237,6 +238,13 @@ class NativeV10Core:
             NativeV10MailDrafts(broker=broker,reader=reader,caller=caller)
             if settings.operator_mail_metadata_allowed else None
         )
+        # Original v9 scheduled sends are preserved EXACTLY as inert
+        # historical fingerprints, NEVER automatically imported into
+        # a new SMTP worker, regardless of old explicit authorization.
+        self.original_smtp_quarantine=NativeV10LegacyMailQuarantine(
+            broker=broker,reader=reader,caller=caller,
+            expected_original_manifest_sha256=settings.pinned_manifest_sha256,
+        )
         self.catalog=ToolCatalog(
             multi_tenant=True,
             can_discover=self._can_discover,
@@ -287,6 +295,7 @@ class NativeV10Core:
                     self.settings.operator_mail_metadata_allowed,
                 "native_encrypted_drafts_enabled":self.mail_drafts is not None,
                 "native_drafts_never_send":True,
+                "original_smtp_handoff_quarantined":True,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -314,6 +323,15 @@ class NativeV10Core:
         def postmaster_core_status()->dict[str,Any]:
             """Get redacted v10 Core origin, migration and safety status."""
             return self.status()
+
+        @app.tool()
+        def postmaster_legacy_mail_handoff(
+            limit:int=20,offset:int=0,
+        )->dict[str,Any]:
+            """View own-project original scheduled emails; replay/sending always denied."""
+            return self.original_smtp_quarantine.scoped_review(
+                limit=limit,offset=offset,
+            )
 
         @app.tool()
         def postmaster_files_list(limit:int=20,offset:int=0)->dict[str,Any]:

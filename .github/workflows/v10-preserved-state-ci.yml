@@ -24,6 +24,8 @@ on:
       - 'tests/test_v10_native_owner_mail_metadata.py'
       - 'src/postmaster/v10_core_mail_drafts.py'
       - 'tests/test_v10_native_mail_drafts.py'
+      - 'src/postmaster/v10_core_legacy_mail_quarantine.py'
+      - 'tests/test_v10_native_legacy_mail_quarantine.py'
       - 'tests/test_v10_native_core_stdio_boot.py'
       - 'tests/test_v10_install_preflight.py'
       - 'scripts/v10_discover_volumes.py'
@@ -136,6 +138,10 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_mail_drafts.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_mail_drafts.py' -v
+      - name: Original v9 SMTP history preserved as non-replayable Core quarantine ledger
+        run: |
+          python -m py_compile src/postmaster/v10_core_legacy_mail_quarantine.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_legacy_mail_quarantine.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
