@@ -316,7 +316,7 @@ export async function pollGpuJobs(env,{fetchFn=fetch,now=Date.now()}={}){
  if(!env.JOBS_DB)return {state:'NO_DB'};
  const db=env.JOBS_DB;
  const q=await db.prepare(
-   "SELECT job_id,source_sha,gpu_type,gpu_count,workspace_alias,receipt_url "+
+   "SELECT job_id,source_sha,gpu_type,gpu_count,workspace_alias,receipt_url,attempt_ms,timeout_seconds "+
    "FROM compute_modal_gpu_jobs WHERE state IN ('SUBMITTED','RUNNING') "+
    "ORDER BY attempt_ms LIMIT 4"
  ).all();
@@ -332,7 +332,18 @@ export async function pollGpuJobs(env,{fetchFn=fetch,now=Date.now()}={}){
      if(p.ok!==true||p.call_id!==match[2])continue;
      let state=null,code=null,raw=null,sha=null;
      if(p.state==='RUNNING')state='RUNNING';
-     else if(p.state==='FAILED'){state='FAILED';code='provider-gpu-failed';}
+     else if(p.state==='FAILED'){
+       // Modal FunctionCall.get(timeout=0) can transiently throw even when the
+       // *same call* later returns a valid result. Our first physical T4 call
+       // demonstrated this. Never equate one early exception with terminal
+       // GPU failure. Wait beyond the maximum bounded Function runtime plus
+       // 2 minutes before accepting provider failure. No re-submission.
+       const earliest=Number(job.attempt_ms)+
+         Math.max(180,Number(job.timeout_seconds)||180)*1000+120000;
+       if(!Number.isSafeInteger(job.attempt_ms)||now<earliest)
+         continue;
+       state='FAILED';code='provider-gpu-failed-after-grace';
+     }
      else if(p.state==='COMPLETE'){
        try{
          await verifyPhysicalGpuProof(p.result,job);
