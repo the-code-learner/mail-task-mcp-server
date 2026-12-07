@@ -6,6 +6,7 @@ const RECIPES={
 'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':['cortex_mtp_source_ci_proof.json','cortex-worker-original-mhc3-mtp-19tests-5matched-ablation-v1'],
 'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':['cortex_source_code_ci_proof.json','cortex-worker-source-manifest-documents-ci-v1'],
 'ci/kaggle/cortex_native_2d_cpu_worker_runner.py':['cortex_2d_cpu_original_native_bundle_proof.json','cortex-worker-original-source-full-2D-native-4and8rank-ci-v1'],
+'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py':['cortex_upstream_real_code_cpu_proof.json','cortex-worker-original-four-upstream-repos-native-4rank-and-FIM-v1'],
 'ci/kaggle/cortex_native_fim_worker_snapshot.py':['cortex_fim_original_ci_proof.json','cortex-worker-original-mhc3-FIM-15tests-two-seed-training-v1']
 };
 function fail(s){throw new Error('kaggle-ci:'+s);}
@@ -81,6 +82,48 @@ function verify(o,j){
     eight.strict_native_optimizer_cold_resume!==true||
     eight.source_tamper_fail_closed!==true||eight.real_cuda_used!==false)
     fail('complete-original-2d-four-eight-rank-native-proof');
+ }else if(j.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py'){
+  const sourceExpected={
+    requests:'7675eaf15a181dada66c02bb0468dc00d6f523b3',
+    flask:'34ef1a57217878e21daba0bc4f20ded293a33e7e',
+    pytest:'0db8651b32a7b2bb2b69e6538d32cc90c32de5d9',
+    httpx:'301d0874d55961649626b9c68194a99b946f8581'
+  };
+  const licenseExpected={
+    requests:'67db8588217f266eb561f75fae738656325deac9',
+    flask:'9d227a0cc43c3268d15722b763bd94ad298645a1',
+    pytest:'c3f1657fce94589bd1ec7cead810639047f3d359',
+    httpx:'ab79d16a3f4c6c894c028d1f7431811e8711b42b'
+  };
+  const matched=o.matched_fim_runs;
+  if(j.profile!=='cpu'||o.approved_original_cortex_sha!==j.approved_sha||
+    !HEX64.test(o.source_bundle_sha256)||o.real_public_upstream_repository_count!==4||
+    o.real_public_upstream_code_files!==4||o.real_public_upstream_license_blobs!==4||
+    o.real_public_upstream_git_content_sha_verified!==true||
+    JSON.stringify(o.repo_disjoint_train)!=='["pytest","requests"]'||
+    JSON.stringify(o.repo_disjoint_heldout)!=='["flask","httpx"]'||
+    JSON.stringify(o.verified_upstream_original_git_blob_sha1)!==JSON.stringify(sourceExpected)||
+    JSON.stringify(o.verified_upstream_original_license_sha1)!==JSON.stringify(licenseExpected)||
+    !HEX64.test(o.source_manifest_sha256)||!HEX64.test(o.train_code_sha256)||
+    !HEX64.test(o.heldout_code_sha256)||o.train_code_sha256===o.heldout_code_sha256||
+    o.real_original_4rank_mhc3_dp2ep2_fsdp2_E32_optimizer_cold!==true||
+    o.real_external_code_128_heldout_windows_sha_equal!==true||
+    !Number.isFinite(o.real_external_code_mean_heldout_lm_loss)||
+    o.real_external_code_mean_heldout_lm_loss<=0||
+    o.real_original_cpu_pytests_passed!==10||
+    o.native_8step_two_seed_matched_external_FIM_MTP!==true||
+    !Array.isArray(matched)||matched.length!==2||
+    matched[0]?.seed!==2027||matched[1]?.seed!==2028||
+    !matched.every(f=>Number.isFinite(f.baseline_ce)&&
+      Number.isFinite(f.mtp_ce)&&f.baseline_ce>0&&f.mtp_ce>0&&
+      HEX64.test(f.proof_sha256))||
+    !HEX64.test(o.real_original_four_rank_proof_sha256)||
+    o.verified_license_bytes_but_no_comprehensive_legal_audit!==true||
+    o.near_duplicate_or_dataset_contamination_audited!==false||
+    o.general_coding_task_success_measured!==false||
+    o.full_24b_model_pretrained!==false||
+    o.physical_cuda_gpu_count!==0||o.github_actions_used!==false)
+    fail('real-public-upstream-four-source-2d-native-and-fim');
  }else if(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py'){
   const runs=o.real_fim_training_results;
   if(j.profile!=='cpu'||o.source_sha!==j.approved_sha||
@@ -185,6 +228,7 @@ async function readFailureTrace(j,env,fetchFn){
   'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':'native-mtp-pytest.log',
   'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':'source-data-ci.log',
   'ci/kaggle/cortex_native_2d_cpu_worker_runner.py':'dp2ep2.log',
+  'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py':'upstream-original-ci.log',
   'ci/kaggle/cortex_native_fim_worker_snapshot.py':'fim-original-pytest.log'
  };
  const wanted=allowed[j.source_path];
@@ -245,6 +289,7 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py',"+
   "'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py',"+
   "'ci/kaggle/cortex_native_2d_cpu_worker_runner.py',"+
+  "'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py',"+
   "'ci/kaggle/cortex_native_fim_worker_snapshot.py') "+
   "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count < CASE WHEN j.profile='t4' THEN 60 ELSE 5 END) OR (j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
   "ORDER BY j.created_ms ASC LIMIT 2").bind(now-300000).all();
