@@ -233,14 +233,17 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "SELECT j.job_id,j.approved_sha,j.source_path,j.profile,j.state,"+
   "COALESCE(p.attempt_count,0) attempts FROM compute_jobs j "+
   "LEFT JOIN compute_kaggle_ci_proofs p ON p.job_id=j.job_id "+
-  "WHERE j.provider='kaggle' AND j.state IN ('COMPLETE','FAILED') "+
+  "WHERE j.provider='kaggle' AND (j.state IN ('COMPLETE','FAILED') OR "+ 
+  " (j.state IN ('SUBMITTED','RUNNING') AND j.profile='t4' AND " +
+  "j.source_path='ci/kaggle/cortex_native_ep2_worker_snapshot.py' AND " +
+  "j.attempt_ms < ?)) "+
   "AND j.source_path IN ('ci/kaggle/cortex_native_ep2_worker_snapshot.py',"+
   "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py',"+
   "'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py',"+
   "'ci/kaggle/cortex_native_2d_cpu_worker_runner.py',"+
   "'ci/kaggle/cortex_native_fim_worker_snapshot.py') "+
-  "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count<5) OR (j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
-  "ORDER BY j.created_ms ASC LIMIT 2").all();
+  "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count < CASE WHEN j.profile='t4' THEN 60 ELSE 5 END) OR (j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
+  "ORDER BY j.created_ms ASC LIMIT 2").bind(now-300000).all();
  if(!q.success)return {state:'D1_READ_ERROR',checked:0};
  const results=[];
  for(const j of q.results||[]){
@@ -281,6 +284,16 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
    "WHERE compute_kaggle_ci_proofs.approved_sha=excluded.approved_sha"
   ).bind(j.job_id,j.approved_sha,j.source_path,j.profile,
     state,hash,body,code,now).run();
+  if(update.success && state==='GPU_PROOF_VERIFIED' &&
+      j.state!=='COMPLETE'){
+    // A validated source-SHA+device+optimizer evidence artifact is an
+    // independent provider completion receipt, even when Kaggle's status
+    // endpoint returned HTTP 200 / JSON null. No GPU is resubmitted.
+    await db.prepare(
+      "UPDATE compute_jobs SET state='COMPLETE',finished_ms=? "+
+      "WHERE job_id=? AND state IN ('SUBMITTED','RUNNING')"
+    ).bind(now,j.job_id).run();
+  }
   if(update.success)results.push({job_id:j.job_id,state});
  }
  return {state:'CHECKED',checked:q.results?.length||0,results};
