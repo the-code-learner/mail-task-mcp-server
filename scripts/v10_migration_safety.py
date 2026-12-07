@@ -40,6 +40,23 @@ def _fingerprint(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+def _owned_sqlite_sidecar(path: Path) -> bool:
+    """Only SQLite-created transient journals of an actual source DB.
+
+    A stray *-wal or *-shm file without a real sibling database is NOT
+    disposable business data: reject it as an orphan, never silently omit it.
+    """
+    for suffix in SIDECAR_SUFFIXES:
+        if path.name.lower().endswith(suffix):
+            owner=path.with_name(path.name[:-len(suffix)])
+            return (
+                owner.suffix.lower() in DB_SUFFIXES
+                and owner.is_file()
+                and not owner.is_symlink()
+            )
+    return False
+
+
 def _walk(root: Path) -> list[Path]:
     if not root.is_dir() or root.is_symlink():
         raise MigrationSafetyError("source root missing or symbolic link")
@@ -59,13 +76,26 @@ def _walk(root: Path) -> list[Path]:
                 paths.append(p)
         for filename in filenames:
             p = Path(folder) / filename
-            mode = p.lstat().st_mode
+            journal=_owned_sqlite_sidecar(p)
+            # Even 'mode=ro' SQLite verification may checkpoint the last
+            # committed WAL and unlink its ephemeral -wal/-shm file.
+            # Disappearance is permitted ONLY for a journal of an existing
+            # recognised database. A vanished ordinary original file is a
+            # strong concurrent-writer/corrupt-snapshot signal.
+            try:
+                meta=p.lstat()
+            except FileNotFoundError as exc:
+                if journal:
+                    continue
+                raise MigrationSafetyError(
+                    "original persistent state disappeared during inventory"
+                ) from exc
+            mode=meta.st_mode
             if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
                 raise MigrationSafetyError("refusing special source files")
-            if stat.S_ISREG(mode) and p.stat().st_nlink > 1:
-                # A normal copy would turn multiple linked filesystem names
-                # into unrelated files, changing legacy application state.
-                # Require a deliberate separate migration policy instead.
+            if journal and stat.S_ISLNK(mode):
+                raise MigrationSafetyError("SQLite journal symlink is unsafe")
+            if stat.S_ISREG(mode) and meta.st_nlink > 1:
                 raise MigrationSafetyError("hardlinked legacy state needs explicit migration")
             paths.append(p)
     return sorted(paths)
@@ -122,6 +152,25 @@ def _xattr_inventory(roots: dict[str, Path]) -> list[dict]:
                 if not (Path(folder)/name).is_symlink()
             )
         for path in entries:
+            if _owned_sqlite_sidecar(path):
+                # Journals are not copied as separate app files. Do not
+                # dereference their ephemeral inode or produce fluctuating
+                # xattr manifest entries. If a journal has persistent user
+                # metadata or security attributes, a specific adapter is
+                # required rather than silently discarding it.
+                try:
+                    journal_attrs=os.listxattr(path,follow_symlinks=False)
+                except FileNotFoundError:
+                    journal_attrs=()
+                except OSError as exc:
+                    raise MigrationSafetyError(
+                        "original SQLite journal metadata inaccessible"
+                    ) from exc
+                if journal_attrs:
+                    raise MigrationSafetyError(
+                        "SQLite journal extended metadata needs explicit migration"
+                    )
+                continue
             try:
                 names=sorted(os.listxattr(path,follow_symlinks=False))
                 if not names:
@@ -276,6 +325,10 @@ def inventory(roots: dict[str, Path]) -> tuple[list[dict], dict]:
             kind = "symlink" if path.is_symlink() else "file"
             lower = path.name.lower()
             if kind == "file" and lower.endswith(SIDECAR_SUFFIXES):
+                if not _owned_sqlite_sidecar(path):
+                    raise MigrationSafetyError(
+                        "orphaned or unrecognized SQLite journal cannot be discarded"
+                    )
                 kind = "sqlite_sidecar"
                 counts["sqlite_sidecars"] += 1
             elif kind == "file" and _logical_db(path):
@@ -285,7 +338,15 @@ def inventory(roots: dict[str, Path]) -> tuple[list[dict], dict]:
                 counts["key_files"] += 1
             if "runtime-control" in lower:
                 counts["runtime_control_files"] += 1
-            if kind == "symlink":
+            if kind == "sqlite_sidecar":
+                # Physical journal data/byte hashes can change or disappear
+                # under a harmless SQLite read-only connection close.
+                # The corresponding DB is independently read using SQLite
+                # WAL-aware transactions, full SQL row digests and its
+                # official backup API. Never open the sidecar separately.
+                digest=hashlib.sha256(b"sqlite-transient-journal-v3").hexdigest()
+                size=0
+            elif kind == "symlink":
                 # Never store absolute symlink targets from the source volume:
                 # they could point at a live root after migration.
                 resolved_target = path.resolve(strict=True)
@@ -298,7 +359,7 @@ def inventory(roots: dict[str, Path]) -> tuple[list[dict], dict]:
                 digest, size = _fingerprint(path)
             item = {"scope": scope, "path": relative, "kind": kind,
                     "bytes": size, "sha256": digest}
-            if kind != "symlink":
+            if kind not in {"symlink","sqlite_sidecar"}:
                 # SQLite logical backup creates a NEW file. Its mode must
                 # be explicitly copied or private legacy DBs become 0644.
                 item["mode"] = stat.S_IMODE(path.stat().st_mode)
