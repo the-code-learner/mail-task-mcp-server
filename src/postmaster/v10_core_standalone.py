@@ -61,6 +61,7 @@ class NativeV10CoreSettings:
     original_environment: Path | None = None
     rollback_rehearsal: Path | None = None
     pinned_manifest_sha256: str | None = None
+    operator_mail_metadata_allowed: bool = False
 
     def validate(self)->None:
         if (
@@ -72,6 +73,7 @@ class NativeV10CoreSettings:
             or not isinstance(self.principal_id,str)
             or not _ACTOR.fullmatch(self.principal_id)
             or self.principal_id.startswith("plugin:")
+            or type(self.operator_mail_metadata_allowed) is not bool
             or not all(isinstance(x,Path) and x.is_absolute()
                        for x in (self.staged,self.candidate_environment,
                                  self.broker_db))
@@ -185,6 +187,17 @@ class NativeV10Core:
                 pinned_manifest_sha256=settings.pinned_manifest_sha256,
             )
         gate.assert_current_candidate_by_host(evidence)
+        # Reject unrecognized/unsafe configured state paths and private
+        # environment BEFORE creating any v10 security Broker tables.
+        # This reader never opens a live v9 store or writes old data.
+        caller=TrustedCaller(
+            settings.principal_id,settings.tenant_id,
+        )
+        reader=NativeV10MigratedReader(
+            gate=gate,evidence=evidence,caller=caller,
+            candidate_environment=settings.candidate_environment,
+            operator_mail_metadata_allowed=settings.operator_mail_metadata_allowed,
+        )
         _safe_broker_db(settings.broker_db,forbidden=tuple(
             p for p in (
                 settings.staged,settings.original_backup,
@@ -213,17 +226,9 @@ class NativeV10Core:
         self.scoped=scoped
         # The trusted stdio process is the identity boundary. The guest
         # cannot choose or mutate tenant/principal via tool arguments.
-        self._caller=TrustedCaller(
-            settings.principal_id,settings.tenant_id,
-        )
+        self._caller=caller
         self._lock=threading.RLock()
-        # This reader holds ONLY the preflight-verified copied state,
-        # never the original v9 installation. Project group + actor are
-        # bound to the host trusted stdio process, never MCP arguments.
-        self.migrated=NativeV10MigratedReader(
-            gate=gate,evidence=evidence,caller=self._caller,
-            candidate_environment=settings.candidate_environment,
-        )
+        self.migrated=reader
         self.catalog=ToolCatalog(
             multi_tenant=True,
             can_discover=self._can_discover,
@@ -270,6 +275,8 @@ class NativeV10Core:
                 "mcp_network_listener":False,
                 "remote_identity_configured":False,
                 "mail_send_enabled":False,
+                "operator_mail_metadata_enabled":
+                    self.settings.operator_mail_metadata_allowed,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -325,6 +332,23 @@ class NativeV10Core:
             """Read one own-project original memory/skill with bounded content."""
             return self.migrated.knowledge_get(item_id=item_id)
 
+        if self.settings.operator_mail_metadata_allowed:
+            @app.tool()
+            def postmaster_mail_accounts_list(
+                limit:int=20,offset:int=0,
+            )->dict[str,Any]:
+                """List sanitized original instance-global accounts, only with host opt-in."""
+                return self.migrated.mail_accounts_list(
+                    limit=limit,offset=offset,
+                )
+
+            @app.tool()
+            def postmaster_tracking_summary(
+                account_id:str,
+            )->dict[str,Any]:
+                """Read raw historical campaign counts, not human-recipient opens."""
+                return self.migrated.tracking_summary(account_id=account_id)
+
         @app.tool()
         def postmaster_tool_search(
             query:str="",category:str|None=None,
@@ -367,6 +391,10 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--runtime-uid",type=int,required=True)
     parser.add_argument("--tenant",required=True)
     parser.add_argument("--principal",required=True)
+    parser.add_argument(
+        "--operator-mail-metadata",action="store_true",
+        help="trusted local process owner explicitly allows GLOBAL mail metadata",
+    )
     parser.add_argument("--backup",type=Path)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--old-private-env",type=Path)
@@ -385,6 +413,7 @@ def main(argv:list[str]|None=None)->int:
             original_environment=args.old_private_env,
             rollback_rehearsal=args.rollback_rehearsal,
             pinned_manifest_sha256=args.manifest_sha256,
+            operator_mail_metadata_allowed=args.operator_mail_metadata,
         ))
         if args.verify_only:
             print(json.dumps(boot.status(),sort_keys=True))

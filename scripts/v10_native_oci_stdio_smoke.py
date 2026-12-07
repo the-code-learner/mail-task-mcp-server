@@ -51,6 +51,7 @@ def _container_args(
     verify_only:bool=False,
     default_image_uid:bool=False,
     actor:str="original-owner",tenant:str="original-project",
+    operator_mail_metadata:bool=False,
 )->list[str]:
     uid,gid=(10001,10001) if default_image_uid else (os.geteuid(),os.getegid())
     if uid==0:
@@ -98,6 +99,8 @@ def _container_args(
             "--old-private-env","/private-config/v9.env",
             "--rollback-rehearsal","/rollback-v9",
         ])
+    if operator_mail_metadata:
+        command.append("--operator-mail-metadata")
     command.append("--verify-only" if verify_only else "--stdio")
     return command
 
@@ -108,7 +111,8 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                          pin:str|None=None,
                          default_image_uid:bool=False,
                          actor:str="original-owner",
-                         tenant:str="original-project")->dict:
+                         tenant:str="original-project",
+                         operator_mail_metadata:bool=False)->dict:
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client
     args=_container_args(
@@ -116,6 +120,7 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
         env_file=env_file,security_dir=security_dir,
         backup=backup,old_env=old_env,rollback=rollback,pin=pin,
         default_image_uid=default_image_uid,actor=actor,tenant=tenant,
+        operator_mail_metadata=operator_mail_metadata,
     )
     params=StdioServerParameters(
         command="docker",args=args,
@@ -128,7 +133,7 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 raise AssertionError("wrong v10 MCP native server identity")
             listing=await session.list_tools()
             names={x.name for x in listing.tools}
-            if names!={
+            required={
                 "postmaster_core_status",
                 "postmaster_files_list",
                 "postmaster_file_read_text",
@@ -138,11 +143,40 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 "postmaster_tool_search",
                 "postmaster_tool_describe",
                 "postmaster_tool_invoke",
-            }:
+            }
+            if operator_mail_metadata:
+                required.update({
+                    "postmaster_mail_accounts_list",
+                    "postmaster_tracking_summary",
+                })
+            if names!=required:
                 raise AssertionError("v10 native MCP tools differ from reviewed Core surface")
             status=_redacted_tools_result(await session.call_tool(
                 "postmaster_core_status",arguments={},
             ))
+            if status.get("operator_mail_metadata_enabled") is not operator_mail_metadata:
+                raise AssertionError("local host operator policy unexpectedly changed")
+            if operator_mail_metadata:
+                accounts=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_accounts_list",arguments={},
+                ))
+                if (
+                    len(accounts.get("accounts",[]))!=1
+                    or accounts["accounts"][0].get("id")!="migration-mail-account"
+                    or accounts.get("secrets_included") is not False
+                ):
+                    raise AssertionError("original mail account metadata lost or unsafe")
+                campaigns=_redacted_tools_result(await session.call_tool(
+                    "postmaster_tracking_summary",
+                    arguments={"account_id":"migration-mail-account"},
+                ))
+                if (
+                    campaigns.get("campaigns")!=1
+                    or campaigns.get("deliveries")!=1
+                    or campaigns.get("raw_open_events")!=0
+                    or campaigns.get("human_opens_verified") is not False
+                ):
+                    raise AssertionError("original tracking aggregate not preserved")
             files=_redacted_tools_result(await session.call_tool(
                 "postmaster_files_list",arguments={},
             ))
@@ -243,6 +277,7 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
             return {
                 "origin":mode,"mcp_tools":len(names),
                 "actor_project_scope_enforced":True,
+                "operator_mail_metadata":operator_mail_metadata,
                 "registered_external_plugins":0,"mail_send_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -528,6 +563,18 @@ def main(argv:list[str]|None=None)->int:
             old_env=fixture.old_env,rollback=fixture.rollback,
             pin=fixture.original.pin,
         ))
+        s4=base/"native-oci-mail-operator-authority"
+        s4.mkdir(mode=0o700)
+        operator_result=asyncio.run(_exercise_mcp(
+            image=a.image,mode="upgrade",stage=fixture.stage,
+            env_file=fixture.new_env,security_dir=s4,
+            backup=fixture.original.backup,
+            old_env=fixture.old_env,rollback=fixture.rollback,
+            pin=fixture.original.pin,
+            operator_mail_metadata=True,
+        ))
+        if operator_result.get("mcp_tools")!=11:
+            raise AssertionError("host-only mail metadata opt-in not isolated")
         s3=base/"native-oci-scheduler-owner-authority"
         s3.mkdir(mode=0o700)
         scheduler_result=asyncio.run(_exercise_mcp(
@@ -561,6 +608,7 @@ def main(argv:list[str]|None=None)->int:
             "actual_mcp_protocol":True,
             "original_v9_extra_domain_fixtures":extended,
             "scoped_original_scheduler_mcp":scheduler_result,
+            "instance_global_operator_mail_metadata_mcp":operator_result,
             "copy_only_uid_mapping":mapped,
             "original_v9_state_unchanged":True,
             "network_mode":"none","v9_runtime_imports":False,
