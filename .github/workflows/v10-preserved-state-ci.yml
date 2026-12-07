@@ -174,7 +174,7 @@ jobs:
           # Only the historical v9 fake transport fixture imports the
           # DNS helper. The native v10 Core itself has NO dnspython
           # dependency and this test NEVER contacts an SMTP server.
-          python -m pip install 'dnspython>=2.6,<3'
+          python -m pip install 'dnspython>=2.6,<3' 'httpx>=0.28,<1'
           python -m py_compile src/postmaster/smtp_charset_compat.py src/postmaster/mail_v950.py src/postmaster/v10_core_mail_drafts.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_smtp_charset_compat.py' -v
       - name: Deterministic native Core MIME preview, original sender, no Bcc or SMTP
