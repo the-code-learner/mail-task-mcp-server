@@ -185,7 +185,7 @@ export async function pollExistingKaggleEp2(env,{fetchFn=fetch,now=Date.now()}={
   try {outcome=await inspectExistingKaggleEp2(env,{fetchFn});}
   catch(e) {
     const err=String(e?.message||'');
-    const reason=err.startsWith('ep2-kaggle-readonly:')?err.slice(21):'provider-unavailable';
+    const reason=err.startsWith('ep2-kaggle-readonly:')?err.slice('ep2-kaggle-readonly:'.length):'provider-unavailable';
     const diagnostic=SAFE_ERROR.test(reason)?reason:'provider-unavailable';
     const state=diagnostic==='http-401'?'AUTH_ERROR':'UNKNOWN';
     await db.prepare(
