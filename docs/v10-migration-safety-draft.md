@@ -121,3 +121,16 @@ when copied with SQLite's backup API. The verifier and final stage compare
 original/source/staged permissions. Legacy hardlinked files are rejected
 rather than silently split into unrelated files by a normal copy; these
 require a dedicated preservation adapter.
+
+## Stable snapshot journals for real v9 WAL databases
+
+The production v9 MailAccountStore, FileStore, EmailAnalyticsStore and
+SchedulerEngine default to SQLite `journal_mode=WAL`. A logical backup can
+inherit that journal mode and create transient `-wal`/`-shm` files during
+read-only verification, leading to inconsistent inventories. The offline
+snapshot database is now explicitly normalized to `journal_mode=DELETE`
+AFTER SQLite's backup API has copied the data. The original source DB's
+journal mode and live files are NEVER altered. This applies only to the
+separate frozen snapshot; a v10 runtime can later enable WAL on its
+own verified data copy. Tests re-verify the copied DB repeatedly and
+assert its original source remains in WAL mode.

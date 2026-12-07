@@ -190,6 +190,18 @@ def _backup_sqlite(source: Path, destination: Path) -> None:
             check = str(dst.execute("PRAGMA quick_check").fetchone()[0])
             if check != "ok":
                 raise MigrationSafetyError("SQLite snapshot integrity failed")
+            # A real v9 store uses WAL journal mode. Its logical SQLite
+            # backup can inherit the WAL header and create transient
+            # -wal/-shm sidecars on subsequent read-only verification.
+            # Normalize only the SEPARATE offline destination, never the
+            # original database, so a frozen snapshot is stable without
+            # requiring any mutation of a live v9 volume.
+            dst.commit()
+            journal = dst.execute("PRAGMA journal_mode=DELETE").fetchone()
+            if not journal or str(journal[0]).lower() != "delete":
+                raise MigrationSafetyError(
+                    "offline SQLite snapshot could not switch to stable journal mode"
+                )
         finally:
             dst.close()
     finally:
