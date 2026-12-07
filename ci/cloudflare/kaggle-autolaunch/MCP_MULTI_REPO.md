@@ -161,3 +161,17 @@ WHERE proof_id='original-ep2-cpu-offload-47692803180-1';
 ```
 
 **No change** to Kaggle 30h shared quota semantics, Modal CPU-only admission, or provider spending limits.
+
+## Physical CUDA original Tiny EP2 Kaggle proof — 2026-12-07 14:37 UTC (LATEST)
+
+**GPU_PROOF_VERIFIED: PASS.** The **existing** private Kaggle notebook `itsameeee/cortex-ep2-t4x2-cpu-offload-47692803180-1`, submitted exactly once on 2026-12-06, reached provider `COMPLETE` and the independently source-bound Cloudflare evidence validator accepted its actual result. **No second notebook was pushed** and the read-only collector reserved zero new GPU seconds.
+
+- Exact original CORTEX source SHA `3d499885ace4243f7b6d1188998c52cbadbb22de`; real two `Tesla T4` devices, CUDA/NCCL, PyTorch `2.11.0+cu130`, `pytest_returncode=0`. Original Tiny **mHC3 + KDA + compressed TopK + EP2**, 32 global experts, 16 disjoint owners on each rank.
+- Per-rank physical CPU AdamW master/moment offload: `147456` CPU master weight bytes, `295168` moment bytes, `147456` gradient-to-CPU and `147456` CPU-weight-to-GPU logical transfer bytes, one optimizer step per rank. Mean-gradient, dense AdamW and recurrent cache parity all passed their source-bound checks.
+- Heldout loss for **this Tiny test only** `5.562228202819824`; this is **not** a trained 24.03B model, 4-GPU FSDP2, full model convergence or a 24B checkpoint.
+- Cloudflare `JOBS_DB.compute_external_kaggle_proofs` row `original-ep2-cpu-offload-47692803180-1` contains `state=GPU_PROOF_VERIFIED`, `provider_phase=COMPLETE`, 8,705 exact report JSON bytes and SHA-256 `5c4f6474bdbd68d8f8d4a6f950d6932da552774c97abaa96972c4316f31f7c00`.
+- [Complete original validated Kaggle report, private CORTEX research branch](https://github.com/the-code-learner/CORTEX/blob/research/av-exact-sync-audio-video-cpu-20261206/research_results/core_original_EP2_KAGGLE_two_physical_T4_CPU_AdamW_offload_verified_20261207.json). Its GitHub file content was separately rehashed and matched the D1 evidence SHA-256.
+- Worker **v39** `0d32dc3c-1b0b-4d47-aa28-25deef665f44`, 100% deployed, allowlists only Kaggle's exact HTTPS `www.kaggleusercontent.com` notebook-output origin; no bearer is forwarded to downloaded files, no redirects allowed. The collector's security/proof suite passes **11/11 offline cases**.
+- The previous `WAITING`, `UNKNOWN` (host diagnosis), provider-only `COMPLETE` and Pending snapshots remain correct **historical** observations, but the newer actual full report supersedes them. **Next** original CUDA test: source-exact shared FSDP2/Tiny neural checkpoint/restart with EP2 CPU AdamW on two physical ranks, distinct from the present one-step EP2 proof.
+
+See [read-only monitor runbook](ORIGINAL_EP2_KAGGLE_READONLY.md), [idempotent D1 schema](compute_external_kaggle_proofs.sql) and [CORTEX private full handoff](https://github.com/the-code-learner/CORTEX/blob/research/av-exact-sync-audio-video-cpu-20261206/docs/CORE_CLOUDFLARE_MODAL_KAGGLE_ORIGINAL_EP2_HANDOFF_20261207.md).
