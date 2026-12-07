@@ -20,6 +20,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import stat
@@ -39,10 +40,73 @@ _KEY="v10-mail-drafts-fernet.key"
 _DB="authority.sqlite"
 _SUFFIXES=("-wal","-shm","-journal")
 _DIGEST="0123456789abcdef"
+_LOCAL_ADDRESS=re.compile(
+    r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,63}\Z"
+)
+_LOCAL_PROOF=re.compile(r"[A-Za-z0-9_.:@/-]{8,128}\Z")
+_LOCAL_SOURCES=frozenset({"explicit_opt_out","manual_do_not_contact"})
 
 
 class NativeV10PrivateBackupDenied(PermissionError):
     """The native v10 security/draft/anti-replay state is not recoverable."""
+
+
+def _validate_sealed_optout_document(payload:object)->None:
+    """Offline independent v1/v2 proof-preserving private backup admission.
+
+    Do not import a live v9 mail store, Core drafts or an MCP server in
+    the recovery utility: it must work with a stopped native process,
+    the original nonroot key and a standalone read-only SQLite copy.
+    """
+    if not isinstance(payload,dict) or set(payload)!={
+        "format","semantics","original_v9_optout_import_complete","items",
+    }:
+        raise NativeV10PrivateBackupDenied("sealed opt-out schema unrecognized")
+    version=payload["format"]
+    if (
+        type(version) is not int or version not in (1,2)
+        or payload["original_v9_optout_import_complete"] is not False
+        or payload["semantics"]!=(
+            "append_only_local_blocks_no_resubscribe" if version==1
+            else "append_only_local_multi_proof_no_resubscribe"
+        )
+        or not isinstance(payload["items"],list)
+        or not 1<=len(payload["items"])<=2000
+    ):
+        raise NativeV10PrivateBackupDenied("sealed opt-out version or bounds invalid")
+    identities=set()
+    addresses=set()
+    previous_key=None
+    for item in payload["items"]:
+        if not isinstance(item,dict) or set(item)!={
+            "address","source_kind","evidence_ref",
+        }:
+            raise NativeV10PrivateBackupDenied("sealed opt-out proof shape invalid")
+        address=item["address"]
+        source=item["source_kind"]
+        proof=item["evidence_ref"]
+        if (
+            not isinstance(address,str)
+            or not _LOCAL_ADDRESS.fullmatch(address)
+            or address!=address.casefold()
+            or not isinstance(source,str) or source not in _LOCAL_SOURCES
+            or not isinstance(proof,str) or not _LOCAL_PROOF.fullmatch(proof)
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "sealed opt-out proof values invalid"
+            )
+        identity=(address,source,proof)
+        if (
+            identity in identities or
+            (version==1 and address in addresses) or
+            (previous_key is not None and identity<=previous_key)
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "sealed opt-out proof duplicated or not sorted"
+            )
+        identities.add(identity)
+        addresses.add(address)
+        previous_key=identity
 
 
 def _inside(path:Path,root:Path)->bool:
@@ -230,8 +294,12 @@ def _complete_native_state(root:Path)->dict:
                         try:
                             plaintext=cipher.decrypt(bytes(ciphertext))
                             payload=json.loads(plaintext)
-                            if not isinstance(payload,dict) or payload.get("format")!=1:
+                            if not isinstance(payload,dict):
                                 raise ValueError("unrecognized sealed rule document")
+                            if table=="v10_core_local_optouts":
+                                _validate_sealed_optout_document(payload)
+                            elif type(payload.get("format")) is not int or payload["format"]!=1:
+                                raise ValueError("unrecognized recipient policy format")
                             normalized=json.dumps(
                                 payload,sort_keys=True,ensure_ascii=False,
                                 separators=(",",":"),
