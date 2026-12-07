@@ -45,6 +45,7 @@ class NativeV10MigratedReader:
         self, *,gate:CoreV10OriginGate,
         evidence:CoreV10CandidateEvidence,
         caller:TrustedCaller,candidate_environment:Path,
+        operator_mail_metadata_allowed:bool=False,
     )->None:
         if (
             not isinstance(gate,CoreV10OriginGate)
@@ -52,6 +53,7 @@ class NativeV10MigratedReader:
             or not isinstance(caller,TrustedCaller)
             or not isinstance(candidate_environment,Path)
             or not candidate_environment.is_absolute()
+            or type(operator_mail_metadata_allowed) is not bool
         ):
             raise NativeV10MigratedReadDenied("trusted Core data reader required")
         gate.assert_current_candidate_by_host(evidence)
@@ -60,6 +62,7 @@ class NativeV10MigratedReader:
         self._caller=caller
         self._data=evidence.staged_root/"data"
         self._env=candidate_environment
+        self._operator_mail_metadata_allowed=operator_mail_metadata_allowed
         self._paths=self._validated_paths()
 
     @staticmethod
@@ -114,6 +117,8 @@ class NativeV10MigratedReader:
             "blob_root":(b"FILE_STORE_ROOT","/data/files"),
             "knowledge":(b"CONTEXT_DB_PATH","/data/knowledge.db"),
             "scheduler":(b"SCHEDULER_DB_PATH","/data/scheduler.db"),
+            "accounts":(b"MAIL_ACCOUNTS_DB_PATH","/data/mail_accounts.db"),
+            "analytics":(b"EMAIL_ANALYTICS_DB_PATH","/data/email_analytics.db"),
         }
         paths={}
         for name,(key,default) in configured.items():
@@ -178,6 +183,116 @@ class NativeV10MigratedReader:
             yield db
         finally:
             db.close()
+
+    def _require_local_instance_mail_operator(self)->None:
+        self._check()
+        # The old mail account and tracking stores are INSTANCE-GLOBAL,
+        # not owner_id/project_id scoped. A project group MUST NOT
+        # implicitly authorize disclosure of all original addresses or
+        # campaign counts. This native endpoint exists ONLY after the
+        # trusted local process launcher sets an explicit operator flag.
+        # It is NEVER a guest/WIT/HTTP-grant, and is omitted entirely
+        # from MCP tools/list when disabled.
+        if self._operator_mail_metadata_allowed is not True:
+            raise NativeV10MigratedReadDenied(
+                "global legacy mail metadata requires explicit local operator approval"
+            )
+
+    def mail_accounts_list(self,*,limit:int=20,offset:int=0)->dict:
+        self._require_local_instance_mail_operator()
+        limit,offset=self._page(limit,offset)
+        with self._database("accounts") as db:
+            if db is None:
+                rows=[]
+            else:
+                try:
+                    rows=db.execute(
+                        "SELECT id,label,email_address,enabled,is_default,"
+                        "amp_enabled,tracking_default "
+                        "FROM mail_accounts "
+                        "ORDER BY is_default DESC,label COLLATE NOCASE,"
+                        "id COLLATE NOCASE LIMIT ? OFFSET ?",
+                        (limit,offset),
+                    ).fetchall()
+                except sqlite3.Error as exc:
+                    raise NativeV10MigratedReadDenied(
+                        "original account summary schema unavailable"
+                    ) from exc
+        return {
+            "ok":True,"read_only":True,
+            "instance_global_legacy_metadata":True,
+            "secrets_included":False,
+            "accounts":[{
+                "id":x["id"],"label":x["label"],
+                "email_address":x["email_address"],
+                "enabled":bool(x["enabled"]),
+                "is_default":bool(x["is_default"]),
+                "amp_enabled":bool(x["amp_enabled"]),
+                "tracking_default":bool(x["tracking_default"]),
+            } for x in rows],
+            "limit":limit,"offset":offset,
+            "more_possible":len(rows)==limit,
+            # Earlier pre-database releases could store a mail account
+            # only in Portainer env. NO implicit bootstrap or key decode.
+            "account_database_present":self._paths["accounts"].is_file(),
+        }
+
+    def tracking_summary(self,*,account_id:str)->dict:
+        self._require_local_instance_mail_operator()
+        account_id=self._value(account_id)
+        # Never accept an arbitrary account ID to enumerate other
+        # historical tracking DB rows. Require original surviving
+        # account identity from the separately audited account store.
+        with self._database("accounts") as db:
+            if db is None:
+                raise NativeV10MigratedReadDenied(
+                    "original mail account unavailable"
+                )
+            try:
+                account=db.execute(
+                    "SELECT id FROM mail_accounts WHERE id=?",(account_id,)
+                ).fetchone()
+            except sqlite3.Error as exc:
+                raise NativeV10MigratedReadDenied(
+                    "original account metadata schema unavailable"
+                ) from exc
+        if account is None:
+            raise NativeV10MigratedReadDenied(
+                "original account unavailable"
+            )
+        # Original campaign/delivery/tracking tables contain PII,
+        # links and per-recipient tokens. Return ONLY aggregate raw
+        # event counts, never labels, recipients, tokens, IPs or URLs.
+        with self._database("analytics") as db:
+            if db is None:
+                camps=deliveries=events=0
+            else:
+                try:
+                    camps=int(db.execute(
+                        "SELECT COUNT(*) FROM tracking_campaigns WHERE account_id=?",
+                        (account["id"],),
+                    ).fetchone()[0])
+                    deliveries=int(db.execute(
+                        "SELECT COUNT(*) FROM tracking_deliveries WHERE account_id=?",
+                        (account["id"],),
+                    ).fetchone()[0])
+                    events=int(db.execute(
+                        "SELECT COUNT(*) FROM tracking_opens WHERE account_id=?",
+                        (account["id"],),
+                    ).fetchone()[0])
+                except sqlite3.Error as exc:
+                    raise NativeV10MigratedReadDenied(
+                        "original campaign aggregate schema unavailable"
+                    ) from exc
+        return {
+            "ok":True,"read_only":True,
+            "account_id":account["id"],
+            "campaigns":camps,
+            "deliveries":deliveries,
+            "raw_open_events":events,
+            "human_opens_verified":False,
+            "no_recipient_identifiers_or_tracking_tokens":True,
+        }
 
     def files_list(self,*,limit:int=20,offset:int=0)->dict:
         self._check()
