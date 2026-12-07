@@ -1,0 +1,153 @@
+/** Read-only Kaggle neural CI artifact verifier. NEVER submits or retries. */
+const API='https://api.kaggle.com/v1/kernels.KernelsApiService/';
+const HEX40=/^[a-f0-9]{40}$/,HEX64=/^[a-f0-9]{64}$/;
+const RECIPES={
+'ci/kaggle/cortex_native_ep2_worker_snapshot.py':['cortex_ep2_native_cold_worker_proof.json','cortex-worker-source-pinned-original-MHC3-KDA-TopK-E32-EP2-2step-COLD-v1'],
+'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':['cortex_mtp_source_ci_proof.json','cortex-worker-original-mhc3-mtp-19tests-5matched-ablation-v1']
+};
+function fail(s){throw new Error('kaggle-ci:'+s);}
+function canonical(x){
+ if(Array.isArray(x))return '['+x.map(canonical).join(',')+']';
+ if(x!==null && typeof x==='object')
+  return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
+ return JSON.stringify(x);
+}
+async function sha(text){
+ const raw=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+ return [...new Uint8Array(raw)].map(n=>n.toString(16).padStart(2,'0')).join('');
+}
+function verify(o,j){
+ if(!o||Array.isArray(o)||typeof o!=='object'||
+   !RECIPES[j.source_path]||o.schema!==RECIPES[j.source_path][1]||
+   !HEX40.test(j.approved_sha)||!HEX64.test(o.proof_sha256))
+   fail('source-or-schema');
+ if(j.source_path.includes('ep2_worker_snapshot')){
+  const cuda=j.profile==='t4';
+  if(!['cpu','t4'].includes(j.profile)||o.source_approved_sha!==j.approved_sha||
+    o.device_type!==(cuda?'cuda':'cpu')||
+    o.physical_cuda_two_t4!==cuda||o.native_cuda_nccl!==cuda||
+    o.original_dense_reference_forward_backward_adamw!==true||
+    o.original_disjoint_32_experts_three_mhc_streams!==true||
+    o.native_cpu_fp32_master_offload!==true||o.native_optimizer_step_count!==2||
+    o.original_native_uninterrupted_vs_new_2rank_process_cold_sha_exact!==true||
+    o.original_heldout_loss_exact_on_cold_restart!==true||
+    o.tampered_code_source_precheckpoint_rejected!==true||
+    o.source_generated_engineering_fixtures_only!==true||
+    o.full_24b_pretraining!==false||o.shared_dp2_fsdp2!==false||
+    o.github_actions_used!==false||
+    !HEX64.test(o.global_native_model_optimizer_sha256)||
+    !HEX64.test(o.train_source_digest)||!HEX64.test(o.heldout_source_digest)||
+    o.train_source_digest===o.heldout_source_digest||
+    !Number.isFinite(o.native_source_heldout_lm_ce)||
+    !Number.isSafeInteger(o.source_modules_git_blob_sha1_verified)||
+    o.source_modules_git_blob_sha1_verified<15)
+    fail('ep2-neural-model-or-resume');
+ }else{
+  if(j.profile!=='cpu'||o.source_sha!==j.approved_sha||
+    o.original_file_git_blobs_verified!==17||
+    o.real_pytorch_cpu_tests!==19||o.real_native_mtp_ablation_runs!==5||
+    o.ablation_steps_each!==12||o.original_mtp_parallel_heads_optin!==true||
+    o.all_checkpoints_exact!==true||o.greedy_speculation_exact!==true||
+    o.physical_gpu_used!==false||o.full_24b_pretraining!==false||
+    o.established_quality_improvement!==false||o.github_actions_used!==false||
+    !Array.isArray(o.ablation_runs)||o.ablation_runs.length!==5)
+    fail('mtp-neural-unit-or-ablation');
+  const actual=new Set(o.ablation_runs.map(r=>r.seed+'-'+r.horizons));
+  if(actual.size!==5||
+    !['2026-2','2026-3','2026-4','2027-3','2028-3'].every(x=>actual.has(x))||
+    !o.ablation_runs.every(r=>
+      r.resume_model_optimizer_exact===true&&
+      r.main_model_greedy_speculative_exact===true&&HEX64.test(r.report_sha256)&&
+      Number.isFinite(r.heldout_baseline_ce)&&Number.isFinite(r.heldout_mtp_ce)))
+    fail('mtp-matched-cold-checkpoint');
+ }
+ const {proof_sha256,...body}=o;
+ return canonical(body);
+}
+function signedOutput(raw){
+ if(typeof raw!=='string'||raw.length>6000)fail('unsafe-output-link');
+ let u;try{u=new URL(raw)}catch{fail('bad-output-url')}
+ if(u.protocol!=='https:'||
+   !['www.kaggleusercontent.com','storage.googleapis.com','www.kaggle.com','kaggle.com'].includes(u.hostname)||
+   u.username||u.password||u.port||u.hash)fail('untrusted-output-host');
+ return u.href;
+}
+async function readEvidence(j,env,fetchFn){
+ const response=await fetchFn(API+'ListKernelSessionOutput',{
+  method:'POST',redirect:'manual',headers:{
+    Authorization:'Bearer '+env.KAGGLE_API_TOKEN,
+    'Content-Type':'application/json',Accept:'application/json'
+  },body:JSON.stringify({userName:env.KAGGLE_USERNAME,
+     kernelSlug:'mcp-'+j.job_id,versionLabel:'v1',pageSize:100}),
+  signal:AbortSignal.timeout(15000)});
+ if(!response.ok||response.redirected||
+   Number(response.headers.get('content-length')||0)>100000)
+   fail('provider-list-not-verified');
+ const data=await response.json(),wanted=RECIPES[j.source_path][0];
+ if(!Array.isArray(data?.files)||data.files.length>100||data.nextPageToken)
+   fail('provider-list-invalid');
+ const items=data.files.filter(f=>f&&
+   String(f.fileName||f.file_name||'').split('/').pop()===wanted);
+ if(items.length!==1)fail('missing-or-ambiguous-proof');
+ // Provider-signed storage URL only. NEVER forward Kaggle API credentials.
+ const res=await fetchFn(signedOutput(items[0].url),{
+   method:'GET',redirect:'manual',headers:{Accept:'application/json'},
+   signal:AbortSignal.timeout(15000)});
+ if(!res.ok||res.redirected||
+   Number(res.headers.get('content-length')||0)>100000)
+   fail('provider-proof-not-verified');
+ const raw=await res.text();
+ if(raw.length>100000)fail('provider-proof-oversized');
+ let obj;try{obj=JSON.parse(raw)}catch{fail('provider-proof-invalid-json')}
+ const canon=verify(obj,j);
+ if(await sha(canon)!==obj.proof_sha256)fail('provider-self-sha-invalid');
+ return {json:JSON.stringify(obj),sha256:await sha(raw)};
+}
+/** Rechecks completed kernels until verified or bounded terminal unverified.
+ * This never launches Kaggle, Modal or GitHub Actions and never releases quota.
+ */
+export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now()}={}){
+ if(!env.JOBS_DB||!env.KAGGLE_API_TOKEN||!env.KAGGLE_USERNAME)
+   return {state:'NO_PROVIDER_OR_DB',checked:0};
+ const db=env.JOBS_DB;
+ const q=await db.prepare(
+  "SELECT j.job_id,j.approved_sha,j.source_path,j.profile,j.state,"+
+  "COALESCE(p.attempt_count,0) attempts FROM compute_jobs j "+
+  "LEFT JOIN compute_kaggle_ci_proofs p ON p.job_id=j.job_id "+
+  "WHERE j.provider='kaggle' AND j.state IN ('COMPLETE','FAILED') "+
+  "AND j.source_path IN ('ci/kaggle/cortex_native_ep2_worker_snapshot.py',"+
+  "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py') "+
+  "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count<5)) "+
+  "ORDER BY j.created_ms ASC LIMIT 2").all();
+ if(!q.success)return {state:'D1_READ_ERROR',checked:0};
+ const results=[];
+ for(const j of q.results||[]){
+  let state,code=null,body=null,hash=null;
+  if(j.state==='FAILED'){state='PROVIDER_FAILED';code='provider-terminal-failure';}
+  else{
+   try{const item=await readEvidence(j,env,fetchFn);
+     state=j.profile==='t4'?'GPU_PROOF_VERIFIED':'CPU_PROOF_VERIFIED';
+     body=item.json;hash=item.sha256;
+   }catch(e){
+     state=Number(j.attempts)>=4?'PROOF_UNVERIFIED':'WAITING_OUTPUT';
+     const msg=String(e?.message||e);
+     code=/^kaggle-ci:[a-z0-9-]+$/.test(msg)
+       ?msg.slice('kaggle-ci:'.length):'provider-read-transient';
+   }
+  }
+  const update=await db.prepare(
+   "INSERT INTO compute_kaggle_ci_proofs "+
+   "(job_id,approved_sha,source_path,profile,state,evidence_sha256,"+
+   "evidence_json,error_code,last_checked_ms,attempt_count) "+
+   "VALUES (?,?,?,?,?,?,?,?,?,1) ON CONFLICT(job_id) DO UPDATE SET "+
+   "state=excluded.state,evidence_sha256=excluded.evidence_sha256,"+
+   "evidence_json=excluded.evidence_json,error_code=excluded.error_code,"+
+   "last_checked_ms=excluded.last_checked_ms,"+
+   "attempt_count=compute_kaggle_ci_proofs.attempt_count+1 "+
+   "WHERE compute_kaggle_ci_proofs.approved_sha=excluded.approved_sha"
+  ).bind(j.job_id,j.approved_sha,j.source_path,j.profile,
+    state,hash,body,code,now).run();
+  if(update.success)results.push({job_id:j.job_id,state});
+ }
+ return {state:'CHECKED',checked:q.results?.length||0,results};
+}
