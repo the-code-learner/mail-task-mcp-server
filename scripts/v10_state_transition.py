@@ -25,6 +25,7 @@ from typing import Any
 
 from v10_migration_safety import (
     MigrationSafetyError, _fingerprint, _inside, inventory, verify_backup,
+    _xattr_inventory,
 )
 
 MARKER = ".postmaster-v10-state.json"
@@ -322,6 +323,17 @@ def verify_upgrade_stage(
             }
         if original_dirs != staged_dirs:
             raise V10StageDenied("original empty directories or permissions were lost")
+    original_xattrs=metadata.get("backup_user_xattrs")
+    if not isinstance(original_xattrs,list):
+        raise V10StageDenied("original volume extended attributes not inventoried")
+    data_xattrs=[
+        item for item in _xattr_inventory({"data":data})
+        if item["path"]!=ARCHIVE
+        and not item["path"].startswith(ARCHIVE+"/")
+    ]
+    code_xattrs=_xattr_inventory({"code":data/CODE_ARCHIVE})
+    if sorted(data_xattrs+code_xattrs,key=lambda r:(r["scope"],r["path"]))!=original_xattrs:
+        raise V10StageDenied("original user xattrs lost or altered during v10 staging")
     # The file inventory protects content; verify secret file mode separately.
     for item in backed_up:
         if item["kind"] == "symlink":

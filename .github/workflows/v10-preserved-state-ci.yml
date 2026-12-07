@@ -21,6 +21,7 @@ on:
       - 'tests/test_v10_configured_storage_audit.py'
       - 'tests/test_v10_real_legacy_source_paths.py'
       - 'tests/test_v10_real_v9_services_roundtrip.py'
+      - 'scripts/v10_v9_restore_rehearsal.py'
       - 'src/postmaster/account_store.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/email_analytics.py'
