@@ -1,0 +1,138 @@
+"""Actual custom Postmaster encrypted mail keys and Stored File blob regression."""
+from __future__ import annotations
+
+from cryptography.fernet import Fernet
+import hashlib
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from v10_configured_storage_audit import (
+    audit_configured_application_stores, _mail_account_tokens,
+    _stored_file_references, _analytics_key,
+)
+from v10_cutover_audit import V10DataAuditDenied
+from v10_migration_safety import create_offline_backup
+from v10_state_transition import stage_verified_upgrade
+
+
+class RealCustomStorePreservation(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.data=self.root/"data"
+        self.code=self.root/"code"
+        self.data.mkdir()
+        self.code.mkdir()
+        account=self.data/"credentials"/"mailbox.sqlite3"
+        account.parent.mkdir()
+        key=Fernet.generate_key()
+        (account.parent/"user-mail.key").write_bytes(key)
+        (account.parent/"user-mail.key").chmod(0o600)
+        with sqlite3.connect(account) as db:
+            db.execute("""CREATE TABLE mail_accounts (
+                id TEXT PRIMARY KEY, imap_password_enc TEXT NOT NULL,
+                smtp_password_enc TEXT NOT NULL
+            )""")
+            db.execute(
+                "INSERT INTO mail_accounts VALUES(?,?,?)",
+                ("id-A",Fernet(key).encrypt(b"private IMAP password").decode(),
+                 Fernet(key).encrypt(b"private SMTP password").decode()),
+            )
+        store=self.data/"user-uploads"
+        store.mkdir()
+        blob=b"customer original bytes plus special chars \x00\xff"
+        digest=hashlib.sha256(blob).hexdigest()
+        stored=store/"blobs"/digest[:2]/digest[2:]
+        stored.parent.mkdir(parents=True)
+        stored.write_bytes(blob)
+        files_db=self.data/"custom-state"/"documents.sqlite"
+        files_db.parent.mkdir()
+        with sqlite3.connect(files_db) as db:
+            db.execute("""CREATE TABLE stored_files (
+                id TEXT PRIMARY KEY, owner_id TEXT, project_id TEXT,
+                sha256 TEXT, size_bytes INTEGER
+            )""")
+            db.execute(
+                "INSERT INTO stored_files VALUES(?,?,?,?,?)",
+                ("original-file-id","owner-1","project-1",digest,len(blob)),
+            )
+        analytics_db=self.data/"tracking"/"tracking.sqlite3"
+        analytics_db.parent.mkdir()
+        with sqlite3.connect(analytics_db) as db:
+            db.execute("CREATE TABLE tracking_campaigns (id TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO tracking_campaigns VALUES ('keep-id')")
+        (analytics_db.parent/"hmac.key").write_bytes(os.urandom(48))
+        self.backup=self.root/"backup"
+        create_offline_backup({"data":self.data,"code":self.code},
+                              self.backup,stopped_confirmed=True)
+        self.pin=hashlib.sha256(
+            (self.backup/"postmaster-v9-backup-manifest.json").read_bytes()
+        ).hexdigest()
+        self.stage=self.root/"stage"
+        stage_verified_upgrade(self.backup,self.stage,expected_manifest_sha256=self.pin)
+        self.old={
+            "TZ":b"Europe/Rome",
+            "MAIL_ACCOUNTS_DB_PATH":b"/data/credentials/mailbox.sqlite3",
+            "MAIL_ACCOUNTS_KEY_PATH":b"/data/credentials/user-mail.key",
+            "FILE_STORE_DB_PATH":b"/data/custom-state/documents.sqlite",
+            "FILE_STORE_ROOT":b"/data/user-uploads",
+            "EMAIL_ANALYTICS_DB_PATH":b"/data/tracking/tracking.sqlite3",
+            "EMAIL_ANALYTICS_KEY_PATH":b"/data/tracking/hmac.key",
+        }
+        self.candidate=dict(self.old)
+
+    def verify(self):
+        return audit_configured_application_stores(
+            self.old,self.candidate,self.stage/"data",
+        )
+
+    def test_all_custom_stores_are_decodable_and_blobs_match(self):
+        r=self.verify()
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["configured_account_password_tokens_verified"],2)
+        self.assertEqual(r["configured_stored_file_references_verified"],1)
+        self.assertTrue(r["configured_analytics_key_verified"])
+        self.assertFalse(r["live_cutover_authorized"])
+
+    def test_wrong_custom_mail_key_even_with_intact_db_is_denied(self):
+        (self.stage/"data"/"credentials"/"user-mail.key").write_bytes(
+            Fernet.generate_key()
+        )
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+
+    def test_missing_custom_blob_makes_upgrade_fail(self):
+        blobs=list((self.stage/"data"/"user-uploads"/"blobs").glob("*/*"))
+        self.assertEqual(len(blobs),1)
+        blobs[0].unlink()
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+
+    def test_modified_custom_blob_and_metadata_detected(self):
+        blob=next((self.stage/"data"/"user-uploads"/"blobs").glob("*/*"))
+        blob.write_bytes(b"corrupted")
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+
+    def test_missing_custom_analytics_key_is_denied(self):
+        (self.stage/"data"/"tracking"/"hmac.key").unlink()
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+
+    def test_changed_custom_root_cannot_be_substituted(self):
+        wrong=dict(self.candidate)
+        wrong["FILE_STORE_ROOT"]=b"/data/somewhere-else"
+        with self.assertRaises(V10DataAuditDenied):
+            audit_configured_application_stores(
+                self.old,wrong,self.stage/"data",
+            )
+
+
+if __name__=="__main__":
+    unittest.main()

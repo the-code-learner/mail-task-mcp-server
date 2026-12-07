@@ -22,6 +22,7 @@ from v10_external_config_audit import (
 )
 from v10_state_transition import V10StageDenied
 from v10_state_path_audit import audit_upgrade_state_paths, audit_fresh_state_paths
+from v10_configured_storage_audit import audit_configured_application_stores
 
 
 def preflight_fresh(
@@ -64,6 +65,9 @@ def preflight_upgrade(
     state_paths = audit_upgrade_state_paths(
         old_values,candidate_values,original_backup,staged,
     )
+    application_stores = audit_configured_application_stores(
+        old_values,candidate_values,staged/"data",
+    )
     if (
         data["install_mode"]!="upgrade" or settings["mode"]!="upgrade"
         or not data["sqlite_full_content_matches"]
@@ -84,6 +88,15 @@ def preflight_upgrade(
         ],
         "configured_persistent_paths_verified":state_paths["paths_verified"],
         "configured_legacy_state_paths_absent":state_paths["absent_paths"],
+        "configured_account_password_tokens_verified":application_stores[
+            "configured_account_password_tokens_verified"
+        ],
+        "configured_stored_file_references_verified":application_stores[
+            "configured_stored_file_references_verified"
+        ],
+        "configured_analytics_key_verified":application_stores[
+            "configured_analytics_key_verified"
+        ],
         "requires_external_secret_mount_audit":True,
         "requires_real_v10_runtime_test":True,
         "requires_scheduler_send_idempotency_test":True,
