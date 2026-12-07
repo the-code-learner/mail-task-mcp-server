@@ -33,7 +33,11 @@ function verify(o,j){
    j.approved_sha==='01566dcc9330c6c548fd920609152f11a8b8f4ff');
  const publicV2=(j.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py' &&
    j.approved_sha==='b74c1769a22d4a50f8dbffade6ebd76ce5b1f79d');
- const expectedSchema=publicV2
+ const publicV3=(j.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py' &&
+   j.approved_sha==='e1b12348e467cc17b2d26755292b7a51ad96200d');
+ const expectedSchema=publicV3
+   ? 'cortex-worker-original-four-upstream-repos-native-4and8rank-FIM-neardup-v3'
+   : publicV2
    ? 'cortex-worker-original-four-upstream-repos-native-4and8rank-FIM-v2'
    : (fimV3
        ? 'cortex-worker-original-mhc3-FIM-29tests-sparse-migration-two-seed-training-v3'
@@ -43,7 +47,7 @@ function verify(o,j){
  if(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py' &&
     !fimV1&&!fimV2&&!fimV3)fail('unreviewed-fim-immutable-snapshot');
  if(j.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py' &&
-    !publicV1&&!publicV2)fail('unreviewed-public-upstream-neural-source-sha');
+    !publicV1&&!publicV2&&!publicV3)fail('unreviewed-public-upstream-neural-source-sha');
  if(!o||Array.isArray(o)||typeof o!=='object'||
    !RECIPES[j.source_path]||o.schema!==expectedSchema||
    !HEX40.test(j.approved_sha)||!HEX64.test(o.proof_sha256))
@@ -124,8 +128,8 @@ function verify(o,j){
     o.real_external_code_128_heldout_windows_sha_equal!==true||
     !Number.isFinite(o.real_external_code_mean_heldout_lm_loss)||
     o.real_external_code_mean_heldout_lm_loss<=0||
-    o.real_original_cpu_pytests_passed!==(publicV2?11:10)||
-    (publicV2 && (
+    o.real_original_cpu_pytests_passed!==(publicV3?31:publicV2?11:10)||
+    ((publicV2||publicV3) && (
       o.real_original_8rank_mhc3_dp1ep8_E32_optimizer_cold!==true||
       o.native_DP1_singleton_not_interrank_FSDP2!==true||
       o.total_true_OS_processes_in_independent_neural_gates!==12||
@@ -140,6 +144,23 @@ function verify(o,j){
       Number.isFinite(f.mtp_ce)&&f.baseline_ce>0&&f.mtp_ce>0&&
       HEX64.test(f.proof_sha256))||
     !HEX64.test(o.real_original_four_rank_proof_sha256)||
+    (publicV3 && (
+      o.real_upstream_normalized_lexical_and_AST_overlap_measured!==true||
+      o.real_upstream_cross_split_pair_count!==4||
+      o.real_upstream_normalized_12token_lexical_overlap!==true||
+      o.real_upstream_normalized_AST_large_function_overlap!==true||
+      !HEX64.test(o.upstream_lexical_AST_overlap_sha256)||
+      !Array.isArray(o.upstream_lexical_AST_overlap_pairwise_observations)||
+      o.upstream_lexical_AST_overlap_pairwise_observations.length!==4||
+      !o.upstream_lexical_AST_overlap_pairwise_observations.every(p=>
+        p&&typeof p==='object'&&
+        ['pytest','requests'].includes(p.train_repository)&&
+        ['flask','httpx'].includes(p.heldout_repository)&&
+        p.is_a_contamination_free_certificate===false&&
+        Number.isSafeInteger(p.cross_split_normalized_shingle_matches)&&
+        p.cross_split_normalized_shingle_matches>=0&&
+        Number.isSafeInteger(p.identical_normalized_large_function_fingerprints)&&
+        p.identical_normalized_large_function_fingerprints>=0)))||
     o.verified_license_bytes_but_no_comprehensive_legal_audit!==true||
     o.near_duplicate_or_dataset_contamination_audited!==false||
     o.general_coding_task_success_measured!==false||
