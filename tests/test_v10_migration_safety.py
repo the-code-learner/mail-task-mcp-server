@@ -109,6 +109,33 @@ class V10MigrationFoundationTests(unittest.TestCase):
         with self.assertRaises(MigrationSafetyError):
             verify_backup(dest)
 
+    def test_transient_wal_journal_vanishes_mid_inventory_without_losing_real_sql(self):
+        from unittest.mock import patch
+        from v10_migration_safety import (
+            inventory,_walk,_logical_source_invariant,MigrationSafetyError,
+        )
+        real=_walk
+        transient=self.data/"knowledge.db-wal"
+        # Deterministic proof of the CI race: SQLite unlinks -wal after
+        # os.walk lists it and before any hash/stat. A real SQLite DB and
+        # committed row MUST still be verified; no vanished ordinary file
+        # is allowed to disappear from a successful inventory.
+        self.assertTrue((self.data/"knowledge.db").exists())
+        def listed(root):
+            paths=real(root)
+            if root==self.data and transient not in paths:
+                paths.append(transient)
+            return sorted(paths)
+        with patch("v10_migration_safety._walk",side_effect=listed):
+            before,_=inventory(self.roots)
+            after,_=inventory(self.roots)
+            _logical_source_invariant(before,after)
+            self.assertTrue(any(x["kind"]=="sqlite" for x in before))
+        orphan=self.data/"orphan.db-wal"
+        orphan.write_bytes(b"not an SQLite database journal")
+        with self.assertRaises(MigrationSafetyError):
+            inventory(self.roots)
+
     def test_real_v9_wal_database_backup_is_stable_across_multiple_verifications(self):
         # The real original v9 constructors enable journal_mode=WAL.
         # Only the offline copied DB may switch to DELETE mode. The old
