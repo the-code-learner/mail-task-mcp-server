@@ -191,6 +191,9 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
       'training/public_upstream_code_corpus.py',
       'training/native_tiny_fim_ablation.py',
       'tests/test_original_public_upstream_code_neural.py',
+      ...(approved_sha==='e1b12348e467cc17b2d26755292b7a51ad96200d'
+         ? ['training/code_corpus_neardup_audit.py',
+            'tests/test_original_public_code_neardup_audit.py'] : []),
       ...(approved_sha==='01566dcc9330c6c548fd920609152f11a8b8f4ff'
          ? [] : ['tests/test_original_public_upstream_code_eight_rank.py']),
       ...['requests','flask','pytest','httpx'].flatMap(id=>[
