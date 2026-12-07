@@ -120,6 +120,9 @@ class NativeV10MigratedReader:
             "accounts":(b"MAIL_ACCOUNTS_DB_PATH","/data/mail_accounts.db"),
             "accounts_key":(b"MAIL_ACCOUNTS_KEY_PATH","/data/mail_accounts.key"),
             "analytics":(b"EMAIL_ANALYTICS_DB_PATH","/data/email_analytics.db"),
+            # Real v9.8.4 ContactBook state is instance-global; optional
+            # original state, NOT project authorization or suppression.
+            "contacts":(b"POSTMASTER_CONTACTS_DB","/data/contacts-v984.db"),
         }
         paths={}
         for name,(key,default) in configured.items():
