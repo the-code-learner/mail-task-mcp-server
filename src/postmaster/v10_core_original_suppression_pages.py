@@ -26,6 +26,7 @@ from .plugin_permissions_v10 import PermissionBroker
 from .plugin_tool_catalog_v10 import TrustedCaller
 from .v10_core_mail_drafts import NativeV10MailDrafts,_bytes
 from .v10_core_migrated_read import NativeV10MigratedReader
+from .v10_core_suppression_registry import NativeV10SuppressionRegistry
 from .v10_core_legacy_suppression_import import (
     NativeV10LegacySuppressionImport,
     NativeV10LegacySuppressionDenied,_SOURCE_COLS,_EVENT_COLS,
@@ -114,7 +115,8 @@ def _page_document(*,source_sha:str,index:int,items:list[dict])->dict:
     if (
         not isinstance(source_sha,str) or not _DIGEST.fullmatch(source_sha)
         or type(index) is not int or index<0
-        or not isinstance(items,list) or not 1<=len(items)<=_PAGE
+        or not isinstance(items,list)
+        or not (1<=len(items)<=_PAGE or (index==0 and len(items)==0))
     ):
         raise NativeV10OriginalSuppressionPagesDenied(
             "invalid bounded historical source page"
@@ -163,12 +165,16 @@ class NativeV10OriginalSuppressionPageArchive:
     def __init__(
         self,*,broker:PermissionBroker,drafts:NativeV10MailDrafts,
         reader:NativeV10MigratedReader,caller:TrustedCaller,
+        registry:NativeV10SuppressionRegistry,
     )->None:
         if (
             not isinstance(broker,PermissionBroker)
             or not isinstance(drafts,NativeV10MailDrafts)
             or not isinstance(reader,NativeV10MigratedReader)
             or not isinstance(caller,TrustedCaller)
+            or not isinstance(registry,NativeV10SuppressionRegistry)
+            or registry._caller!=caller or registry._drafts is not drafts
+            or registry._broker is not broker
             or drafts._caller!=caller or reader._caller!=caller
             or drafts._broker is not broker or drafts._reader is not reader
         ):
@@ -180,6 +186,7 @@ class NativeV10OriginalSuppressionPageArchive:
         self._drafts=drafts
         self._reader=reader
         self._caller=caller
+        self._registry=registry
         with broker._lock,broker._connect() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS v10_core_original_suppression_manifests (
@@ -207,7 +214,7 @@ class NativeV10OriginalSuppressionPageArchive:
                     page_index INTEGER NOT NULL CHECK(page_index>=0),
                     entries_ciphertext BLOB NOT NULL,
                     entries_hmac TEXT NOT NULL,
-                    row_count INTEGER NOT NULL CHECK(row_count>=1),
+                    row_count INTEGER NOT NULL CHECK(row_count>=0),
                     PRIMARY KEY(owner_id,tenant_id,source_sha256,page_index)
                 );
             """)
@@ -372,7 +379,7 @@ class NativeV10OriginalSuppressionPageArchive:
         self._reader._require_local_instance_mail_operator()
         inspector=NativeV10LegacySuppressionImport(
             reader=self._reader,
-            registry=self._dummy_registry(),
+            registry=self._registry,
             caller=self._caller,
         )
         source_sha=inspector._sha256_source()
@@ -410,12 +417,6 @@ class NativeV10OriginalSuppressionPageArchive:
                 "pinned original source changed during history archive"
             )
         return {"source_sha":source_sha,"items":rows}
-
-    def _dummy_registry(self):
-        # The inspector has an explicit exact Core registry instance
-        # only to attest its original private owner; we do NOT call
-        # the <=2000 active-suppression projector from this archive.
-        return self._registry
 
     def audit(self)->dict:
         source=self._inventory()
@@ -499,20 +500,12 @@ class NativeV10OriginalSuppressionPageArchive:
             generation=revision+1
             tags=[]
             for index,page in enumerate(pages):
-                if not page:
-                    # An empty ORIGINAL v9 history is representable,
-                    # unlike an incomplete/missing old table.
-                    document={
-                        "format":1,
-                        "semantics":
-                            "original_v9_global_suppression_archive_only_not_preflight",
-                        "source_sha256":source_sha,
-                        "page_index":0,"items":[],
-                    }
-                else:
-                    document=_page_document(
-                        source_sha=source_sha,index=index,items=page,
-                    )
+                # Empty original v9 tables still produce exactly one
+                # authenticatable zero-entry snapshot; no fabricated
+                # unsubscribe/consent completion.
+                document=_page_document(
+                    source_sha=source_sha,index=index,items=page,
+                )
                 plaintext=_bytes(document)
                 tag=self._page_tag(
                     owner=self._caller.principal_id,
