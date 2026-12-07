@@ -16,6 +16,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Independently fetch immutable PUBLIC Python source without GitHub API token, matching the Cloudflare Worker raw.githubusercontent.com fetch contract
+        env:
+          GH_PINNED_SOURCE: https://raw.githubusercontent.com/the-code-learner/mail-task-mcp-server/e8c5bbcf97b1829ea29251b760bb85c6585de436/ci/cloudflare/kaggle-autolaunch/project-runners/cortex-24b-cpu-smoke.py
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 25 \
+            "$GH_PINNED_SOURCE" \
+            --output /tmp/cortex-24b-cloudflare-public-source-validated.py
+          cmp /tmp/cortex-24b-cloudflare-public-source-validated.py \
+            ci/cloudflare/kaggle-autolaunch/project-runners/cortex-24b-cpu-smoke.py
+          python -m py_compile /tmp/cortex-24b-cloudflare-public-source-validated.py
+          echo "CORTEX_POSTMASTER_PUBLIC_SOURCE_UNAUTHENTICATED_SHA_PIN_REACHABLE=TRUE"
       - name: Run exact non-secret Python bootstrap code (the Cloudflare queue notebook source) without external compute credentials
         run: |
           set -euo pipefail
