@@ -112,7 +112,8 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                          default_image_uid:bool=False,
                          actor:str="original-owner",
                          tenant:str="original-project",
-                         operator_mail_metadata:bool=False)->dict:
+                         operator_mail_metadata:bool=False,
+                         verify_restored_private_state:bool=False)->dict:
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client
     args=_container_args(
@@ -187,7 +188,27 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                     or campaigns.get("human_opens_verified") is not False
                 ):
                     raise AssertionError("original tracking aggregate not preserved")
-            if operator_mail_metadata:
+            if operator_mail_metadata and verify_restored_private_state:
+                drafts=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_list",arguments={},
+                ))
+                if drafts.get("drafts")!=[]:
+                    raise AssertionError(
+                        "discarded original encrypted draft revived after Core restore"
+                    )
+                reviews=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_send_review_list",arguments={},
+                ))
+                if (
+                    len(reviews.get("requests",[]))!=1
+                    or reviews["requests"][0].get("review_state")!="CANCELLED_NO_DELIVERY"
+                    or reviews["requests"][0].get("approved_to_send") is not False
+                    or reviews["requests"][0].get("smtp_send_possible") is not False
+                ):
+                    raise AssertionError(
+                        "Core private restore lost original non-sendable review"
+                    )
+            elif operator_mail_metadata:
                 key="oci-idempotent-native-mail-draft-0001"
                 payload={
                     "account_id":"migration-mail-account",
@@ -551,6 +572,128 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         # 4-tool assertions would incorrectly reject a valid OCI boot.
         if runtime.get("mcp_tools")!=21:
             raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
+        # TRUE v10->v10 private Core recovery at the actual OCI baked UID
+        # with absolutely NO root/chown in backup/restore containers.
+        # All original v9 and first Core state inputs are bind READ-ONLY.
+        private_backups=private_ready/"private-backups"
+        private_restores=private_ready/"private-restores"
+        # UID1001 CI host is SUPPOSED to be unable to traverse 0700
+        # copied private proof bundle now owned by UID10001. Do NOT
+        # weaken directory permissions or sudo-stat. The actual
+        # image-default unprivileged user proves both directories exist
+        # and belong to that same strict private runtime identity.
+        private_probe=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--mount",f"type=bind,src={private_ready},dst=/private-proof,readonly",
+            "--entrypoint","python",image,"-c",
+            "import os,stat,pathlib;"
+            "assert os.geteuid()==10001;"
+            "root=pathlib.Path('/private-proof');"
+            "names=('private-backups','private-restores');"
+            "items=[(root/name).stat() for name in names];"
+            "assert all(stat.S_ISDIR(x.st_mode) and x.st_uid==10001 "
+            "and not x.st_mode&0o077 for x in items);"
+            "print('private source/output roots remain UID10001 0700')",
+        ],capture_output=True,text=True,timeout=60,check=False)
+        if private_probe.returncode!=0:
+            raise AssertionError(
+                "original native Core private backup/restore mounts not isolated"
+            )
+        base_isolated=[
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--entrypoint","python",image,
+            "/app/scripts/v10_native_core_private_recovery.py",
+        ]
+        snapshot_call=[
+            *base_isolated[:7],
+            "--mount",f"type=bind,src={private_ready/'security'},dst=/original-core,readonly",
+            "--mount",f"type=bind,src={private_backups},dst=/new-private-backups",
+            *base_isolated[7:],
+            "--offline-snapshot",
+            "--source-core","/original-core",
+            "--destination","/new-private-backups/full-core-backup",
+            "--stopped-confirmed",
+        ]
+        snapshot_proc=subprocess.run(
+            snapshot_call,capture_output=True,text=True,
+            timeout=130,check=False,
+        )
+        if snapshot_proc.returncode!=0:
+            raise AssertionError("real default UID10001 Core-private snapshot denied")
+        snapshot_report=json.loads(snapshot_proc.stdout)
+        if (
+            snapshot_report.get("ok") is not True
+            or snapshot_report.get("encrypted_drafts_verified")!=1
+            or snapshot_report.get("original_core_untouched") is not True
+        ):
+            raise AssertionError("private Core encrypted draft/ledger snapshot invalid")
+        private_pin=snapshot_report["manifest_sha256"]
+        backup_path=private_backups/"full-core-backup"
+        verify_proc=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--mount",f"type=bind,src={backup_path},dst=/private-snapshot,readonly",
+            "--entrypoint","python",image,
+            "/app/scripts/v10_native_core_private_recovery.py",
+            "--verify-snapshot","--snapshot","/private-snapshot",
+            "--manifest-sha256",private_pin,
+        ],capture_output=True,text=True,timeout=100,check=False)
+        if (
+            verify_proc.returncode!=0
+            or json.loads(verify_proc.stdout).get("ok") is not True
+        ):
+            raise AssertionError("private backup could not be revalidated independently")
+        restore_proc=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--mount",f"type=bind,src={backup_path},dst=/private-snapshot,readonly",
+            "--mount",f"type=bind,src={private_restores},dst=/new-private-restores",
+            "--entrypoint","python",image,
+            "/app/scripts/v10_native_core_private_recovery.py",
+            "--copy-only-restore",
+            "--snapshot","/private-snapshot",
+            "--manifest-sha256",private_pin,
+            "--destination","/new-private-restores/recovered-core",
+        ],capture_output=True,text=True,timeout=100,check=False)
+        if restore_proc.returncode!=0:
+            raise AssertionError("Core-private recover into NEW UID10001 mount denied")
+        receipt=json.loads(restore_proc.stdout)
+        if (
+            receipt.get("ok") is not True
+            or receipt.get("restored_encrypted_drafts")!=1
+            or receipt.get("snapshot_unchanged") is not True
+            or receipt.get("live_cutover_authorized") is not False
+        ):
+            raise AssertionError("nonroot Core-private restore lost old secret content")
+        restored_runtime=asyncio.run(_exercise_mcp(
+            image=image,mode="upgrade",stage=ready,
+            env_file=private_ready/"private"/"new.env",
+            security_dir=private_restores/"recovered-core",
+            backup=private_ready/"snapshot",
+            old_env=private_ready/"private"/"old.env",
+            rollback=private_ready/"rollback",
+            pin=pin,default_image_uid=True,
+            operator_mail_metadata=True,
+            verify_restored_private_state=True,
+        ))
+        if restored_runtime.get("mcp_tools")!=21:
+            raise AssertionError("default UID10001 Core failed after private restore")
+        # A missing HMAC/key or cipher mismatch must NEVER be silently
+        # repaired by creating a fresh empty Core. The full source
+        # snapshot is re-verified after read-only restore operation.
+        verify_again=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--mount",f"type=bind,src={backup_path},dst=/private-snapshot,readonly",
+            "--entrypoint","python",image,
+            "/app/scripts/v10_native_core_private_recovery.py",
+            "--verify-snapshot","--snapshot","/private-snapshot",
+            "--manifest-sha256",private_pin,
+        ],capture_output=True,text=True,timeout=100,check=False)
+        if verify_again.returncode!=0:
+            raise AssertionError("original private Core backup changed after v10 reboot")
         # The CI host UID 1001 correctly CANNOT traverse the new 0700
         # directory belonging to OCI user 10001. Do NOT chmod it just
         # for inspection or use host root to bypass the boundary:
@@ -580,6 +723,9 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
             "live_old_volumes_ever_chowned":False,
             "target_readable_by_default_oci_uid":True,
             "full_v9_upgrade_mcp_boot_under_default_uid10001":True,
+            "v10_private_core_snapshot_copy_restore_default_uid10001":True,
+            "v10_private_draft_key_and_quarantine_rebooted":True,
+            "private_core_original_and_backup_inputs_read_only":True,
             "original_private_env_values_preserved":True,
             "original_v9_rollback_mounts_read_only":True,
             "existing_candidate_reuse_denied":True,

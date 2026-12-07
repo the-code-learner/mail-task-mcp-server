@@ -144,6 +144,13 @@ def prepare_private_oci_proof_bundle(
         shutil.copy2(candidate_private_env,private/"new.env")
         security=dest/"security"
         security.mkdir(mode=0o700)
+        # Separate future nonroot-native Core backup OUTPUT and restore
+        # OUTPUT roots, not part of any original v9 backup. The mapper
+        # assigns UID10001 to these brand-new empty 0700 directories,
+        # so a no-network unprivileged process never needs root/chown
+        # and can keep all original Core/snapshot mounts READ-ONLY.
+        (dest/"private-backups").mkdir(mode=0o700)
+        (dest/"private-restores").mkdir(mode=0o700)
         stage="verify_copied_private_sources"
         if (_inventory(dest/"snapshot")!=expected["snapshot"]
             or _inventory(dest/"rollback")!=expected["rollback"]):
