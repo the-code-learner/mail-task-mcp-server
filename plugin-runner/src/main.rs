@@ -13,6 +13,7 @@ mod seccomp_v10;
 mod namespaces_v10;
 mod landlock_v10;
 mod strict_sandbox_v10;
+mod adversarial_v10;
 
 const MINIMAL_COMPONENT: &[u8] = b"\0asm\r\0\x01\0";
 
@@ -196,6 +197,13 @@ fn serve_external_signed_wasm(
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, ipc_parent, core_secret, other_plugin, forbidden_output]
+            if cmd == "--strict-adversarial-kernel-probe" =>
+        {
+            adversarial_v10::run(
+                ipc_parent,core_secret,other_plugin,forbidden_output,
+            )
+        }
         [cmd, socket_parent, secret_file] if cmd == "--landlock-filesystem-probe" => {
             development_opt_in()?;
             let parent = Path::new(socket_parent);
