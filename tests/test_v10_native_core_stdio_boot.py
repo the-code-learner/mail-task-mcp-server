@@ -89,7 +89,7 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         self.assertFalse(status["mail_send_enabled"])
         self.assertFalse(status["live_cutover_authorized"])
         self.assertTrue(status["original_v9_rollback_verified"])
-        self.assertEqual(core.catalog.search(self.caller)["tools"],[])
+        self.assertEqual(core.catalog.search(self.caller)["results"],[])
         self.assertEqual(stat.S_IMODE(self.db.stat().st_mode)&0o077,0)
         self.assertNotEqual(self.db,self.fixture.stage/"data"/"files.db")
         with sqlite3.connect(self.db) as db:
@@ -167,15 +167,25 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
             {"type":"object","properties":{},"additionalProperties":False},
         )],tenant_id=self.caller.tenant_id)
         # No durable verified installation => metadata invisible.
-        self.assertEqual(core.catalog.search(self.caller)["tools"],[])
+        self.assertEqual(core.catalog.search(self.caller)["results"],[])
         core.authority.activate_installation_by_host(
             artifact,tenant_id=self.caller.tenant_id,generation=1,
             authorized_actor=self.caller.principal_id,user_confirmed=True,
         )
         # Even if the host deliberately inserted an active identity in
         # test-only Core state, no plugin Runner/executor is enabled.
-        self.assertEqual(core.catalog.search(self.caller)["tools"],[])
+        # A trusted Core host test can deliberately install an artifact
+        # and register corresponding metadata. Discovery is allowed, but
+        # the native preview's invoke callback is ALWAYS disabled.
+        visible=core.catalog.search(self.caller)["results"]
+        self.assertEqual(len(visible),1)
         self.assertFalse(core.status()["untrusted_plugin_execution_enabled"])
+        description=core.catalog.describe(self.caller,visible[0]["tool_id"])
+        with self.assertRaises(CatalogDenied):
+            asyncio.run(core.catalog.invoke(
+                self.caller,visible[0]["tool_id"],{},
+                description["schema_digest"],
+            ))
 
     def test_actual_mcp_sdk_stdio_initializes_lists_and_calls_safe_core_tools(self):
         from mcp import ClientSession,StdioServerParameters
@@ -227,7 +237,7 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
                         x.text for x in search.content
                         if getattr(x,"type","")=="text"
                     ))
-                    self.assertEqual(filtered["tools"],[])
+                    self.assertEqual(filtered["results"],[])
                     denied=await session.call_tool(
                         "postmaster_tool_invoke",
                         arguments={"tool_id":"inst_nonexistent123:read",
@@ -239,7 +249,6 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         self.assertTrue(self.db.exists())
 
     def test_no_v9_server_mail_or_runtime_modules_imported(self):
-        self.fresh_settings()
         core=NativeV10Core(settings=self.fresh_settings())
         self.assertFalse(core.status()["mail_send_enabled"])
         self.assertNotIn("postmaster.server",sys.modules)

@@ -268,9 +268,12 @@ class NativeV10Core:
 
     def build_mcp(self):
         """Actual MCP SDK process with stable *progressive* Core host tools."""
-        from mcp.server.fastmcp import FastMCP
+        # Official MCP Python SDK 2.x renamed the v1 FastMCP class:
+        # importing mcp.server.fastmcp now RAISES ModuleNotFoundError.
+        # Pin this native v10 entrypoint to the existing SDK 2.x API.
+        from mcp.server.mcpserver import MCPServer
 
-        app=FastMCP(
+        app=MCPServer(
             "postmaster-v10-oss-core-staging",
             instructions=(
                 "This independent Postmaster OSS v10 Core is an offline "

@@ -44,3 +44,9 @@ real Linux kernel isolation blocker #136 is closed after deployment tests.
 Use only offline synthetic data. This entrypoint must NOT be selected
 as the production v9 boot command, nor should its developmental metadata
 status be interpreted as permission for live cutover.
+## SDK v2 compatibility
+
+The project pins `mcp>=2,<3`. The Python SDK 2.x removed
+`mcp.server.fastmcp` and renamed the high-level server to
+`mcp.server.mcpserver.MCPServer` while retaining `@app.tool()` and
+`run(transport="stdio")`. The native entrypoint uses the v2 API.
