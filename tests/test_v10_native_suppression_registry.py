@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sqlite3
 import sys
@@ -386,6 +388,120 @@ class NativeV10OptOutEvidenceTests(unittest.TestCase):
                 destination=self.f.original.root/"bad-v2-local-proof-snapshot",
                 stopped_confirmed=True,
             )
+
+    def test_two_independent_core_writers_cas_never_lose_competing_proofs(self):
+        first=self.core()
+        self.allow(first)
+        draft=self.draft(first)
+        self.append(first)
+        original=first.mail_send_review.prepare(
+            draft_id=draft,expected_draft_revision=1,
+            idempotency_key="parallel-multi-proof-original-review-001",
+        )
+        other=self.core()
+        barrier=threading.Barrier(2)
+        proofs=("simultaneous-independent-proof-A-2026",
+                "simultaneous-independent-proof-B-2026")
+
+        def attempt(core,proof):
+            barrier.wait(timeout=10)
+            try:
+                return core.suppression_registry.append_by_host(
+                    account_id="migration-mail-account",
+                    blocked_emails=["hidden@safe.example"],
+                    source_kind="explicit_opt_out",evidence_ref=proof,
+                    expected_generation=1,authorized_operator="original-owner",
+                    operator_confirmed=True,
+                )
+            except NativeV10SuppressionDenied as exc:
+                return type(exc).__name__
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[
+                pool.submit(attempt,instance,proof)
+                for instance,proof in ((first,proofs[0]),(other,proofs[1]))
+            ]
+            outcomes=[future.result(timeout=30) for future in futures]
+        succeeded=[x for x in outcomes if isinstance(x,dict)]
+        refused=[x for x in outcomes if isinstance(x,str)]
+        self.assertEqual(len(succeeded),1)
+        self.assertEqual(len(refused),1)
+        self.assertEqual(succeeded[0]["suppression_generation"],2)
+        self.assertEqual(succeeded[0]["added_block_count"],0)
+        self.assertEqual(succeeded[0]["added_evidence_count"],1)
+        with first.broker._lock,first.broker._connect() as db:
+            row=first.suppression_registry._get_in_tx(
+                db,account_id="migration-mail-account",
+            )
+            state=first.suppression_registry._validated_row(row)
+        self.assertEqual(len(state["items"]),2)
+        winning={x["evidence_ref"] for x in state["items"]}&set(proofs)
+        self.assertEqual(len(winning),1)
+        losing=next(x for x in proofs if x not in winning)
+        retry=self.append(
+            first,generation=2,evidence=losing,
+        )
+        self.assertEqual(retry["suppression_generation"],3)
+        self.assertEqual(retry["added_evidence_count"],1)
+        with first.broker._lock,first.broker._connect() as db:
+            verified=first.suppression_registry._validated_row(
+                first.suppression_registry._get_in_tx(
+                    db,account_id="migration-mail-account",
+                ),
+            )
+        self.assertEqual(len(verified["items"]),3)
+        self.assertTrue(set(proofs).issubset({
+            x["evidence_ref"] for x in verified["items"]
+        }))
+        self.assertFalse(first.mail_send_review.list()["requests"][0][
+            "local_suppression_snapshot_still_current"
+        ])
+        self.assertEqual(original["local_suppression_generation_at_review"],1)
+        self.assertFalse(first.status()["mail_send_enabled"])
+
+    def test_full_multi_proof_quota_refuses_truncation_or_overwrite(self):
+        from postmaster.v10_core_suppression_registry import _canonical
+        from postmaster.v10_core_mail_drafts import _bytes
+        core=self.core()
+        draft=self.draft(core)
+        canonical=_canonical([{
+            "address":"hidden@safe.example",
+            "source_kind":"explicit_opt_out",
+            "evidence_ref":f"capacity-proof-event-2026-{index:04d}",
+        } for index in range(2000)],format_version=2)
+        plaintext=_bytes(canonical)
+        ciphertext=core.mail_drafts._cipher.encrypt(plaintext)
+        tag=core.suppression_registry._tag(
+            owner_id="original-owner",tenant_id="original-project",
+            account_id="migration-mail-account",generation=1,
+            plaintext=plaintext,
+        )
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            db.execute(
+                "INSERT INTO v10_core_local_optouts("
+                "owner_id,tenant_id,account_id,generation,"
+                "entries_ciphertext,entries_hmac,updated_unix"
+                ") VALUES(?,?,?,?,?,?,?)",
+                (
+                    "original-owner","original-project",
+                    "migration-mail-account",1,ciphertext,tag,1700000000,
+                ),
+            )
+        with self.assertRaises(NativeV10SuppressionDenied):
+            self.append(
+                core,generation=1,
+                evidence="proof-over-hard-cap-2026",
+            )
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            preserved=db.execute(
+                "SELECT generation,entries_ciphertext,entries_hmac "
+                "FROM v10_core_local_optouts"
+            ).fetchone()
+        self.assertEqual(preserved,(1,ciphertext,tag))
+        self.assertEqual(core.suppression_registry.check_draft(
+            draft_id=draft,
+        )["locally_blocked_recipient_count"],1)
+        self.assertFalse(core.status()["mail_send_enabled"])
 
     def test_scope_and_strict_host_evidence_no_plugin_mutators(self):
         core=self.core()
