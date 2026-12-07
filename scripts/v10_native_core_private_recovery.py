@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""Lossless OFFLINE snapshot + copy-only restore of private native v10 Core state.
+
+This protects NEW v10 state that did not exist in v9: permission Broker,
+authority/access ledger, encrypted native drafts AND their distinct Fernet
+key, original v9 SMTP non-replay quarantine, and other private Core files.
+
+No live v9 volume, Docker/Portainer stack, SMTP worker or plugin may be
+started here. Refuse an existing destination, unpinned recovery, live
+writers, insecure owners/modes, unsafe symlinks/ACLs and key/ciphertext loss.
+The operator MUST independently freeze all native Core writers and retain
+the manifest SHA-256 OUTSIDE the backup tree. The flag is an assertion
+only; it does not stop or lock a real process.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+from urllib.parse import quote
+
+from cryptography.fernet import Fernet, InvalidToken
+
+from v10_migration_safety import (
+    MigrationSafetyError,inventory,_directory_inventory,
+    _xattr_inventory,_logical_source_invariant,_backup_sqlite,
+    _copy_user_xattrs,
+)
+
+_MANIFEST="postmaster-v10-private-core-snapshot.json"
+_FORMAT=1
+_KEY="v10-mail-drafts-fernet.key"
+_DB="authority.sqlite"
+_SUFFIXES=("-wal","-shm","-journal")
+_DIGEST="0123456789abcdef"
+
+
+class NativeV10PrivateBackupDenied(PermissionError):
+    """The native v10 security/draft/anti-replay state is not recoverable."""
+
+
+def _inside(path:Path,root:Path)->bool:
+    return path==root or root in path.parents
+
+
+def _owned_private_dir(root:Path)->None:
+    if not isinstance(root,Path) or not root.is_absolute():
+        raise NativeV10PrivateBackupDenied("absolute owner-private path required")
+    if os.name!="posix" or os.geteuid()==0:
+        raise NativeV10PrivateBackupDenied("unprivileged exact Core owner required")
+    p=root
+    while p!=p.parent:
+        if p.is_symlink():
+            raise NativeV10PrivateBackupDenied("symlinked private path rejected")
+        p=p.parent
+    try:
+        s=root.lstat()
+    except OSError as exc:
+        raise NativeV10PrivateBackupDenied(
+            "private Core directory not accessible"
+        ) from exc
+    if (
+        not stat.S_ISDIR(s.st_mode)
+        or s.st_uid!=os.geteuid()
+        or stat.S_IMODE(s.st_mode)&0o077
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "owner-private 0700 Core directory required"
+        )
+
+
+def _new_root(destination:Path,*,protected:tuple[Path,...])->Path:
+    if not isinstance(destination,Path) or not destination.is_absolute():
+        raise NativeV10PrivateBackupDenied("absolute disjoint new target required")
+    if destination.exists() or destination.is_symlink():
+        raise NativeV10PrivateBackupDenied(
+            "old/new private Core backup target must NEVER be overwritten"
+        )
+    for original in protected:
+        src=original.resolve(strict=True)
+        dst=destination.resolve(strict=False)
+        if _inside(dst,src) or _inside(src,dst):
+            raise NativeV10PrivateBackupDenied(
+                "Core state source and new destination overlap"
+            )
+    _owned_private_dir(destination.parent)
+    destination.mkdir(mode=0o700)
+    return destination
+
+
+def _scopes(root:Path)->dict[str,Path]:
+    return {"core":root}
+
+
+def _exact_fingerprint(root:Path)->tuple:
+    roots=_scopes(root)
+    return (
+        inventory(roots)[0],
+        _directory_inventory(roots),
+        _xattr_inventory(roots),
+    )
+
+
+def _complete_native_state(root:Path)->dict:
+    _owned_private_dir(root)
+    try:
+        # Validate ALL native Core state files, not only those known today.
+        # Unknown new files are kept, but dangerous inode types/modes are
+        # rejected rather than silently omitted from the snapshot.
+        for folder,dirs,files in os.walk(
+            root,followlinks=False,
+            onerror=lambda e: (_ for _ in ()).throw(
+                NativeV10PrivateBackupDenied(
+                    "private Core state could not be enumerated"
+                )
+            ),
+        ):
+            for name in (*dirs,*files):
+                path=Path(folder)/name
+                s=path.lstat()
+                if (
+                    s.st_uid!=os.geteuid()
+                    or stat.S_IMODE(s.st_mode)&0o077
+                    or not (stat.S_ISDIR(s.st_mode)
+                            or stat.S_ISREG(s.st_mode))
+                    or (stat.S_ISREG(s.st_mode) and s.st_nlink!=1)
+                ):
+                    raise NativeV10PrivateBackupDenied(
+                        "private Core tree contains unsafe inode, owner or mode"
+                    )
+        database=root/_DB
+        if not database.is_file() or database.is_symlink():
+            raise NativeV10PrivateBackupDenied(
+                "original native Core authority/Broker SQLite is missing"
+            )
+        # The ORIGINAL source is opened in mode=ro (not immutable=1):
+        # uncheckpointed committed WAL must be included, not dropped.
+        uri="file:"+quote(str(database),safe="/")+"?mode=ro"
+        with sqlite3.connect(uri,uri=True,timeout=5) as db:
+            if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
+                raise NativeV10PrivateBackupDenied(
+                    "native Core Broker SQLite integrity check failed"
+                )
+            tables={str(x[0]) for x in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )}
+            if "plugin_grants" not in tables:
+                raise NativeV10PrivateBackupDenied(
+                    "native Core Broker security schema missing"
+                )
+            records=[]
+            if "v10_core_mail_drafts" in tables:
+                records=db.execute(
+                    "SELECT payload_ciphertext,payload_sha256 "
+                    "FROM v10_core_mail_drafts"
+                ).fetchall()
+            key_file=root/_KEY
+            if records and (not key_file.is_file() or key_file.is_symlink()):
+                raise NativeV10PrivateBackupDenied(
+                    "original native encrypted drafts key missing"
+                )
+            if key_file.exists():
+                raw=key_file.read_bytes()
+                if len(raw)!=44:
+                    raise NativeV10PrivateBackupDenied(
+                        "original Core key material has invalid size"
+                    )
+                try:
+                    cipher=Fernet(raw)
+                except (ValueError,TypeError) as exc:
+                    raise NativeV10PrivateBackupDenied(
+                        "original Core draft key invalid"
+                    ) from exc
+                for ciphertext,digest in records:
+                    try:
+                        content=cipher.decrypt(bytes(ciphertext))
+                    except (InvalidToken,TypeError,ValueError) as exc:
+                        raise NativeV10PrivateBackupDenied(
+                            "cannot recover all encrypted original Core drafts"
+                        ) from exc
+                    if not hmac.compare_digest(
+                        hashlib.sha256(content).hexdigest(),
+                        str(digest),
+                    ):
+                        raise NativeV10PrivateBackupDenied(
+                            "native draft SHA/ciphertext integrity mismatch"
+                        )
+            if "v10_original_smtp_quarantine" in tables:
+                changed=db.execute(
+                    "SELECT COUNT(*) FROM v10_original_smtp_quarantine "
+                    "WHERE dispatch_state != 'QUARANTINED_NEVER_EXECUTE'"
+                ).fetchone()[0]
+                if changed:
+                    raise NativeV10PrivateBackupDenied(
+                        "original v9 SMTP safety quarantine must never dispatch"
+                    )
+            return {
+                "core_private_broker_verified":True,
+                "encrypted_native_drafts_verified":len(records),
+                "legacy_smtp_quarantine_inert":True,
+            }
+    except (sqlite3.Error,OSError,TypeError,ValueError,
+            MigrationSafetyError) as exc:
+        raise NativeV10PrivateBackupDenied(
+            "native private Core state failed offline verification"
+        ) from exc
+
+
+def _copy_core_files(source:Path,target:Path,source_records:list[dict])->None:
+    target.mkdir(mode=0o700)
+    for folder,dirs,_ in os.walk(source,followlinks=False):
+        relative=Path(folder).relative_to(source)
+        for name in dirs:
+            (target/relative/name).mkdir(mode=0o700)
+    for record in source_records:
+        if record["kind"]=="sqlite_sidecar":
+            # SQLite official online backup includes committed WAL data.
+            # Its sidecars must NOT be blindly copied from the old mount.
+            continue
+        if record["kind"] not in ("sqlite","file"):
+            raise NativeV10PrivateBackupDenied(
+                "native Core symlinks and special inodes are forbidden"
+            )
+        original=source/record["path"]
+        candidate=target/record["path"]
+        candidate.parent.mkdir(parents=True,exist_ok=True)
+        if record["kind"]=="sqlite":
+            _backup_sqlite(original,candidate)
+        else:
+            shutil.copy2(original,candidate,follow_symlinks=False)
+        _copy_user_xattrs(original,candidate)
+    # Exact modes are restored after writing (a 0400 directory would
+    # prevent traversal during the safe write stage otherwise).
+    original_dirs=_directory_inventory(_scopes(source))
+    for entry in sorted(
+        original_dirs,key=lambda x:x["path"].count("/"),reverse=True,
+    ):
+        original=source/entry["path"]
+        dest=target/entry["path"]
+        dest.chmod(entry["mode"])
+        _copy_user_xattrs(original,dest)
+    _copy_user_xattrs(source,target)
+    target.chmod(stat.S_IMODE(source.stat().st_mode))
+
+
+def _manifest_bytes(manifest:dict)->bytes:
+    return (
+        json.dumps(manifest,sort_keys=True,ensure_ascii=False,
+                   separators=(",",":"))+"\n"
+    ).encode("utf-8")
+
+
+def _pin(path:Path)->str:
+    h=hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def create_private_snapshot(
+    *,source_core:Path,destination:Path,stopped_confirmed:bool,
+)->dict:
+    if stopped_confirmed is not True:
+        raise NativeV10PrivateBackupDenied(
+            "stop ALL native Core writers before private snapshot"
+        )
+    source_proof=_complete_native_state(source_core)
+    source_records,source_dirs,source_attrs=_exact_fingerprint(source_core)
+    dest=_new_root(destination,protected=(source_core,))
+    try:
+        copied=dest/"private_core"
+        _copy_core_files(source_core,copied,source_records)
+        observed,dirs,attrs=_exact_fingerprint(copied)
+        _logical_source_invariant(source_records,observed)
+        if dirs!=source_dirs or attrs!=source_attrs:
+            raise NativeV10PrivateBackupDenied(
+                "native private Core mode/xattr/directory data lost"
+            )
+        copied_proof=_complete_native_state(copied)
+        if copied_proof!=source_proof:
+            raise NativeV10PrivateBackupDenied(
+                "restored Core draft/key/SMTP receipts not equivalent"
+            )
+        # Re-read complete original private state AFTER copying to
+        # detect any concurrent writer. A CLI bool does not freeze
+        # other processes; source change means NO successful receipt.
+        after,after_dirs,after_attrs=_exact_fingerprint(source_core)
+        _logical_source_invariant(source_records,after)
+        if after_dirs!=source_dirs or after_attrs!=source_attrs:
+            raise NativeV10PrivateBackupDenied(
+                "original native Core changed during offline backup"
+            )
+        manifest={
+            "format_version":_FORMAT,
+            "state":"OFFLINE_NATIVE_V10_PRIVATE_CORE_SNAPSHOT",
+            "source_writers_stopped_asserted":True,
+            "live_cutover_authorized":False,
+            "source_inventory":source_records,
+            "backed_up_inventory":observed,
+            "source_directories":source_dirs,
+            "private_directories":dirs,
+            "source_user_xattrs":source_attrs,
+            "private_user_xattrs":attrs,
+            "private_state_proof":copied_proof,
+        }
+        m=dest/_MANIFEST
+        with m.open("xb") as stream:
+            stream.write(_manifest_bytes(manifest))
+            stream.flush()
+            os.fsync(stream.fileno())
+        m.chmod(0o600)
+        digest=_pin(m)
+        verified=verify_private_snapshot(
+            dest,pinned_manifest_sha256=digest,
+        )
+        return {
+            "ok":True,"offline_writers_stopped_asserted":True,
+            "private_core_verified":verified["private_core_verified"],
+            "encrypted_drafts_verified":verified["encrypted_drafts_verified"],
+            "manifest_sha256":digest,
+            "separate_external_manifest_pin_required":True,
+            "original_core_untouched":True,
+            "live_cutover_authorized":False,
+        }
+    except Exception as exc:
+        # Keep forensic destination on failure; it is NEVER active.
+        raise NativeV10PrivateBackupDenied(
+            "native Core snapshot incomplete; do not activate partial backup"
+        ) from exc
+
+
+def verify_private_snapshot(
+    snapshot:Path,*,pinned_manifest_sha256:str,
+)->dict:
+    _owned_private_dir(snapshot)
+    if (
+        not isinstance(pinned_manifest_sha256,str)
+        or len(pinned_manifest_sha256)!=64
+        or any(c not in _DIGEST for c in pinned_manifest_sha256)
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "externally retained complete Core manifest SHA256 required"
+        )
+    manifest_path=snapshot/_MANIFEST
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise NativeV10PrivateBackupDenied("original private Core manifest missing")
+    info=manifest_path.lstat()
+    if (
+        info.st_uid!=os.geteuid()
+        or stat.S_IMODE(info.st_mode)&0o077
+        or info.st_nlink!=1
+        or info.st_size>1024*1024*16
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "unsafe private Core snapshot manifest access"
+        )
+    if not hmac.compare_digest(_pin(manifest_path),pinned_manifest_sha256):
+        raise NativeV10PrivateBackupDenied(
+            "externally pinned Core manifest differs from snapshot"
+        )
+    try:
+        manifest=json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (UnicodeError,ValueError,OSError) as exc:
+        raise NativeV10PrivateBackupDenied(
+            "invalid private Core source inventory"
+        ) from exc
+    if (
+        not isinstance(manifest,dict)
+        or manifest.get("format_version")!=_FORMAT
+        or manifest.get("state")!="OFFLINE_NATIVE_V10_PRIVATE_CORE_SNAPSHOT"
+        or manifest.get("live_cutover_authorized") is not False
+        or manifest.get("source_writers_stopped_asserted") is not True
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "unrecognized original private Core backup revision"
+        )
+    data=snapshot/"private_core"
+    current,dirs,attrs=_exact_fingerprint(data)
+    if (
+        current!=manifest.get("backed_up_inventory")
+        or dirs!=manifest.get("private_directories")
+        or attrs!=manifest.get("private_user_xattrs")
+        or manifest.get("source_directories")!=dirs
+        or manifest.get("source_user_xattrs")!=attrs
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "native Core private snapshot bytes, modes or xattrs differ"
+        )
+    _logical_source_invariant(manifest["source_inventory"],current)
+    proof=_complete_native_state(data)
+    if proof!=manifest.get("private_state_proof"):
+        raise NativeV10PrivateBackupDenied(
+            "native Core encrypted draft/anti-send proof differs"
+        )
+    return {
+        "ok":True,"private_core_verified":True,
+        "encrypted_drafts_verified":proof["encrypted_native_drafts_verified"],
+        "legacy_smtp_quarantine_inert":True,
+        "manifest_sha256":pinned_manifest_sha256,
+        "live_cutover_authorized":False,
+    }
+
+
+def restore_private_core_copy(
+    *,snapshot:Path,pinned_manifest_sha256:str,
+    destination:Path,
+)->dict:
+    verified=verify_private_snapshot(
+        snapshot,pinned_manifest_sha256=pinned_manifest_sha256,
+    )
+    dest=_new_root(destination,protected=(snapshot,))
+    try:
+        source=snapshot/"private_core"
+        _copy_core_files(source,dest,_exact_fingerprint(source)[0])
+        source_state=_exact_fingerprint(source)
+        recovered=_exact_fingerprint(dest)
+        _logical_source_invariant(source_state[0],recovered[0])
+        if recovered[1:]!=source_state[1:]:
+            raise NativeV10PrivateBackupDenied(
+                "restored native Core filesystem metadata differs"
+            )
+        if _complete_native_state(dest)!=_complete_native_state(source):
+            raise NativeV10PrivateBackupDenied(
+                "restored native draft/key/SMTP state not equivalent"
+            )
+        # The original snapshot stays pinned and unmodified even after
+        # the recovery copy is prepared for a future Core instance.
+        verify_private_snapshot(
+            snapshot,pinned_manifest_sha256=pinned_manifest_sha256,
+        )
+        return {
+            "ok":True,"restored_to_new_separate_core_directory":True,
+            "restored_encrypted_drafts":verified["encrypted_drafts_verified"],
+            "original_v9_smtp_quarantine_still_inert":True,
+            "snapshot_unchanged":True,
+            "new_owner_identity_preserved":True,
+            "live_cutover_authorized":False,
+        }
+    except Exception as exc:
+        raise NativeV10PrivateBackupDenied(
+            "native private Core restore incomplete; never use partial target"
+        ) from exc
+
+
+def main(argv:list[str]|None=None)->int:
+    parser=argparse.ArgumentParser(description=__doc__)
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--offline-snapshot",action="store_true")
+    mode.add_argument("--verify-snapshot",action="store_true")
+    mode.add_argument("--copy-only-restore",action="store_true")
+    parser.add_argument("--source-core",type=Path)
+    parser.add_argument("--snapshot",type=Path)
+    parser.add_argument("--destination",type=Path)
+    parser.add_argument("--manifest-sha256")
+    parser.add_argument("--stopped-confirmed",action="store_true")
+    args=parser.parse_args(argv)
+    try:
+        if args.offline_snapshot:
+            result=create_private_snapshot(
+                source_core=args.source_core,destination=args.destination,
+                stopped_confirmed=args.stopped_confirmed,
+            )
+        elif args.verify_snapshot:
+            result=verify_private_snapshot(
+                args.snapshot,pinned_manifest_sha256=args.manifest_sha256,
+            )
+        else:
+            result=restore_private_core_copy(
+                snapshot=args.snapshot,
+                pinned_manifest_sha256=args.manifest_sha256,
+                destination=args.destination,
+            )
+        print(json.dumps(result,sort_keys=True))
+        return 0
+    except Exception as exc:
+        print(json.dumps({
+            "ok":False,"error_type":type(exc).__name__,
+            "detail":"private Core state not safely backed up or restored",
+            "live_cutover_authorized":False,
+        },sort_keys=True))
+        return 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
+
+
+__all__=[
+    "create_private_snapshot","verify_private_snapshot",
+    "restore_private_core_copy","NativeV10PrivateBackupDenied",
+]
