@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Offline v10 fresh-install or lossless v9-volume migration STAGING ONLY.
+
+Neither option deploys, upgrades, starts Postmaster, changes Docker/Portainer
+nor writes to any old v9 volume. The existing v9 backup from PR #131 is the
+only accepted source of upgraded user data. The entire v9 data root AND code
+root are preserved in a newly created, disjoint staged v10 data directory.
+
+No end-to-end migration guarantee is claimed until external Portainer secrets,
+application-level identities, encryption key decryptability and pending email
+job idempotency are reconciled on the separate candidate v10 deployment.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import sys
+from typing import Any
+
+from v10_migration_safety import (
+    MigrationSafetyError, _fingerprint, _inside, inventory, verify_backup,
+)
+
+MARKER = ".postmaster-v10-state.json"
+ARCHIVE = ".postmaster-v10-migration"
+CODE_ARCHIVE = ARCHIVE + "/legacy-code"
+PREFERENCES = ARCHIVE + "/legacy-release-preference.json"
+FORMAT_VERSION = 1
+_SHA_RE = re.compile(r"[a-f0-9]{64}")
+
+
+class V10StageDenied(MigrationSafetyError):
+    """Fail closed: existing data must never be overwritten by a stage."""
+
+
+def _safe_destination(destination: Path, forbidden: tuple[Path, ...]) -> Path:
+    if not destination.is_absolute():
+        raise V10StageDenied("absolute new v10 staging destination required")
+    # Reject symlinks in existing parents BEFORE resolve() so they cannot
+    # redirect a supposedly new directory into a running v9 volume.
+    path = destination
+    while True:
+        if path.is_symlink():
+            raise V10StageDenied("staging path contains a symbolic link")
+        if path == path.parent:
+            break
+        path = path.parent
+    target = destination.resolve(strict=False)
+    if target.exists() or not target.parent.is_dir():
+        raise V10StageDenied("new staging directory must not already exist")
+    for raw in (*forbidden, Path("/data"), Path("/opt/postmaster"), Path("/opt/venv")):
+        if not raw.is_absolute():
+            raise V10StageDenied("protected volume path must be absolute")
+        protected = raw.resolve(strict=False)
+        if _inside(target, protected) or _inside(protected, target):
+            raise V10StageDenied("staging destination overlaps protected storage")
+    return target
+
+
+def _write_private_json(path: Path, value: dict[str, Any]) -> None:
+    with path.open("x", encoding="utf-8") as handle:
+        json.dump(value, handle, sort_keys=True, indent=2)
+        handle.write("\n")
+    path.chmod(0o600)
+
+
+def _require_manifest_hash(value: str | None) -> str:
+    if type(value) is not str or not _SHA_RE.fullmatch(value):
+        raise V10StageDenied("external pinned SHA256 of backup manifest required")
+    return value
+
+
+def _validate_backup(backup: Path, expected_sha256: str) -> dict[str, Any]:
+    expected = _require_manifest_hash(expected_sha256)
+    if backup.is_symlink() or not backup.is_dir():
+        raise V10StageDenied("original offline snapshot unavailable")
+    manifest = backup / "postmaster-v9-backup-manifest.json"
+    if manifest.is_symlink() or not manifest.is_file():
+        raise V10StageDenied("untrusted backup manifest")
+    digest, _ = _fingerprint(manifest)
+    if digest != expected:
+        raise V10StageDenied("original backup manifest does not match external pinned digest")
+    verify_backup(backup)
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))
+    records = metadata.get("backup_manifest")
+    if (
+        metadata.get("format_version") != 1
+        or not isinstance(records, list)
+        or {r.get("scope") for r in records} != {"data", "code"}
+        or not any(r.get("scope") == "data" for r in records)
+        or (backup / "data").is_symlink()
+        or (backup / "code").is_symlink()
+    ):
+        raise V10StageDenied("complete v9 data AND code snapshot required")
+    return metadata
+
+
+def _legacy_preferences(backup_code: Path) -> dict[str, Any]:
+    original = backup_code / ".postmaster-runtime-control.json"
+    if not original.exists():
+        return {
+            "release_channel": "stable",
+            "source": "not-recorded",
+            "needs_operator_confirmation": True,
+            "legacy_version_selector_applied_to_v10": False,
+        }
+    if original.is_symlink() or not original.is_file():
+        raise V10StageDenied("legacy runtime settings are not a regular file")
+    try:
+        raw = json.loads(original.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeError) as exc:
+        raise V10StageDenied("legacy runtime preference cannot be parsed") from exc
+    if not isinstance(raw, dict):
+        raise V10StageDenied("legacy runtime preference invalid")
+    channel = raw.get("release_channel", "stable")
+    if channel not in ("stable", "stable_beta"):
+        raise V10StageDenied("unsupported saved release channel must be reviewed")
+    return {
+        "release_channel": channel,
+        "source": "v9-code-volume",
+        "needs_operator_confirmation": True,
+        # A pin to v9 or its transport alias MUST NOT select the v10 OCI tag.
+        # The original bytes remain in the full legacy-code archive.
+        "legacy_version_selector_applied_to_v10": False,
+    }
+
+
+def _stage_marker(mode: str, *, backup_sha256: str | None) -> dict[str, Any]:
+    return {
+        "format_version": FORMAT_VERSION,
+        "install_mode": mode,
+        "state": "STAGED_NOT_ACTIVATED",
+        "backup_manifest_sha256": backup_sha256,
+        "origin_complete_v9_data_and_code_preserved": mode == "upgrade",
+        "legacy_release_pin_reused": False,
+        "external_stack_secrets_reconciled": False,
+        "application_restore_test_passed": False,
+        "authorized_for_live_cutover": False,
+    }
+
+
+def prepare_fresh(destination: Path, *, protected: tuple[Path, ...] = ()) -> dict:
+    """Brand new installation: no migration, no version-9 data required."""
+    dest = _safe_destination(destination, protected)
+    dest.mkdir(mode=0o700)
+    try:
+        data = dest / "data"
+        data.mkdir(mode=0o700)
+        _write_private_json(data / MARKER, _stage_marker("fresh", backup_sha256=None))
+        verify_fresh(dest)
+        return {
+            "ok": True, "install_mode": "fresh",
+            "staged_data_exists": True, "activation_allowed": False,
+        }
+    except Exception as exc:
+        raise V10StageDenied(
+            "fresh staging failed; incomplete target preserved for inspection, not deployment"
+        ) from exc
+
+
+def _list_directories(root: Path) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for folder, dirs, _ in os.walk(root, followlinks=False):
+        for name in dirs:
+            path = Path(folder) / name
+            if path.is_symlink():
+                continue
+            result[path.relative_to(root).as_posix()] = stat.S_IMODE(path.stat().st_mode)
+    return result
+
+
+def _normalize_staged_record(item: dict[str, Any]) -> tuple[tuple[str, str], dict[str, Any]] | None:
+    path = item["path"]
+    if path == MARKER or path == PREFERENCES:
+        return None
+    if path.startswith(CODE_ARCHIVE + "/"):
+        scope, rel = "code", path[len(CODE_ARCHIVE) + 1:]
+    elif path.startswith(ARCHIVE + "/") or path == ARCHIVE:
+        raise V10StageDenied("unexpected file in reserved v10 archive")
+    else:
+        scope, rel = "data", path
+    record = dict(item)
+    record["scope"] = scope
+    record["path"] = rel
+    if record["kind"] == "symlink" and scope == "code":
+        prefix = CODE_ARCHIVE + "/"
+        linked = record.get("link_target", "")
+        if not linked.startswith(prefix):
+            raise V10StageDenied("legacy code symlink escaped its archive")
+        record["link_target"] = linked[len(prefix):]
+    return (scope, rel), record
+
+
+def _compare_backup_records(backup_records: list[dict], stage_data: Path) -> int:
+    actual, _ = inventory({"data": stage_data})
+    expected: dict[tuple[str, str], dict] = {}
+    for record in backup_records:
+        scope, rel = record["scope"], record["path"]
+        if scope not in {"code", "data"} or (scope, rel) in expected:
+            raise V10StageDenied("ambiguous original v9 backup records")
+        expected[(scope, rel)] = record
+    observed: dict[tuple[str, str], dict] = {}
+    for record in actual:
+        pair = _normalize_staged_record(record)
+        if pair is None:
+            continue
+        key, value = pair
+        if key in observed:
+            raise V10StageDenied("duplicate or colliding staged file")
+        observed[key] = value
+    if expected.keys() != observed.keys():
+        raise V10StageDenied("migration did not preserve complete file identities")
+    fields = (
+        "kind", "bytes", "sha256", "link_target",
+        "sqlite_user_version", "table_count", "integrity",
+    )
+    for key, original in expected.items():
+        migrated = observed[key]
+        if any(original.get(field) != migrated.get(field) for field in fields):
+            raise V10StageDenied("staged v9 content/integrity differs from verified backup")
+    return len(expected)
+
+
+def verify_fresh(destination: Path) -> dict:
+    dest = destination.resolve(strict=True)
+    data = dest / "data"
+    if not data.is_dir() or data.is_symlink() or (data / MARKER).is_symlink():
+        raise V10StageDenied("invalid fresh v10 state root")
+    values = json.loads((data / MARKER).read_text(encoding="utf-8"))
+    if values != _stage_marker("fresh", backup_sha256=None):
+        raise V10StageDenied("fresh install intent/activation gate mutated")
+    other = [x.name for x in data.iterdir() if x.name != MARKER]
+    if other:
+        raise V10StageDenied("fresh installation contains foreign or existing state")
+    return {"ok": True, "install_mode": "fresh", "activation_allowed": False}
+
+
+def stage_verified_upgrade(
+    backup: Path, destination: Path, *,
+    expected_manifest_sha256: str, protected: tuple[Path, ...] = (),
+) -> dict:
+    """NEVER runs against current v9 roots, only verified offline snapshots."""
+    metadata = _validate_backup(backup, expected_manifest_sha256)
+    dest = _safe_destination(destination, (*protected, backup))
+    source_data = backup / "data"
+    source_code = backup / "code"
+    if (source_data / MARKER).exists() or (source_data / ARCHIVE).exists():
+        raise V10StageDenied("reserved v10 migration namespace occupied by old data")
+    prefs = _legacy_preferences(source_code)
+    dest.mkdir(mode=0o700)
+    try:
+        data = dest / "data"
+        shutil.copytree(source_data, data, symlinks=True, copy_function=shutil.copy2)
+        archive = data / ARCHIVE
+        archive.mkdir(mode=0o700)
+        shutil.copytree(
+            source_code, archive / "legacy-code",
+            symlinks=True, copy_function=shutil.copy2,
+        )
+        _write_private_json(data / PREFERENCES, prefs)
+        _write_private_json(
+            data / MARKER,
+            _stage_marker("upgrade", backup_sha256=expected_manifest_sha256),
+        )
+        result = verify_upgrade_stage(
+            backup, dest, expected_manifest_sha256=expected_manifest_sha256,
+        )
+        return result
+    except Exception as exc:
+        # Never destroy potentially recoverable staging data, nor claim ready.
+        raise V10StageDenied(
+            "migration staging failed; incomplete new destination must not be used"
+        ) from exc
+
+
+def verify_upgrade_stage(
+    backup: Path, destination: Path, *, expected_manifest_sha256: str,
+) -> dict:
+    metadata = _validate_backup(backup, expected_manifest_sha256)
+    dest = destination.resolve(strict=True)
+    data = dest / "data"
+    if (not data.is_dir() or data.is_symlink()
+        or (data / MARKER).is_symlink()
+        or (data / ARCHIVE).is_symlink()
+        or (data / CODE_ARCHIVE).is_symlink()):
+        raise V10StageDenied("prepared v10 data root or original code archive unavailable")
+    record = json.loads((data / MARKER).read_text(encoding="utf-8"))
+    if record != _stage_marker("upgrade", backup_sha256=expected_manifest_sha256):
+        raise V10StageDenied("v10 migration intent/backup identity changed")
+    preferences = json.loads((data / PREFERENCES).read_text(encoding="utf-8"))
+    if preferences != _legacy_preferences(backup / "code"):
+        raise V10StageDenied("v9 release preferences not faithfully preserved")
+    backed_up = metadata["backup_manifest"]
+    copied_files = _compare_backup_records(backed_up, data)
+    # Copytree preserves EMPTY folders and their access mode too; file-only
+    # manifests are insufficient for truly complete volume preservation.
+    for scope, source, target in (
+        ("data", backup / "data", data),
+        ("code", backup / "code", data / CODE_ARCHIVE),
+    ):
+        original_dirs = _list_directories(source)
+        staged_dirs = _list_directories(target)
+        if scope == "data":
+            staged_dirs = {
+                rel: mode for rel, mode in staged_dirs.items()
+                if rel != ARCHIVE and not rel.startswith(ARCHIVE + "/")
+            }
+        if original_dirs != staged_dirs:
+            raise V10StageDenied("original empty directories or permissions were lost")
+    # The file inventory protects content; verify secret file mode separately.
+    for item in backed_up:
+        if item["kind"] == "symlink":
+            continue
+        relative = PurePosixPath(item["path"])
+        if relative.is_absolute() or ".." in relative.parts or "." in relative.parts:
+            raise V10StageDenied("unsafe original snapshot path")
+        root = data if item["scope"] == "data" else data / CODE_ARCHIVE
+        if item["path"].lower().endswith((".key", ".pem", ".p12", ".pfx")):
+            before = (backup / item["scope"] / item["path"]).stat().st_mode
+            after = (root / item["path"]).stat().st_mode
+            if stat.S_IMODE(before) != stat.S_IMODE(after):
+                raise V10StageDenied("secret file permissions changed during migration")
+    return {
+        "ok": True, "install_mode": "upgrade",
+        "verified_original_files": copied_files,
+        "verified_sqlite_databases": metadata["backup_counts"]["sqlite_databases"],
+        "entire_original_code_archived": True,
+        "release_channel_preserved_for_v10_review": True,
+        "external_stack_secrets_reconciled": False,
+        "application_restore_test_passed": False,
+        "activation_allowed": False,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--prepare-fresh", type=Path)
+    mode.add_argument("--stage-upgrade", type=Path)
+    mode.add_argument("--verify-stage", type=Path)
+    parser.add_argument("--backup", type=Path)
+    parser.add_argument("--expected-manifest-sha256")
+    parser.add_argument(
+        "--protect-root", action="append", type=Path, default=[],
+        help="additional live v9 path that must NEVER overlap new stage",
+    )
+    args = parser.parse_args(argv)
+    try:
+        if args.prepare_fresh is not None:
+            if args.backup or args.expected_manifest_sha256:
+                raise V10StageDenied("fresh installation cannot consume a v9 backup")
+            result = prepare_fresh(
+                args.prepare_fresh, protected=tuple(args.protect_root),
+            )
+        elif args.stage_upgrade is not None:
+            if args.backup is None:
+                raise V10StageDenied("upgrade requires existing verified backup")
+            result = stage_verified_upgrade(
+                args.backup, args.stage_upgrade,
+                expected_manifest_sha256=_require_manifest_hash(
+                    args.expected_manifest_sha256,
+                ),
+                protected=tuple(args.protect_root),
+            )
+        else:
+            if args.backup is None:
+                result = verify_fresh(args.verify_stage)
+            else:
+                result = verify_upgrade_stage(
+                    args.backup, args.verify_stage,
+                    expected_manifest_sha256=_require_manifest_hash(
+                        args.expected_manifest_sha256,
+                    ),
+                )
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except (MigrationSafetyError, OSError, ValueError, TypeError, KeyError) as exc:
+        # Deliberately never print real paths, filenames, token/key contents.
+        print(json.dumps({
+            "ok": False, "error_type": type(exc).__name__,
+            "message": "v10 preparation refused; existing Postmaster data untouched",
+        }, sort_keys=True))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
