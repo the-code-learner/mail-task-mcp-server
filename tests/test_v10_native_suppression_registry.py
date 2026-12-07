@@ -5,6 +5,7 @@ consent and local opt-outs do NOT make the native Core SMTP-capable.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import sqlite3
