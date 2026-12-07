@@ -52,6 +52,7 @@ def _container_args(
     default_image_uid:bool=False,
     actor:str="original-owner",tenant:str="original-project",
     operator_mail_metadata:bool=False,
+    operator_imap_exact_host:str|None=None,
 )->list[str]:
     uid,gid=(10001,10001) if default_image_uid else (os.geteuid(),os.getegid())
     if uid==0:
@@ -101,6 +102,8 @@ def _container_args(
         ])
     if operator_mail_metadata:
         command.append("--operator-mail-metadata")
+    if operator_imap_exact_host is not None:
+        command.extend(["--operator-imap-exact-host",operator_imap_exact_host])
     command.append("--verify-only" if verify_only else "--stdio")
     return command
 
@@ -113,7 +116,8 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                          actor:str="original-owner",
                          tenant:str="original-project",
                          operator_mail_metadata:bool=False,
-                         verify_restored_private_state:bool=False)->dict:
+                         verify_restored_private_state:bool=False,
+                         operator_imap_exact_host:str|None=None)->dict:
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client
     args=_container_args(
@@ -122,6 +126,7 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
         backup=backup,old_env=old_env,rollback=rollback,pin=pin,
         default_image_uid=default_image_uid,actor=actor,tenant=tenant,
         operator_mail_metadata=operator_mail_metadata,
+        operator_imap_exact_host=operator_imap_exact_host,
     )
     params=StdioServerParameters(
         command="docker",args=args,
@@ -161,6 +166,8 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                     "postmaster_mail_draft_revise",
                     "postmaster_mail_draft_discard",
                 })
+            if operator_imap_exact_host is not None:
+                required.add("postmaster_imap_recent_headers")
             if names!=required:
                 raise AssertionError("v10 native MCP tools differ from reviewed Core surface")
             status=_redacted_tools_result(await session.call_tool(
@@ -168,6 +175,12 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
             ))
             if status.get("operator_mail_metadata_enabled") is not operator_mail_metadata:
                 raise AssertionError("local host operator policy unexpectedly changed")
+            if status.get("explicit_imap_header_read_enabled") is not (
+                operator_imap_exact_host is not None
+            ):
+                raise AssertionError(
+                    "original native IMAP host-only opt-in not enforced"
+                )
             if operator_mail_metadata:
                 accounts=_redacted_tools_result(await session.call_tool(
                     "postmaster_mail_accounts_list",arguments={},
@@ -866,6 +879,22 @@ def main(argv:list[str]|None=None)->int:
             old_env=fixture.old_env,rollback=fixture.rollback,
             pin=fixture.original.pin,
         ))
+        s5=base/"native-oci-imap-headers-operator-authority"
+        s5.mkdir(mode=0o700)
+        # This is a true Docker --network=none process. Only tool
+        # registration/identity can be verified without a real IMAP
+        # network: no mail provider is contacted by any CI test.
+        imap_result=asyncio.run(_exercise_mcp(
+            image=a.image,mode="upgrade",stage=fixture.stage,
+            env_file=fixture.new_env,security_dir=s5,
+            backup=fixture.original.backup,
+            old_env=fixture.old_env,rollback=fixture.rollback,
+            pin=fixture.original.pin,
+            operator_mail_metadata=True,
+            operator_imap_exact_host="imap.example.test",
+        ))
+        if imap_result.get("mcp_tools")!=23:
+            raise AssertionError("native IMAP tool must be explicitly opt-in only")
         s4=base/"native-oci-mail-operator-authority"
         s4.mkdir(mode=0o700)
         operator_result=asyncio.run(_exercise_mcp(
@@ -912,6 +941,7 @@ def main(argv:list[str]|None=None)->int:
             "original_v9_extra_domain_fixtures":extended,
             "scoped_original_scheduler_mcp":scheduler_result,
             "instance_global_operator_mail_metadata_mcp":operator_result,
+            "original_imap_header_read_optin_no_network_mcp":imap_result,
             "copy_only_uid_mapping":mapped,
             "original_v9_state_unchanged":True,
             "network_mode":"none","v9_runtime_imports":False,

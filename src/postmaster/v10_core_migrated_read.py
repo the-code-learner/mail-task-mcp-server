@@ -118,6 +118,7 @@ class NativeV10MigratedReader:
             "knowledge":(b"CONTEXT_DB_PATH","/data/knowledge.db"),
             "scheduler":(b"SCHEDULER_DB_PATH","/data/scheduler.db"),
             "accounts":(b"MAIL_ACCOUNTS_DB_PATH","/data/mail_accounts.db"),
+            "accounts_key":(b"MAIL_ACCOUNTS_KEY_PATH","/data/mail_accounts.key"),
             "analytics":(b"EMAIL_ANALYTICS_DB_PATH","/data/email_analytics.db"),
         }
         paths={}
