@@ -4,12 +4,14 @@ on:
   pull_request:
     branches:
       - main
+      - feat/v10-oci-core-image-prototype
     paths:
       - 'docker/**'
       - '.dockerignore'
       - 'requirements.txt'
       - 'src/**'
       - 'scripts/v10_container_mcp_smoke.py'
+      - 'scripts/v10_oci_fixture_persistence.py'
       - '.github/workflows/v10-oci-candidate.yml'
   workflow_dispatch:
 
@@ -78,6 +80,82 @@ jobs:
             -e FILE_STORE_ROOT=/data/files \
             postmaster-v10-candidate:ci
           python scripts/v10_container_mcp_smoke.py --url http://127.0.0.1:18887 --wait-seconds 90
+      - name: Real nonroot OCI boot with migrated synthetic v9 data (two disjoint volumes)
+        run: |
+          set -euo pipefail
+          original="$(mktemp -d)"
+          restored="$(mktemp -d)"
+          sudo chown 10001:10001 "$original" "$restored"
+          sudo chmod 0700 "$original" "$restored"
+          cleanup() {
+            docker stop postmaster-v10-migrated-ci >/dev/null 2>&1 || true
+            sudo rm -rf -- "$original" "$restored"
+          }
+          trap cleanup EXIT
+          # Original synthetic v9 fixture is created by original actual v9
+          # classes, inside a nonroot *networkless* ephemeral container.
+          docker run --rm --network none --read-only \
+            --tmpfs /tmp:rw,mode=1777 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e POSTMASTER_V10_CI_SYNTHETIC_FIXTURE=1 \
+            -v "$original":/data:rw --entrypoint python \
+            postmaster-v10-candidate:ci \
+            /app/scripts/v10_oci_fixture_persistence.py --seed /data
+          docker run --rm --network none --read-only \
+            --tmpfs /tmp:rw,mode=1777 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e POSTMASTER_V10_CI_SYNTHETIC_FIXTURE=1 \
+            -v "$original":/data:ro --entrypoint python \
+            postmaster-v10-candidate:ci \
+            /app/scripts/v10_oci_fixture_persistence.py --check /data
+          # NEVER mount the same legacy writable volume in v10. Always
+          # clone to a NEW directory; only the cloned target is started.
+          sudo cp -a "$original"/. "$restored"/
+          original_sha="$(sudo tar -cf - -C "$original" . | sha256sum | cut -d' ' -f1)"
+          docker run --rm --network none --read-only \
+            --tmpfs /tmp:rw,mode=1777 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e POSTMASTER_V10_CI_SYNTHETIC_FIXTURE=1 \
+            -v "$restored":/data:ro --entrypoint python \
+            postmaster-v10-candidate:ci \
+            /app/scripts/v10_oci_fixture_persistence.py --check /data
+          # The candidate is currently original v9 Core IN a draft OCI image.
+          # SMTP and external providers are disabled, only a loopback MCP
+          # health/protocol probe is allowed.
+          docker run --rm -d --name postmaster-v10-migrated-ci \
+            --read-only --tmpfs /tmp:rw,mode=1777 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -p 127.0.0.1:18888:8000 \
+            -v "$restored":/data:rw \
+            -e MAIL_EMAIL=ci@example.invalid \
+            -e MAIL_PASSWORD=only-fake-ci-credentials \
+            -e IMAP_HOST=imap.example.invalid \
+            -e SMTP_HOST=smtp.example.invalid \
+            -e PUBLIC_EMAIL_BASE_URL=https://ci.example.invalid \
+            -e ENABLE_SEND=false \
+            -e CONTEXT_SEMANTIC_ENABLED=false \
+            -e CONTEXT_MODEL_AUTO_PREPARE=false \
+            -e SCHEDULER_DB_PATH=/data/scheduler.db \
+            -e MAIL_ACCOUNTS_DB_PATH=/data/mail_accounts.db \
+            -e MAIL_ACCOUNTS_KEY_PATH=/data/mail_accounts.key \
+            -e EMAIL_ANALYTICS_DB_PATH=/data/email_analytics.db \
+            -e EMAIL_ANALYTICS_KEY_PATH=/data/email_analytics.key \
+            -e FILE_STORE_DB_PATH=/data/files.db \
+            -e FILE_STORE_ROOT=/data/files \
+            postmaster-v10-candidate:ci
+          python scripts/v10_container_mcp_smoke.py \
+            --url http://127.0.0.1:18888 --wait-seconds 90
+          docker stop postmaster-v10-migrated-ci
+          docker run --rm --network none --read-only \
+            --tmpfs /tmp:rw,mode=1777 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e POSTMASTER_V10_CI_SYNTHETIC_FIXTURE=1 \
+            -v "$restored":/data:ro --entrypoint python \
+            postmaster-v10-candidate:ci \
+            /app/scripts/v10_oci_fixture_persistence.py --check /data
+          current_sha="$(sudo tar -cf - -C "$original" . | sha256sum | cut -d' ' -f1)"
+          test "$original_sha" = "$current_sha"
+
       - name: Debug disposable MCP startup on failure (synthetic data only)
         if: failure()
         run: |
