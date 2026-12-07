@@ -18,6 +18,8 @@ on:
       - 'src/postmaster/v10_core_imap_headers.py'
       - 'src/postmaster/v10_core_host_policy_import.py'
       - 'src/postmaster/v10_core_host_optout_import.py'
+      - 'src/postmaster/v10_core_host_provider_optout_import.py'
+      - 'tests/test_v10_native_provider_optout_import.py'
       - 'src/postmaster/v10_core_legacy_suppression_import.py'
       - 'src/postmaster/v10_core_legacy_contacts_archive.py'
       - 'src/postmaster/v10_core_original_suppression_pages.py'
