@@ -599,6 +599,23 @@ def main(argv:list[str]|None=None)->int:
             # Fail BEFORE even starting Core DDL when operator-supplied
             # private file has unsafe owner/path/format. Never pass
             # recipient lists in process arguments.
+            # A plaintext administrator rule file must NEVER become
+            # part of a protected Core snapshot or the old v9 stage.
+            # The Core snapshot utility saves ALL private Core files;
+            # keep the policy source in a separate private local folder.
+            import_path=args.private_policy_file.resolve(strict=True)
+            protected_paths=(
+                args.broker_db.parent,args.stage,args.backup,
+                args.rollback_rehearsal,
+            )
+            for protected in protected_paths:
+                if protected is None:
+                    continue
+                parent=protected.resolve(strict=False)
+                if import_path==parent or parent in import_path.parents:
+                    raise NativeV10CoreDenied(
+                        "host policy source must remain OUTSIDE saved Core and old v9 state"
+                    )
             host_policy=load_private_policy(
                 args.private_policy_file,expected_uid=args.runtime_uid,
             )
