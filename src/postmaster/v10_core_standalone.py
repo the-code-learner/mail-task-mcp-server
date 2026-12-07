@@ -44,6 +44,7 @@ from .v10_core_mail_drafts import NativeV10MailDrafts
 from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
 from .v10_core_mail_send_review import NativeV10MailSendReview
 from .v10_core_recipient_policy import NativeV10RecipientPolicy
+from .v10_core_suppression_registry import NativeV10SuppressionRegistry
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -252,11 +253,17 @@ class NativeV10Core:
                 broker=broker,drafts=self.mail_drafts,caller=caller,
             ) if self.mail_drafts is not None else None
         )
+        self.suppression_registry=(
+            NativeV10SuppressionRegistry(
+                broker=broker,drafts=self.mail_drafts,caller=caller,
+            ) if self.mail_drafts is not None else None
+        )
         self.mail_send_review=(
             NativeV10MailSendReview(
                 broker=broker,drafts=self.mail_drafts,
                 quarantine=self.original_smtp_quarantine,
                 caller=caller,recipient_policy=self.recipient_policy,
+                suppression_registry=self.suppression_registry,
             ) if self.mail_drafts is not None else None
         )
         self.catalog=ToolCatalog(
@@ -315,6 +322,9 @@ class NativeV10Core:
                 "explicit_host_recipient_policy_supported":
                     self.recipient_policy is not None,
                 "implicit_old_sent_contact_recipient_approval":False,
+                "append_only_local_optout_evidence_supported":
+                    self.suppression_registry is not None,
+                "authoritative_optout_ingestion_complete":False,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -403,6 +413,11 @@ class NativeV10Core:
             )->dict[str,Any]:
                 """Check full To/Cc/Bcc against explicit private host policy; NEVER send."""
                 return self.recipient_policy.check_draft(draft_id=draft_id)
+
+            @app.tool()
+            def postmaster_mail_suppression_check(draft_id:str)->dict[str,Any]:
+                """Check sealed local opt-outs for own draft; no list/write, never send."""
+                return self.suppression_registry.check_draft(draft_id=draft_id)
 
             @app.tool()
             def postmaster_mail_send_review_prepare(

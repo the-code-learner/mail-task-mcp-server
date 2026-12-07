@@ -10,6 +10,8 @@ on:
       - 'tests/test_v10_native_mail_send_review.py'
       - 'tests/test_v10_native_draft_hmac_migration.py'
       - 'src/postmaster/v10_core_recipient_policy.py'
+      - 'src/postmaster/v10_core_suppression_registry.py'
+      - 'tests/test_v10_native_suppression_registry.py'
       - 'tests/test_v10_native_recipient_policy.py'
       - 'scripts/v10_state_transition.py'
       - 'tests/test_v10_migration_safety.py'
@@ -168,6 +170,10 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_recipient_policy.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_recipient_policy.py' -v
+      - name: Private append-only opt-outs, revision fence, Bcc, no SMTP and recovery
+        run: |
+          python -m py_compile src/postmaster/v10_core_suppression_registry.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_suppression_registry.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py

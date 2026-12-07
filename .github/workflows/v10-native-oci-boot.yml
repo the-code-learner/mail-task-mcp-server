@@ -13,6 +13,7 @@ on:
       - 'src/postmaster/v10_core_legacy_mail_quarantine.py'
       - 'src/postmaster/v10_core_mail_send_review.py'
       - 'src/postmaster/v10_core_recipient_policy.py'
+      - 'src/postmaster/v10_core_suppression_registry.py'
       - 'src/postmaster/plugin_core_origin_gate_v10.py'
       - '.github/workflows/v10-native-oci-boot.yml'
   workflow_dispatch:
