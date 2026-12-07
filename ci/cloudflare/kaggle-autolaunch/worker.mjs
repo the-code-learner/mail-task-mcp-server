@@ -330,6 +330,8 @@ export class KaggleAlarmClock extends DurableObject {
       // D1 UNIQUE lease prevents duplicate CPU/T4 submissions on any retry.
       // Keep generic MCP queue alive even after legacy Postmaster window expires.
       // Five-minute polling needs no extra account Cron Trigger.
+      // Keep five-minute cadence when idle, accelerate active source-pinned
+      // Kaggle CPU CI or Modal jobs without changing provider reservations.
       // Keep the five-minute legacy Postmaster cadence when idle. Only while
       // *explicitly queued/running* CORTEX GPU tests exist, temporarily poll
       // once per minute for their receipts; do not activate any GPU here.
@@ -346,8 +348,14 @@ export class KaggleAlarmClock extends DurableObject {
             "(SELECT COUNT(*) FROM compute_modal_neural_jobs WHERE " +
             "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) + " +
             "(SELECT COUNT(*) FROM compute_modal_workbench_jobs WHERE " +
-            "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) AS n"
-          ).first();
+            "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) + " +
+            // New Kaggle CPU CI jobs receive 60s polling for at most 45m.
+            // Expired/UNCERTAIN/failed submissions never keep DO hot forever.
+            // No new Kaggle push or GPU job is created by this read.
+            "(SELECT COUNT(*) FROM compute_jobs WHERE provider='kaggle' " +
+            "AND profile='cpu' AND created_ms >= ? " +
+            "AND state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) AS n"
+          ).bind(Date.now() - 45 * 60 * 1000).first();
           if (Number(pending?.n) > 0) nextDelay = 60 * 1000;
         }
       } catch { /* never interrupt durable alarm re-arming */ }
