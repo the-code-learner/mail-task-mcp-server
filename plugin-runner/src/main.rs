@@ -10,6 +10,7 @@ use postmaster_plugin_runner::MAX_COMPONENT_BYTES;
 use wasmtime::{Error, Result};
 
 mod seccomp_v10;
+mod fd_guard_v10;
 mod namespaces_v10;
 mod landlock_v10;
 
@@ -145,6 +146,10 @@ fn serve_external_signed_wasm(
     if count < 1 || count > 16 {
         return Err(Error::msg("external signed IPC connection budget exceeded"));
     }
+    // Reject unexpected inherited Core descriptors while /proc is still
+    // available. The only approved descriptors are stdin WASM pipe, stdout
+    // /dev/null and supervised stderr; the scan must precede guest bytes.
+    fd_guard_v10::require_clean_inherited_fds()?;
     // This optional mode establishes an unprivileged private network/IPC/UTS
     // namespace before Rust is permitted to read ANY guest component bytes.
     namespaces_v10::enter_if_requested()?;
@@ -234,6 +239,12 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        [cmd] if cmd == "--inherited-fd-policy-probe" => {
+            development_opt_in()?;
+            fd_guard_v10::require_clean_inherited_fds()?;
+            println!("{}", serde_json::json!({"inherited_stdio_only":true}));
+            Ok(())
+        }
         [cmd] if cmd == "--seccomp-policy-probe" => {
             development_opt_in()?;
             external_worker_os_limits()?;
@@ -299,7 +310,47 @@ async fn main() -> Result<()> {
                     libc::syscall(libc::SYS_pidfd_getfd, -1_i32, -1_i32, 0_u32)
                 };
                 let pidfd_errno = std::io::Error::last_os_error().raw_os_error();
+                // These intentionally invalid inputs test that Linux BPF
+                // denies ancillary descriptor transfer / abstract Unix
+                // datagram send before normal argument validation. No
+                // message, socketpair or external packet is generated.
+                let addressed_target = 1_u8;
+                let sendto_addressed = unsafe {
+                    libc::syscall(libc::SYS_sendto, -1_i32,
+                                  std::ptr::null::<u8>(),0_usize,0_i32,
+                                  &addressed_target as *const u8,1_usize)
+                };
+                let addressed_errno = std::io::Error::last_os_error().raw_os_error();
+                // Invalid descriptor proves the unaddressed sendto reached
+                // kernel validation, without transmitting any bytes.
+                let sendto_unaddressed = unsafe {
+                    libc::syscall(libc::SYS_sendto, -1_i32,
+                                  std::ptr::null::<u8>(),0_usize,0_i32,
+                                  std::ptr::null::<u8>(),0_usize)
+                };
+                let unaddressed_errno = std::io::Error::last_os_error().raw_os_error();
+                let sendmsg = unsafe {
+                    libc::syscall(libc::SYS_sendmsg,-1_i32,
+                                  std::ptr::null::<u8>(),0_i32)
+                };
+                let sendmsg_errno = std::io::Error::last_os_error().raw_os_error();
+                let recvmsg = unsafe {
+                    libc::syscall(libc::SYS_recvmsg,-1_i32,
+                                  std::ptr::null::<u8>(),0_i32)
+                };
+                let recvmsg_errno = std::io::Error::last_os_error().raw_os_error();
+                let socketpair = unsafe {
+                    libc::syscall(libc::SYS_socketpair,
+                                  libc::AF_UNIX,libc::SOCK_STREAM,0_i32,
+                                  std::ptr::null_mut::<i32>())
+                };
+                let socketpair_errno = std::io::Error::last_os_error().raw_os_error();
                 println!("{}",serde_json::json!({
+                    "unix_sendto_addressed_denied":sendto_addressed == -1 && addressed_errno == Some(libc::EPERM),
+                    "unix_sendto_unaddressed_allowed":sendto_unaddressed == -1 && unaddressed_errno == Some(libc::EBADF),
+                    "unix_sendmsg_denied":sendmsg == -1 && sendmsg_errno == Some(libc::EPERM),
+                    "unix_recvmsg_denied":recvmsg == -1 && recvmsg_errno == Some(libc::EPERM),
+                    "unix_socketpair_denied":socketpair == -1 && socketpair_errno == Some(libc::EPERM),
                     "seccomp_mode":unsafe {libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)},
                     "io_uring_setup_denied":ring == -1 && ring_errno == Some(libc::EPERM),
                     "io_uring_enter_denied":ring_enter == -1 && ring_enter_errno == Some(libc::EPERM),

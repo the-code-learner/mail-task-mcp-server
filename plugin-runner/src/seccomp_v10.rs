@@ -76,6 +76,13 @@ mod native {
             libc::SYS_io_uring_register,
             // Prevent obtaining other-process descriptors using a pidfd.
             libc::SYS_pidfd_getfd,
+            // Abstract AF_UNIX datagram sendto can reach another local
+            // process without connect(2). Ancillary sendmsg/recvmsg can
+            // transfer SCM_RIGHTS despite the Core-owned typed IPC. The
+            // signed worker uses read/write on its authenticated stream;
+            // it needs none of these kernel interfaces or socketpair.
+            libc::SYS_sendmsg, libc::SYS_sendmmsg,
+            libc::SYS_recvmsg, libc::SYS_recvmmsg, libc::SYS_socketpair,
         ] {
             deny_syscall(&mut f, nr);
         }
@@ -107,6 +114,24 @@ mod native {
         // A plugin must not establish an outbound socket connection even if
         // a future host function supplies a descriptor.
         deny_syscall(&mut f, libc::SYS_connect);
+
+        // UnixStream::write uses send(fd, ..., MSG_NOSIGNAL), which reaches
+        // sendto(fd, ..., NULL, 0). Blocking all sendto breaks authenticated
+        // Core IPC. Permit ONLY zero destination pointer + zero address length,
+        // checking both halves of each 64-bit seccomp_data argument.
+        // An explicitly addressed AF_UNIX datagram is denied with EPERM.
+        // On non-sendto syscalls JF skips the exact ten instruction body.
+        f.push(ins(JMP_JEQ_K, 0, 10, libc::SYS_sendto as u32));
+        f.push(ins(LD_W_ABS, 0, 0, 48)); // args[4], low32
+        f.push(ins(JMP_JEQ_K, 0, 7, 0));
+        f.push(ins(LD_W_ABS, 0, 0, 52)); // args[4], high32
+        f.push(ins(JMP_JEQ_K, 0, 5, 0));
+        f.push(ins(LD_W_ABS, 0, 0, 56)); // args[5], low32
+        f.push(ins(JMP_JEQ_K, 0, 3, 0));
+        f.push(ins(LD_W_ABS, 0, 0, 60)); // args[5], high32
+        f.push(ins(JMP_JEQ_K, 0, 1, 0));
+        f.push(ins(RET_K, 0, 0, ALLOW));
+        f.push(ins(RET_K, 0, 0, DENY));
 
         // Only AF_UNIX is needed for the authenticated local IPC listener.
         // On socket() other domains (IPv4, IPv6, AF_PACKET, AF_NETLINK, etc.)
@@ -181,6 +206,26 @@ mod native {
         }
 
         #[test]
+        fn sendto_requires_zero_destination_pointer_and_length() {
+            let f = program();
+            let start = f.iter().position(|x|
+                x.code == JMP_JEQ_K && x.k == libc::SYS_sendto as u32
+            ).unwrap();
+            assert_eq!(f[start].jf, 10);
+            for (offset, expected) in [(1, 48), (3, 52), (5, 56), (7, 60)] {
+                assert_eq!(f[start+offset].code, LD_W_ABS);
+                assert_eq!(f[start+offset].k, expected);
+            }
+            for (offset, skip) in [(2, 7), (4, 5), (6, 3), (8, 1)] {
+                assert_eq!(f[start+offset].code, JMP_JEQ_K);
+                assert_eq!(f[start+offset].k, 0);
+                assert_eq!(f[start+offset].jf, skip);
+            }
+            assert_eq!(f[start+9].k, ALLOW);
+            assert_eq!(f[start+10].k, DENY);
+        }
+
+        #[test]
         fn forbidden_syscalls_are_returned_as_errno_not_allowed() {
             let f = program();
             for nr in [
@@ -188,6 +233,8 @@ mod native {
                 libc::SYS_connect, libc::SYS_io_uring_setup,
                 libc::SYS_io_uring_enter, libc::SYS_io_uring_register,
                 libc::SYS_pidfd_getfd,
+                libc::SYS_sendmsg, libc::SYS_sendmmsg,
+                libc::SYS_recvmsg, libc::SYS_recvmmsg, libc::SYS_socketpair,
             ] {
                 assert!(f.windows(2).any(|p| p[0].k == nr as u32
                     && p[0].code == JMP_JEQ_K && p[1].k == DENY));
