@@ -48,6 +48,7 @@ from .v10_core_suppression_registry import NativeV10SuppressionRegistry
 from .v10_core_imap_headers import NativeV10ImapHeaderRead
 from .v10_core_host_policy_import import load_private_policy
 from .v10_core_host_optout_import import load_private_optouts
+from .v10_core_legacy_suppression_import import NativeV10LegacySuppressionImport
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -600,10 +601,19 @@ def main(argv:list[str]|None=None)->int:
         "--host-import-local-optouts",action="store_true",
         help="trusted local owner ONLY: append original explicit opt-out evidence, never SMTP",
     )
+    proto.add_argument(
+        "--host-audit-legacy-suppressions",action="store_true",
+        help="trusted local operator ONLY: counts-only pinned v9 global suppression history audit",
+    )
+    proto.add_argument(
+        "--host-import-legacy-suppressions",action="store_true",
+        help="trusted local operator ONLY: conservatively archive original v9 global suppression history",
+    )
     parser.add_argument("--private-policy-file",type=Path)
     parser.add_argument("--expected-policy-generation",type=int)
     parser.add_argument("--private-optouts-file",type=Path)
     parser.add_argument("--expected-suppression-generation",type=int)
+    parser.add_argument("--legacy-suppressions-account-id")
     parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
@@ -616,6 +626,7 @@ def main(argv:list[str]|None=None)->int:
                 or args.expected_policy_generation is None
                 or args.private_optouts_file is not None
                 or args.expected_suppression_generation is not None
+                or args.legacy_suppressions_account_id is not None
             ):
                 raise NativeV10CoreDenied(
                     "host import requires local operator confirmation and offline mail metadata"
@@ -652,6 +663,7 @@ def main(argv:list[str]|None=None)->int:
                 or args.expected_suppression_generation is None
                 or args.private_policy_file is not None
                 or args.expected_policy_generation is not None
+                or args.legacy_suppressions_account_id is not None
             ):
                 raise NativeV10CoreDenied(
                     "local opt-out append requires original owner confirmation and exact revision"
@@ -675,11 +687,39 @@ def main(argv:list[str]|None=None)->int:
             host_optouts=load_private_optouts(
                 args.private_optouts_file,expected_uid=args.runtime_uid,
             )
+        elif args.host_audit_legacy_suppressions or args.host_import_legacy_suppressions:
+            if (
+                not args.operator_mail_metadata
+                or args.operator_imap_exact_host is not None
+                or not isinstance(args.legacy_suppressions_account_id,str)
+                or not args.legacy_suppressions_account_id
+                or args.private_policy_file is not None
+                or args.expected_policy_generation is not None
+                or args.private_optouts_file is not None
+                or (
+                    args.host_audit_legacy_suppressions
+                    and (
+                        args.operator_confirmed
+                        or args.expected_suppression_generation is not None
+                    )
+                )
+                or (
+                    args.host_import_legacy_suppressions
+                    and (
+                        not args.operator_confirmed
+                        or args.expected_suppression_generation is None
+                    )
+                )
+            ):
+                raise NativeV10CoreDenied(
+                    "original-v9 history requires exact host operator mode and account mapping"
+                )
         elif (
             args.private_policy_file is not None
             or args.expected_policy_generation is not None
             or args.private_optouts_file is not None
             or args.expected_suppression_generation is not None
+            or args.legacy_suppressions_account_id is not None
             or args.operator_confirmed
         ):
             raise NativeV10CoreDenied(
@@ -728,6 +768,30 @@ def main(argv:list[str]|None=None)->int:
             )
             # Counts and monotonic generation only. No addresses, blind
             # copies, event reference, credentials or plaintext JSON.
+            print(json.dumps(result,sort_keys=True))
+            return 0
+        if args.host_audit_legacy_suppressions or args.host_import_legacy_suppressions:
+            if boot.suppression_registry is None:
+                raise NativeV10CoreDenied(
+                    "original v9 global suppression source requires trusted host owner"
+                )
+            historical=NativeV10LegacySuppressionImport(
+                reader=boot.migrated,
+                registry=boot.suppression_registry,
+                caller=boot._caller,
+            )
+            if args.host_audit_legacy_suppressions:
+                result=historical.audit(
+                    account_id=args.legacy_suppressions_account_id,
+                )
+            else:
+                result=historical.import_by_host(
+                    account_id=args.legacy_suppressions_account_id,
+                    expected_generation=args.expected_suppression_generation,
+                    authorized_operator=args.principal,operator_confirmed=True,
+                )
+            # Original global recipient rows and evidence are never
+            # emitted to stdout, MCP, logs or plaintext private files.
             print(json.dumps(result,sort_keys=True))
             return 0
         # stdio is a local trusted IPC. There is deliberately NO 0.0.0.0
