@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
@@ -32,6 +33,7 @@ from v10_state_transition import (
 from v10_v9_restore_rehearsal import rehearse_v9_restore
 from v10_install_preflight import preflight_upgrade,preflight_fresh,main
 from v10_external_config_audit import V10ExternalConfigDenied
+from v10_cutover_audit import V10DataAuditDenied
 
 
 @unittest.skipIf(not hasattr(os,"getuid") or os.getuid()==0,
@@ -188,6 +190,49 @@ class CompleteOriginalStateToCandidateUpgrade(unittest.TestCase):
                 runtime_uid=os.getuid()+25000,
                 rollback_rehearsal=self.rollback,
             )
+
+    def test_old_scheduler_schema_requiring_adapter_blocks_unified_acceptance(self):
+        self.prepare_all()
+        # Real schema-compatibility audit covers the old DB form; this
+        # checks that its adapter-required result cannot be downgraded
+        # into a green combined readiness report.
+        with patch(
+            "v10_install_preflight.audit_legacy_scheduled_mail_handoff",
+            return_value={
+                "legacy_scheduler_schema_needs_adapter":True,
+                "pending_scheduled_mail_count":0,
+                "past_due_scheduled_mail_count":0,
+            },
+        ):
+            with self.assertRaises(V10DataAuditDenied):
+                self.audit()
+
+    def test_past_due_autonomous_email_blocks_unattended_handoff(self):
+        self.prepare_all()
+        with patch(
+            "v10_install_preflight.audit_legacy_scheduled_mail_handoff",
+            return_value={
+                "legacy_scheduler_schema_needs_adapter":False,
+                "pending_scheduled_mail_count":1,
+                "past_due_scheduled_mail_count":1,
+            },
+        ):
+            with self.assertRaises(V10DataAuditDenied):
+                self.audit()
+
+    def test_missing_declared_previous_state_file_blocks_false_ready(self):
+        self.prepare_all()
+        declared=dict(self.config)
+        declared["CONTEXT_MODEL_PATH"]="/data/missing-custom-model.bin"
+        old={**declared,"POSTMASTER_VERSION":"v9.8-beta"}
+        self.old_env.write_text(
+            "".join(k+"="+v+"\n" for k,v in sorted(old.items()))
+        )
+        self.new_env.write_text(
+            "".join(k+"="+v+"\n" for k,v in sorted(declared.items()))
+        )
+        with self.assertRaises(V10DataAuditDenied):
+            self.audit()
 
     def test_full_verified_snapshot_refuses_reuse_of_existing_stage(self):
         self.prepare_all()

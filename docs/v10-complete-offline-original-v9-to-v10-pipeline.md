@@ -33,3 +33,14 @@ the final plugin-enabled v10 Core or executing a production cutover.
 
 Actual v10 image, plugin sandbox issue #136, network/secret reconciliation
 and operator-approved stop/restore/rollback remain unreleased blockers.
+## All-or-nothing acceptance now refuses unresolved prerequisites
+
+A complete original backup alone cannot prove that a legacy scheduler
+schema has a working v10 migration adapter, that a configured but missing
+state path was intentionally empty, or that a past-due scheduled email
+has never been accepted by SMTP. The unified `preflight_upgrade` now
+**fails closed** if any of these conditions is present; it cannot return
+a misleading green test-candidate result. The underlying read-only
+component audits may still report counts/adapter-needed flags for
+operator diagnostics. Tests inject these outstanding states into the
+real full-pipeline integration fixture to verify no bypass.
