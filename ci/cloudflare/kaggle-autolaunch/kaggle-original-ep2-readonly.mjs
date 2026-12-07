@@ -34,6 +34,7 @@ const safeSha=value=>typeof value==='string'&&SHA64.test(value);
 export function verifyExistingEp2SourceReport(report) {
   if(!report||Array.isArray(report)||typeof report!=='object' ||
      !exact(report,'schema',REPORT)||!exact(report,'source_sha',SHA)||
+     report.ep_cpu_adamw_offload!==true||
      report.passed!==true||report.gpu_proof_passed!==true||
      report.cuda!==true||report.nccl!==true||
      report.gpu_count!==2||report.pytest_returncode!==0||
