@@ -137,6 +137,7 @@ class NativeV10SignedProviderLedger:
         rows=self._all_rows(db)
         groups={}
         source_proofs={}
+        seen_event_ids={}
         for row in rows:
             owner=row["owner_id"]
             tenant=row["tenant_id"]
@@ -225,6 +226,13 @@ class NativeV10SignedProviderLedger:
                 raise NativeV10SignedProviderLedgerDenied(
                     "signed provider feed HMAC, source or cursor mismatch"
                 )
+            ids=seen_event_ids.setdefault(key,set())
+            for event in verified["payload"]["events"]:
+                if event["event_id"] in ids:
+                    raise NativeV10SignedProviderLedgerDenied(
+                        "original signed adapter event ID replayed across cursor batches"
+                    )
+                ids.add(event["event_id"])
             proof_set=source_proofs.setdefault(
                 (owner,tenant,account),set()
             )
