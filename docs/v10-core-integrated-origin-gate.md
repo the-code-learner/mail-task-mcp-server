@@ -45,3 +45,22 @@ staging volume reuse and absent v9 shutdown confirmation.
 
 No v9 production files, live Portainer YAML, installed volumes, release
 feeds or proprietary SaaS code are modified.
+## Stale original v9 source is NOT a valid upgrade origin
+
+Even a fully verified, pinned version-3 snapshot could already be stale
+if the original v9 instance wrote after the backup: new IMAP contacts,
+Stored Files, changed pending email statuses or updated preferences would
+not be present in the new installation. The v10 offline stager now calls
+`assert_v9_source_matches_snapshot` against the real, operator-identified
+legacy data+code roots **before staging, after staging/rollback and after
+the final preflight**. Each full read-only check compares every original
+non-SQLite byte, full WAL-aware SQLite table+row/schema digests, symlink,
+file mode, directory and user xattr against the pinned original source
+manifest. Any drift denies the candidate, even if its own snapshot is valid.
+
+This is NOT a kernel-enforced freeze. An external controller must stop and
+verify ALL v9 writers and hold quiescence through the cutover. A writer
+could theoretically change state after the final audit, so these checks
+are defense in depth, NOT authorization to deploy. Test cases simulate
+post-backup file/job/old-code modification and an original writer racing
+after creation of the new volume, requiring fail-closed behavior.
