@@ -299,15 +299,12 @@ class NativeV10ExternalHeadCheckpointTests(unittest.TestCase):
 
     def test_owner_does_not_import_third_batch_without_latest_external_head(self):
         old_pin=self.first()
-        self.second(old_pin)
+        second_receipt=self.second(old_pin)
+        second_source_sha=json.loads(second_receipt.stdout)["source_sha256"]
         second_pin=self.head2()
         self.old.payload.update({
             "sequence":3,
-            "previous_source_sha256":hashlib.sha256(
-                signed_fx.canonical({
-                    **self.old.payload,"sequence":2,
-                }),
-            ).hexdigest(),
+            "previous_source_sha256":second_source_sha,
             "cursor_before":"cursor-000002",
             "cursor_after":"cursor-000003",
         })
