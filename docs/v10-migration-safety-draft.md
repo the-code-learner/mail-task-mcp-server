@@ -165,3 +165,18 @@ non-user attributes can change process rights or owner access. They are
 NOT silently discarded, translated or copied; the migration fails closed
 and requires an audited ACL/label-specific adapter. No actual user
 attribute values/names are emitted through the CLI or Actions logs.
+
+## SQLite WAL/SHM transient sidecar inventory (version-3)
+
+When SQLite's final read-only connection closes, it may checkpoint and
+remove its owned -wal/-shm sidecars *between* os.walk and the subsequent
+stat/open. They are NOT independent durable application files: the backed
+SQLite DB is verified with WAL-aware `mode=ro`, the full logical SQL digest
+and SQLite backup API. We therefore do not raw-open or raw-hash owned
+journal sidecars, nor include their ephemeral POSIX mode/xattrs in the
+original record parity. A journal is treated as transient **only when**
+its matching regular `.db`, `.sqlite` or `.sqlite3` database exists;
+unknown/orphan journals and any owned journal bearing extended attributes
+fail closed. Ordinary original files that vanish still fail the snapshot.
+Regression tests synthesize the exact missing-WAL enumeration race and
+require stable DB logical hashes plus rejection of orphan sidecars.
