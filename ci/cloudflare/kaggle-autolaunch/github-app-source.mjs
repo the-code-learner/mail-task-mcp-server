@@ -187,14 +187,24 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
     'cortex/__init__.py','cortex/attention/__init__.py','training/__init__.py'
   ];
   if(reviewedPublicCode){
+    // Historical source pins retain their original immutable test recipe.
+    // Every NEW reviewed pinned source must include BOTH the source overlap
+    // audit and independent free-decoding FIM tests; this eliminates a
+    // Cloudflare redeploy for each new CORTEX commit SHA.
+    const legacyFour='01566dcc9330c6c548fd920609152f11a8b8f4ff';
+    const legacyEight='b74c1769a22d4a50f8dbffade6ebd76ce5b1f79d';
+    const legacyNeardup='e1b12348e467cc17b2d26755292b7a51ad96200d';
+    const needNeardup=![legacyFour,legacyEight].includes(approved_sha);
+    const needFreeFim=needNeardup&&approved_sha!==legacyNeardup;
     roots.push(
       'training/public_upstream_code_corpus.py',
       'training/native_tiny_fim_ablation.py',
       'tests/test_original_public_upstream_code_neural.py',
-      ...(approved_sha==='e1b12348e467cc17b2d26755292b7a51ad96200d'
-         ? ['training/code_corpus_neardup_audit.py',
-            'tests/test_original_public_code_neardup_audit.py'] : []),
-      ...(approved_sha==='01566dcc9330c6c548fd920609152f11a8b8f4ff'
+      ...(needNeardup ? ['training/code_corpus_neardup_audit.py',
+                         'tests/test_original_public_code_neardup_audit.py'] : []),
+      ...(needFreeFim ? ['training/native_tiny_fim_completion_eval.py',
+                         'tests/test_native_tiny_fim_completion_eval.py'] : []),
+      ...(approved_sha===legacyFour
          ? [] : ['tests/test_original_public_upstream_code_eight_rank.py']),
       ...['requests','flask','pytest','httpx'].flatMap(id=>[
         'tests/fixtures/upstream_real_code_v1/'+id+'/sample.py',
