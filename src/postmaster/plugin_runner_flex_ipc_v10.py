@@ -30,7 +30,10 @@ def _hex_id(value: object) -> bool:
 class RunnerFlexibleServiceClient:
     """Trusted Core proxy for the distinct v2 signed WIT scalar protocol."""
 
-    def __init__(self,path:Path,*,expected_runner_uid:int)->None:
+    def __init__(
+        self,path:Path,*,expected_runner_uid:int,
+        trusted_core_preflight:Callable[[],None]|None=None,
+    )->None:
         self.path=Path(path)
         if (
             not self.path.is_absolute()
@@ -38,7 +41,14 @@ class RunnerFlexibleServiceClient:
             or expected_runner_uid<=0
         ):
             raise ValueError("trusted nonroot signed Runner peer required")
+        if trusted_core_preflight is not None and not callable(trusted_core_preflight):
+            raise TypeError("trusted signed Runner kernel preflight must be callable")
         self.expected_runner_uid=expected_runner_uid
+        self._trusted_core_preflight=trusted_core_preflight
+
+    def _assert_live_core_boundary(self)->None:
+        if self._trusted_core_preflight is not None:
+            self._trusted_core_preflight()
 
     def invoke_signed(
         self,identity:VerifiedArtifact,*,runner_generation:int,
@@ -84,6 +94,9 @@ class RunnerFlexibleServiceClient:
             "ok","generation","invocation_id","proposed_scalar",
             "capabilities","abi","manifest_sha256",
         }
+        # A session once approved at install is insufficient; enforce the
+        # current kernel boundary before every new signed WIT invocation.
+        self._assert_live_core_boundary()
         seen:set[int]=set()
         rejected:Exception|None=None
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as channel:
@@ -114,6 +127,8 @@ class RunnerFlexibleServiceClient:
                         break
                     seen.add(slot)
                     decl=entries[slot]
+                    # Protect every Core data disclosure, not only connect().
+                    self._assert_live_core_boundary()
                     try:
                         value=read_slot(slot)
                         if (

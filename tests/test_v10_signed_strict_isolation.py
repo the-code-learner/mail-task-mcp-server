@@ -8,9 +8,15 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from postmaster.plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
-from postmaster.plugin_signed_wasm_installer_v10 import CoreSignedExternalRunnerLauncher
+from postmaster.plugin_signed_wasm_installer_v10 import (
+    CoreSignedExternalRunnerLauncher, SignedExternalRunnerSession,
+)
+from postmaster.plugin_runner_multiservice_ipc_v10 import RunnerMultiServiceClient
+from postmaster.plugin_runner_flex_ipc_v10 import RunnerFlexibleServiceClient
+from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from postmaster.plugin_signed_runner_isolation_v10 import (
     validate_proc_status, validate_unified_cgroup_membership,
 )
@@ -119,6 +125,73 @@ class StrictSignedRunnerKernelPolicy(unittest.TestCase):
                         core.index("proc = subprocess.Popen("))
         self.assertIn("self._cgroup_admission.admit_before_wasm(",core)
         self.assertNotIn("POSTMASTER_V10_REQUIRE_STRICT",core)
+
+
+class StrictLiveInvocationFence(unittest.TestCase):
+    def test_denied_preflight_stops_typed_wit_call_before_socket(self):
+        def deny():
+            raise SignedWasmPackageDenied("kernel isolation lost")
+        client=RunnerMultiServiceClient(
+            Path("/nonexistent/postmaster-wit.sock"),expected_runner_uid=1234,
+            trusted_core_preflight=deny,
+        )
+        identity=VerifiedArtifact(
+            "com.postmaster.multi-service","inst_strict_test","a"*64,
+        )
+        with self.assertRaisesRegex(SignedWasmPackageDenied,"isolation lost"):
+            client.invoke(
+                identity,runner_generation=1,invocation_id="b"*32,
+                read_slot=lambda slot: 1,
+            )
+        with self.assertRaises(TypeError):
+            RunnerFlexibleServiceClient(
+                Path("/nonexistent/postmaster-wit.sock"),
+                expected_runner_uid=1234,trusted_core_preflight=True,
+            )
+
+    def test_strict_session_rejects_changed_core_and_dead_runner(self):
+        class FakeProcess:
+            pid=12345
+            def poll(self):
+                return None
+        cgroup=CoreLinuxCgroupV2Admission(
+            delegated_root=Path("/nonexistent/delegation"),
+        )
+        session=SignedExternalRunnerSession(
+            VerifiedArtifact("com.postmaster.multi-service","inst_strict_test","a"*64),
+            1,Path("/nonexistent/runner.sock"),1234,FakeProcess(),
+            cgroup_directory=Path("/nonexistent/delegation/signed-"+"a"*24),
+            cgroup_admission=cgroup,strict_isolation=True,
+            original_core_pid=os.getpid()+1,
+        )
+        with self.assertRaisesRegex(SignedWasmPackageDenied,"original Core"):
+            session.client()
+        session.original_core_pid=os.getpid()
+        with patch(
+            "postmaster.plugin_signed_wasm_installer_v10.attest_strict_worker_kernel_by_host"
+        ) as audit:
+            client=session.client()
+            client._assert_live_core_boundary()
+            session.flex_client()._assert_live_core_boundary()
+            self.assertGreaterEqual(audit.call_count,4)
+        session.strict_isolation=False
+        self.assertIsNone(session.assert_strict_kernel_isolation_by_host())
+
+    def test_core_client_guards_each_scalar_callback_and_supervisor_poll(self):
+        multi=(Path(__file__).parents[1]/
+               "src/postmaster/plugin_runner_multiservice_ipc_v10.py").read_text()
+        flex=(Path(__file__).parents[1]/
+              "src/postmaster/plugin_runner_flex_ipc_v10.py").read_text()
+        sup=(Path(__file__).parents[1]/
+             "src/postmaster/plugin_signed_runner_supervisor_v10.py").read_text()
+        for source in (multi,flex):
+            self.assertGreaterEqual(source.count("self._assert_live_core_boundary()"),2)
+            self.assertLess(source.index("self._assert_live_core_boundary()",
+                            source.index("def invoke")),
+                            source.index("with socket.socket(",
+                            source.index("def invoke")))
+        self.assertIn("install.runner.assert_strict_kernel_isolation_by_host()",sup)
+        self.assertIn("except SignedWasmPackageDenied:",sup)
 
 
 if __name__=="__main__":
