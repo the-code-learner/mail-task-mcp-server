@@ -94,12 +94,23 @@ export async function probeModalSecondary(env,{fetchFn=fetch,now=Date.now()}={})
     return {state:'NOT_CONFIGURED'};
   const db=env.JOBS_DB;
   const r=await db.prepare(
-    "SELECT alias,enabled,bridge_verified FROM compute_modal_workspaces " +
+    "SELECT alias,enabled,bridge_verified,last_verified_ms FROM compute_modal_workspaces " +
     "WHERE alias='modal-secondary'",
   ).first();
   if (!r || r.alias!=='modal-secondary') return {state:'NO_WORKSPACE_REGISTRY'};
   if (r.bridge_verified===1) return {state:'ALREADY_VERIFIED'};
   if (r.enabled!==0) return {state:'REGISTRY_NOT_FAIL_CLOSED'};
+  // A failed probe never loops at the five-minute alarm cadence: one attempt
+  // per hour, enforced by an atomic D1 claim, even with multiple DO alarms.
+  if (r.last_verified_ms!==null && Number(r.last_verified_ms)>now-3600000)
+    return {state:'PROBE_BACKOFF'};
+  const claim=await db.prepare(
+    "UPDATE compute_modal_workspaces SET last_verified_ms=? " +
+    "WHERE alias='modal-secondary' AND enabled=0 AND bridge_verified=0 " +
+    "AND (last_verified_ms IS NULL OR last_verified_ms<?)",
+  ).bind(now,now-3600000).run();
+  if (!claim.success || Number(claim.meta?.changes)!==1)
+    return {state:'PROBE_ALREADY_CLAIMED'};
   try {
     const evidence=await pingModalSecondary(env,fetchFn);
     const updated=await db.prepare(
