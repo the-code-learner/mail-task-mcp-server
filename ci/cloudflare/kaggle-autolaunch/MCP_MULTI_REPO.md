@@ -74,3 +74,19 @@ COMPUTE_MODAL_ENABLED=0, global max_modal_jobs=0, project allow_modal=0 by defau
 Worker entrypoint: ci/cloudflare/kaggle-autolaunch/worker.mjs
 Multi-repo dispatcher: ci/cloudflare/kaggle-autolaunch/compute-mcp.mjs
 Only Cloudflare MCP account-authenticated D1 writes may register jobs. No public HTTP route is necessary.
+
+## Private CORTEX GitHub App adapter (feature branch, NOT LIVE)
+
+The public SHA-pinned source contract above is unchanged for the existing Postmaster and synthetic smoke runners. A new private GitHub source route is implemented on branch `ci/cortex-private-github-app-source-20261207` in `github-app-source.mjs` and wired into `compute-mcp.mjs`.
+
+- For repository `the-code-learner/CORTEX`, the dispatcher **never attempts public raw GitHub** and requires a GitHub App installation token scoped to `CORTEX`, `contents:read`, with an exact approved commit and file path.
+- Cloudflare configuration: `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, encrypted `GITHUB_APP_PRIVATE_KEY` (PKCS#1 or PKCS#8 PEM), and `GITHUB_APP_ALLOWED_REPO=the-code-learner/CORTEX`.
+- JWT is RS256 (valid fewer than 10 minutes); GitHub installation token is short-lived and is not put into D1, Kaggle, repo source, or logs. Git blob contents are checked against the Git SHA-1 and limited to 128 KiB.
+- When the App is not configured, CORTEX private jobs fail closed before Kaggle submission. Public test jobs continue to use public pinned scripts.
+- A private, source-only offline canary exists on CORTEX branch `ci/private-github-app-canary-20261207` at `ci/kaggle/private_source_probe.py`.
+- **Not yet enabled/deployed:** GitHub App registration and installation, private key secret, Worker deployment, and actual private-repository Kaggle canary. Do not claim real private source ingestion without these steps.
+- GitHub Actions remain **unused** for this compute path. The current dispatcher supports a single Python `.py` file <= 128 KiB, not a full private multi-file training checkout.
+
+**Setup/runbook:** [PRIVATE_GITHUB_APP_SETUP.md](PRIVATE_GITHUB_APP_SETUP.md)
+
+**Offline checks performed without Actions:** RSA PKCS#1 and PKCS#8 JWT signing, restricted installation-token request, private pinned fetch with verified Git blob SHA, allowlist rejection, rejection of corrupted source, private no-public-fallback and unchanged public source path. These used synthetic mocked GitHub responses via the authenticated Cloudflare JS runtime; no live GitHub App access was claimed.
