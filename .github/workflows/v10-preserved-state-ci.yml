@@ -22,6 +22,7 @@ on:
       - 'tests/test_v10_real_legacy_source_paths.py'
       - 'tests/test_v10_real_v9_services_roundtrip.py'
       - 'tests/test_v10_legacy_v7_v8_app_migrations.py'
+      - 'tests/test_v10_full_real_app_upgrade_pipeline.py'
       - 'scripts/v10_v9_restore_rehearsal.py'
       - 'src/postmaster/account_store.py'
       - 'src/postmaster/file_store.py'
@@ -94,6 +95,10 @@ jobs:
         run: |
           python -m py_compile scripts/v10_scheduled_mail_cutover_audit.py
           python -m unittest discover -s tests -p 'test_v10_scheduled_mail_cutover_audit.py' -v
+      - name: End-to-end original v9 stores into v10 stage with full private env, original rollback and fail-closed first install
+        run: |
+          python -m py_compile tests/test_v10_full_real_app_upgrade_pipeline.py
+          python -m unittest discover -s tests -p 'test_v10_full_real_app_upgrade_pipeline.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
