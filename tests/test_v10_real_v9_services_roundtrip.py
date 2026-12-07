@@ -69,10 +69,17 @@ def _build_stores(data:Path):
         db_path=str(data/"files.db"),
         root=str(data/"files"),
     )
-    analytics=EmailAnalyticsStore(
-        db_path=str(data/"email_analytics.db"),
-        key_path=str(data/"email_analytics.key"),
-    )
+    # The original v9 analytics constructor strips binary keys on REOPEN.
+    # An otherwise valid random 32-byte key can begin/end with a tab, LF
+    # or space and then fail on the original v9 restart. Keep this legacy
+    # compatibility fixture deterministic; a separate raw-key migration
+    # regression exercises boundary whitespace without mutating v9 code.
+    with patch("postmaster.email_analytics.secrets.token_bytes",
+               return_value=b"K"*32):
+        analytics=EmailAnalyticsStore(
+            db_path=str(data/"email_analytics.db"),
+            key_path=str(data/"email_analytics.key"),
+        )
     scheduler=SchedulerEngine(SchedulerSettings(
         db_path=str(data/"scheduler.db"),
         seed_tinkerer_project=False,seed_tinkerer_profile=False,
