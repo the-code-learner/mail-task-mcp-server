@@ -6,6 +6,8 @@ on:
       - 'scripts/v10_migration_safety.py'
       - 'scripts/v10_native_core_private_recovery.py'
       - 'tests/test_v10_native_core_private_recovery.py'
+      - 'src/postmaster/v10_core_mail_send_review.py'
+      - 'tests/test_v10_native_mail_send_review.py'
       - 'scripts/v10_state_transition.py'
       - 'tests/test_v10_migration_safety.py'
       - 'tests/test_v10_state_transition.py'
@@ -152,6 +154,10 @@ jobs:
         run: |
           python -m py_compile scripts/v10_native_core_private_recovery.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_core_private_recovery.py' -v
+      - name: Native mail send REVIEW requests are private non-delivery immutable deduplicated receipts
+        run: |
+          python -m py_compile src/postmaster/v10_core_mail_send_review.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_mail_send_review.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
