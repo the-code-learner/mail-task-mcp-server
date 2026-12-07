@@ -183,6 +183,7 @@ class NativeV10MailDrafts:
                 "v10_core_original_suppression_manifests",
                 "v10_core_original_suppression_pages",
                 "v10_core_original_suppression_bindings",
+                "v10_core_signed_provider_batches",
                 "v10_mail_send_review_requests",
             }
             known_tables={

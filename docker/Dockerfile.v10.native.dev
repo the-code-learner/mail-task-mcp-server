@@ -39,6 +39,8 @@ COPY src/postmaster/v10_core_imap_headers.py /app/src/postmaster/
 COPY src/postmaster/v10_core_host_policy_import.py /app/src/postmaster/
 COPY src/postmaster/v10_core_host_optout_import.py /app/src/postmaster/
 COPY src/postmaster/v10_core_host_provider_optout_import.py /app/src/postmaster/
+COPY src/postmaster/v10_core_host_signed_provider_import.py /app/src/postmaster/
+COPY src/postmaster/v10_core_signed_provider_ledger.py /app/src/postmaster/
 COPY src/postmaster/v10_core_legacy_suppression_import.py /app/src/postmaster/
 COPY src/postmaster/v10_core_legacy_contacts_archive.py /app/src/postmaster/
 COPY src/postmaster/v10_core_original_suppression_pages.py /app/src/postmaster/

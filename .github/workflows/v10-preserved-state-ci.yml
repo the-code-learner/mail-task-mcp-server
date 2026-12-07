@@ -19,6 +19,9 @@ on:
       - 'src/postmaster/v10_core_host_policy_import.py'
       - 'src/postmaster/v10_core_host_optout_import.py'
       - 'src/postmaster/v10_core_host_provider_optout_import.py'
+      - 'src/postmaster/v10_core_host_signed_provider_import.py'
+      - 'src/postmaster/v10_core_signed_provider_ledger.py'
+      - 'tests/test_v10_native_signed_provider_feed.py'
       - 'tests/test_v10_native_provider_optout_import.py'
       - 'src/postmaster/v10_core_legacy_suppression_import.py'
       - 'src/postmaster/v10_core_legacy_contacts_archive.py'
@@ -239,6 +242,10 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_host_provider_optout_import.py src/postmaster/v10_core_suppression_registry.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_provider_optout_import.py' -v
+      - name: Original-v9 sender signed Ed25519 provider cursor/HMAC chain, no SMTP, atomic To Cc Bcc and stopped independent private recovery
+        run: |
+          python -m py_compile src/postmaster/v10_core_host_signed_provider_import.py src/postmaster/v10_core_signed_provider_ledger.py scripts/v10_native_core_private_recovery.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_signed_provider_feed.py' -v
       - name: Combined original-credential IMAP host, local opt-outs, revision fence and private recovery (no sockets)
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_combined_mail_capabilities.py' -v
