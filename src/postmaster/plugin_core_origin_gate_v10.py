@@ -115,7 +115,17 @@ class CoreV10OriginGate:
             # Never inherit old v9 Portainer secrets, PYTHONPATH, model
             # credentials, proxy tokens, plugin path or a user home.
             proc = subprocess.run(
-                [sys.executable, "-I", str(self._validator), *args],
+                [
+                    sys.executable, "-I", "-c",
+                    # Python isolated mode deliberately drops scriptdir
+                    # from sys.path. Restore ONLY this trusted, installed
+                    # v10 scripts directory, not cwd/PYTHONPATH/plugin code.
+                    "import sys;"
+                    "sys.path.insert(0,sys.argv[1]);"
+                    "from v10_install_preflight import main;"
+                    "raise SystemExit(main(sys.argv[2:]))",
+                    str(self._validator.parent), *args,
+                ],
                 cwd=str(self._validator.parent.parent),
                 env={
                     "PATH": os.defpath,
