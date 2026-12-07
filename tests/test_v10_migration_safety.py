@@ -120,7 +120,25 @@ class V10MigrationFoundationTests(unittest.TestCase):
         db.commit()
         db.close()
         dest=self.root/"backup"
-        create_offline_backup(self.roots,dest,stopped_confirmed=True)
+        # This temporary TRACE runs ONLY against generated test records and
+        # records the internal rejection type/line without changing the
+        # production redacted error surface of the backup tool.
+        import sys as _sys
+        observed=[]
+        def _trace(frame,event,arg):
+            if event=="exception" and frame.f_code.co_name=="create_offline_backup":
+                typ,exc,_=arg
+                observed.append((frame.f_lineno,typ.__name__,str(exc)))
+            return _trace
+        original_trace=_sys.gettrace()
+        _sys.settrace(_trace)
+        try:
+            create_offline_backup(self.roots,dest,stopped_confirmed=True)
+        except MigrationSafetyError:
+            print("SYNTHETIC-WAL-TRACE",observed[-8:])
+            raise
+        finally:
+            _sys.settrace(original_trace)
         copied=sqlite3.connect(dest/"data"/"knowledge.db")
         self.assertEqual(
             copied.execute("PRAGMA journal_mode").fetchone()[0].lower(),"delete"
