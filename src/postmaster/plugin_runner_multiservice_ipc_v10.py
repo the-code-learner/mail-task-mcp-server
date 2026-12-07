@@ -18,7 +18,10 @@ from typing import Callable
 
 from .plugin_extension_surfaces_v10 import SurfaceDenied
 from .plugin_runner_brokered_import_ipc_v10 import _encode, _read_frame
-from .plugin_runner_ipc_v10 import RunnerIPCError, RunnerIPCRejected
+from .plugin_runner_ipc_v10 import (
+    RunnerIPCError, RunnerIPCRejected, authenticate_runner_peer,
+    validate_expected_runner_pid,
+)
 from .plugin_tool_catalog_v10 import VerifiedArtifact
 
 
@@ -34,6 +37,7 @@ class RunnerMultiServiceClient:
 
     def __init__(
         self, path: Path, *, expected_runner_uid: int,
+        expected_runner_pid: int | None = None,
         trusted_core_preflight: Callable[[], None] | None = None,
     ) -> None:
         self.path = Path(path)
@@ -45,7 +49,9 @@ class RunnerMultiServiceClient:
             raise ValueError("absolute socket path and trusted nonroot peer required")
         if trusted_core_preflight is not None and not callable(trusted_core_preflight):
             raise TypeError("trusted Core Runner kernel preflight must be callable")
+        validate_expected_runner_pid(expected_runner_pid)
         self.expected_runner_uid = expected_runner_uid
+        self.expected_runner_pid = expected_runner_pid
         self._trusted_core_preflight = trusted_core_preflight
 
     def _assert_live_core_boundary(self) -> None:
@@ -129,12 +135,10 @@ class RunnerMultiServiceClient:
             channel.settimeout(4.0)
             try:
                 channel.connect(str(self.path))
-                creds = channel.getsockopt(
-                    socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"),
+                authenticate_runner_peer(
+                    channel, expected_runner_uid=self.expected_runner_uid,
+                    expected_runner_pid=self.expected_runner_pid,
                 )
-                _, uid, _ = struct.unpack("3i", creds)
-                if uid != self.expected_runner_uid:
-                    raise RunnerIPCRejected("untrusted Rust Runner peer")
                 channel.sendall(message)
                 first = _read_frame(channel)
                 response = first

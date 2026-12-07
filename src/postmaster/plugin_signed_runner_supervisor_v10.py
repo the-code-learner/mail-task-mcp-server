@@ -166,6 +166,7 @@ class SupervisedRunnerMultiServiceClient(RunnerMultiServiceClient):
         super().__init__(
             install.runner.path,
             expected_runner_uid=install.runner.uid,
+            expected_runner_pid=install.runner.process.pid,
             trusted_core_preflight=(
                 install.runner.assert_strict_kernel_isolation_by_host
                 if install.runner.strict_isolation else None

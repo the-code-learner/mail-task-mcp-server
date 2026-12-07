@@ -17,7 +17,10 @@ import struct
 from typing import Callable, Final
 
 from .plugin_extension_surfaces_v10 import SurfaceDenied
-from .plugin_runner_ipc_v10 import RunnerIPCError, RunnerIPCRejected
+from .plugin_runner_ipc_v10 import (
+    RunnerIPCError, RunnerIPCRejected, authenticate_runner_peer,
+    validate_expected_runner_pid,
+)
 from .plugin_tool_catalog_v10 import VerifiedArtifact
 
 MAX_FRAME: Final = 16_384
@@ -65,7 +68,10 @@ def _read_frame(channel: socket.socket) -> dict:
 class RunnerBrokeredContactClient:
     """Trusted Core bridge to ONE guest-initiated, one-use host WIT import."""
 
-    def __init__(self, path: Path, *, expected_runner_uid: int) -> None:
+    def __init__(
+        self, path: Path, *, expected_runner_uid: int,
+        expected_runner_pid: int | None = None,
+    ) -> None:
         self.path = Path(path)
         if (
             not self.path.is_absolute()
@@ -73,7 +79,9 @@ class RunnerBrokeredContactClient:
             or expected_runner_uid <= 0
         ):
             raise ValueError("absolute Runner socket path and nonroot peer required")
+        validate_expected_runner_pid(expected_runner_pid)
         self.expected_runner_uid = expected_runner_uid
+        self.expected_runner_pid = expected_runner_pid
 
     def invoke(
         self, identity: VerifiedArtifact, *,
@@ -146,12 +154,10 @@ class RunnerBrokeredContactClient:
             channel.settimeout(4.0)
             try:
                 channel.connect(str(self.path))
-                creds = channel.getsockopt(
-                    socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"),
+                authenticate_runner_peer(
+                    channel, expected_runner_uid=self.expected_runner_uid,
+                    expected_runner_pid=self.expected_runner_pid,
                 )
-                _, uid, _ = struct.unpack("3i", creds)
-                if uid != self.expected_runner_uid:
-                    raise RunnerIPCRejected("untrusted Rust Runner peer")
                 channel.sendall(message)
                 first = _read_frame(channel)
                 if first == expected_import:
