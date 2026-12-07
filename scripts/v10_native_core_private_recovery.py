@@ -1190,14 +1190,262 @@ def _pin(path:Path)->str:
     return h.hexdigest()
 
 
+def _verify_independent_provider_head(
+    root:Path,*,external_file:Path,pinned_sha256:str,
+)->dict:
+    """Offline independent anti-rollback floor, no live Core import.
+
+    Every original signed source and local proof is already independently
+    validated by _complete_native_state before reaching this function.
+    This checks a *separate* owner-retained HEAD, pinned by SHA-256 from
+    outside both old v9 and new native Core snapshots, against complete
+    original private Core restored rows. Valid current state may be
+    newer but can never fall below a witnessed signed feed event.
+    """
+    if (
+        not isinstance(external_file,Path)
+        or not external_file.is_absolute()
+        or not isinstance(pinned_sha256,str)
+        or not re.fullmatch(r"[a-f0-9]{64}",pinned_sha256)
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "independently retained external signed source SHA-256 pin required"
+        )
+    for forbidden in (root,root.parent):
+        if external_file==forbidden or forbidden in external_file.parents:
+            raise NativeV10PrivateBackupDenied(
+                "provider witness must live outside native private Core and snapshot"
+            )
+    node=external_file
+    while node!=node.parent:
+        if node.is_symlink():
+            raise NativeV10PrivateBackupDenied(
+                "external private witness may not be a symlink"
+            )
+        node=node.parent
+    try:
+        folder=external_file.parent.lstat()
+        if (
+            not stat.S_ISDIR(folder.st_mode)
+            or folder.st_uid!=os.geteuid()
+            or stat.S_IMODE(folder.st_mode)&0o077
+            or os.geteuid()==0
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "external witness must have private 0700 nonroot original owner"
+            )
+        fd=os.open(str(external_file),
+                   os.O_RDONLY|getattr(os,"O_NOFOLLOW",0))
+        try:
+            before=os.fstat(fd)
+            if (
+                not stat.S_ISREG(before.st_mode)
+                or before.st_uid!=os.geteuid()
+                or before.st_nlink!=1
+                or stat.S_IMODE(before.st_mode)&0o077
+                or not 2<=before.st_size<=131072
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "external head is not a private 0600 regular file"
+                )
+            raw=os.read(fd,before.st_size+1)
+            after=os.fstat(fd)
+            if (
+                len(raw)!=before.st_size
+                or (before.st_dev,before.st_ino,before.st_size,
+                    before.st_mtime_ns,before.st_ctime_ns)!=(
+                    after.st_dev,after.st_ino,after.st_size,
+                    after.st_mtime_ns,after.st_ctime_ns
+                )
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "external signed source changed during exact read"
+                )
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise NativeV10PrivateBackupDenied(
+            "independent original private signed source witness inaccessible"
+        ) from exc
+    if not hmac.compare_digest(
+        hashlib.sha256(raw).hexdigest(),pinned_sha256,
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "external source witness has different independently retained SHA"
+        )
+    try:
+        def unique_keys(pairs):
+            obj={}
+            for key,val in pairs:
+                if key in obj:
+                    raise ValueError("duplicate external source field")
+                obj[key]=val
+            return obj
+        document=json.loads(
+            raw.decode("utf-8"),object_pairs_hook=unique_keys,
+        )
+        if (
+            not isinstance(document,dict)
+            or set(document)!={
+                "format","semantics","actor_scope_hmac","heads","seal_hmac"
+            }
+            or type(document["format"]) is not int
+            or document["format"]!=1
+            or document["semantics"]!=
+                "original-v10-signed-provider-externally-pinned-head-v1"
+            or not isinstance(document["heads"],list)
+            or not 1<=len(document["heads"])<=256
+            or any(
+                not isinstance(entry,dict)
+                or set(entry)!={
+                    "scope_hmac","sequence","source_sha256","receipt_hmac"
+                }
+                or type(entry["sequence"]) is not int
+                or not 1<=entry["sequence"]<=2000
+                or any(
+                    not isinstance(entry[key],str)
+                    or not re.fullmatch(r"[a-f0-9]{64}",entry[key])
+                    for key in ("scope_hmac","source_sha256","receipt_hmac")
+                )
+                for entry in document["heads"]
+            )
+            or document["heads"]!=sorted(
+                document["heads"],key=lambda x:x["scope_hmac"]
+            )
+            or len({
+                e["scope_hmac"] for e in document["heads"]
+            })!=len(document["heads"])
+            or any(
+                not isinstance(document[key],str)
+                or not re.fullmatch(r"[a-f0-9]{64}",document[key])
+                for key in ("seal_hmac","actor_scope_hmac")
+            )
+        ):
+            raise ValueError("external provider head unsupported")
+        canonical=lambda obj:json.dumps(
+            obj,sort_keys=True,ensure_ascii=False,
+            separators=(",",":"),
+        ).encode("utf-8")
+        if raw!=canonical(document)+b"\n":
+            raise ValueError("external provider head not canonical")
+        key=(root/_KEY).read_bytes()
+        if len(key)!=44:
+            raise ValueError("original native Core key unavailable")
+        private_review_key=hmac.new(
+            key,b"postmaster-v10-private-review-key-v1",
+            hashlib.sha256,
+        ).digest()
+        def tag(domain:bytes,obj:dict)->str:
+            return hmac.new(
+                private_review_key,
+                b"postmaster-v10-review-v1\x00"+domain+b"\x00"
+                +canonical(obj),
+                hashlib.sha256,
+            ).hexdigest()
+        body={key:document[key] for key in (
+            "format","semantics","actor_scope_hmac","heads"
+        )}
+        if not hmac.compare_digest(
+            tag(b"original-owner-external-provider-head-v1",body),
+            document["seal_hmac"],
+        ):
+            raise ValueError("original Core key cannot verify external pin")
+        uri="file:"+quote(str(root/_DB),safe="/")+"?mode=ro"
+        with sqlite3.connect(uri,uri=True,timeout=5) as db:
+            rows=db.execute(
+                "SELECT owner_id,tenant_id,account_id,provider_id,feed_id,"
+                "sequence,source_sha256,receipt_hmac "
+                "FROM v10_core_signed_provider_batches"
+            ).fetchall()
+        current={}
+        historic={}
+        for owner,tenant,account,provider,feed,sequence,source,receipt in rows:
+            scope=tag(b"original-owner-external-provider-scope-v1",{
+                "owner_id":owner,"tenant_id":tenant,"account_id":account,
+                "provider_id":provider,"feed_id":feed,
+            })
+            item={
+                "scope_hmac":scope,"sequence":sequence,
+                "source_sha256":source,"receipt_hmac":receipt,
+            }
+            key=(scope,sequence)
+            if key in historic:
+                raise ValueError("duplicate original signed adapter head")
+            historic[key]=item
+            if scope not in current or sequence>current[scope]["sequence"]:
+                current[scope]=item
+        if not current:
+            raise ValueError("restored private Core has no witnessed source")
+        # A private snapshot may host several original actor/project
+        # scopes. A valid witness seals ONE scope; recover its actor ID
+        # only from already authenticated source chain records.
+        scoped=[]
+        for owner,tenant,*_ in {
+            (row[0],row[1]) for row in rows
+        }:
+            if hmac.compare_digest(
+                tag(b"original-owner-external-provider-actor-v1",{
+                    "owner_id":owner,"tenant_id":tenant,
+                }),
+                document["actor_scope_hmac"],
+            ):
+                scoped.append((owner,tenant))
+        if len(scoped)!=1:
+            raise ValueError("original external owner/project scope missing")
+        owner,tenant=scoped[0]
+        all_scopes={
+            tag(b"original-owner-external-provider-scope-v1",{
+                "owner_id":o,"tenant_id":t,"account_id":account,
+                "provider_id":provider,"feed_id":feed,
+            })
+            for o,t,account,provider,feed,seq,source,receipt in rows
+            if o==owner and t==tenant
+        }
+        for item in document["heads"]:
+            scope=item["scope_hmac"]
+            if scope not in all_scopes:
+                raise ValueError("witnessed signed feed missing from snapshot")
+            observed=historic.get((scope,item["sequence"]))
+            if observed!=item:
+                raise ValueError("private backup rolled back behind independent source head")
+        selected={key:value for key,value in current.items()
+                  if key in all_scopes}
+        exact=sorted(
+            selected.values(),key=lambda x:x["scope_hmac"],
+        )==document["heads"]
+        return {
+            "ok":True,"external_source_pin_verified":True,
+            "all_signed_provider_heads_at_or_above_external_pin":True,
+            "checkpoint_equals_current_head":exact,
+            "checkpoint_lags_current_head":not exact,
+            "independently_witnessed_head_count":len(document["heads"]),
+            "live_cutover_authorized":False,
+        }
+    except (OSError,ValueError,TypeError,KeyError,sqlite3.Error) as exc:
+        raise NativeV10PrivateBackupDenied(
+            "independently pinned signed source is missing, forged or ahead of restored state"
+        ) from exc
+
+
 def create_private_snapshot(
     *,source_core:Path,destination:Path,stopped_confirmed:bool,
+    provider_head_file:Path|None=None,
+    provider_head_sha256:str|None=None,
 )->dict:
     if stopped_confirmed is not True:
         raise NativeV10PrivateBackupDenied(
             "stop ALL native Core writers before private snapshot"
         )
     source_proof=_complete_native_state(source_core)
+    if (provider_head_file is None)!=(provider_head_sha256 is None):
+        raise NativeV10PrivateBackupDenied(
+            "independent source witness file and pinned SHA must be supplied together"
+        )
+    if provider_head_file is not None:
+        _verify_independent_provider_head(
+            source_core,external_file=provider_head_file,
+            pinned_sha256=provider_head_sha256,
+        )
     source_records,source_dirs,source_attrs=_exact_fingerprint(source_core)
     dest=_new_root(destination,protected=(source_core,))
     try:
@@ -1210,6 +1458,11 @@ def create_private_snapshot(
                 "native private Core mode/xattr/directory data lost"
             )
         copied_proof=_complete_native_state(copied)
+        if provider_head_file is not None:
+            _verify_independent_provider_head(
+                copied,external_file=provider_head_file,
+                pinned_sha256=provider_head_sha256,
+            )
         if copied_proof!=source_proof:
             raise NativeV10PrivateBackupDenied(
                 "restored Core draft/key/SMTP receipts not equivalent"
@@ -1245,6 +1498,8 @@ def create_private_snapshot(
         digest=_pin(m)
         verified=verify_private_snapshot(
             dest,pinned_manifest_sha256=digest,
+            provider_head_file=provider_head_file,
+            provider_head_sha256=provider_head_sha256,
         )
         return {
             "ok":True,"offline_writers_stopped_asserted":True,
@@ -1252,6 +1507,8 @@ def create_private_snapshot(
             "encrypted_drafts_verified":verified["encrypted_drafts_verified"],
             "manifest_sha256":digest,
             "separate_external_manifest_pin_required":True,
+            "external_signed_provider_head_verified":
+                provider_head_file is not None,
             "original_core_untouched":True,
             "live_cutover_authorized":False,
         }
@@ -1264,6 +1521,8 @@ def create_private_snapshot(
 
 def verify_private_snapshot(
     snapshot:Path,*,pinned_manifest_sha256:str,
+    provider_head_file:Path|None=None,
+    provider_head_sha256:str|None=None,
 )->dict:
     _owned_private_dir(snapshot)
     if (
@@ -1321,6 +1580,15 @@ def verify_private_snapshot(
         )
     _logical_source_invariant(manifest["source_inventory"],current)
     proof=_complete_native_state(data)
+    if (provider_head_file is None)!=(provider_head_sha256 is None):
+        raise NativeV10PrivateBackupDenied(
+            "external signed provider witness requires file AND SHA pin"
+        )
+    if provider_head_file is not None:
+        _verify_independent_provider_head(
+            data,external_file=provider_head_file,
+            pinned_sha256=provider_head_sha256,
+        )
     if proof!=manifest.get("private_state_proof"):
         raise NativeV10PrivateBackupDenied(
             "native Core encrypted draft/anti-send proof differs"
@@ -1329,6 +1597,8 @@ def verify_private_snapshot(
         "ok":True,"private_core_verified":True,
         "encrypted_drafts_verified":proof["encrypted_native_drafts_verified"],
         "legacy_smtp_quarantine_inert":True,
+        "external_signed_provider_head_verified":
+            provider_head_file is not None,
         "manifest_sha256":pinned_manifest_sha256,
         "live_cutover_authorized":False,
     }
@@ -1337,9 +1607,13 @@ def verify_private_snapshot(
 def restore_private_core_copy(
     *,snapshot:Path,pinned_manifest_sha256:str,
     destination:Path,
+    provider_head_file:Path|None=None,
+    provider_head_sha256:str|None=None,
 )->dict:
     verified=verify_private_snapshot(
         snapshot,pinned_manifest_sha256=pinned_manifest_sha256,
+        provider_head_file=provider_head_file,
+        provider_head_sha256=provider_head_sha256,
     )
     dest=_new_root(destination,protected=(snapshot,))
     try:
@@ -1356,16 +1630,25 @@ def restore_private_core_copy(
             raise NativeV10PrivateBackupDenied(
                 "restored native draft/key/SMTP state not equivalent"
             )
+        if provider_head_file is not None:
+            _verify_independent_provider_head(
+                dest,external_file=provider_head_file,
+                pinned_sha256=provider_head_sha256,
+            )
         # The original snapshot stays pinned and unmodified even after
         # the recovery copy is prepared for a future Core instance.
         verify_private_snapshot(
             snapshot,pinned_manifest_sha256=pinned_manifest_sha256,
+            provider_head_file=provider_head_file,
+            provider_head_sha256=provider_head_sha256,
         )
         return {
             "ok":True,"restored_to_new_separate_core_directory":True,
             "restored_encrypted_drafts":verified["encrypted_drafts_verified"],
             "original_v9_smtp_quarantine_still_inert":True,
             "snapshot_unchanged":True,
+            "external_signed_provider_head_verified":
+                provider_head_file is not None,
             "new_owner_identity_preserved":True,
             "live_cutover_authorized":False,
         }
@@ -1386,22 +1669,30 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--destination",type=Path)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--stopped-confirmed",action="store_true")
+    parser.add_argument("--provider-head-file",type=Path)
+    parser.add_argument("--provider-head-sha256")
     args=parser.parse_args(argv)
     try:
         if args.offline_snapshot:
             result=create_private_snapshot(
                 source_core=args.source_core,destination=args.destination,
                 stopped_confirmed=args.stopped_confirmed,
+                provider_head_file=args.provider_head_file,
+                provider_head_sha256=args.provider_head_sha256,
             )
         elif args.verify_snapshot:
             result=verify_private_snapshot(
                 args.snapshot,pinned_manifest_sha256=args.manifest_sha256,
+                provider_head_file=args.provider_head_file,
+                provider_head_sha256=args.provider_head_sha256,
             )
         else:
             result=restore_private_core_copy(
                 snapshot=args.snapshot,
                 pinned_manifest_sha256=args.manifest_sha256,
                 destination=args.destination,
+                provider_head_file=args.provider_head_file,
+                provider_head_sha256=args.provider_head_sha256,
             )
         print(json.dumps(result,sort_keys=True))
         return 0
