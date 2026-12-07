@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { processComputeQueue, pollComputeKaggleJobs } from './compute-mcp.mjs';
+import { pollComputeKaggleCIProofs } from './kaggle-ci-worker-evidence.mjs';
 import { pollDualModalCanaries } from './modal-dual-bridge.mjs';
 import { pollExistingKaggleEp2 } from './kaggle-original-ep2-readonly.mjs';
 import { refreshGpuApps, processGpuQueue, pollGpuJobs } from './modal-gpu-compute.mjs';
@@ -256,6 +257,10 @@ export class KaggleAlarmClock extends DurableObject {
         console.error('MCP compute status read failed:',
           statusError instanceof Error ? statusError.message : 'untrusted-error');
       }
+      // New source-SHA-pinned Kaggle CI proofs, not Kaggle status-only
+      // COMPLETE. Does not launch jobs, access public app routes, or use Actions.
+      try { await pollComputeKaggleCIProofs(this.env); }
+      catch { console.error('CORTEX private Kaggle CI evidence collector denied safely'); }
       // Strict read-only monitor for the ONE already-submitted original Tiny
       // mHC/KDA/TopK EP2 Kaggle 2-T4 CPU-AdamW-offload notebook. Never pushes.
       try { await pollExistingKaggleEp2(this.env); }
