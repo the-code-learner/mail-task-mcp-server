@@ -234,3 +234,49 @@ Future reviewed CORTEX source changes require a **new immutable Git commit
 SHA and D1 project/job identity**, but not a Worker redeploy unless the
 source packaging, evidence schema or admission policy itself changes.
 Existing UNCERTAIN provider submissions must never be resubmitted.
+
+## Original 24B exact source CPU gate — 2026-12-08
+
+**Latest verified native distributed source loader gate**: source Git SHA
+`eb5d00d1ae57b057bd4fbd2edf887a851d33027d`, Kaggle job
+`cortex-fi-ci-eb5d00d1ae57`, 50 genuine real Python-source/PyTorch CPU
+cases passed and independent Cloudflare
+`compute_kaggle_ci_proofs.state=CPU_PROOF_VERIFIED` with artifact SHA-256
+`96e56bc6eb9c0d6b105d2b9d2a12ba732ad7923c0b053632e023a662474c0ae1`.
+The receipt explicitly reports both
+`real_original_4rank_ram_to_verified_disk_DCP_cold_resume_exact=true`
+and `real_original_8rank_ram_to_verified_disk_DCP_cold_resume_exact=true`:
+true separate four-rank DP2EP2 shared FSDP2 and eight-rank DP1EP8
+singleton shared FSDP2/8 native expert-owners, original E32 mHC/KDA/TopK
+neural AdamW and cross-source-reader new-OS-process cold DCP recovery.
+All are **CPU Gloo only**, NOT 8-H200 or converged 24B training.
+[Verified Kaggle receipt](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-eb5d00d1ae57).
+
+**New actual fullsize 24.03B source-preflight integration snapshot**:
+immutable CORTEX SHA
+`c787fe90f87948325242ec901f6c6849b52e3117`, independent Kaggle CPU
+job `cortex-fi-ci-c787fe90f879` on project
+`cortex-fi-c787fe90f879`, provider accepted and running at the
+latest check, **not yet independently proven**. The CORTEX research branch
+`research/original-24b-verified-disk-source-20261208` connects the
+opt-in, SHA-verified, exact-bytes disk source reader to the three actual
+original 24,029,850,083-parameter eight-H100/H200 real-code neural pilots.
+All nine original GitBlob source checks are upstream of their GPU/NCCL
+allocations. The unchanged default RAM mode and independent four-source
+CPU preflight are covered by the same 50-case Kaggle recipe. This source
+revision is **not** an 8-GPU hardware test.
+
+**Next prepared original 24B global-rank data schedule**:
+`research/original-24b-disjoint-source-rank-sampling-20261208` adds a
+separate opt-in source-SHA-keyed full-cycle window permutation. It prevents
+identical source file/offset windows across all configured ranks in the
+same training step, with a deterministic hash-stable RAM/disk coordinate
+mapping. Default original sampling and model/optimizer ABIs remain unchanged;
+new four-upstream-source Kaggle CPU tests target all eight rank IDs, two
+batch sizes and epoch-wrap uniqueness. **Do not launch a new job on a
+mutable branch name; read the actual final 40-character HEAD, review
+changes, check prior verified proof and register a new D1 project/job.**
+
+Zero GitHub Actions, zero GPU seconds and no Modal allocations occurred in
+these CPU CI gates. The 2027 credit-reset condition for Modal remains a
+separate account/billing decision and does not authorize December GPU.
