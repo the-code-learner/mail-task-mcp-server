@@ -8,7 +8,10 @@ import {
   fetchPinnedPrivateGitHubOriginal2DBundle,
 } from './github-app-source.mjs';
 
-const APPROVED_RUNNER='ci/kaggle/cortex_native_2d_cpu_worker_runner.py';
+const APPROVED_RUNNERS=Object.freeze([
+  'ci/kaggle/cortex_native_2d_cpu_worker_runner.py',
+  'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py'
+]);
 const EXACT_REPO='the-code-learner/CORTEX';
 const SHA40=/^[a-f0-9]{40}$/;
 
@@ -53,7 +56,9 @@ async function makeSourcePrelude(bundle) {
    '    _path=_item.get("path")',
    '    _code=_item.get("source")',
    '    _digest=_item.get("sha")',
-   '    if (not isinstance(_path,str) or not re.fullmatch(r"(?:cortex|training|tests)/[a-zA-Z0-9_/-]+\\.py",_path) or',
+   '    _is_py=isinstance(_path,str) and bool(re.fullmatch(r"(?:cortex|training|tests)/[a-zA-Z0-9_/-]+\\.py",_path))',
+   '    _is_upstream_license=(isinstance(_path,str) and POSTMASTER_SOURCE_PATH=="ci/kaggle/cortex_native_public_code_cpu_worker_runner.py" and bool(re.fullmatch(r"tests/fixtures/upstream_real_code_v1/(?:requests|flask|pytest|httpx)/LICENSE\\.txt",_path)))',
+   '    if (not isinstance(_path,str) or not (_is_py or _is_upstream_license) or',
    '        ".." in _path or "//" in _path or _path in _CORTEX_SEEN or',
    '        not isinstance(_code,str) or not re.fullmatch(r"[a-f0-9]{40}",_digest)):',
    '        raise PermissionError("original 2D source path or blob invalid")',
@@ -74,6 +79,11 @@ async function makeSourcePrelude(bundle) {
    '        "tests/test_mhc_original_four_rank_repo_heldout_cold_resume.py",',
    '        "tests/test_mhc_original_eight_rank_repo_heldout_cold_resume.py"}.issubset(_CORTEX_SEEN):',
    '    raise PermissionError("full source original trainer or tests missing")',
+   'if POSTMASTER_SOURCE_PATH=="ci/kaggle/cortex_native_public_code_cpu_worker_runner.py":',
+   '    _public={"training/public_upstream_code_corpus.py","training/native_tiny_fim_ablation.py","tests/test_original_public_upstream_code_neural.py"}',
+   '    _public.update("tests/fixtures/upstream_real_code_v1/"+r+"/"+filename for r in ("requests","flask","pytest","httpx") for filename in ("sample.py","LICENSE.txt"))',
+   '    if not _public.issubset(_CORTEX_SEEN):',
+   '        raise PermissionError("missing authentic reviewed upstream source or license blob")',
    'if (len((_CORTEX_ROOT/"training/mhc_dp2ep2_native_checkpoint.py").read_bytes()) <125000):',
    '    raise PermissionError("replaced full original FSDP2 with incomplete stub")',
    'os.environ["POSTMASTER_APPROVED_SHA"]=POSTMASTER_APPROVED_SHA',
@@ -89,7 +99,7 @@ async function makeSourcePrelude(bundle) {
 }
 
 export async function fetchOriginalNative2DKaggleSource(job,project,env,fetchFn=fetch){
-  if(!job||!project||job.source_path!==APPROVED_RUNNER||
+  if(!job||!project||!APPROVED_RUNNERS.includes(job.source_path)||
     job.provider!=='kaggle'||job.profile!=='cpu'||
     project.github_repo!==EXACT_REPO||project.allow_internet!==0||
     !SHA40.test(project.approved_sha)||
@@ -112,7 +122,7 @@ export function originalNative2DNotebook(source,provenance,notebookFromPython){
   if(!source||source.kind!=='original-native-2d-bundle-v1'||
      !SHA40.test(source.approved_sha)||
      provenance?.sha!==source.approved_sha||
-     provenance.sourcePath!==APPROVED_RUNNER||
+     !APPROVED_RUNNERS.includes(provenance.sourcePath)||
      typeof source.runner!=='string'||source.runner.length<1000||
      typeof source.preload!=='string'||source.preload.length<2000||
      source.preload.length>1450000)
