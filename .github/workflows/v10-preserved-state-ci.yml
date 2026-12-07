@@ -9,6 +9,8 @@ on:
       - 'tests/test_v10_state_transition.py'
       - 'scripts/v10_cutover_audit.py'
       - 'tests/test_v10_cutover_audit.py'
+      - 'scripts/v10_external_config_audit.py'
+      - 'tests/test_v10_external_config_audit.py'
       - '.github/workflows/v10-preserved-state-ci.yml'
   workflow_dispatch:
 
@@ -37,3 +39,7 @@ jobs:
           python -m pip install 'cryptography>=45,<51'
           python -m py_compile scripts/v10_cutover_audit.py tests/test_v10_cutover_audit.py
           python -m unittest discover -s tests -p 'test_v10_cutover_audit.py' -v
+      - name: Private Portainer environment settings and credentials preservation
+        run: |
+          python -m py_compile scripts/v10_external_config_audit.py
+          python -m unittest discover -s tests -p 'test_v10_external_config_audit.py' -v
