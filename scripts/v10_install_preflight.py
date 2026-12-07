@@ -21,6 +21,7 @@ from v10_external_config_audit import (
     compare_legacy_environment, read_private_env_values,
 )
 from v10_state_transition import V10StageDenied
+from v10_state_path_audit import audit_upgrade_state_paths, audit_fresh_state_paths
 
 
 def preflight_fresh(
@@ -29,9 +30,9 @@ def preflight_fresh(
 ) -> dict:
     """Only explicit fresh-mode stages accepted; no phantom old data."""
     data = audit_fresh(staged, runtime_uid=runtime_uid)
-    configuration = audit_fresh_environment(
-        read_private_env_values(candidate_environment),
-    )
+    candidate_values=read_private_env_values(candidate_environment)
+    configuration = audit_fresh_environment(candidate_values)
+    state_paths = audit_fresh_state_paths(candidate_values)
     if data["install_mode"] != "fresh" or configuration["mode"] != "fresh":
         raise V10StageDenied("fresh installation origin mismatch")
     return {
@@ -39,6 +40,7 @@ def preflight_fresh(
         "stage_integrity":True,
         "runtime_owner_access":data["nonroot_runtime_posix_owner_access_verified"],
         "external_configuration_format_validated":configuration["ok"],
+        "persistent_path_policy_verified":state_paths["ok"],
         "candidate_test_only":True,
         "must_run_real_v10_runtime_test":True,
         "live_cutover_authorized":False,
@@ -56,9 +58,11 @@ def preflight_upgrade(
         expected_manifest_sha256=pinned_manifest_sha256,
         runtime_uid=runtime_uid,
     )
-    settings = compare_legacy_environment(
-        read_private_env_values(old_environment),
-        read_private_env_values(candidate_environment),
+    old_values=read_private_env_values(old_environment)
+    candidate_values=read_private_env_values(candidate_environment)
+    settings = compare_legacy_environment(old_values,candidate_values)
+    state_paths = audit_upgrade_state_paths(
+        old_values,candidate_values,original_backup,staged,
     )
     if (
         data["install_mode"]!="upgrade" or settings["mode"]!="upgrade"
@@ -78,6 +82,8 @@ def preflight_upgrade(
         "external_application_environment_values_preserved":settings[
             "original_stack_config_values_match"
         ],
+        "configured_persistent_paths_verified":state_paths["paths_verified"],
+        "configured_legacy_state_paths_absent":state_paths["absent_paths"],
         "requires_external_secret_mount_audit":True,
         "requires_real_v10_runtime_test":True,
         "requires_scheduler_send_idempotency_test":True,

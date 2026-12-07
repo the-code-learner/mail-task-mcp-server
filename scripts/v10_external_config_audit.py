@@ -36,6 +36,20 @@ class V10ExternalConfigDenied(RuntimeError):
     pass
 
 
+def _expected_migrated_setting(key: str, old: bytes) -> bytes:
+    """Only deterministic in-volume old-code path remaps are permitted.
+
+    The legacy code volume is copied to /data/.postmaster-v10-migration/
+    legacy-code. All other application settings must be byte-identical.
+    """
+    from v10_state_path_audit import expected_migrated_setting
+    from v10_state_transition import V10StageDenied
+    try:
+        return expected_migrated_setting(key, old)
+    except V10StageDenied as exc:
+        raise V10ExternalConfigDenied("legacy state remapping invalid") from exc
+
+
 def read_private_env_values(path: Path) -> dict[str, bytes]:
     """Strict literal dotenv, one line per setting: no shell expansion."""
     if not isinstance(path,Path) or path.is_symlink() or not path.is_file():
@@ -94,7 +108,7 @@ def compare_legacy_environment(
         new=proposed.get(key)
         if (
             not isinstance(old,bytes) or not isinstance(new,bytes)
-            or not hmac.compare_digest(old,new)
+            or not hmac.compare_digest(_expected_migrated_setting(key,old),new)
         ):
             raise V10ExternalConfigDenied(
                 "old Postmaster setting/credential missing or changed in v10 candidate"
