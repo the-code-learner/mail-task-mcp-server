@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { processComputeQueue } from './compute-mcp.mjs';
+import { processComputeQueue, pollComputeKaggleJobs } from './compute-mcp.mjs';
 
 /**
  * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
@@ -244,6 +244,13 @@ export class KaggleAlarmClock extends DurableObject {
     let stop = false;
     try {
       // Account-authenticated MCP/D1 queue; no public HTTP launch API.
+      // Poll accepted MCP Kaggle notebooks; COMPLETE is not proof of test success.
+      // Status read errors do not affect legacy Postmaster or cause retries.
+      try { await pollComputeKaggleJobs(this.env); }
+      catch (statusError) {
+        console.error('MCP compute status read failed:',
+          statusError instanceof Error ? statusError.message : 'untrusted-error');
+      }
       // Compute queue failure must NEVER block the existing Postmaster tests.
       try {
         const compute = await processComputeQueue(this.env);

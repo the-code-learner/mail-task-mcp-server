@@ -267,3 +267,39 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
   }
   return {state:'PROCESSED',processed:results.length,results};
 }
+
+/** COMPLETE means remote notebook execution ended, not tests passed.
+ * No quota refunds and no retry on failed/unknown status requests. */
+export async function pollComputeKaggleJobs(env,{fetchFn=fetch,now=Date.now()}={}) {
+  if (!env.JOBS_DB || !env.KAGGLE_API_TOKEN || !env.KAGGLE_USERNAME)
+    return {checked:0,state:'NO_CREDENTIALS_OR_DB'};
+  const db=env.JOBS_DB;
+  const q=await db.prepare(
+    "SELECT job_id,state FROM compute_jobs WHERE provider='kaggle' " +
+    "AND state IN ('SUBMITTED','RUNNING') ORDER BY attempt_ms ASC LIMIT 4",
+  ).all();
+  if (!q.success) throw new Error('compute-status-read-failed');
+  const results=[];
+  for(const entry of q.results||[]) {
+    try {
+      const r=await fetchFn(KAGGLE_API+'GetKernelSessionStatus',{
+        method:'POST',redirect:'manual',headers:{
+          Authorization:'Bearer '+env.KAGGLE_API_TOKEN,
+          'Content-Type':'application/json',Accept:'application/json'},
+        body:JSON.stringify({userName:env.KAGGLE_USERNAME,kernelSlug:'mcp-'+entry.job_id}),
+        signal:AbortSignal.timeout(15000),
+      });
+      if(!r.ok)continue;
+      const status=(await r.json()).status;
+      const state=status==='COMPLETE'?'COMPLETE':status==='ERROR'?'FAILED':
+        status==='RUNNING'?'RUNNING':null;
+      if (!state)continue;
+      const x=await db.prepare(
+        "UPDATE compute_jobs SET state=?, finished_ms=? " +
+        "WHERE job_id=? AND state IN ('SUBMITTED','RUNNING')",
+      ).bind(state,(state==='COMPLETE'||state==='FAILED')?now:null,entry.job_id).run();
+      if(x.success&&Number(x.meta?.changes)===1)results.push({id:entry.job_id,state});
+    } catch { /* transient read failure must never resubmit or consume quota */ }
+  }
+  return {checked:(q.results||[]).length,results};
+}
