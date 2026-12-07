@@ -17,6 +17,8 @@ on:
       - 'tests/test_v10_volume_discovery.py'
       - 'scripts/v10_state_path_audit.py'
       - 'tests/test_v10_state_path_audit.py'
+      - 'scripts/v10_configured_storage_audit.py'
+      - 'tests/test_v10_configured_storage_audit.py'
       - '.github/workflows/v10-preserved-state-ci.yml'
   workflow_dispatch:
 
@@ -57,6 +59,10 @@ jobs:
         run: |
           python -m py_compile scripts/v10_state_path_audit.py
           python -m unittest discover -s tests -p 'test_v10_state_path_audit.py' -v
+      - name: Custom mail credentials, analytics key and stored-file blob restoration
+        run: |
+          python -m py_compile scripts/v10_configured_storage_audit.py
+          python -m unittest discover -s tests -p 'test_v10_configured_storage_audit.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
