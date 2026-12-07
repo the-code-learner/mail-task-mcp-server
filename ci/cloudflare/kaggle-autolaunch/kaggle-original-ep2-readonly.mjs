@@ -136,7 +136,8 @@ function outputURL(raw){
   // A Kaggle output URL comes from an authenticated file-list. Never attach a
   // Kaggle bearer token to a third-party host; never follow redirects.
   if(u.protocol!=='https:'||
-     !['storage.googleapis.com','www.kaggle.com','kaggle.com'].includes(u.hostname)||
+     !['storage.googleapis.com','www.kaggle.com','kaggle.com',
+       'www.kaggleusercontent.com'].includes(u.hostname)||
      u.username||u.password)
     deniedOutputURL(u);
   return u.toString();
