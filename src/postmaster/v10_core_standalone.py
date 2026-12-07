@@ -45,6 +45,7 @@ from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
 from .v10_core_mail_send_review import NativeV10MailSendReview
 from .v10_core_recipient_policy import NativeV10RecipientPolicy
 from .v10_core_imap_headers import NativeV10ImapHeaderRead
+from .v10_core_host_policy_import import load_private_policy
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -575,8 +576,57 @@ def main(argv:list[str]|None=None)->int:
     proto=parser.add_mutually_exclusive_group(required=True)
     proto.add_argument("--stdio",action="store_true")
     proto.add_argument("--verify-only",action="store_true")
+    proto.add_argument(
+        "--host-import-recipient-policy",action="store_true",
+        help="trusted local owner ONLY: atomically import private explicit per-project allow/deny rules",
+    )
+    parser.add_argument("--private-policy-file",type=Path)
+    parser.add_argument("--expected-policy-generation",type=int)
+    parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
+        if args.host_import_recipient_policy:
+            if (
+                not args.operator_mail_metadata
+                or not args.operator_confirmed
+                or args.operator_imap_exact_host is not None
+                or args.private_policy_file is None
+                or args.expected_policy_generation is None
+            ):
+                raise NativeV10CoreDenied(
+                    "host import requires local operator confirmation and offline mail metadata"
+                )
+            # Fail BEFORE even starting Core DDL when operator-supplied
+            # private file has unsafe owner/path/format. Never pass
+            # recipient lists in process arguments.
+            # A plaintext administrator rule file must NEVER become
+            # part of a protected Core snapshot or the old v9 stage.
+            # The Core snapshot utility saves ALL private Core files;
+            # keep the policy source in a separate private local folder.
+            import_path=args.private_policy_file.resolve(strict=True)
+            protected_paths=(
+                args.broker_db.parent,args.stage,args.backup,
+                args.rollback_rehearsal,
+            )
+            for protected in protected_paths:
+                if protected is None:
+                    continue
+                parent=protected.resolve(strict=False)
+                if import_path==parent or parent in import_path.parents:
+                    raise NativeV10CoreDenied(
+                        "host policy source must remain OUTSIDE saved Core and old v9 state"
+                    )
+            host_policy=load_private_policy(
+                args.private_policy_file,expected_uid=args.runtime_uid,
+            )
+        elif (
+            args.private_policy_file is not None
+            or args.expected_policy_generation is not None
+            or args.operator_confirmed
+        ):
+            raise NativeV10CoreDenied(
+                "private host policy arguments unavailable to SDK MCP process"
+            )
         boot=NativeV10Core(settings=NativeV10CoreSettings(
             mode="fresh" if args.fresh else "upgrade",
             staged=args.stage,candidate_environment=args.candidate_env,
@@ -591,6 +641,21 @@ def main(argv:list[str]|None=None)->int:
         ))
         if args.verify_only:
             print(json.dumps(boot.status(),sort_keys=True))
+            return 0
+        if args.host_import_recipient_policy:
+            if boot.recipient_policy is None:
+                raise NativeV10CoreDenied(
+                    "no private Core policy owner admission possible"
+                )
+            result=boot.recipient_policy.replace_by_host(
+                **host_policy,
+                expected_generation=args.expected_policy_generation,
+                authorized_operator=args.principal,
+                operator_confirmed=True,
+            )
+            # Only count/revision; never print rule strings, ciphertext,
+            # account credentials or the private source JSON.
+            print(json.dumps(result,sort_keys=True))
             return 0
         # stdio is a local trusted IPC. There is deliberately NO 0.0.0.0
         # HTTP listener, bearer shortcut, WebGUI, SMTP or Docker socket.
