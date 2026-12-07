@@ -19,7 +19,9 @@ CREATE TABLE IF NOT EXISTS compute_external_kaggle_proofs (
   evidence_sha256 TEXT DEFAULT NULL,
   evidence_json TEXT DEFAULT NULL,
   error_code TEXT DEFAULT NULL,
-  verified_ms INTEGER DEFAULT NULL
+  verified_ms INTEGER DEFAULT NULL,
+  last_output_host TEXT DEFAULT NULL,
+  last_output_scheme TEXT DEFAULT NULL
 );
 
 -- Safe to apply again: it never changes the state of a prior proof.
@@ -34,7 +36,7 @@ VALUES (
 
 -- Operators: never equate a nonempty receipt with validated source GPU proof.
 SELECT proof_id,state,provider_phase,last_checked_ms,error_code,
-       evidence_sha256,
+       last_output_host,last_output_scheme,evidence_sha256,
        CASE WHEN evidence_json IS NULL THEN 0
             ELSE length(evidence_json) END evidence_bytes
 FROM compute_external_kaggle_proofs
