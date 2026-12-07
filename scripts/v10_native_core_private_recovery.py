@@ -174,6 +174,268 @@ def _validate_original_v9_contact_archive(payload:object,source_sha:str)->tuple[
     return saved,ignored
 
 
+def _verify_original_v9_history_pages(
+    db:sqlite3.Connection,cipher:Fernet,private_review_key:bytes,
+)->None:
+    """Independent offline original global v9 source page + manifest proof.
+
+    This script intentionally does NOT import the v9 mail runtime or
+    v10 Core classes, start IMAP, send SMTP or write any old SQLite.
+    """
+    sources=db.execute(
+        "SELECT owner_id,tenant_id,source_sha256,generation,"
+        "page_count,total_rows,source_row_count,event_row_count,"
+        "active_count,suppress_event_count,unsuppress_event_count,manifest_hmac "
+        "FROM v10_core_original_suppression_manifests"
+    ).fetchall()
+    reason_set={"unsubscribe","hard_bounce","repeated_soft_bounce","manual"}
+    all_scopes=set()
+    for entry in sources:
+        (
+            owner,tenant,source_sha,generation,page_count,
+            total,source_count,event_count,active_count,
+            suppress_count,unsuppress_count,manifest_hmac,
+        )=entry
+        if (
+            not isinstance(owner,str) or not owner
+            or not isinstance(tenant,str) or not tenant
+            or not isinstance(source_sha,str)
+            or not re.fullmatch(r"[a-f0-9]{64}",source_sha)
+            or type(generation) is not int or generation<1
+            or type(page_count) is not int or not 1<=page_count<=201
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "original archived suppression source identity invalid"
+            )
+        scope=(owner,tenant,source_sha)
+        if scope in all_scopes:
+            raise NativeV10PrivateBackupDenied(
+                "duplicate original archived suppression source"
+            )
+        all_scopes.add(scope)
+        pages=db.execute(
+            "SELECT generation,page_index,entries_ciphertext,entries_hmac,"
+            "row_count FROM v10_core_original_suppression_pages "
+            "WHERE owner_id=? AND tenant_id=? AND source_sha256=? "
+            "ORDER BY page_index",
+            scope,
+        ).fetchall()
+        if len(pages)!=page_count:
+            raise NativeV10PrivateBackupDenied(
+                "original history page missing from private snapshot"
+            )
+        counts={k:0 for k in (
+            "total","sources","events","active","suppressed","unsuppressed",
+        )}
+        tags=[]
+        previous_recipient=None
+        previous_event_id=0
+        events_started=False
+        for index,(revision,pageno,ciphertext,tag,row_count) in enumerate(pages):
+            if revision!=generation or pageno!=index:
+                raise NativeV10PrivateBackupDenied(
+                    "original history page index/generation mismatch"
+                )
+            try:
+                plaintext=cipher.decrypt(bytes(ciphertext))
+                payload=json.loads(plaintext)
+                if (
+                    not isinstance(payload,dict)
+                    or set(payload)!={
+                        "format","semantics","source_sha256",
+                        "page_index","items",
+                    }
+                    or type(payload["format"]) is not int
+                    or payload["format"]!=1
+                    or payload["semantics"]!=
+                        "original_v9_global_suppression_archive_only_not_preflight"
+                    or payload["source_sha256"]!=source_sha
+                    or payload["page_index"]!=index
+                    or not isinstance(payload["items"],list)
+                    or not (
+                        1<=len(payload["items"])<=250
+                        or (index==0 and page_count==1 and not payload["items"])
+                    )
+                    or type(row_count) is not int
+                    or row_count!=len(payload["items"])
+                    or json.dumps(
+                        payload,sort_keys=True,ensure_ascii=False,
+                        separators=(",",":"),
+                    ).encode("utf-8")!=plaintext
+                ):
+                    raise NativeV10PrivateBackupDenied(
+                        "original encrypted history page noncanonical"
+                    )
+                envelope=json.dumps(
+                    {
+                        "owner_id":owner,"tenant_id":tenant,
+                        "source_sha256":source_sha,"generation":generation,
+                        "page_index":index,
+                        "content_sha256":hashlib.sha256(plaintext).hexdigest(),
+                    },sort_keys=True,ensure_ascii=False,
+                    separators=(",",":"),
+                ).encode("utf-8")
+                expected=hmac.new(
+                    private_review_key,
+                    b"postmaster-v10-review-v1\x00"
+                    +b"original-v9-suppression-page-v1\x00"+envelope,
+                    hashlib.sha256,
+                ).hexdigest()
+                if not isinstance(tag,str) or not hmac.compare_digest(expected,tag):
+                    raise NativeV10PrivateBackupDenied(
+                        "original history page keyed proof invalid"
+                    )
+                for item in payload["items"]:
+                    if not isinstance(item,dict) or set(item)!={"kind","record"}:
+                        raise NativeV10PrivateBackupDenied(
+                            "original history source record malformed"
+                        )
+                    kind=item["kind"]
+                    row=item["record"]
+                    if not isinstance(row,dict):
+                        raise NativeV10PrivateBackupDenied(
+                            "original historical record body invalid"
+                        )
+                    if kind=="recipient_suppressions":
+                        if set(row)!={
+                            "recipient","active","reason","source",
+                            "soft_bounce_count","related_delivery_id",
+                            "created_at","updated_at",
+                        } or events_started:
+                            raise NativeV10PrivateBackupDenied(
+                                "original suppression source order/shape invalid"
+                            )
+                    elif kind=="suppression_events":
+                        if set(row)!={
+                            "id","recipient","action","reason","source",
+                            "related_delivery_id","created_at",
+                        }:
+                            raise NativeV10PrivateBackupDenied(
+                                "original event source shape invalid"
+                            )
+                        events_started=True
+                    else:
+                        raise NativeV10PrivateBackupDenied(
+                            "unknown original global history kind"
+                        )
+                    address=row["recipient"]
+                    if (
+                        not isinstance(address,str)
+                        or not _LOCAL_ADDRESS.fullmatch(address)
+                        or address!=address.casefold()
+                    ):
+                        raise NativeV10PrivateBackupDenied(
+                            "invalid sealed original historical recipient"
+                        )
+                    for k,n,empty in (
+                        ("reason",100,kind=="suppression_events"),
+                        ("source",128,kind=="suppression_events"),
+                        ("related_delivery_id",240,True),
+                        ("created_at",100,False),
+                    ):
+                        v=row[k]
+                        if (
+                            not isinstance(v,str) or len(v)>n
+                            or (not empty and not v)
+                            or any(ord(char)<32 or ord(char)==127 for char in v)
+                        ):
+                            raise NativeV10PrivateBackupDenied(
+                                "invalid sealed original historical metadata"
+                            )
+                    if kind=="recipient_suppressions":
+                        for k in ("updated_at",):
+                            v=row[k]
+                            if (
+                                not isinstance(v,str) or not v or len(v)>100
+                                or any(ord(char)<32 or ord(char)==127 for char in v)
+                            ):
+                                raise NativeV10PrivateBackupDenied(
+                                    "invalid original current suppression timestamp"
+                                )
+                        if (
+                            type(row["active"]) is not int
+                            or row["active"] not in (0,1)
+                            or type(row["soft_bounce_count"]) is not int
+                            or row["soft_bounce_count"]<0
+                            or row["reason"] not in reason_set
+                            or (
+                                previous_recipient is not None
+                                and address<=previous_recipient
+                            )
+                        ):
+                            raise NativeV10PrivateBackupDenied(
+                                "original current suppression item invalid"
+                            )
+                        previous_recipient=address
+                        counts["sources"]+=1
+                        counts["active"]+=row["active"]
+                    else:
+                        event_id=row["id"]
+                        if (
+                            type(event_id) is not int
+                            or event_id<=previous_event_id
+                            or row["action"] not in {"suppress","unsuppress"}
+                            or (
+                                row["action"]=="suppress"
+                                and row["reason"] not in reason_set
+                            )
+                        ):
+                            raise NativeV10PrivateBackupDenied(
+                                "original historical event invalid"
+                            )
+                        previous_event_id=event_id
+                        counts["events"]+=1
+                        counts["suppressed"]+=row["action"]=="suppress"
+                        counts["unsuppressed"]+=row["action"]=="unsuppress"
+                    counts["total"]+=1
+                tags.append(tag)
+            except (InvalidToken,TypeError,ValueError,KeyError,
+                    UnicodeDecodeError) as exc:
+                raise NativeV10PrivateBackupDenied(
+                    "original encrypted global history unavailable"
+                ) from exc
+        actual={
+            "total":total,"sources":source_count,"events":event_count,
+            "active":active_count,"suppressed":suppress_count,
+            "unsuppressed":unsuppress_count,
+        }
+        if counts!=actual or counts["total"]>50000:
+            raise NativeV10PrivateBackupDenied(
+                "original historical global source manifest counts corrupted"
+            )
+        envelope=json.dumps({
+            "owner_id":owner,"tenant_id":tenant,
+            "source_sha256":source_sha,"generation":generation,
+            "counts":counts,"page_tags":tags,
+        },sort_keys=True,ensure_ascii=False,
+        separators=(",",":")).encode("utf-8")
+        expected_manifest=hmac.new(
+            private_review_key,
+            b"postmaster-v10-review-v1\x00"
+            +b"original-v9-suppression-manifest-v1\x00"+envelope,
+            hashlib.sha256,
+        ).hexdigest()
+        if not isinstance(manifest_hmac,str) or not hmac.compare_digest(
+            manifest_hmac,expected_manifest,
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "original global historical manifest HMAC mismatch"
+            )
+    # A complete immutable snapshot cannot contain a page with no
+    # matching keyed source manifest.
+    orphans=db.execute(
+        "SELECT 1 FROM v10_core_original_suppression_pages p "
+        "LEFT JOIN v10_core_original_suppression_manifests m "
+        "ON m.owner_id=p.owner_id AND m.tenant_id=p.tenant_id "
+        "AND m.source_sha256=p.source_sha256 "
+        "WHERE m.source_sha256 IS NULL LIMIT 1"
+    ).fetchone()
+    if orphans:
+        raise NativeV10PrivateBackupDenied(
+            "orphaned original suppression page in Core private backup"
+        )
+
+
 def _inside(path:Path,root:Path)->bool:
     return path==root or root in path.parents
 
@@ -312,8 +574,27 @@ def _complete_native_state(root:Path)->dict:
                     "entries_ciphertext,entries_hmac,saved_count,"
                     "ignored_count FROM v10_core_original_contacts_snapshots"
                 ).fetchall()
+            have_original_history=(
+                "v10_core_original_suppression_manifests" in tables
+                or "v10_core_original_suppression_pages" in tables
+            )
+            if have_original_history and not {
+                "v10_core_original_suppression_manifests",
+                "v10_core_original_suppression_pages",
+            }.issubset(tables):
+                raise NativeV10PrivateBackupDenied(
+                    "sealed historical source tables incomplete"
+                )
+            archived_history_rows=(
+                db.execute(
+                    "SELECT COUNT(*) FROM v10_core_original_suppression_manifests"
+                ).fetchone()[0]+db.execute(
+                    "SELECT COUNT(*) FROM v10_core_original_suppression_pages"
+                ).fetchone()[0]
+            ) if have_original_history else 0
             key_file=root/_KEY
-            if (records or any(sealed.values()) or contact_records) and (
+            if (records or any(sealed.values()) or contact_records
+                or archived_history_rows) and (
                 not key_file.is_file() or key_file.is_symlink()
             ):
                 raise NativeV10PrivateBackupDenied(
@@ -409,6 +690,10 @@ def _complete_native_state(root:Path)->dict:
                         raise NativeV10PrivateBackupDenied(
                             "original ContactBook archive corrupted"
                         ) from exc
+                if have_original_history:
+                    _verify_original_v9_history_pages(
+                        db,cipher,private_review_key,
+                    )
                 for table,domain in (
                     ("v10_core_recipient_policy",b"explicit-recipient-policy-v1"),
                     ("v10_core_local_optouts",b"explicit-optout-register-v1"),
