@@ -31,6 +31,7 @@ from v10_state_transition import (
 )
 from v10_v9_restore_rehearsal import rehearse_v9_restore
 from v10_install_preflight import preflight_upgrade,preflight_fresh,main
+from v10_external_config_audit import V10ExternalConfigDenied
 
 
 @unittest.skipIf(not hasattr(os,"getuid") or os.getuid()==0,
@@ -166,7 +167,7 @@ class CompleteOriginalStateToCandidateUpgrade(unittest.TestCase):
         self.new_env.write_text(
             "".join(k+"="+v+"\n" for k,v in sorted(changed.items()))
         )
-        with self.assertRaises(V10StageDenied):
+        with self.assertRaises(V10ExternalConfigDenied):
             self.audit()
 
     def test_tampered_isolated_rollback_proof_blocks_upgrade(self):
@@ -222,6 +223,7 @@ class CompleteOriginalStateToCandidateUpgrade(unittest.TestCase):
         self.assertEqual(result["installation_origin"],"fresh")
         self.assertFalse(result["live_cutover_authorized"])
         self.assertFalse((fresh/"data"/"mail_accounts.key").exists())
+        self.prepare_all()
         with self.assertRaises(V10StageDenied):
             preflight_fresh(
                 staged=self.stage,candidate_environment=self.new_env,
