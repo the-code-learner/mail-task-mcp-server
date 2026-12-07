@@ -48,3 +48,22 @@ a remote MCP service must use real per-request verified Access JWT and
 Core sessions. A full email/Files/analytics/scheduler write-capable
 runtime, atomic SMTP handoff, Portainer deployment/rollback and
 kernel plugin proof still block production release.
+
+## No mocked original-v9 read-only domain smoke in real Docker
+
+The no-publish OCI workflow now expands its temporary actual old v9
+FileStore with scoped UTF-8 files (including two intentional foreign
+owner/project records) and its real KnowledgeStore with memory + skill
+and foreign records. It then creates an ENTIRELY NEW pinned complete
+v3 original data+code backup. An earlier original backup is not
+overwritten or reused after old data changed.
+
+Real MCP SDK subprocesses verify text content/digest, memory and skill
+scope, per-file project isolation and denied foreign access after
+restoring the new v10 stage; a distinct trusted local actor/project
+performs an independent scheduler-only MCP read and verifies the
+original queued outgoing email is retained **without payload, tokens
+or autonomous execution**. The pre-existing default-UID 10001 native
+OCI upgrade proof repeats the enriched data tests on the copied backup
+and copied private configuration, all mounted read-only. Same Docker
+image, same no-network workflow and no production volumes.
