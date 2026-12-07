@@ -22,6 +22,12 @@ const reply=data=>new Response(JSON.stringify(data),{status:200,headers:{
 const inner=()=>{
  const rows=Array.from({length:2},(_,rank)=>({
   rank,device:'cuda:'+rank,gpu_name:'Tesla T4',ep_cpu_adamw_offload:true,
+  backend:'nccl',cuda_available:true,nccl_available:true,
+  shared_parameters_replicated:true,expert_parameters_disjoint:true,
+  full_dense_reference_in_same_process:true,global_source_train_tokens:16,
+  elapsed_distributed_plus_dense_reference_seconds:3.1,
+  device_total_vram_bytes:15651373056,
+  peak_allocated_bytes:400000,peak_reserved_bytes:600000,
   owned_global_expert_ids_per_layer:Array.from({length:16},(_,i)=>rank*16+i),
   ep_cpu_adamw_transfer_telemetry:{
    completed_optimizer_steps:1,cpu_master_weight_bytes:100,
@@ -40,7 +46,14 @@ const inner=()=>{
   adamw_full_model_all_parameter_parity_passed:true,
   full_chunk_and_greedy_mhc_cache_passed:true,
   actual_ep2_autograd_all_to_all:true,
-  source_heldout_validation_loss:5.5,ranks:rows,
+  source_heldout_validation_loss:5.5,
+  source_manifest_digest:'c'.repeat(64),train_sha256:'d'.repeat(64),
+  val_sha256:'e'.repeat(64),
+  nonexpert_weights_replicated_not_fsdp:true,
+  tied_257_vocab_row_updated:true,
+  cuda_peak_includes_full_dense_oracle_and_validation:true,
+  not_a_24b_or_fused_or_fully_sharded_model:true,
+  ranks:rows,
  };
 };
 function canonical(v){
@@ -112,6 +125,11 @@ test('independent source/rank/gradient/optimizer neural proof validates',async()
   p=>{p.training_performed=false;},
   p=>{p.gpu_names[1]='fake';},
   p=>{p.original_report.global_experts=31;},
+  p=>{p.original_report.train_sha256=p.original_report.val_sha256;},
+  p=>{p.original_report.source_manifest_digest='invalid';},
+  p=>{p.original_report.ranks[0].backend='gloo';},
+  p=>{p.original_report.ranks[1].device_total_vram_bytes=1;},
+  p=>{p.original_report.ranks[0].peak_allocated_bytes=900000;},
   p=>{p.original_report.adamw_full_model_all_parameter_parity_passed=false;},
   p=>{p.original_report.ranks[1].ep_cpu_adamw_transfer_telemetry.completed_optimizer_steps=0;},
   p=>{p.original_report.ranks[0].owned_global_expert_ids_per_layer=[1,2,3];},
