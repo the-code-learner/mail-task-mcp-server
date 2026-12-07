@@ -76,12 +76,24 @@ class NativeV10AllOriginalSenderCoverageTests(unittest.TestCase):
                 smtp_password="private-fixture-smtp-SECRET",
                 sent_mailbox="Sent",draft_mailbox="Drafts",
                 inbox_mailbox="INBOX",junk_mailbox="Junk",
-                enabled=enabled,make_default=False,
+                # The ORIGINAL v9 save_account() has a return-path
+                # bug when immediately creating a disabled account:
+                # it inserts correctly then calls get_account(), which
+                # filters disabled IDs and raises. Exercise the real
+                # original schema by saving enabled first and disabling
+                # via an offline, disposable original-v9 source update.
+                enabled=True,make_default=False,
             )
         # sqlite3 context commits but does not close; ensure WAL
         # checkpoint and clean original snapshot in disposable fixture.
         conn=sqlite3.connect(target/"mail_accounts.db")
         try:
+            if not enabled:
+                conn.execute(
+                    "UPDATE mail_accounts SET enabled=0 WHERE id=?",
+                    (account_id,),
+                )
+                conn.commit()
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         finally:
             conn.close()
