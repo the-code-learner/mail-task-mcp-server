@@ -160,8 +160,26 @@ def _complete_native_state(root:Path)->dict:
                     "SELECT payload_ciphertext,payload_sha256 "
                     "FROM v10_core_mail_drafts"
                 ).fetchall()
+            # Validate every existing *sealed* v10 recipient and opt-out
+            # policy in the offline backup, not only draft ciphertext.
+            # The HMAC format differs: local opt-outs bind the original
+            # owner/project/account/revision to prevent cross-scope swaps.
+            sealed={}
+            for table,columns in (
+                ("v10_core_recipient_policy","rules_ciphertext,rules_hmac"),
+                ("v10_core_local_optouts","entries_ciphertext,entries_hmac"),
+            ):
+                if table in tables:
+                    sealed[table]=db.execute(
+                        "SELECT owner_id,tenant_id,account_id,generation,"
+                        +columns+" FROM "+table
+                    ).fetchall()
+                else:
+                    sealed[table]=[]
             key_file=root/_KEY
-            if records and (not key_file.is_file() or key_file.is_symlink()):
+            if (records or any(sealed.values())) and (
+                not key_file.is_file() or key_file.is_symlink()
+            ):
                 raise NativeV10PrivateBackupDenied(
                     "original native encrypted drafts key missing"
                 )
@@ -191,6 +209,61 @@ def _complete_native_state(root:Path)->dict:
                         raise NativeV10PrivateBackupDenied(
                             "native draft SHA/ciphertext integrity mismatch"
                         )
+                private_review_key=hmac.new(
+                    raw,b"postmaster-v10-private-review-key-v1",
+                    hashlib.sha256,
+                ).digest()
+                for table,domain in (
+                    ("v10_core_recipient_policy",b"explicit-recipient-policy-v1"),
+                    ("v10_core_local_optouts",b"explicit-optout-register-v1"),
+                ):
+                    for owner,tenant,account,generation,ciphertext,tag in sealed[table]:
+                        if (
+                            not isinstance(owner,str) or not owner
+                            or not isinstance(tenant,str) or not tenant
+                            or not isinstance(account,str) or not account
+                            or type(generation) is not int or generation<1
+                        ):
+                            raise NativeV10PrivateBackupDenied(
+                                "invalid original private policy identity"
+                            )
+                        try:
+                            plaintext=cipher.decrypt(bytes(ciphertext))
+                            payload=json.loads(plaintext)
+                            if not isinstance(payload,dict) or payload.get("format")!=1:
+                                raise ValueError("unrecognized sealed rule document")
+                            normalized=json.dumps(
+                                payload,sort_keys=True,ensure_ascii=False,
+                                separators=(",",":"),
+                            ).encode("utf-8")
+                            if normalized!=plaintext:
+                                raise ValueError("noncanonical sealed policy")
+                        except (InvalidToken,TypeError,ValueError,UnicodeDecodeError) as exc:
+                            raise NativeV10PrivateBackupDenied(
+                                "native sealed policy ciphertext invalid"
+                            ) from exc
+                        if table=="v10_core_local_optouts":
+                            envelope=json.dumps(
+                                {
+                                    "owner_id":owner,"tenant_id":tenant,
+                                    "account_id":account,"generation":generation,
+                                    "content_sha256":hashlib.sha256(plaintext).hexdigest(),
+                                },
+                                sort_keys=True,ensure_ascii=False,
+                                separators=(",",":"),
+                            ).encode("utf-8")
+                            data=envelope
+                        else:
+                            data=plaintext
+                        expected=hmac.new(
+                            private_review_key,
+                            b"postmaster-v10-review-v1\x00"+domain+b"\x00"+data,
+                            hashlib.sha256,
+                        ).hexdigest()
+                        if not isinstance(tag,str) or not hmac.compare_digest(expected,tag):
+                            raise NativeV10PrivateBackupDenied(
+                                "native sealed recipient/opt-out policy HMAC mismatch"
+                            )
             if "v10_original_smtp_quarantine" in tables:
                 changed=db.execute(
                     "SELECT COUNT(*) FROM v10_original_smtp_quarantine "

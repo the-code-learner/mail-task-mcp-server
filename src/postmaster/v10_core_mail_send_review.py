@@ -29,6 +29,7 @@ from .v10_core_mail_drafts import (
 )
 from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
 from .v10_core_recipient_policy import NativeV10RecipientPolicy
+from .v10_core_suppression_registry import NativeV10SuppressionRegistry
 
 _KEY=re.compile(r"[A-Za-z0-9_.:@-]{12,128}\Z")
 _REQ=re.compile(r"rev_[a-f0-9]{32}\Z")
@@ -48,6 +49,7 @@ class NativeV10MailSendReview:
         self, *,broker:PermissionBroker,drafts:NativeV10MailDrafts,
         quarantine:NativeV10LegacyMailQuarantine,caller:TrustedCaller,
         recipient_policy:NativeV10RecipientPolicy,
+        suppression_registry:NativeV10SuppressionRegistry,
     )->None:
         if (
             not isinstance(broker,PermissionBroker)
@@ -55,6 +57,10 @@ class NativeV10MailSendReview:
             or not isinstance(quarantine,NativeV10LegacyMailQuarantine)
             or not isinstance(caller,TrustedCaller)
             or not isinstance(recipient_policy,NativeV10RecipientPolicy)
+            or not isinstance(suppression_registry,NativeV10SuppressionRegistry)
+            or suppression_registry._caller!=caller
+            or suppression_registry._drafts is not drafts
+            or suppression_registry._broker is not broker
             or recipient_policy._caller!=caller
             or recipient_policy._drafts is not drafts
             or recipient_policy._broker is not broker
@@ -70,6 +76,7 @@ class NativeV10MailSendReview:
         self._drafts=drafts
         self._quarantine=quarantine
         self._recipient_policy=recipient_policy
+        self._suppression_registry=suppression_registry
         self._caller=caller
         with broker._lock,broker._connect() as db:
             db.executescript("""
@@ -118,6 +125,17 @@ class NativeV10MailSendReview:
                     "ALTER TABLE v10_mail_send_review_requests "
                     "ADD COLUMN policy_hmac TEXT NOT NULL DEFAULT ''"
                 )
+            # Existing development receipts are preserved, not re-approved.
+            if "suppression_generation" not in existing:
+                db.execute(
+                    "ALTER TABLE v10_mail_send_review_requests "
+                    "ADD COLUMN suppression_generation INTEGER NOT NULL DEFAULT 0"
+                )
+            if "suppression_hmac" not in existing:
+                db.execute(
+                    "ALTER TABLE v10_mail_send_review_requests "
+                    "ADD COLUMN suppression_hmac TEXT NOT NULL DEFAULT ''"
+                )
 
     def _check(self)->None:
         self._drafts._check()
@@ -142,8 +160,22 @@ class NativeV10MailSendReview:
             # policy are read from this SAME transaction/snapshot. A
             # host policy change makes an older review obsolete, not
             # implicitly approved or retroactively rewritten.
+            original_payload=self._drafts._load(draft)
             policy=self._recipient_policy._evaluate_in_tx(
-                db,payload=self._drafts._load(draft),
+                db,payload=original_payload,
+            )
+            suppression=self._suppression_registry._evaluate_in_tx(
+                db,payload=original_payload,
+            )
+            suppression_current=bool(
+                suppression["local_suppression_snapshot_configured"]
+                and row["suppression_generation"]==suppression["suppression_generation"]
+                and hmac.compare_digest(
+                    row["suppression_hmac"],suppression["suppression_hmac"],
+                )
+            )
+            local_suppression_clear=bool(
+                suppression_current and suppression["local_suppression_clear"]
             )
             version_current=(
                 row["policy_generation"]==policy["policy_generation"]
@@ -158,6 +190,8 @@ class NativeV10MailSendReview:
         else:
             version_current=False
             allowed=False
+            suppression_current=False
+            local_suppression_clear=False
         return {
             "request_id":row["request_id"],
             "draft_id":row["draft_id"],
@@ -171,6 +205,11 @@ class NativeV10MailSendReview:
             "recipient_policy_generation_at_review":row["policy_generation"],
             "recipient_policy_still_current":bool(version_current),
             "recipient_allowlist_check_passed":allowed,
+            "local_suppression_generation_at_review":row["suppression_generation"],
+            "local_suppression_snapshot_still_current":bool(suppression_current),
+            "local_suppression_check_passed":bool(local_suppression_clear),
+            "authoritative_optout_ingestion_complete":False,
+            "suppression_policy_verified":False,
             "all_roles_checked_including_bcc":True,
             "recipient_suppression_review_still_required":True,
             "requires_fresh_explicit_human_approval":True,
@@ -250,6 +289,9 @@ class NativeV10MailSendReview:
             policy=self._recipient_policy._evaluate_in_tx(
                 db,payload=payload,
             )
+            suppression=self._suppression_registry._evaluate_in_tx(
+                db,payload=payload,
+            )
             existing=db.execute(
                 "SELECT * FROM v10_mail_send_review_requests "
                 "WHERE owner_id=? AND tenant_id=? AND "
@@ -274,6 +316,8 @@ class NativeV10MailSendReview:
                     or row["recipient_count"]!=count
                     or row["policy_generation"]!=policy["policy_generation"]
                     or row["policy_hmac"]!=policy["policy_hmac"]
+                    or row["suppression_generation"]!=suppression["suppression_generation"]
+                    or row["suppression_hmac"]!=suppression["suppression_hmac"]
                     or row["state"]!=_NEEDS
                 ):
                     raise NativeV10MailReviewDenied(
@@ -296,14 +340,16 @@ class NativeV10MailSendReview:
                 "request_id,owner_id,tenant_id,draft_id,draft_revision,"
                 "idempotency_digest,message_commitment,preview_mime_sha256,"
                 "sender_account_id,recipient_count,state,created_unix,updated_unix,"
-                "policy_generation,policy_hmac"
-                ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "policy_generation,policy_hmac,"
+                "suppression_generation,suppression_hmac"
+                ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     rid,self._caller.principal_id,self._caller.tenant_id,
                     draft_id,expected_draft_revision,key_digest,
                     commitment,preview["mime_sha256"],payload["account_id"],
                     count,_NEEDS,now,now,
                     policy["policy_generation"],policy["policy_hmac"],
+                    suppression["suppression_generation"],suppression["suppression_hmac"],
                 ),
             )
             row=db.execute(

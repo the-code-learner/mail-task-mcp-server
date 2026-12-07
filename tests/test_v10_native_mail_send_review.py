@@ -330,7 +330,8 @@ class NativeV10NoTransportSendReviewTests(unittest.TestCase):
                     self.assertIn("postmaster_mail_send_review_cancel",names)
                     self.assertNotIn("postmaster_mail_send_approve",names)
                     self.assertNotIn("postmaster_send_email",names)
-                    self.assertEqual(len(names),22)
+                    self.assertIn("postmaster_mail_suppression_check",names)
+                    self.assertEqual(len(names),24)
                     prepared=unpack(await session.call_tool(
                         "postmaster_mail_send_review_prepare",
                         arguments={

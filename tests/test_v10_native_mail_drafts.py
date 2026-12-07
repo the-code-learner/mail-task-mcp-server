@@ -294,7 +294,8 @@ class NativeV10EncryptedMailDraftTests(unittest.TestCase):
                     await session.initialize()
                     tools=await session.list_tools()
                     names={t.name for t in tools.tools}
-                    self.assertEqual(len(names),22)
+                    self.assertIn("postmaster_mail_suppression_check",names)
+                    self.assertEqual(len(names),24)
                     for name in (
                         "postmaster_mail_draft_create",
                         "postmaster_mail_draft_list",
