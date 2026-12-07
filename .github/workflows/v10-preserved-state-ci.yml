@@ -18,6 +18,8 @@ on:
       - 'tests/test_v10_native_imap_headers.py'
       - 'src/postmaster/v10_core_host_policy_import.py'
       - 'src/postmaster/v10_core_host_optout_import.py'
+      - 'src/postmaster/v10_core_legacy_suppression_import.py'
+      - 'tests/test_v10_native_legacy_suppression_import.py'
       - 'tests/test_v10_native_host_optout_import.py'
       - 'tests/test_v10_native_host_policy_import.py'
       - 'scripts/v10_state_transition.py'
@@ -193,6 +195,10 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_host_optout_import.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_host_optout_import.py' -v
+      - name: Actual original-v9 global suppressions and event log reconciled conservatively into sealed native v10 Core
+        run: |
+          python -m py_compile src/postmaster/v10_core_legacy_suppression_import.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_legacy_suppression_import.py' -v
       - name: Combined original-credential IMAP host, local opt-outs, revision fence and private recovery (no sockets)
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_combined_mail_capabilities.py' -v

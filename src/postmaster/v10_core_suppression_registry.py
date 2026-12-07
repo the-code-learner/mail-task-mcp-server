@@ -26,6 +26,10 @@ _MAX_ENTRIES=2000
 _MAX_APPEND=100
 _EVIDENCE_REF=re.compile(r"[A-Za-z0-9_.:@/-]{8,128}\Z")
 _SOURCES=frozenset({"explicit_opt_out","manual_do_not_contact"})
+_LEGACY_SOURCES=frozenset({
+    "legacy_v9_suppress_event","legacy_v9_active_suppression",
+})
+_ALL_SOURCES=_SOURCES|_LEGACY_SOURCES
 _HMAC_DOMAIN=b"explicit-optout-register-v1"
 
 
@@ -75,7 +79,7 @@ def _canonical(items:Any,*,format_version:int=2)->dict:
             not isinstance(address,str)
             or not _ADDRESS.fullmatch(address)
             or address!=address.casefold()
-            or not isinstance(source,str) or source not in _SOURCES
+            or not isinstance(source,str) or source not in _ALL_SOURCES
             or not isinstance(proof,str) or not _EVIDENCE_REF.fullmatch(proof)
         ):
             raise NativeV10SuppressionDenied("invalid opt-out evidence provenance")
@@ -293,6 +297,131 @@ class NativeV10SuppressionRegistry:
             "added_evidence_count":len(combined)-len(original),
             "append_only":True,"smtp_send_possible":False,
             "approved_to_send":False,
+        }
+
+    def append_legacy_evidence_by_host(
+        self,*,account_id:str,evidence:list[dict],
+        expected_generation:int,authorized_operator:str,
+        operator_confirmed:bool,original_source_sha256:str,
+    )->dict:
+        """Atomically archive verified original-v9 suppression evidence.
+
+        This is NOT a public MCP tool, tenant-delegated plugin capability,
+        unsubscribe-completeness attestation or source mutation. The
+        independent trusted host importer reads the exact SHA-pinned
+        legacy global store; this method only accepts its strictly
+        bounded, independently attributable evidence.
+        """
+        self._check()
+        if (
+            operator_confirmed is not True
+            or type(expected_generation) is not int
+            or expected_generation<0
+            or authorized_operator!=self._caller.principal_id
+            or not isinstance(original_source_sha256,str)
+            or not re.fullmatch(r"[a-f0-9]{64}",original_source_sha256)
+            or not isinstance(evidence,list)
+            or len(evidence)>_MAX_ENTRIES
+        ):
+            raise NativeV10SuppressionDenied(
+                "exact original host suppression source, owner and CAS required"
+            )
+        proposed={}
+        for entry in evidence:
+            if not isinstance(entry,dict) or set(entry)!={
+                "address","source_kind","evidence_ref",
+            }:
+                raise NativeV10SuppressionDenied(
+                    "untrusted original-v9 suppression evidence"
+                )
+            address=entry["address"]
+            kind=entry["source_kind"]
+            reference=entry["evidence_ref"]
+            if (
+                not isinstance(address,str)
+                or not _ADDRESS.fullmatch(address)
+                or address!=address.casefold()
+                or not isinstance(kind,str) or kind not in _LEGACY_SOURCES
+                or not isinstance(reference,str)
+                or not _EVIDENCE_REF.fullmatch(reference)
+                or not reference.startswith("v9-")
+            ):
+                raise NativeV10SuppressionDenied(
+                    "unsupported original-v9 suppression provenance"
+                )
+            identity=(address,kind,reference)
+            if identity in proposed:
+                raise NativeV10SuppressionDenied(
+                    "duplicate original-v9 evidence would lose provenance"
+                )
+            proposed[identity]=dict(entry)
+        # Exact selected original sender is enforced before new Core writes.
+        self._drafts._reader.assert_mail_account_for_draft(account_id)
+        with self._broker._lock,self._broker._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=self._get_in_tx(db,account_id=account_id)
+            old_generation=0 if row is None else row["generation"]
+            if old_generation!=expected_generation:
+                raise NativeV10SuppressionDenied(
+                    "stale original-v9 reconciliation generation"
+                )
+            old=self._validated_row(row)["items"] if row is not None else []
+            original={
+                (x["address"],x["source_kind"],x["evidence_ref"]):x
+                for x in old
+            }
+            combined=dict(original)
+            combined.update(proposed)
+            if len(combined)>_MAX_ENTRIES:
+                raise NativeV10SuppressionDenied(
+                    "legacy evidence capacity exceeded; refuse partial import"
+                )
+            old_addresses={x["address"] for x in old}
+            delta=len(combined)-len(original)
+            if delta:
+                generation=old_generation+1
+                canonical=_canonical(list(combined.values()),format_version=2)
+                plaintext=_bytes(canonical)
+                ciphertext=self._drafts._cipher.encrypt(plaintext)
+                digest=self._tag(
+                    owner_id=self._caller.principal_id,
+                    tenant_id=self._caller.tenant_id,
+                    account_id=account_id,generation=generation,
+                    plaintext=plaintext,
+                )
+                db.execute(
+                    "INSERT INTO v10_core_local_optouts("
+                    "owner_id,tenant_id,account_id,generation,"
+                    "entries_ciphertext,entries_hmac,updated_unix"
+                    ") VALUES(?,?,?,?,?,?,?) "
+                    "ON CONFLICT(owner_id,tenant_id,account_id) DO UPDATE SET "
+                    "generation=excluded.generation,"
+                    "entries_ciphertext=excluded.entries_ciphertext,"
+                    "entries_hmac=excluded.entries_hmac,"
+                    "updated_unix=excluded.updated_unix",
+                    (
+                        self._caller.principal_id,self._caller.tenant_id,
+                        account_id,generation,ciphertext,digest,int(time.time()),
+                    ),
+                )
+            else:
+                generation=old_generation
+        return {
+            "ok":True,"account_id":account_id,
+            "original_v9_source_sha256":original_source_sha256,
+            "suppression_generation":generation,
+            "added_evidence_count":delta,
+            "added_block_count":len(
+                {x["address"] for x in combined.values()}-old_addresses
+            ),
+            "all_staged_original_v9_rows_intact":True,
+            "instance_global_legacy_suppressions_not_account_scoped":True,
+            "authoritative_optout_ingestion_complete":False,
+            "suppression_policy_verified":False,
+            "recipient_authorization_complete":False,
+            "append_only":True,
+            "approved_to_send":False,"smtp_send_possible":False,
+            "live_cutover_authorized":False,
         }
 
     def _evaluate_in_tx(self,db:sqlite3.Connection,*,payload:dict)->dict:
