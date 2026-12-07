@@ -12,6 +12,7 @@ on:
       - 'src/postmaster/v10_core_recipient_policy.py'
       - 'src/postmaster/v10_core_suppression_registry.py'
       - 'tests/test_v10_native_suppression_registry.py'
+      - 'tests/test_v10_native_combined_mail_capabilities.py'
       - 'tests/test_v10_native_recipient_policy.py'
       - 'src/postmaster/v10_core_imap_headers.py'
       - 'tests/test_v10_native_imap_headers.py'
@@ -186,6 +187,9 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_suppression_registry.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_suppression_registry.py' -v
+      - name: Combined original-credential IMAP host, local opt-outs, revision fence and private recovery (no sockets)
+        run: |
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_combined_mail_capabilities.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
