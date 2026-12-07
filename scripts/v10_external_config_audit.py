@@ -43,7 +43,11 @@ def _expected_migrated_setting(key: str, old: bytes) -> bytes:
     legacy-code. All other application settings must be byte-identical.
     """
     from v10_state_path_audit import expected_migrated_setting
-    return expected_migrated_setting(key, old)
+    from v10_state_transition import V10StageDenied
+    try:
+        return expected_migrated_setting(key, old)
+    except V10StageDenied as exc:
+        raise V10ExternalConfigDenied("legacy state remapping invalid") from exc
 
 
 def read_private_env_values(path: Path) -> dict[str, bytes]:

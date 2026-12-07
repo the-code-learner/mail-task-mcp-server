@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import json
+import sqlite3
 import sys
 import unittest
 
@@ -27,7 +28,9 @@ class CustomLegacyStatePathAudit(unittest.TestCase):
         self.code=self.root/"code"
         self.data.mkdir()
         (self.data/"custom").mkdir()
-        (self.data/"custom"/"unknown-state.db").write_bytes(b"fixture database path bytes")
+        with sqlite3.connect(self.data/"custom"/"unknown-state.db") as db:
+            db.execute("CREATE TABLE verified_history (id INTEGER PRIMARY KEY, note TEXT)")
+            db.execute("INSERT INTO verified_history(note) VALUES ('preserved')")
         self.code.mkdir()
         (self.code/"state").mkdir()
         (self.code/"state"/"secrets.key").write_bytes(b"private archived code secret")
