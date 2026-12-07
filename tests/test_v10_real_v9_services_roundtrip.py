@@ -49,7 +49,11 @@ def _no_network():
         patch("smtplib.SMTP_SSL",side_effect=forbidden),
         patch("imaplib.IMAP4",side_effect=forbidden),
         patch("imaplib.IMAP4_SSL",side_effect=forbidden),
-        patch.dict(os.environ,{},clear=True),
+        # A harmless synthetic URL is mandatory for the original v9
+        # analytics.status() API; this does NOT open any outbound socket.
+        patch.dict(os.environ,{
+            "PUBLIC_EMAIL_BASE_URL":"https://postmaster-ci.example.invalid",
+        },clear=True),
     ):
         yield
 

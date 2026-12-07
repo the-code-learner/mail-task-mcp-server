@@ -24,3 +24,7 @@ service APIs and current v9 first-boot datastore behavior, NOT the future
 v10 service/plugin Core. It is not approval for a live cutover, a deployed
 container bootstrap, an old-credential sign-in, or a runnable v10 release.
 Separate actual v10 OCI and complete Portainer acceptance are still required.
+The original v9 `EmailAnalyticsStore.status()` requires an explicit
+`PUBLIC_EMAIL_BASE_URL` even in the absence of real tracking campaigns.
+The fixture supplies a synthetic `.invalid` URL while blocking all network
+sockets; no real recipient or domain configuration is required.
