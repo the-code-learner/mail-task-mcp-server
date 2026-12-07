@@ -168,3 +168,28 @@ test('anonymous/invalid owner has no Kaggle request',async()=>{
   KAGGLE_API_TOKEN:SECRET,KAGGLE_USERNAME:'other'
  }),/kaggle-credential-or-owner-not-configured/);
 });
+
+test('unrecognized provider storage reports ONLY URL hostname/scheme, never signed query',async()=>{
+ const writes=[];
+ const db={prepare(sql) {return {
+  bind(...args){return {
+   async first(){return {proof_id:ID,owner:'itsameeee',kernel_slug:KERNEL,
+      source_sha:SHA,report_name:FILE,state:'WAITING',last_checked_ms:null};},
+   async run(){writes.push({sql,args});return {success:true,meta:{changes:1}};}
+  }}
+ }}};
+ const signed='https://secure-output.example.com/secret/report.json?X-Goog-Signature=PRIVATE_SENTINEL&Token=DO_NOT_LOG';
+ const fetchFn=async url=>url.endsWith('GetKernelSessionStatus')
+   ?asResponse({status:'COMPLETE'}):
+    asResponse({files:[{fileName:FILE,url:signed}]});
+ const r=await pollExistingKaggleEp2({...env,JOBS_DB:db},{fetchFn,now:1796653000123});
+ assert.equal(r.state,'UNKNOWN');
+ assert.equal(r.error_code,'unapproved-provider-output-url');
+ assert.equal(r.safe_output_host,'secure-output.example.com');
+ assert.equal(r.safe_output_scheme,'https');
+ assert.ok(writes[1].sql.includes('last_output_host=?'));
+ assert.equal(writes[1].args[2],'secure-output.example.com');
+ assert.equal(writes[1].args[3],'https');
+ assert.equal(JSON.stringify(writes).includes('PRIVATE_SENTINEL'),false);
+ assert.equal(JSON.stringify(r).includes('DO_NOT_LOG'),false);
+});
