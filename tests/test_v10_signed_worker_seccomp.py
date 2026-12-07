@@ -48,8 +48,11 @@ class RealSignedRunnerSeccompTests(unittest.TestCase):
     def test_signed_worker_applies_filter_before_guest_wasm_read(self):
         path=Path(__file__).parents[1]/"plugin-runner/src/main.rs"
         src=path.read_text()
-        block=src[src.index("fn external_worker_os_limits()"):
-                  src.index("#[cfg(not(target_os = \"linux\"))]")]
+        # Other cfg(not(linux)) guards can legitimately precede this
+        # function. Bound the policy scan relative to its own declaration.
+        start=src.index("fn external_worker_os_limits()")
+        end=src.index('#[cfg(not(target_os = "linux"))]',start)
+        block=src[start:end]
         self.assertLess(block.index("PR_SET_NO_NEW_PRIVS"),
                         block.index("install_signed_worker_filter()"))
         running=src[src.index("fn serve_external_signed_wasm("):
