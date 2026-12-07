@@ -11,6 +11,7 @@ use wasmtime::{Error, Result};
 
 mod seccomp_v10;
 mod fd_guard_v10;
+mod parent_liveness_v10;
 mod namespaces_v10;
 mod landlock_v10;
 
@@ -146,6 +147,10 @@ fn serve_external_signed_wasm(
     if count < 1 || count > 16 {
         return Err(Error::msg("external signed IPC connection budget exceeded"));
     }
+    // Bind to the original Core process, arm kernel-enforced SIGKILL on its
+    // death and close the fork/exec -> parent-reparent race BEFORE touching
+    // untrusted signed plugin bytes or creating IPC listeners.
+    let verified_core_parent = parent_liveness_v10::arm_core_parent_from_host()?;
     // Reject unexpected inherited Core descriptors while /proc is still
     // available. The only approved descriptors are stdin WASM pipe, stdout
     // /dev/null and supervised stderr; the scan must precede guest bytes.
@@ -157,6 +162,9 @@ fn serve_external_signed_wasm(
     // Core-chosen Landlock exception only for its private Unix IPC path.
     // No guest component bytes have entered Rust yet.
     landlock_v10::enforce_if_requested(Path::new(socket))?;
+    // User namespaces or a future OS policy must never silently clear the
+    // original kernel PDEATHSIG. Revalidate it immediately before WASM input.
+    parent_liveness_v10::assert_parent_still_armed(verified_core_parent)?;
     // The verified WASM component bytes arrive on a bounded anonymous pipe
     // owned by Core; do NOT load from a filesystem path after verification.
     let mut input = Vec::new();
@@ -237,6 +245,28 @@ async fn main() -> Result<()> {
                     },
                 }));
             }
+            Ok(())
+        }
+        [cmd] if cmd == "--parent-death-policy-probe" => {
+            development_opt_in()?;
+            let parent = parent_liveness_v10::arm_core_parent_from_host()?;
+            parent_liveness_v10::assert_parent_still_armed(parent)?;
+            println!("{}", serde_json::json!({
+                "kernel_parent_death_signal":libc::SIGKILL,
+                "parent_pid_checked":true,
+            }));
+            Ok(())
+        }
+        [cmd] if cmd == "--parent-death-hold-probe" => {
+            development_opt_in()?;
+            let parent = parent_liveness_v10::arm_core_parent_from_host()?;
+            parent_liveness_v10::assert_parent_still_armed(parent)?;
+            println!("{}", serde_json::json!({"armed":true}));
+            io::stdout().flush()?;
+            // Isolated CI test only; no guest bytes, socket or network.
+            // If the original parent exits, the kernel must kill this child
+            // long before the bounded hold completes.
+            std::thread::sleep(std::time::Duration::from_secs(12));
             Ok(())
         }
         [cmd] if cmd == "--inherited-fd-policy-probe" => {

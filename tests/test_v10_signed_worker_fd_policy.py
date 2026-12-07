@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import select
+import signal
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -27,6 +30,7 @@ class StaticInheritedFDContract(unittest.TestCase):
         self.assertIn("stdin=subprocess.PIPE", src)
         self.assertIn("stdout=subprocess.DEVNULL", src)
         self.assertIn("stderr=subprocess.PIPE", src)
+        self.assertIn('env["POSTMASTER_V10_CORE_PARENT_PID"] = str(os.getpid())', src)
         self.assertIn('env = {"POSTMASTER_V10_DEV_ONLY":"1", "LANG":"C.UTF-8"}', src)
 
     def test_guest_bytes_never_precede_inherited_fd_guard(self):
@@ -36,6 +40,14 @@ class StaticInheritedFDContract(unittest.TestCase):
                       src.index("#[tokio::main")]
         self.assertLess(
             running.index("fd_guard_v10::require_clean_inherited_fds()?"),
+            running.index("io::stdin()"),
+        )
+        self.assertLess(
+            running.index("parent_liveness_v10::arm_core_parent_from_host()?"),
+            running.index("fd_guard_v10::require_clean_inherited_fds()?"),
+        )
+        self.assertLess(
+            running.index("parent_liveness_v10::assert_parent_still_armed"),
             running.index("io::stdin()"),
         )
 
@@ -67,6 +79,85 @@ class RealInheritedFDGuard(unittest.TestCase):
             os.close(write_fd)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(b'"inherited_stdio_only":true', result.stdout)
+
+
+@unittest.skipUnless(HAS_RUNNER, "requires actual compiled Linux signed Runner")
+class RealCoreParentDeathSignal(unittest.TestCase):
+    def _probe(self, marker):
+        env = {"POSTMASTER_V10_DEV_ONLY":"1", "LANG":"C.UTF-8"}
+        if marker is not None:
+            env["POSTMASTER_V10_CORE_PARENT_PID"] = marker
+        return subprocess.run(
+            [RUNNER, "--parent-death-policy-probe"], env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=12,
+            check=False,
+        )
+
+    def test_exact_host_parent_pid_arms_verified_sigkill(self):
+        outcome = self._probe(str(os.getpid()))
+        self.assertEqual(outcome.returncode, 0,
+                         outcome.stderr.decode(errors="replace"))
+        self.assertEqual(json.loads(outcome.stdout), {
+            "kernel_parent_death_signal": signal.SIGKILL,
+            "parent_pid_checked": True,
+        })
+
+    def test_missing_stale_noncanonical_or_forged_pid_is_denied(self):
+        for marker in (None, "", "1", "0", str(os.getpid()+1),
+                       "0"+str(os.getpid()), "+3", "-5", "other"):
+            with self.subTest(marker=marker):
+                outcome = self._probe(marker)
+                self.assertNotEqual(outcome.returncode, 0)
+                self.assertNotIn(b'"parent_pid_checked":true', outcome.stdout)
+
+    def test_kernel_kills_original_runner_when_core_process_exits(self):
+        if not Path("/proc/self/stat").is_file():
+            self.skipTest("Linux procfs process liveness unavailable")
+        # A separate Python Core simulation starts and arms the genuine
+        # Rust process; its NORMAL exit must trigger kernel PDEATHSIG.
+        # The process is NOT allowed to wait out the Runner's 12 s hold.
+        parent_script = (
+            "import json,os,select,subprocess,sys\n"
+            "env={'POSTMASTER_V10_DEV_ONLY':'1','LANG':'C.UTF-8',"
+            "'POSTMASTER_V10_CORE_PARENT_PID':str(os.getpid())}\n"
+            "p=subprocess.Popen([sys.argv[1],'--parent-death-hold-probe'],"
+            "env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,"
+            "stderr=subprocess.DEVNULL)\n"
+            "if not select.select([p.stdout],[],[],5)[0]:\n"
+            " p.kill();sys.exit(7)\n"
+            "data=json.loads(p.stdout.readline())\n"
+            "if data != {'armed':True}:\n"
+            " p.kill();sys.exit(8)\n"
+            "print(json.dumps({'pid':p.pid,'armed':True}),flush=True)\n"
+        )
+        parent = subprocess.run(
+            [sys.executable, "-c", parent_script, RUNNER],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=9,
+            check=False,
+        )
+        self.assertEqual(parent.returncode, 0,
+                         parent.stderr.decode(errors="replace"))
+        proof = json.loads(parent.stdout)
+        self.assertTrue(proof["armed"])
+        pid = proof["pid"]
+        def terminated():
+            try:
+                status = Path(f"/proc/{pid}/stat").read_text()
+            except FileNotFoundError:
+                return True
+            return status.rsplit(") ", 1)[-1].startswith(("Z", "X"))
+        try:
+            until = time.monotonic() + 3
+            while time.monotonic() < until and not terminated():
+                time.sleep(.025)
+            self.assertTrue(terminated(),
+                            "signed Runner survived the original Core's exit")
+        finally:
+            if not terminated():
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 if __name__ == "__main__":

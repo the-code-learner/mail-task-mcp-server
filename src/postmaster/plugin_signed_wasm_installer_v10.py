@@ -203,6 +203,11 @@ class CoreSignedExternalRunnerLauncher:
         # Never pass the Core host environment (SMTP/API keys, tokens, etc.)
         # into the Rust plugin worker. No guest WASI environment is exposed.
         env = {"POSTMASTER_V10_DEV_ONLY":"1", "LANG":"C.UTF-8"}
+        # The actual trusted Core PID is pinned before the child reads
+        # component bytes. Rust independently checks getppid(), arms
+        # PR_SET_PDEATHSIG(SIGKILL), and rechecks after namespace setup.
+        # Neither the signed archive nor any guest WIT argument can set it.
+        env["POSTMASTER_V10_CORE_PARENT_PID"] = str(os.getpid())
         if self._require_network_namespace:
             # This exact marker is set only by trusted Core host policy.
             # Rust enters private user/network/IPC/UTS namespaces BEFORE
