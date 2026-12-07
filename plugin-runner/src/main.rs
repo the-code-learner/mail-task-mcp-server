@@ -276,8 +276,35 @@ async fn main() -> Result<()> {
                     libc::syscall(libc::SYS_clone3, std::ptr::null::<u8>(), 0_usize)
                 };
                 let clone3_errno = std::io::Error::last_os_error().raw_os_error();
+                // A pointer-free probe is sufficient: the filter must
+                // reject the syscall BEFORE the kernel validates arguments.
+                // No ring or cross-process fd is created by these checks.
+                let ring = unsafe {
+                    libc::syscall(libc::SYS_io_uring_setup, 0_u32,
+                                  std::ptr::null::<u8>())
+                };
+                let ring_errno = std::io::Error::last_os_error().raw_os_error();
+                let ring_enter = unsafe {
+                    libc::syscall(libc::SYS_io_uring_enter, -1_i32,
+                                  0_u32, 0_u32, 0_u32,
+                                  std::ptr::null::<u8>(), 0_usize)
+                };
+                let ring_enter_errno = std::io::Error::last_os_error().raw_os_error();
+                let ring_register = unsafe {
+                    libc::syscall(libc::SYS_io_uring_register, -1_i32,
+                                  0_u32, std::ptr::null::<u8>(), 0_u32)
+                };
+                let ring_register_errno = std::io::Error::last_os_error().raw_os_error();
+                let pidfd = unsafe {
+                    libc::syscall(libc::SYS_pidfd_getfd, -1_i32, -1_i32, 0_u32)
+                };
+                let pidfd_errno = std::io::Error::last_os_error().raw_os_error();
                 println!("{}",serde_json::json!({
                     "seccomp_mode":unsafe {libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)},
+                    "io_uring_setup_denied":ring == -1 && ring_errno == Some(libc::EPERM),
+                    "io_uring_enter_denied":ring_enter == -1 && ring_enter_errno == Some(libc::EPERM),
+                    "io_uring_register_denied":ring_register == -1 && ring_register_errno == Some(libc::EPERM),
+                    "pidfd_getfd_denied":pidfd == -1 && pidfd_errno == Some(libc::EPERM),
                     "ipv4_socket_denied":tcp == -1 && tcp_errno == Some(libc::EPERM),
                     "unix_socket_allowed":unix >= 0,
                     "execve_denied":executed == -1 && exec_errno == Some(libc::EPERM),

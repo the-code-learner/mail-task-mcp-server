@@ -69,6 +69,13 @@ mod native {
             libc::SYS_setns, libc::SYS_bpf, libc::SYS_perf_event_open,
             libc::SYS_keyctl, libc::SYS_process_vm_readv,
             libc::SYS_process_vm_writev, libc::SYS_open_by_handle_at,
+            // A preexisting io_uring fd can submit kernel work that bypasses
+            // this syscall-entry BPF policy. No async kernel ring is required
+            // for the original signed Wasmtime guest/AF_UNIX worker.
+            libc::SYS_io_uring_setup, libc::SYS_io_uring_enter,
+            libc::SYS_io_uring_register,
+            // Prevent obtaining other-process descriptors using a pidfd.
+            libc::SYS_pidfd_getfd,
         ] {
             deny_syscall(&mut f, nr);
         }
@@ -176,8 +183,12 @@ mod native {
         #[test]
         fn forbidden_syscalls_are_returned_as_errno_not_allowed() {
             let f = program();
-            for nr in [libc::SYS_execve, libc::SYS_mount, libc::SYS_ptrace,
-                       libc::SYS_connect] {
+            for nr in [
+                libc::SYS_execve, libc::SYS_mount, libc::SYS_ptrace,
+                libc::SYS_connect, libc::SYS_io_uring_setup,
+                libc::SYS_io_uring_enter, libc::SYS_io_uring_register,
+                libc::SYS_pidfd_getfd,
+            ] {
                 assert!(f.windows(2).any(|p| p[0].k == nr as u32
                     && p[0].code == JMP_JEQ_K && p[1].k == DENY));
             }
