@@ -215,6 +215,7 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
                     names={t.name for t in tools.tools}
                     self.assertEqual(names,{
                         "postmaster_core_status",
+                        "postmaster_legacy_mail_handoff",
                         "postmaster_files_list",
                         "postmaster_file_read_text",
                         "postmaster_scheduler_list",

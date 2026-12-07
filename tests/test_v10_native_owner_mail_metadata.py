@@ -162,7 +162,7 @@ class NativeV10OwnerOptinMailTests(unittest.TestCase):
                     await session.initialize()
                     tools=await session.list_tools()
                     names={t.name for t in tools.tools}
-                    self.assertEqual(len(names),16)
+                    self.assertEqual(len(names),17)
                     self.assertIn("postmaster_mail_accounts_list",names)
                     self.assertIn("postmaster_tracking_summary",names)
                     a=await session.call_tool(
