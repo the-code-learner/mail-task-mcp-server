@@ -11,6 +11,8 @@ on:
       - 'tests/test_v10_cutover_audit.py'
       - 'scripts/v10_external_config_audit.py'
       - 'tests/test_v10_external_config_audit.py'
+      - 'scripts/v10_install_preflight.py'
+      - 'tests/test_v10_install_preflight.py'
       - '.github/workflows/v10-preserved-state-ci.yml'
   workflow_dispatch:
 
@@ -43,3 +45,7 @@ jobs:
         run: |
           python -m py_compile scripts/v10_external_config_audit.py
           python -m unittest discover -s tests -p 'test_v10_external_config_audit.py' -v
+      - name: All-or-nothing original-state and new-install combined gate
+        run: |
+          python -m py_compile scripts/v10_install_preflight.py
+          python -m unittest discover -s tests -p 'test_v10_install_preflight.py' -v

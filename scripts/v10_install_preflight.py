@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Single fail-closed read-only v10 installation readiness audit.
+
+Both origins (fresh and prior-version migration) use a shared entrypoint so
+the future deployment controller cannot accidentally skip one of the source,
+OS UID, data, environment or no-downgrade checks. This is candidate TEST
+admission only; there is NO live cutover approval or Docker/Portainer action.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from v10_cutover_audit import (
+    V10DataAuditDenied, audit_upgrade, audit_fresh,
+)
+from v10_external_config_audit import (
+    V10ExternalConfigDenied, audit_fresh_environment,
+    compare_legacy_environment, read_private_env_values,
+)
+from v10_state_transition import V10StageDenied
+
+
+def preflight_fresh(
+    *, staged: Path, candidate_environment: Path,
+    runtime_uid: int,
+) -> dict:
+    """Only explicit fresh-mode stages accepted; no phantom old data."""
+    data = audit_fresh(staged, runtime_uid=runtime_uid)
+    configuration = audit_fresh_environment(
+        read_private_env_values(candidate_environment),
+    )
+    if data["install_mode"] != "fresh" or configuration["mode"] != "fresh":
+        raise V10StageDenied("fresh installation origin mismatch")
+    return {
+        "ok":True,"installation_origin":"fresh",
+        "stage_integrity":True,
+        "runtime_owner_access":data["nonroot_runtime_posix_owner_access_verified"],
+        "external_configuration_format_validated":configuration["ok"],
+        "candidate_test_only":True,
+        "must_run_real_v10_runtime_test":True,
+        "live_cutover_authorized":False,
+    }
+
+
+def preflight_upgrade(
+    *, staged: Path, original_backup: Path,
+    pinned_manifest_sha256: str, old_environment: Path,
+    candidate_environment: Path, runtime_uid: int,
+) -> dict:
+    """One read-only acceptance gate for volume state AND external settings."""
+    data = audit_upgrade(
+        original_backup,staged,
+        expected_manifest_sha256=pinned_manifest_sha256,
+        runtime_uid=runtime_uid,
+    )
+    settings = compare_legacy_environment(
+        read_private_env_values(old_environment),
+        read_private_env_values(candidate_environment),
+    )
+    if (
+        data["install_mode"]!="upgrade" or settings["mode"]!="upgrade"
+        or not data["sqlite_full_content_matches"]
+        or not data["nonroot_runtime_posix_owner_access_verified"]
+        or not settings["original_stack_config_values_match"]
+    ):
+        raise V10DataAuditDenied("v10 upgrade required evidence incomplete")
+    return {
+        "ok":True,"installation_origin":"prior-version-upgrade",
+        "staged_data_and_legacy_code_verified":True,
+        "sqlite_original_content_verified":data["sqlite_full_content_matches"],
+        "sqlite_databases":data["sqlite_databases"],
+        "decrypted_account_tokens":data["encrypted_account_tokens_verified"],
+        "referenced_stored_files_verified":data["stored_files_verified"],
+        "runtime_owner_access":data["nonroot_runtime_posix_owner_access_verified"],
+        "external_application_environment_values_preserved":settings[
+            "original_stack_config_values_match"
+        ],
+        "requires_external_secret_mount_audit":True,
+        "requires_real_v10_runtime_test":True,
+        "requires_scheduler_send_idempotency_test":True,
+        "requires_portainer_cutover_and_rollback_proof":True,
+        "candidate_test_only":True,
+        # No CLI flag can change this. Activation belongs to a separately
+        # reviewed image/controller and explicit original owner approval.
+        "live_cutover_authorized":False,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser=argparse.ArgumentParser(description=__doc__)
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fresh",action="store_true")
+    mode.add_argument("--upgrade",action="store_true")
+    parser.add_argument("--staged",required=True,type=Path)
+    parser.add_argument("--candidate-env",required=True,type=Path)
+    parser.add_argument("--runtime-uid",required=True,type=int)
+    parser.add_argument("--original-backup",type=Path)
+    parser.add_argument("--backup-manifest-sha256")
+    parser.add_argument("--old-private-env",type=Path)
+    args=parser.parse_args(argv)
+    try:
+        if args.fresh:
+            if (
+                args.original_backup is not None
+                or args.backup_manifest_sha256 is not None
+                or args.old_private_env is not None
+            ):
+                raise V10StageDenied("fresh setup cannot silently load v9 state")
+            report=preflight_fresh(
+                staged=args.staged,candidate_environment=args.candidate_env,
+                runtime_uid=args.runtime_uid,
+            )
+        else:
+            if (
+                args.original_backup is None
+                or args.backup_manifest_sha256 is None
+                or args.old_private_env is None
+            ):
+                raise V10StageDenied("complete old state and private stack config required")
+            report=preflight_upgrade(
+                staged=args.staged,original_backup=args.original_backup,
+                pinned_manifest_sha256=args.backup_manifest_sha256,
+                old_environment=args.old_private_env,
+                candidate_environment=args.candidate_env,
+                runtime_uid=args.runtime_uid,
+            )
+        print(json.dumps(report,sort_keys=True))
+        return 0
+    except (V10StageDenied,V10ExternalConfigDenied,OSError,ValueError,TypeError) as exc:
+        # Never disclose paths, account IDs, SQL rows, emails or credentials.
+        print(json.dumps({
+            "ok":False,"error_type":type(exc).__name__,
+            "message":"v10 origin or data-preservation preflight denied",
+            "live_cutover_authorized":False,
+        },sort_keys=True))
+        return 2
+
+
+if __name__=="__main__":
+    sys.exit(main())
