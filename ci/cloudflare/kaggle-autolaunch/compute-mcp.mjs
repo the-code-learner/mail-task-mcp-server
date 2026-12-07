@@ -339,7 +339,24 @@ export async function pollComputeKaggleJobs(env,{fetchFn=fetch,now=Date.now()}={
         signal:AbortSignal.timeout(15000),
       });
       if(!r.ok)continue;
-      const status=(await r.json()).status;
+      const providerResponse=await r.json();
+      const status=providerResponse?.status;
+      // No Kaggle credentials or arbitrary response values are saved: only
+      // an allowlisted status string or bounded structural diagnostic.
+      const observed=(typeof status==='string' &&
+        /^[a-zA-Z0-9._ -]{1,120}$/.test(status))
+        ? status : (status===undefined||status===null
+            ? 'MISSING_STATUS_KEYS_'+Object.keys(
+                providerResponse && typeof providerResponse==='object'
+                ? providerResponse : {}).filter(k=>/^[a-zA-Z0-9_]{1,24}$/.test(k))
+                  .slice(0,8).join('_').slice(0,100)
+            : 'NONSTRING_STATUS_'+typeof status);
+      await db.prepare(
+        'INSERT INTO compute_kaggle_provider_observations '+
+        '(job_id,normalized_hint,observed_type,checked_ms) VALUES (?,?,?,?) '+
+        'ON CONFLICT(job_id) DO UPDATE SET normalized_hint=excluded.normalized_hint,'+
+        'observed_type=excluded.observed_type,checked_ms=excluded.checked_ms'
+      ).bind(entry.job_id,observed.slice(0,120),typeof status,now).run();
       // Kaggle returns either bare statuses or KernelWorkerStatus-prefixed
       // enum strings. The old exact-only comparison could leave a terminal
       // T4 job stuck SUBMITTED forever with no checked evidence.
