@@ -39,3 +39,20 @@ development Core, no true kernel-enforced plugin isolation under
 Portainer was demonstrated (#136), no live upgrade/rollback is run.
 Existing v9 YAML, updater and production persistent volumes stay
 unchanged. This is a real native Core container first-boot proof only.
+
+## Real Docker test of copy-only target UID 10001
+
+The same no-publish CI now starts a separate one-shot root process
+with all original inputs mounted read-only and ONLY a new empty
+destination writable. Capabilities are limited to CHOWN, FOWNER
+and DAC_OVERRIDE, with no network or Docker socket and
+no-new-privileges. It verifies every migrated byte, mode, xattr,
+SQLite row and symlink before/after reowning the NEW copy.
+
+A second, unprivileged container runs at the image default UID 10001
+and proves that the new dataset has matching ownership and readable
+directories, files, keys and databases. Reusing the existing target
+is refused. The original v9 backup is re-verified untouched.
+
+CI restores ownership ONLY on its ephemeral test output for cleanup;
+no production volume or original staging file is chowned.

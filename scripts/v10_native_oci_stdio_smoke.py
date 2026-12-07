@@ -153,6 +153,97 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
             }
 
 
+def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
+    """One privileged Docker-only copier; read-only originals and new output."""
+    source=fixture.stage
+    backup=fixture.original.backup
+    pin=fixture.original.pin
+    parent=fixture.original.root/"throwaway-reowned-candidate"
+    parent.mkdir(mode=0o700)
+    ready=parent/"runtime-ready"
+    base=[
+        "docker","run","--rm","--network=none","--read-only",
+        "--security-opt=no-new-privileges",
+        "--cap-drop=ALL","--cap-add=CHOWN","--cap-add=FOWNER",
+        "--cap-add=DAC_OVERRIDE","--user","0:0",
+        "--mount",f"type=bind,src={source},dst=/original-v10-stage,readonly",
+        "--mount",f"type=bind,src={backup},dst=/original-v9-backup,readonly",
+        "--mount",f"type=bind,src={parent},dst=/new-target-only",
+        "--entrypoint","python",image,
+        "/app/scripts/v10_uid_reowner.py",
+        "--upgrade",
+        "--source-stage","/original-v10-stage",
+        "--destination","/new-target-only/runtime-ready",
+        "--backup","/original-v9-backup",
+        "--manifest-sha256",pin,
+        "--target-uid","10001","--target-gid","10001",
+    ]
+    try:
+        job=subprocess.run(
+            base,capture_output=True,text=True,timeout=120,check=False,
+        )
+        if job.returncode!=0:
+            raise AssertionError(
+                "real Docker root-only copied UID mapping refused stage"
+            )
+        report=json.loads(job.stdout)
+        if (
+            report.get("ok") is not True
+            or report.get("source_stage_unchanged") is not True
+            or report.get("live_cutover_authorized") is not False
+        ):
+            raise AssertionError("copied UID mapping did not preserve original provenance")
+        if not ready.is_dir():
+            raise AssertionError("separate mapped candidate directory not created")
+        if ready.stat().st_uid!=10001:
+            raise AssertionError("new runtime copy must be owned by default UID 10001")
+        script=(
+            "import os,sys,pathlib;"
+            "sys.path.insert(0,'/app/scripts');"
+            "from v10_cutover_audit import audit_runtime_identity;"
+            "r=audit_runtime_identity(pathlib.Path('/candidate/data'),runtime_uid=10001);"
+            "assert os.geteuid()==10001;"
+            "assert r['nonroot_runtime_posix_owner_access_verified'] is True;"
+            "print('default OCI UID10001 owns original copied data')"
+        )
+        test=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--mount",f"type=bind,src={ready},dst=/candidate,readonly",
+            "--entrypoint","python",image,"-c",script,
+        ],capture_output=True,text=True,timeout=90,check=False)
+        if test.returncode!=0:
+            raise AssertionError("real default nonroot runtime cannot read verified copy")
+        duplicate=subprocess.run(
+            base,capture_output=True,text=True,timeout=90,check=False,
+        )
+        if duplicate.returncode==0:
+            raise AssertionError("UID mapper overwrote existing runtime candidate")
+        if verify_backup(backup).get("ok") is not True:
+            raise AssertionError("original v9 snapshot changed during privileged test")
+        return {
+            "copied_owner_uid":10001,
+            "original_v9_snapshot_untouched":True,
+            "live_old_volumes_ever_chowned":False,
+            "target_readable_by_default_oci_uid":True,
+            "existing_candidate_reuse_denied":True,
+            "live_cutover_authorized":False,
+        }
+    finally:
+        # Cleanup confined ONLY to CI disposable parent, not v9 volume.
+        # UID10001 files cannot be removed by host CI UID1001 without
+        # an ephemeral-test-only owner restoration.
+        if ready.exists():
+            if parent.resolve().parent!=fixture.original.root.resolve():
+                raise AssertionError("unsafe CI cleanup target")
+            cleanup=subprocess.run([
+                "sudo","-n","chown","-R",
+                f"{os.geteuid()}:{os.getegid()}",str(parent),
+            ],capture_output=True,text=True,timeout=45,check=False)
+            if cleanup.returncode!=0:
+                raise AssertionError("disposable CI temp copy cleanup failed")
+
+
 def _candidate_env(path:Path)->None:
     path.write_text("TZ=Europe/Rome\nENABLE_SEND=false\n",encoding="utf-8")
     path.chmod(0o600)
@@ -196,6 +287,9 @@ def main(argv:list[str]|None=None)->int:
             raise AssertionError("original nonroot v10 Core broker state not persisted")
         if (s1/"authority.sqlite").stat().st_uid!=os.geteuid():
             raise AssertionError("Core broker created under incorrect UID")
+        mapped=_prove_copy_only_oci_uid_mapping(
+            image=a.image,fixture=fixture,
+        )
         if verify_backup(fixture.original.backup).get("ok") is not True:
             raise AssertionError("original backup changed in OCI smoke")
         if assert_v9_source_matches_snapshot(
@@ -208,6 +302,7 @@ def main(argv:list[str]|None=None)->int:
         print(json.dumps({
             "ok":True,"tests":[fresh_result,upgrade_result],
             "actual_mcp_protocol":True,
+            "copy_only_uid_mapping":mapped,
             "original_v9_state_unchanged":True,
             "network_mode":"none","v9_runtime_imports":False,
             "candidate_test_only":True,
