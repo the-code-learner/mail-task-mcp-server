@@ -29,3 +29,24 @@ this audit still produces live_cutover_authorized=false. Final release
 requires a host-controlled and revocable old-v9 writer freeze through
 the full cutover, a trusted deployment controller, pinned image/build
 provenance and real plugin kernel isolation (#136).
+
+## End-to-end default OCI UID 10001 legacy upgrade
+
+CI now runs a second restricted one-shot Docker converter with the
+original complete v9 backup, independently reconstructed rollback and
+old/candidate private example environment mounted READ-ONLY. It makes
+a separate fully verified private proof bundle owned by UID 10001,
+including a new, empty private Core authority directory.
+
+An entirely new MCP client invocation then starts the original native
+v10 Core image at its BAKED DEFAULT USER 10001 (no user override),
+mounts the UID-mapped new data, new copied backup, rollback and
+private env all READ-ONLY, and uses the separate Core-owned writable
+security ledger. The SDK performs initialize/tools/list/tools/call,
+validates retained v9 queued email count, confirms no SMTP or external
+plugin execution and demands origin+rollback evidence. This proves
+actual native v10 Core startup for copied previous-user data using
+the default nonroot runtime UID, not just a filesystem access check.
+
+All source legacy volumes and private external settings are unchanged.
+CI cleanup reowns only its disposable destination trees.
