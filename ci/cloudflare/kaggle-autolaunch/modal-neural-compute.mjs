@@ -131,6 +131,8 @@ const CLAIM_SQL=[
  " WHERE state IN ('RESERVED','SUBMITTED','RUNNING','UNCERTAIN'))=0",
  "AND (SELECT COUNT(*) FROM compute_modal_neural_jobs",
  " WHERE state IN ('RESERVED','SUBMITTED','RUNNING','UNCERTAIN'))=0",
+ "AND (SELECT COUNT(*) FROM compute_modal_workbench_jobs",
+ " WHERE state IN ('RESERVED','SUBMITTED','RUNNING','UNCERTAIN'))=0",
  "AND EXISTS (SELECT 1 FROM compute_modal_neural_apps AS g",
  " JOIN compute_modal_workspaces AS a ON a.alias=g.alias",
  " WHERE g.alias='modal-secondary' AND g.enabled=1 AND g.verified=1",
@@ -143,7 +145,9 @@ const CLAIM_SQL=[
  " (SELECT COALESCE(SUM(reserve_cost_cents),0) FROM compute_modal_gpu_jobs AS h",
  "  WHERE h.workspace_alias='modal-secondary' AND h.cycle=?) +",
  " (SELECT COALESCE(SUM(reserve_cost_cents),0) FROM compute_modal_neural_jobs AS n",
- "  WHERE n.workspace_alias='modal-secondary' AND n.cycle=?))<=2300)",
+ "  WHERE n.workspace_alias='modal-secondary' AND n.cycle=?) +",
+ " (SELECT COALESCE(SUM(reserve_cost_cents),0) FROM compute_modal_workbench_jobs AS wb",
+ "  WHERE wb.workspace_alias='modal-secondary' AND wb.cycle=?))<=2300)",
  "RETURNING job_id"
 ].join(' ');
 export async function processNeuralQueue(env,{fetchFn=fetch,now=Date.now()}={}){
@@ -169,7 +173,7 @@ export async function processNeuralQueue(env,{fetchFn=fetch,now=Date.now()}={}){
      const result=await db.prepare(CLAIM_SQL).bind(
        cents,cycle,now,job.job_id,NEURAL_SHA,
        NEURAL_SHA,NEURAL_URL,now-FRESH_MS,
-       cycle,now-FRESH_MS,cents+700,cents,cycle,cycle
+       cycle,now-FRESH_MS,cents+700,cents,cycle,cycle,cycle
      ).all();
      claimed=result.success&&result.results?.length===1;
    }catch{out.push({id:job.job_id,state:'NEURAL_D1_CLAIM_ERROR'});continue;}
