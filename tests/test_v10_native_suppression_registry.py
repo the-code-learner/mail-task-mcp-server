@@ -278,6 +278,30 @@ class NativeV10OptOutEvidenceTests(unittest.TestCase):
             ("hidden@safe.example","explicit_opt_out",
              "independent-new-proof-2026-1207"),
         })
+        # The NEW format-v2 private snapshot must authenticate ALL
+        # independent proof events with the same original Fernet key.
+        v2snap=self.f.original.root/"original-sealed-v2-optout-snapshot"
+        v2pin=create_private_snapshot(
+            source_core=self.private,destination=v2snap,
+            stopped_confirmed=True,
+        )["manifest_sha256"]
+        v2restored=self.f.original.root/"restored-sealed-v2-core"
+        self.assertTrue(restore_private_core_copy(
+            snapshot=v2snap,pinned_manifest_sha256=v2pin,
+            destination=v2restored,
+        )["ok"])
+        v2rebooted=self.core(private=v2restored)
+        with v2rebooted.broker._lock,v2rebooted.broker._connect() as db:
+            v2data=v2rebooted.suppression_registry._validated_row(
+                v2rebooted.suppression_registry._get_in_tx(
+                    db,account_id="migration-mail-account",
+                ),
+            )
+        self.assertEqual(v2data["format"],2)
+        self.assertEqual(len(v2data["items"]),2)
+        self.assertEqual(v2rebooted.suppression_registry.check_draft(
+            draft_id=draft,
+        )["suppression_generation"],2)
         v1restored=self.f.original.root/"restored-sealed-v1-core"
         self.assertTrue(restore_private_core_copy(
             snapshot=v1snap,pinned_manifest_sha256=v1pin,
