@@ -5,7 +5,10 @@ consent and local opt-outs do NOT make the native Core SMTP-capable.
 """
 from __future__ import annotations
 
+import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sqlite3
 import sys
@@ -130,15 +133,27 @@ class NativeV10OptOutEvidenceTests(unittest.TestCase):
         second=self.append(core,generation=1)
         self.assertEqual(second["suppression_generation"],1)
         self.assertEqual(second["added_block_count"],0)
-        with self.assertRaises(NativeV10SuppressionDenied):
-            self.append(
-                core,generation=1,
-                evidence="distinct-second-optout-evidence-2026-002",
-            )
-        # Different provenance is NOT silently thrown away as a retry.
+        distinct=self.append(
+            core,generation=1,
+            evidence="distinct-second-optout-evidence-2026-002",
+        )
+        self.assertEqual(distinct["suppression_generation"],2)
+        self.assertEqual(distinct["added_block_count"],0)
+        self.assertEqual(distinct["added_evidence_count"],1)
+        repeated=self.append(
+            core,generation=2,
+            evidence="distinct-second-optout-evidence-2026-002",
+        )
+        self.assertEqual(repeated["suppression_generation"],2)
+        self.assertEqual(repeated["added_evidence_count"],0)
+        # Multiple independently verified proofs are persisted without
+        # ever unblocking the original hidden Bcc address.
         self.assertEqual(core.suppression_registry.check_draft(
             draft_id=draft,
-        )["suppression_generation"],1)
+        )["suppression_generation"],2)
+        self.assertFalse(core.mail_send_review.list()["requests"][0][
+            "local_suppression_snapshot_still_current"
+        ])
         raw=(self.private/"authority.sqlite").read_bytes()
         for private in (b"hidden@safe.example",b"confirmed-optout-event-2026-001",
                         b"NATIVE-SEPARATE-CORE-OPT-OUT-PRIVATE-BODY"):
@@ -185,6 +200,308 @@ class NativeV10OptOutEvidenceTests(unittest.TestCase):
         self.assertTrue(next_review["local_suppression_snapshot_still_current"])
         self.assertFalse(next_review["local_suppression_check_passed"])
         self.assertFalse(next_review["approved_to_send"])
+
+    def test_legacy_v1_ciphertext_remains_identical_until_atomic_multi_proof_append(self):
+        from postmaster.v10_core_suppression_registry import _canonical
+        from postmaster.v10_core_mail_drafts import _bytes
+        core=self.core()
+        draft=self.draft(core)
+        self.allow(core)
+        # Reconstruct an exact earlier development-v10 native state,
+        # encrypted with its ORIGINAL private key, original HMAC domain,
+        # owner/project/account, and original CAS generation.
+        legacy=_canonical([{
+            "address":"hidden@safe.example",
+            "source_kind":"explicit_opt_out",
+            "evidence_ref":"legacy-original-proof-2026-1201",
+        }],format_version=1)
+        old_plaintext=_bytes(legacy)
+        old_ciphertext=core.mail_drafts._cipher.encrypt(old_plaintext)
+        old_tag=core.suppression_registry._tag(
+            owner_id="original-owner",tenant_id="original-project",
+            account_id="migration-mail-account",generation=1,
+            plaintext=old_plaintext,
+        )
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            db.execute(
+                "INSERT INTO v10_core_local_optouts("
+                "owner_id,tenant_id,account_id,generation,"
+                "entries_ciphertext,entries_hmac,updated_unix"
+                ") VALUES(?,?,?,?,?,?,?)",
+                (
+                    "original-owner","original-project",
+                    "migration-mail-account",1,
+                    old_ciphertext,old_tag,1700000000,
+                ),
+            )
+        rebooted=self.core()
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            before=db.execute(
+                "SELECT generation,entries_ciphertext,entries_hmac "
+                "FROM v10_core_local_optouts"
+            ).fetchone()
+            self.assertEqual(before,(1,old_ciphertext,old_tag))
+        decision=rebooted.suppression_registry.check_draft(draft_id=draft)
+        self.assertEqual(decision["locally_blocked_recipient_count"],1)
+        self.assertEqual(decision["suppression_generation"],1)
+        # A pinned v1 backup is separately restorable by the NEW code
+        # without modifying the first v1 original ciphertext.
+        v1snap=self.f.original.root/"original-sealed-v1-optout-snapshot"
+        v1pin=create_private_snapshot(
+            source_core=self.private,destination=v1snap,
+            stopped_confirmed=True,
+        )["manifest_sha256"]
+        result=self.append(
+            rebooted,generation=1,
+            evidence="independent-new-proof-2026-1207",
+        )
+        self.assertEqual(result["added_block_count"],0)
+        self.assertEqual(result["added_evidence_count"],1)
+        self.assertEqual(result["suppression_generation"],2)
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            updated=db.execute(
+                "SELECT generation,entries_ciphertext,entries_hmac "
+                "FROM v10_core_local_optouts"
+            ).fetchone()
+        self.assertEqual(updated[0],2)
+        self.assertNotEqual(updated[2],old_tag)
+        current=rebooted.suppression_registry._get_in_tx(
+            rebooted.broker._connect(),account_id="migration-mail-account",
+        )
+        document=rebooted.suppression_registry._validated_row(current)
+        self.assertEqual(document["format"],2)
+        self.assertEqual(len(document["items"]),2)
+        self.assertEqual({
+            (x["address"],x["source_kind"],x["evidence_ref"])
+            for x in document["items"]
+        },{
+            ("hidden@safe.example","explicit_opt_out",
+             "legacy-original-proof-2026-1201"),
+            ("hidden@safe.example","explicit_opt_out",
+             "independent-new-proof-2026-1207"),
+        })
+        # The NEW format-v2 private snapshot must authenticate ALL
+        # independent proof events with the same original Fernet key.
+        v2snap=self.f.original.root/"original-sealed-v2-optout-snapshot"
+        v2pin=create_private_snapshot(
+            source_core=self.private,destination=v2snap,
+            stopped_confirmed=True,
+        )["manifest_sha256"]
+        v2restored=self.f.original.root/"restored-sealed-v2-core"
+        self.assertTrue(restore_private_core_copy(
+            snapshot=v2snap,pinned_manifest_sha256=v2pin,
+            destination=v2restored,
+        )["ok"])
+        v2rebooted=self.core(private=v2restored)
+        with v2rebooted.broker._lock,v2rebooted.broker._connect() as db:
+            v2data=v2rebooted.suppression_registry._validated_row(
+                v2rebooted.suppression_registry._get_in_tx(
+                    db,account_id="migration-mail-account",
+                ),
+            )
+        self.assertEqual(v2data["format"],2)
+        self.assertEqual(len(v2data["items"]),2)
+        self.assertEqual(v2rebooted.suppression_registry.check_draft(
+            draft_id=draft,
+        )["suppression_generation"],2)
+        v1restored=self.f.original.root/"restored-sealed-v1-core"
+        self.assertTrue(restore_private_core_copy(
+            snapshot=v1snap,pinned_manifest_sha256=v1pin,
+            destination=v1restored,
+        )["ok"])
+        old=self.core(private=v1restored)
+        self.assertEqual(old.suppression_registry.check_draft(
+            draft_id=draft,
+        )["suppression_generation"],1)
+        with sqlite3.connect(v1restored/"authority.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT entries_ciphertext FROM v10_core_local_optouts"
+            ).fetchone()[0],old_ciphertext)
+        # Restoring earlier v10 remains fully reversible; the original
+        # independent verified v9 backup also stays intact.
+        self.assertTrue(verify_backup(self.f.original.backup)["ok"])
+
+    def test_new_independent_proof_changes_review_revision_without_unblocking(self):
+        core=self.core()
+        self.allow(core)
+        draft=self.draft(core)
+        first=self.append(core)
+        review=core.mail_send_review.prepare(
+            draft_id=draft,expected_draft_revision=1,
+            idempotency_key="multi-proof-before-second-evidence-001",
+        )
+        self.assertTrue(review["local_suppression_snapshot_still_current"])
+        self.assertFalse(review["local_suppression_check_passed"])
+        second=self.append(
+            core,generation=first["suppression_generation"],
+            source="manual_do_not_contact",
+            evidence="separate-manual-do-not-contact-2026",
+        )
+        self.assertEqual(second["added_block_count"],0)
+        self.assertEqual(second["added_evidence_count"],1)
+        self.assertEqual(second["suppression_generation"],2)
+        stale=core.mail_send_review.list()["requests"][0]
+        self.assertEqual(stale["request_id"],review["request_id"])
+        self.assertFalse(stale["local_suppression_snapshot_still_current"])
+        with self.assertRaises(NativeV10MailReviewDenied):
+            core.mail_send_review.prepare(
+                draft_id=draft,expected_draft_revision=1,
+                idempotency_key="multi-proof-before-second-evidence-001",
+            )
+        self.assertEqual(core.suppression_registry.check_draft(
+            draft_id=draft,
+        )["locally_blocked_recipient_count"],1)
+        self.assertFalse(core.status()["mail_send_enabled"])
+
+    def test_duplicate_or_corrupted_v2_proof_fails_closed_at_boot_and_backup(self):
+        from postmaster.v10_core_suppression_registry import _canonical
+        from postmaster.v10_core_mail_drafts import _bytes
+        core=self.core()
+        self.append(core)
+        second=self.append(
+            core,generation=1,evidence="second-unique-proof-reference-2026",
+        )
+        self.assertEqual(second["suppression_generation"],2)
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            old=db.execute("SELECT entries_ciphertext FROM v10_core_local_optouts").fetchone()[0]
+            text=core.mail_drafts._cipher.decrypt(old)
+            payload=json.loads(text)
+            payload["items"].append(dict(payload["items"][0]))
+            # Deliberately sign corruption with the original trusted
+            # private key: semantic validation must still fail closed.
+            plaintext=_bytes(payload)
+            signed=core.suppression_registry._tag(
+                owner_id="original-owner",tenant_id="original-project",
+                account_id="migration-mail-account",generation=2,
+                plaintext=plaintext,
+            )
+            db.execute(
+                "UPDATE v10_core_local_optouts SET entries_ciphertext=?,"
+                "entries_hmac=?",
+                (core.mail_drafts._cipher.encrypt(plaintext),signed),
+            )
+        with self.assertRaises(NativeV10SuppressionDenied):
+            self.core()
+        with self.assertRaises(NativeV10PrivateBackupDenied):
+            create_private_snapshot(
+                source_core=self.private,
+                destination=self.f.original.root/"bad-v2-local-proof-snapshot",
+                stopped_confirmed=True,
+            )
+
+    def test_two_independent_core_writers_cas_never_lose_competing_proofs(self):
+        first=self.core()
+        self.allow(first)
+        draft=self.draft(first)
+        self.append(first)
+        original=first.mail_send_review.prepare(
+            draft_id=draft,expected_draft_revision=1,
+            idempotency_key="parallel-multi-proof-original-review-001",
+        )
+        other=self.core()
+        barrier=threading.Barrier(2)
+        proofs=("simultaneous-independent-proof-A-2026",
+                "simultaneous-independent-proof-B-2026")
+
+        def attempt(core,proof):
+            barrier.wait(timeout=10)
+            try:
+                return core.suppression_registry.append_by_host(
+                    account_id="migration-mail-account",
+                    blocked_emails=["hidden@safe.example"],
+                    source_kind="explicit_opt_out",evidence_ref=proof,
+                    expected_generation=1,authorized_operator="original-owner",
+                    operator_confirmed=True,
+                )
+            except NativeV10SuppressionDenied as exc:
+                return type(exc).__name__
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[
+                pool.submit(attempt,instance,proof)
+                for instance,proof in ((first,proofs[0]),(other,proofs[1]))
+            ]
+            outcomes=[future.result(timeout=30) for future in futures]
+        succeeded=[x for x in outcomes if isinstance(x,dict)]
+        refused=[x for x in outcomes if isinstance(x,str)]
+        self.assertEqual(len(succeeded),1)
+        self.assertEqual(len(refused),1)
+        self.assertEqual(succeeded[0]["suppression_generation"],2)
+        self.assertEqual(succeeded[0]["added_block_count"],0)
+        self.assertEqual(succeeded[0]["added_evidence_count"],1)
+        with first.broker._lock,first.broker._connect() as db:
+            row=first.suppression_registry._get_in_tx(
+                db,account_id="migration-mail-account",
+            )
+            state=first.suppression_registry._validated_row(row)
+        self.assertEqual(len(state["items"]),2)
+        winning={x["evidence_ref"] for x in state["items"]}&set(proofs)
+        self.assertEqual(len(winning),1)
+        losing=next(x for x in proofs if x not in winning)
+        retry=self.append(
+            first,generation=2,evidence=losing,
+        )
+        self.assertEqual(retry["suppression_generation"],3)
+        self.assertEqual(retry["added_evidence_count"],1)
+        with first.broker._lock,first.broker._connect() as db:
+            verified=first.suppression_registry._validated_row(
+                first.suppression_registry._get_in_tx(
+                    db,account_id="migration-mail-account",
+                ),
+            )
+        self.assertEqual(len(verified["items"]),3)
+        self.assertTrue(set(proofs).issubset({
+            x["evidence_ref"] for x in verified["items"]
+        }))
+        self.assertFalse(first.mail_send_review.list()["requests"][0][
+            "local_suppression_snapshot_still_current"
+        ])
+        self.assertEqual(original["local_suppression_generation_at_review"],1)
+        self.assertFalse(first.status()["mail_send_enabled"])
+
+    def test_full_multi_proof_quota_refuses_truncation_or_overwrite(self):
+        from postmaster.v10_core_suppression_registry import _canonical
+        from postmaster.v10_core_mail_drafts import _bytes
+        core=self.core()
+        draft=self.draft(core)
+        canonical=_canonical([{
+            "address":"hidden@safe.example",
+            "source_kind":"explicit_opt_out",
+            "evidence_ref":f"capacity-proof-event-2026-{index:04d}",
+        } for index in range(2000)],format_version=2)
+        plaintext=_bytes(canonical)
+        ciphertext=core.mail_drafts._cipher.encrypt(plaintext)
+        tag=core.suppression_registry._tag(
+            owner_id="original-owner",tenant_id="original-project",
+            account_id="migration-mail-account",generation=1,
+            plaintext=plaintext,
+        )
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            db.execute(
+                "INSERT INTO v10_core_local_optouts("
+                "owner_id,tenant_id,account_id,generation,"
+                "entries_ciphertext,entries_hmac,updated_unix"
+                ") VALUES(?,?,?,?,?,?,?)",
+                (
+                    "original-owner","original-project",
+                    "migration-mail-account",1,ciphertext,tag,1700000000,
+                ),
+            )
+        with self.assertRaises(NativeV10SuppressionDenied):
+            self.append(
+                core,generation=1,
+                evidence="proof-over-hard-cap-2026",
+            )
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            preserved=db.execute(
+                "SELECT generation,entries_ciphertext,entries_hmac "
+                "FROM v10_core_local_optouts"
+            ).fetchone()
+        self.assertEqual(preserved,(1,ciphertext,tag))
+        self.assertEqual(core.suppression_registry.check_draft(
+            draft_id=draft,
+        )["locally_blocked_recipient_count"],1)
+        self.assertFalse(core.status()["mail_send_enabled"])
 
     def test_scope_and_strict_host_evidence_no_plugin_mutators(self):
         core=self.core()
