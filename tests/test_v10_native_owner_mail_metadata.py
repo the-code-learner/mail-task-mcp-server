@@ -99,7 +99,7 @@ class NativeV10OwnerOptinMailTests(unittest.TestCase):
         self.assertEqual(summary["deliveries"],1)
         self.assertEqual(summary["raw_open_events"],0)
         self.assertIs(summary["human_opens_verified"],False)
-        self.assertTrue(summary["no_recipient_identifiers_or_tracking_tokens"])
+        self.assertTrue(summary["recipient_details_excluded"])
         raw=json.dumps(summary)
         for private in (
             "recipient@example.test",

@@ -291,7 +291,7 @@ class NativeV10MigratedReader:
             "deliveries":deliveries,
             "raw_open_events":events,
             "human_opens_verified":False,
-            "no_recipient_identifiers_or_tracking_tokens":True,
+            "recipient_details_excluded":True,
         }
 
     def files_list(self,*,limit:int=20,offset:int=0)->dict:
