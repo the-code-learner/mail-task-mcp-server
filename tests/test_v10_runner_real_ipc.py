@@ -182,16 +182,16 @@ class RustRunnerRealIPC(unittest.IsolatedAsyncioTestCase):
         # SO_PEERCRED PID differs from the original Core parent process.
         # It sends NO JSON: denial must precede application-layer parsing.
         script = (
-            "import socket,sys\\n"
-            "with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:\\n"
-            " s.settimeout(4)\\n"
-            " s.connect(sys.argv[1])\\n"
-            " message=b''\\n"
-            " while not message.endswith(b'\\\\n'):\\n"
-            "  block=s.recv(4096)\\n"
-            "  if not block: break\\n"
-            "  message+=block\\n"
-            " print(message.decode('ascii'),end='')\\n"
+            "import socket,sys\n"
+            "with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:\n"
+            " s.settimeout(4)\n"
+            " s.connect(sys.argv[1])\n"
+            " message=b''\n"
+            " while not message.endswith(b'\\n'):\n"
+            "  block=s.recv(4096)\n"
+            "  if not block: break\n"
+            "  message+=block\n"
+            " print(message.decode('ascii'),end='')\n"
         )
         attacker = subprocess.run(
             [sys.executable, "-c", script, str(self.socket_path)],
