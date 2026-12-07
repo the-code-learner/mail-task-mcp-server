@@ -334,6 +334,34 @@ class NativeV10OriginalV9SuppressionImportTests(unittest.TestCase):
         self.assertIsNone(self.core(operator=False).suppression_registry)
         self.assertFalse(self.core().status()["mail_send_enabled"])
 
+    def test_oversized_original_v9_history_fails_before_any_partial_copy(self):
+        # The older instance-global event ledger can grow beyond the
+        # deliberately capped atomic Core v10 import. Never import only
+        # the first page or silently let a stale recipient be contacted.
+        analytics=self.f.original.data/"email_analytics.db"
+        with sqlite3.connect(analytics) as db:
+            db.executemany(
+                "INSERT INTO suppression_events("
+                "recipient,action,reason,source,related_delivery_id,created_at"
+                ") VALUES(?,?,?,?,?,?)",
+                (
+                    (f"overflow{index:04d}@safe.example","suppress",
+                     "unsubscribe","original_newsletter","",
+                     "2026-12-07T21:00:00+00:00")
+                    for index in range(2001)
+                ),
+            )
+        self.snapshot_again("oversized-v9-suppression-history")
+        result=self.cli()
+        self.assertEqual(result.returncode,2)
+        self.assertNotIn("overflow0000@safe.example",result.stderr)
+        with sqlite3.connect(self.private/"authority.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_local_optouts"
+            ).fetchone()[0],0)
+        self.assertTrue(verify_backup(self.f.original.backup)["ok"])
+        self.assertFalse(self.core().status()["live_cutover_authorized"])
+
     def test_invalid_original_v9_event_fails_entire_host_import_without_partial_rows(self):
         # A NEW, independently verified source snapshot containing
         # malformed historical evidence is refused, rather than silently
