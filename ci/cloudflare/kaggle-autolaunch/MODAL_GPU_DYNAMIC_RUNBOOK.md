@@ -67,3 +67,27 @@ The first tiny T4 GPU proof uses job ID `cortex-gpu-modal-t4-20261207a`, cost en
 - Existing independent CPU bridge `modal-dual-bridge.mjs` and existing multi-repo [operating guide](MCP_MULTI_REPO.md).
 
 **Do not overclaim:** the bridge's real GPU allocation proof is separate from previous Kaggle two-real-T4 neural EP2 tests. Packaging new original neural recipes for Modal is the next stage.
+
+
+## First real physical T4 result — 2026-12-07 15:07 UTC
+
+**PASS — source-pinned, hardware-attested.** The immutable `cortex-gpu-modal-t4-20261207a` job executed once in Modal workspace `andanotheroneandanotherone` on a genuine **Tesla T4**, returned a CUDA 13.0 driver version `13050` and 15,651,373,056 reported bytes of GPU VRAM. It performed the actual 4096-byte host→device→host roundtrip (including device CUDA context creation and allocation) and returned a source-/device-bound SHA-256 proof.
+
+Cloudflare D1: `state=COMPLETE`, receipt `modal:gpu:modal-secondary:fc-01M98GDSGK6WKBVRNADG5B06NY`, 13 US-cent software reservation and original 651-byte evidence JSON SHA-256 `610fbc20c7057e1fd8b2b920c9088a1cc4bd00c95c4220c68ce58d8e036fd74b`. The report's SHA, inner physical proof SHA and deterministic roundtrip data SHA were all **independently recomputed** after the D1 write and matched. [Exact private CORTEX evidence](https://github.com/the-code-learner/CORTEX/blob/main/research_results/core_MODAL_secondary_physical_T4_cuda_driver_20261207.json) was rehashed separately from the GitHub file and matches D1 byte-for-byte.
+
+### Provider status race discovered and fixed
+
+The **first** Cloudflare `status_gpu` request returned a transient Modal FunctionCall failure and the original Worker erroneously classified it as terminal `FAILED`. A **read-only** authenticated Modal SDK call to the **same existing** `fc-...` ID in [GitHub diagnostic run 47849229671](https://github.com/the-code-learner/CORTEX/actions/runs/47849229671) returned a real structured GPU result. No second GPU was spawned and no new budget reserved. The D1 job was restored *only to SUBMITTED with the identical receipt*, and Worker **v42** `a058c76b-1aba-481b-a31b-428b29873081` introduced a bounded grace period before a provisional provider failure can become terminal. The next Durable Object poll validated the existing result and set `COMPLETE`. The D1 `compute_modal_gpu_audit_events` table preserves this reclassification; `compute_modal_gpu_schema.sql` now includes its migration.
+
+The dispatcher regression suite was expanded to **14/14 passing synthetic tests** covering status races and true late failures. A synthetic pass was not used as a substitute for the independently verified physical T4 result.
+
+### Dynamic hardware follow-up
+
+Two new distinct, source-pinned jobs were admitted to the D1 **QUEUED** ledger after the first `COMPLETE`:
+
+- `cortex-gpu-modal-t4x2-20261207b` — `T4×2`, max 60 seconds, tests actual multi-device allocation and independent memory roundtrips on both GPUs;
+- `cortex-gpu-modal-l4-20261207c` — `L4×1`, max 60 seconds, tests switching physical GPU family without rebuilding or invoking a GitHub Action.
+
+They are subject to the same global single-GPU-job concurrency, separate account budget limits, evidence verification and no-auto-retry policy. Do **not** claim these jobs passed until their own D1 states are `COMPLETE` and their physical proofs are independently checked.
+
+Dynamic DO alarm pacing now uses a **60-second read cadence only while queued/submitted GPU jobs exist**; otherwise Postmaster retains the original five-minute schedule. This affects polling frequency, not quota admission.
