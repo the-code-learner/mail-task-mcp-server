@@ -13,6 +13,10 @@ from pathlib import Path
 import stat
 from typing import Any
 
+from .v10_core_recipient_policy import (
+    _rules,NativeV10RecipientPolicyDenied,
+)
+
 
 class NativeV10HostPolicyImportDenied(PermissionError):
     """No authenticated owner-local policy file can be admitted."""
@@ -101,6 +105,20 @@ def load_private_policy(path:Path,*,expected_uid:int)->dict[str,Any]:
         raise NativeV10HostPolicyImportDenied(
             "exact full host recipient policy JSON schema required"
         )
+    # Validate semantic recipient/domain/length rules BEFORE any
+    # Core Broker constructor or SQLite DDL is allowed. Merely checking
+    # valid JSON is not enough: wildcard domains and injected headers
+    # could previously fail only after opening a new authority DB.
+    try:
+        _rules(
+            allow_emails=value["allow_emails"],
+            allow_domains=value["allow_domains"],
+            deny_emails=value["deny_emails"],
+        )
+    except NativeV10RecipientPolicyDenied as exc:
+        raise NativeV10HostPolicyImportDenied(
+            "invalid private host recipient rules"
+        ) from exc
     return value
 
 
