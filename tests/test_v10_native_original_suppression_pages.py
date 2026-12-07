@@ -6,6 +6,7 @@ authenticated projection is a later release blocker; SMTP remains OFF.
 """
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import os
@@ -78,6 +79,18 @@ class NativeV10OriginalHistoryPagesTests(unittest.TestCase):
                     for index in range(2250)
                 ),
             )
+        # Python's sqlite3.Connection context manager COMMITs but does
+        # NOT close. Ensure every original temporary writer is closed
+        # before the entire old-v9 source is independently frozen;
+        # otherwise SQLite may checkpoint historical WAL pages after
+        # the test captures a physical main-file SHA.
+        db.close()
+        gc.collect()
+        stable=sqlite3.connect(analytics)
+        try:
+            stable.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            stable.close()
         self.resnapshot("huge-original-v9-source")
         self.original_file_sha=hashlib.sha256(
             (f.original.data/"email_analytics.db").read_bytes()
