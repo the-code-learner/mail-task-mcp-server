@@ -175,7 +175,7 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "AND j.source_path IN ('ci/kaggle/cortex_native_ep2_worker_snapshot.py',"+
   "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py',"+
   "'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py') "+
-  "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count<5)) "+
+  "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count<5) OR (j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
   "ORDER BY j.created_ms ASC LIMIT 2").all();
  if(!q.success)return {state:'D1_READ_ERROR',checked:0};
  const results=[];
