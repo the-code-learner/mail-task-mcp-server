@@ -17,10 +17,10 @@ const SHA40=/^[a-f0-9]{40}$/;
 
 function reject(reason){throw new Error('original-native-source-bundle-denied:'+reason);}
 
-async function makeSourcePrelude(bundle) {
+async function makeSourcePrelude(bundle,publicCode=false) {
   if(!bundle||!SHA40.test(bundle.approved_sha)||
      !Number.isSafeInteger(bundle.file_count)||bundle.file_count<22||
-     bundle.file_count>90||!Number.isSafeInteger(bundle.total_bytes)||
+     bundle.file_count>(publicCode?120:90)||!Number.isSafeInteger(bundle.total_bytes)||
      bundle.total_bytes<150000||bundle.total_bytes>1800000||
      !Array.isArray(bundle.files)||bundle.files.length!==bundle.file_count)
     reject('untrusted-original-2d-bundle');
@@ -46,7 +46,7 @@ async function makeSourcePrelude(bundle) {
    'if _CORTEX_SNAPSHOT.get("approved_sha") != POSTMASTER_APPROVED_SHA:',
    '    raise PermissionError("original neural 2D commit provenance mismatch")',
    '_CORTEX_FILES = _CORTEX_SNAPSHOT.get("files")',
-   'if not isinstance(_CORTEX_FILES, list) or not 22 <= len(_CORTEX_FILES) <= 90:',
+   'if not isinstance(_CORTEX_FILES, list) or not 22 <= len(_CORTEX_FILES) <= (120 if POSTMASTER_SOURCE_PATH=="ci/kaggle/cortex_native_public_code_cpu_worker_runner.py" else 90):',
    '    raise PermissionError("original neural transitive module graph incomplete")',
    '_CORTEX_ROOT = pathlib.Path("/kaggle/working/cortex-pinned-full-source-2d")',
    '_CORTEX_ROOT.mkdir(parents=True,exist_ok=False)',
@@ -117,8 +117,17 @@ export async function fetchOriginalNative2DKaggleSource(job,project,env,fetchFn=
   try { runner=await fetchPinnedPrivateGitHubPython(pinned,env,fetchFn); }
   catch {reject('reviewed-runner-fetch-failed');}
   try { bundle=await fetchPinnedPrivateGitHubOriginal2DBundle(pinned,env,fetchFn); }
-  catch {reject('reviewed-original-closure-fetch-failed');}
-  try { preload=await makeSourcePrelude(bundle); }
+  catch(e) {
+    if(String(e?.message||'').includes('original-native-import-closure-too-large'))
+      reject('reviewed-original-closure-size-limit');
+    if(String(e?.message||'').includes('original-native-total-bytes-over-budget'))
+      reject('reviewed-original-closure-byte-limit');
+    if(String(e?.message||'').includes('original-native-source-unavailable-404'))
+      reject('reviewed-original-missing-git-path');
+    reject('reviewed-original-closure-fetch-failed');
+  }
+  try { preload=await makeSourcePrelude(bundle,
+    job.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py'); }
   catch {reject('reviewed-original-gzip-preflight-failed');}
   return{kind:'original-native-2d-bundle-v1',runner,preload,
          file_count:bundle.file_count,
