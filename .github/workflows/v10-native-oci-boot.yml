@@ -8,6 +8,7 @@ on:
       - 'scripts/v10_uid_reowner.py'
       - 'scripts/v10_uid_proof_bundle.py'
       - 'src/postmaster/v10_core_standalone.py'
+      - 'src/postmaster/v10_core_migrated_read.py'
       - 'src/postmaster/plugin_core_origin_gate_v10.py'
       - '.github/workflows/v10-native-oci-boot.yml'
   workflow_dispatch:

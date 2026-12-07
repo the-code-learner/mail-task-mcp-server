@@ -19,6 +19,8 @@ on:
       - 'tests/test_v10_core_migrated_files.py'
       - 'tests/test_v10_core_origin_gate.py'
       - 'src/postmaster/v10_core_standalone.py'
+      - 'src/postmaster/v10_core_migrated_read.py'
+      - 'tests/test_v10_native_migrated_read.py'
       - 'tests/test_v10_native_core_stdio_boot.py'
       - 'tests/test_v10_install_preflight.py'
       - 'scripts/v10_discover_volumes.py'
@@ -120,6 +122,10 @@ jobs:
           python -m pip install 'mcp>=2,<3'
           python -m py_compile src/postmaster/v10_core_standalone.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_core_stdio_boot.py' -v
+      - name: Real migrated v9 FileStore, knowledge and scheduler native Core read-only ownership boundary
+        run: |
+          python -m py_compile src/postmaster/v10_core_migrated_read.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_migrated_read.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py
