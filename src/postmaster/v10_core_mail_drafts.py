@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from email.message import EmailMessage
+from .smtp_charset_compat import prepare_smtp_mime
 from email.policy import SMTP
 import json
 import os
@@ -527,7 +528,17 @@ class NativeV10MailDrafts:
             )
         else:
             msg.set_content(validated["text_body"],charset="utf-8")
-        raw=msg.as_bytes(policy=SMTP)
+        # Even with Unicode Subject/display names, standard RFC2047
+        # and MIME CTE must be fully ASCII-safe. Ordinary original v9
+        # sender/recipient mailboxes never need SMTPUTF8, which the
+        # real configured Hostinger EHLO does NOT advertise.
+        compat=prepare_smtp_mime(
+            msg,sender=sender,
+            recipients=(
+                validated["to"]+validated["cc"]+validated["bcc"]
+            ),features={},
+        )
+        raw=compat.wire
         if b"\r\nBcc:" in raw or b"\nBcc:" in raw:
             raise NativeV10MailDraftDenied("Bcc leaked into MIME preview")
         return {
@@ -539,6 +550,10 @@ class NativeV10MailDrafts:
             "cc":validated["cc"],
             "bcc_recipient_count":len(validated["bcc"]),
             "mime_sha256":hashlib.sha256(raw).hexdigest(),
+            "mime_seven_bit_transport_compatible":compat.seven_bit_wire,
+            "smtp_utf8_envelope_required":compat.smtputf8_required,
+            "body_8bitmime_required":compat.body_8bitmime_required,
+            "mime_only_compatibility_is_not_send_authorization":True,
             "mime_octets":len(raw),
             "mime_text_excerpt":raw[:4096].decode("utf-8",errors="replace"),
             "excerpt_is_not_safe_html":True,
