@@ -112,6 +112,68 @@ def _validate_sealed_optout_document(payload:object)->None:
         previous_key=identity
 
 
+def _validate_original_v9_contact_archive(payload:object,source_sha:str)->tuple[int,int]:
+    """Independently verify original-v9 global contact preferences OFFLINE.
+
+    Saved/ignored are organizational statuses, NOT unsubscribe, consent,
+    SMTP permission or a new direct-message targeting preference.
+    """
+    if (
+        not isinstance(payload,dict)
+        or set(payload)!={
+            "format","semantics","original_v9_scope","source_sha256","items",
+        }
+        or type(payload["format"]) is not int or payload["format"]!=1
+        or payload["semantics"]!=
+            "original_v9_contacts_are_organizational_not_send_permission"
+        or payload["original_v9_scope"]!="instance_global"
+        or payload["source_sha256"]!=source_sha
+        or not isinstance(payload["items"],list)
+        or len(payload["items"])>2000
+    ):
+        raise NativeV10PrivateBackupDenied("sealed legacy ContactBook format invalid")
+    previous=None
+    saved=0
+    ignored=0
+    for row in payload["items"]:
+        if not isinstance(row,dict) or set(row)!={
+            "email","name","note","source_account_id","owner_id",
+            "project_id","status","created_at","updated_at",
+        }:
+            raise NativeV10PrivateBackupDenied("original contact evidence incomplete")
+        email=row["email"]
+        status=row["status"]
+        if (
+            not isinstance(email,str)
+            or not _LOCAL_ADDRESS.fullmatch(email)
+            or email!=email.casefold()
+            or (previous is not None and email<=previous)
+            or status not in {"saved","ignored"}
+        ):
+            raise NativeV10PrivateBackupDenied("original ContactBook identity invalid")
+        previous=email
+        for key,maxlen,no_control in (
+            ("name",200,False),("note",2000,False),
+            ("source_account_id",128,True),("owner_id",128,True),
+            ("project_id",128,True),("created_at",100,True),
+            ("updated_at",100,True),
+        ):
+            value=row[key]
+            if (
+                not isinstance(value,str) or len(value)>maxlen
+                or "\x00" in value or "\r" in value
+                or (no_control and any(
+                    ord(char)<32 or ord(char)==127 for char in value
+                ))
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "original contact metadata invalid"
+                )
+        saved+=status=="saved"
+        ignored+=status=="ignored"
+    return saved,ignored
+
+
 def _inside(path:Path,root:Path)->bool:
     return path==root or root in path.parents
 
@@ -243,8 +305,15 @@ def _complete_native_state(root:Path)->dict:
                     ).fetchall()
                 else:
                     sealed[table]=[]
+            contact_records=[]
+            if "v10_core_original_contacts_snapshots" in tables:
+                contact_records=db.execute(
+                    "SELECT owner_id,tenant_id,source_sha256,generation,"
+                    "entries_ciphertext,entries_hmac,saved_count,"
+                    "ignored_count FROM v10_core_original_contacts_snapshots"
+                ).fetchall()
             key_file=root/_KEY
-            if (records or any(sealed.values())) and (
+            if (records or any(sealed.values()) or contact_records) and (
                 not key_file.is_file() or key_file.is_symlink()
             ):
                 raise NativeV10PrivateBackupDenied(
@@ -280,6 +349,66 @@ def _complete_native_state(root:Path)->dict:
                     raw,b"postmaster-v10-private-review-key-v1",
                     hashlib.sha256,
                 ).digest()
+                # Every archived global contact snapshot is a separate
+                # Fernet/HMAC protected original-v9 artifact, including if
+                # zero mail drafts, recipients and opt-outs exist.
+                for (owner,tenant,source_sha,generation,ciphertext,tag,
+                     saved_count,ignored_count) in contact_records:
+                    if (
+                        not isinstance(owner,str) or not owner
+                        or not isinstance(tenant,str) or not tenant
+                        or not isinstance(source_sha,str)
+                        or not re.fullmatch(r"[a-f0-9]{64}",source_sha)
+                        or type(generation) is not int or generation<1
+                        or type(saved_count) is not int or saved_count<0
+                        or type(ignored_count) is not int or ignored_count<0
+                    ):
+                        raise NativeV10PrivateBackupDenied(
+                            "original archived ContactBook identity invalid"
+                        )
+                    try:
+                        plaintext=cipher.decrypt(bytes(ciphertext))
+                        payload=json.loads(plaintext)
+                        actual_saved,actual_ignored=(
+                            _validate_original_v9_contact_archive(
+                                payload,source_sha,
+                            )
+                        )
+                        expected_plain=json.dumps(
+                            payload,sort_keys=True,ensure_ascii=False,
+                            separators=(",",":"),
+                        ).encode("utf-8")
+                        if (
+                            expected_plain!=plaintext
+                            or (actual_saved,actual_ignored)!=(
+                                saved_count,ignored_count,
+                            )
+                        ):
+                            raise ValueError("original sealed contacts noncanonical")
+                        envelope=json.dumps(
+                            {
+                                "owner_id":owner,"tenant_id":tenant,
+                                "source_sha256":source_sha,
+                                "generation":generation,
+                                "content_sha256":hashlib.sha256(plaintext).hexdigest(),
+                            },sort_keys=True,ensure_ascii=False,
+                            separators=(",",":"),
+                        ).encode("utf-8")
+                        expected_tag=hmac.new(
+                            private_review_key,
+                            b"postmaster-v10-review-v1\x00"
+                            +b"original-v9-contacts-v984-v1\x00"+envelope,
+                            hashlib.sha256,
+                        ).hexdigest()
+                        if not isinstance(tag,str) or not hmac.compare_digest(
+                            expected_tag,tag,
+                        ):
+                            raise ValueError("original contacts HMAC mismatch")
+                    except (InvalidToken,TypeError,ValueError,KeyError,
+                            UnicodeDecodeError) as exc:
+                        raise NativeV10PrivateBackupDenied(
+                            "original ContactBook archive corrupted"
+                        ) from exc
                 for table,domain in (
                     ("v10_core_recipient_policy",b"explicit-recipient-policy-v1"),
                     ("v10_core_local_optouts",b"explicit-optout-register-v1"),
