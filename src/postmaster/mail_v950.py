@@ -35,6 +35,7 @@ from .mail_protocols import (
 )
 from .stored_file_delivery import PostmasterV946MailClient
 from .tracked_mail import _synchronize_transport_headers
+from .smtp_charset_compat import _mailbox_requires_smtputf8,prepare_smtp_mime
 
 
 _NEWSLETTER = contextvars.ContextVar("postmaster_v950_newsletter", default=None)
@@ -231,13 +232,10 @@ class PostmasterV950MailClient(PostmasterV946MailClient):
 
     @staticmethod
     def _needs_smtputf8(msg: EmailMessage, recipients: list[str], sender: str) -> bool:
-        try:
-            (sender + "".join(recipients)).encode("ascii")
-            for header in ("From", "To", "Cc", "Subject"):
-                str(msg.get(header, "")).encode("ascii")
-            return False
-        except UnicodeEncodeError:
-            return True
+        # SMTPUTF8 is needed by non-ASCII SMTP ENVELOPE mailboxes, NOT
+        # by a Unicode Subject/display name/body that can be RFC2047
+        # encoded and delivered as ordinary RFC2045 7-bit MIME.
+        return _mailbox_requires_smtputf8(sender,recipients)
 
     def _smtp_connect(self):
         context = ssl.create_default_context()
@@ -284,11 +282,17 @@ class PostmasterV950MailClient(PostmasterV946MailClient):
             password = self.settings.smtp_password or self.settings.email_password
             phase = "auth"
             smtp.login(username, password)
-            mail_options: list[str] = []
-            if self._needs_smtputf8(msg, recipients, self.settings.email_address):
-                if not capabilities["smtputf8"]:
-                    raise smtplib.SMTPNotSupportedError("SMTPUTF8 is required but not advertised by the server")
-                mail_options.append("SMTPUTF8")
+            # Standards-safe MIME is determined from the *envelope*
+            # and actual post-EHLO capabilities. For ordinary ASCII
+            # mailboxes, RFC2047/2231 + 7-bit CTE never requires
+            # SMTPUTF8 nor BODY=8BITMIME even with emojis in Subject,
+            # UTF-8 body or internationalized display names.
+            transport=prepare_smtp_mime(
+                msg,sender=self.settings.email_address,
+                recipients=recipients,
+                features=getattr(smtp,"esmtp_features",{}),
+            )
+            mail_options: list[str] = list(transport.mail_options)
             notify_success = bool((_SEND_OPTIONS.get() or {}).get("dsn_notify_success"))
             dsn_enabled = bool(capabilities["dsn"])
             if dsn_enabled:
@@ -320,7 +324,7 @@ class PostmasterV950MailClient(PostmasterV946MailClient):
                     smtp.rset()
                 raise smtplib.SMTPRecipientsRefused(refused)
             phase = "data_waiting"
-            data_code, data_response = smtp.data(msg.as_bytes(policy=policy.SMTP))
+            data_code, data_response = smtp.data(transport.wire)
             phase = "data_response"
             if data_code >= 400:
                 raise smtplib.SMTPDataError(data_code, data_response)

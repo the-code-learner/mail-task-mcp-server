@@ -46,6 +46,9 @@ on:
       - 'tests/test_v10_native_migrated_read.py'
       - 'tests/test_v10_native_owner_mail_metadata.py'
       - 'src/postmaster/v10_core_mail_drafts.py'
+      - 'src/postmaster/smtp_charset_compat.py'
+      - 'src/postmaster/mail_v950.py'
+      - 'tests/test_smtp_charset_compat.py'
       - 'tests/test_v10_native_mail_drafts.py'
       - 'tests/test_v10_native_mime_preview.py'
       - 'src/postmaster/v10_core_legacy_mail_quarantine.py'
@@ -166,6 +169,14 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_legacy_mail_quarantine.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_legacy_mail_quarantine.py' -v
+      - name: Hostinger 8BITMIME without SMTPUTF8 Unicode Subject, 7-bit MIME, RFC2047 and no-network real v9 transport fake
+        run: |
+          # Only the historical v9 fake transport fixture imports the
+          # DNS helper. The native v10 Core itself has NO dnspython
+          # dependency and this test NEVER contacts an SMTP server.
+          python -m pip install 'dnspython>=2.6,<3' 'httpx>=0.28,<1'
+          python -m py_compile src/postmaster/smtp_charset_compat.py src/postmaster/mail_v950.py src/postmaster/v10_core_mail_drafts.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_smtp_charset_compat.py' -v
       - name: Deterministic native Core MIME preview, original sender, no Bcc or SMTP
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_mime_preview.py' -v

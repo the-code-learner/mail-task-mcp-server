@@ -119,6 +119,17 @@ class NativeV10MimePreviewTests(unittest.TestCase):
         self.assertEqual(a["mime_sha256"],b["mime_sha256"])
         self.assertEqual(a["subject"],"Caffè: aggiornamento e conferma")
         self.assertTrue(a["has_html_alternative"])
+        # Real Hostinger 8BITMIME-only (NO SMTPUTF8) must still carry
+        # Unicode subject/text/html via RFC2047 + 7-bit MIME safely,
+        # without sending, assigning approval or leaking Bcc.
+        self.assertTrue(a["mime_seven_bit_transport_compatible"])
+        self.assertFalse(a["smtp_utf8_envelope_required"])
+        self.assertFalse(a["body_8bitmime_required"])
+        self.assertTrue(a["mime_only_compatibility_is_not_send_authorization"])
+        self.assertFalse(a["smtp_send_possible"])
+        self.assertTrue(a["mime_text_excerpt"].isascii())
+        self.assertIn("=?utf-8?",a["mime_text_excerpt"].lower())
+        self.assertNotIn("hidden@example.test",a["mime_text_excerpt"])
 
     def test_text_only_and_html_only_mime_previews(self):
         core=self.core()
