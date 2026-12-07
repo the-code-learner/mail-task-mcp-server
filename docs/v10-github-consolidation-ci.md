@@ -19,3 +19,5 @@ packages, workflow artifacts or production data.
 **No production attestation:** pass on a public hosted runner does not prove
 the final Portainer v10 host enforces real kernel cgroup, seccomp, namespace
 and Landlock boundaries. Issue #136 remains blocked until that acceptance.
+
+4. Independent Core Permission Broker regression on the standard public GitHub runner: durable owner/tenant authorization, atomic effect fences, plugin lifecycle, dynamically scoped MCP catalogs and extension hooks. Any failed suite fails the job; no guest plugin ZIP is activated.
