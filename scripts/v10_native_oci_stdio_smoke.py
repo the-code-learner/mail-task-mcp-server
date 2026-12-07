@@ -577,8 +577,29 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         # All original v9 and first Core state inputs are bind READ-ONLY.
         private_backups=private_ready/"private-backups"
         private_restores=private_ready/"private-restores"
-        if not private_backups.is_dir() or not private_restores.is_dir():
-            raise AssertionError("UID mapper did not allocate isolated backup/output roots")
+        # UID1001 CI host is SUPPOSED to be unable to traverse 0700
+        # copied private proof bundle now owned by UID10001. Do NOT
+        # weaken directory permissions or sudo-stat. The actual
+        # image-default unprivileged user proves both directories exist
+        # and belong to that same strict private runtime identity.
+        private_probe=subprocess.run([
+            "docker","run","--rm","--network=none","--read-only",
+            "--cap-drop=ALL","--security-opt=no-new-privileges",
+            "--mount",f"type=bind,src={private_ready},dst=/private-proof,readonly",
+            "--entrypoint","python",image,"-c",
+            "import os,stat,pathlib;"
+            "assert os.geteuid()==10001;"
+            "root=pathlib.Path('/private-proof');"
+            "names=('private-backups','private-restores');"
+            "items=[(root/name).stat() for name in names];"
+            "assert all(stat.S_ISDIR(x.st_mode) and x.st_uid==10001 "
+            "and not x.st_mode&0o077 for x in items);"
+            "print('private source/output roots remain UID10001 0700')",
+        ],capture_output=True,text=True,timeout=60,check=False)
+        if private_probe.returncode!=0:
+            raise AssertionError(
+                "original native Core private backup/restore mounts not isolated"
+            )
         base_isolated=[
             "docker","run","--rm","--network=none","--read-only",
             "--cap-drop=ALL","--security-opt=no-new-privileges",
