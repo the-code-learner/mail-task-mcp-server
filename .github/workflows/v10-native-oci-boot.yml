@@ -17,6 +17,7 @@ on:
       - 'src/postmaster/v10_core_imap_headers.py'
       - 'src/postmaster/v10_core_host_policy_import.py'
       - 'src/postmaster/v10_core_host_optout_import.py'
+      - 'tests/test_v10_native_host_optout_import.py'
       - 'src/postmaster/plugin_core_origin_gate_v10.py'
       - '.github/workflows/v10-native-oci-boot.yml'
   workflow_dispatch:
