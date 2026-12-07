@@ -38,6 +38,7 @@ _MAX=50000
 _DIGEST=re.compile(r"[a-f0-9]{64}\Z")
 _PAGE_DOMAIN=b"original-v9-suppression-page-v1"
 _MANIFEST_DOMAIN=b"original-v9-suppression-manifest-v1"
+_BINDING_DOMAIN=b"original-v9-suppression-account-binding-v1"
 _KIND_SOURCE="recipient_suppressions"
 _KIND_EVENT="suppression_events"
 _COLUMNS_SOURCE=(
@@ -217,6 +218,19 @@ class NativeV10OriginalSuppressionPageArchive:
                     row_count INTEGER NOT NULL CHECK(row_count>=0),
                     PRIMARY KEY(owner_id,tenant_id,source_sha256,page_index)
                 );
+                CREATE TABLE IF NOT EXISTS v10_core_original_suppression_bindings (
+                    owner_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    source_sha256 TEXT NOT NULL,
+                    archive_generation INTEGER NOT NULL CHECK(archive_generation>=1),
+                    archive_manifest_hmac TEXT NOT NULL,
+                    generation INTEGER NOT NULL CHECK(generation>=1),
+                    binding_hmac TEXT NOT NULL,
+                    added_unix INTEGER NOT NULL,
+                    PRIMARY KEY(owner_id,tenant_id,account_id,source_sha256),
+                    UNIQUE(owner_id,tenant_id,account_id,generation)
+                );
             """)
             for manifest in db.execute(
                 "SELECT * FROM v10_core_original_suppression_manifests"
@@ -233,6 +247,24 @@ class NativeV10OriginalSuppressionPageArchive:
                 raise NativeV10OriginalSuppressionPagesDenied(
                     "orphaned historical suppression pages cannot be authenticated"
                 )
+            # Existing archive-only v10 states have an empty table: no
+            # rewriting old ciphertext, old manifest or old reviews.
+            last_revision={}
+            for binding in db.execute(
+                "SELECT * FROM v10_core_original_suppression_bindings "
+                "ORDER BY owner_id,tenant_id,account_id,generation"
+            ):
+                self._validated_binding(db,binding)
+                scope=(
+                    binding["owner_id"],binding["tenant_id"],
+                    binding["account_id"],
+                )
+                expected=last_revision.get(scope,0)+1
+                if binding["generation"]!=expected:
+                    raise NativeV10OriginalSuppressionPagesDenied(
+                        "lost historic sender binding generation"
+                    )
+                last_revision[scope]=expected
 
     def _page_tag(self,*,owner:str,tenant:str,source_sha:str,
                   generation:int,index:int,plaintext:bytes)->str:
@@ -251,7 +283,10 @@ class NativeV10OriginalSuppressionPageArchive:
             "counts":counts,"page_tags":page_tags,
         }))
 
-    def _validated_manifest(self,db:sqlite3.Connection,manifest:sqlite3.Row)->dict:
+    def _validated_manifest(
+        self,db:sqlite3.Connection,manifest:sqlite3.Row,*,
+        include_blocks:bool=False,
+    )->dict:
         owner=manifest["owner_id"]
         tenant=manifest["tenant_id"]
         source_sha=manifest["source_sha256"]
@@ -283,6 +318,7 @@ class NativeV10OriginalSuppressionPageArchive:
         last_event_id=0
         phase="sources"
         totals={k:0 for k in ("total","sources","events","active","suppressed","unsuppressed")}
+        blocked_addresses=set()
         for index,row in enumerate(pages):
             if row["page_index"]!=index or row["generation"]!=generation:
                 raise NativeV10OriginalSuppressionPagesDenied(
@@ -333,6 +369,8 @@ class NativeV10OriginalSuppressionPageArchive:
                             "original suppression source ordering corrupted"
                         )
                     last_source=email
+                    if include_blocks and item["record"]["active"]==1:
+                        blocked_addresses.add(email)
                 else:
                     phase="events"
                     event_id=item["record"]["id"]
@@ -341,6 +379,11 @@ class NativeV10OriginalSuppressionPageArchive:
                             "original suppression event ordering corrupted"
                         )
                     last_event_id=event_id
+                    # A v9 unsuppress event is archived, not a NEW
+                    # native v10 resubscription/consent. Every historic
+                    # suppress event remains protective.
+                    if include_blocks and item["record"]["action"]=="suppress":
+                        blocked_addresses.add(item["record"]["recipient"])
             page_totals=_counts(doc["items"])
             for key in totals:
                 totals[key]+=page_totals[key]
@@ -373,7 +416,272 @@ class NativeV10OriginalSuppressionPageArchive:
             raise NativeV10OriginalSuppressionPagesDenied(
                 "global historical evidence manifest HMAC mismatch"
             )
-        return {"counts":totals,"page_count":page_count}
+        result={"counts":totals,"page_count":page_count}
+        if include_blocks:
+            # PRIVATE in-process only; never surfaced in CLI or MCP.
+            result["_blocked_addresses"]=blocked_addresses
+        return result
+
+    def _binding_tag(
+        self,*,owner:str,tenant:str,account_id:str,
+        source_sha:str,archive_generation:int,
+        archive_hmac:str,generation:int,
+    )->str:
+        return self._drafts._review_hmac(_BINDING_DOMAIN,_bytes({
+            "owner_id":owner,"tenant_id":tenant,
+            "account_id":account_id,
+            "source_sha256":source_sha,
+            "archive_generation":archive_generation,
+            "archive_manifest_hmac":archive_hmac,
+            "generation":generation,
+        }))
+
+    def _validated_binding(
+        self,db:sqlite3.Connection,binding:sqlite3.Row,
+    )->sqlite3.Row:
+        """Authenticate exact original actor/project/sender and source pin.
+
+        This does NOT confer consent/approval. Every binding is an
+        append-only account-scoped *deny guard* from ORIGINAL history.
+        """
+        owner=binding["owner_id"]
+        tenant=binding["tenant_id"]
+        account=binding["account_id"]
+        sha=binding["source_sha256"]
+        generation=binding["generation"]
+        archive_generation=binding["archive_generation"]
+        if (
+            not all(isinstance(v,str) and v for v in (owner,tenant,account))
+            or not isinstance(sha,str) or not _DIGEST.fullmatch(sha)
+            or type(generation) is not int or generation<1
+            or type(archive_generation) is not int or archive_generation<1
+            or not isinstance(binding["archive_manifest_hmac"],str)
+            or not isinstance(binding["binding_hmac"],str)
+        ):
+            raise NativeV10OriginalSuppressionPagesDenied(
+                "original-v9 sender binding identity invalid"
+            )
+        source=db.execute(
+            "SELECT * FROM v10_core_original_suppression_manifests "
+            "WHERE owner_id=? AND tenant_id=? AND source_sha256=?",
+            (owner,tenant,sha),
+        ).fetchone()
+        if (
+            source is None
+            or source["generation"]!=archive_generation
+            or not hmac.compare_digest(
+                source["manifest_hmac"],binding["archive_manifest_hmac"],
+            )
+        ):
+            raise NativeV10OriginalSuppressionPagesDenied(
+                "mapped source missing, replaced or wrong original revision"
+            )
+        expected=self._binding_tag(
+            owner=owner,tenant=tenant,account_id=account,
+            source_sha=sha,archive_generation=archive_generation,
+            archive_hmac=source["manifest_hmac"],generation=generation,
+        )
+        if not hmac.compare_digest(expected,binding["binding_hmac"]):
+            raise NativeV10OriginalSuppressionPagesDenied(
+                "original actor/project/sender binding HMAC invalid"
+            )
+        return source
+
+    def bind_for_sender_by_host(
+        self,*,account_id:str,source_sha256:str,
+        expected_generation:int,authorized_operator:str,
+        operator_confirmed:bool,
+    )->dict:
+        """Explicit ALL-pages conservative original-global -> sender guard.
+
+        No SMTP, no MCP mutator, no implicit account or project mapping.
+        Full source content is cryptographically rechecked inside the SAME
+        BEGIN IMMEDIATE that appends the exact owner-scoped binding.
+        """
+        self._reader._require_local_instance_mail_operator()
+        if (
+            operator_confirmed is not True
+            or authorized_operator!=self._caller.principal_id
+            or type(expected_generation) is not int or expected_generation<0
+            or not isinstance(source_sha256,str)
+            or not _DIGEST.fullmatch(source_sha256)
+            or not isinstance(account_id,str) or not account_id
+        ):
+            raise NativeV10OriginalSuppressionPagesDenied(
+                "original host sender, source SHA and exact CAS required"
+            )
+        self._reader.assert_mail_account_for_draft(account_id)
+        with self._broker._lock,self._broker._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            source=db.execute(
+                "SELECT * FROM v10_core_original_suppression_manifests "
+                "WHERE owner_id=? AND tenant_id=? AND source_sha256=?",
+                (
+                    self._caller.principal_id,self._caller.tenant_id,
+                    source_sha256,
+                ),
+            ).fetchone()
+            if source is None:
+                raise NativeV10OriginalSuppressionPagesDenied(
+                    "exact authenticated archived original-v9 source not found"
+                )
+            complete=self._validated_manifest(
+                db,source,include_blocks=True,
+            )
+            version=db.execute(
+                "SELECT COALESCE(MAX(generation),0) "
+                "FROM v10_core_original_suppression_bindings "
+                "WHERE owner_id=? AND tenant_id=? AND account_id=?",
+                (
+                    self._caller.principal_id,self._caller.tenant_id,
+                    account_id,
+                ),
+            ).fetchone()[0]
+            if version!=expected_generation:
+                raise NativeV10OriginalSuppressionPagesDenied(
+                    "stale original-v9 sender source binding generation"
+                )
+            prior=db.execute(
+                "SELECT * FROM v10_core_original_suppression_bindings "
+                "WHERE owner_id=? AND tenant_id=? AND account_id=? "
+                "AND source_sha256=?",
+                (
+                    self._caller.principal_id,self._caller.tenant_id,
+                    account_id,source_sha256,
+                ),
+            ).fetchone()
+            if prior is not None:
+                self._validated_binding(db,prior)
+                added=False
+            else:
+                version+=1
+                tag=self._binding_tag(
+                    owner=self._caller.principal_id,
+                    tenant=self._caller.tenant_id,
+                    account_id=account_id,
+                    source_sha=source_sha256,
+                    archive_generation=source["generation"],
+                    archive_hmac=source["manifest_hmac"],
+                    generation=version,
+                )
+                db.execute(
+                    "INSERT INTO v10_core_original_suppression_bindings("
+                    "owner_id,tenant_id,account_id,source_sha256,"
+                    "archive_generation,archive_manifest_hmac,generation,"
+                    "binding_hmac,added_unix) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (
+                        self._caller.principal_id,self._caller.tenant_id,
+                        account_id,source_sha256,source["generation"],
+                        source["manifest_hmac"],version,tag,int(time.time()),
+                    ),
+                )
+                added=True
+            # No local evidence registry rewrite or 2000 cap bypass.
+            # The source's exact events remain sealed in original pages.
+        return {
+            "ok":True,"account_id":account_id,
+            "original_v9_source_sha256":source_sha256,
+            "history_binding_generation":version,
+            "new_sender_mapping_added":added,
+            "verified_original_page_count":complete["page_count"],
+            "verified_original_rows":complete["counts"]["total"],
+            "conservative_historical_blocked_count":len(
+                complete["_blocked_addresses"]
+            ),
+            "all_historical_unsuppress_events_remain_non_authorizing":True,
+            "original_global_source_requires_mapping_for_all_senders":True,
+            "additional_provider_optout_sources_unknown":True,
+            "authoritative_optout_ingestion_complete":False,
+            "suppression_policy_verified":False,
+            "approved_to_send":False,"smtp_send_possible":False,
+            "live_cutover_authorized":False,
+        }
+
+    def _evaluate_for_sender_in_tx(
+        self,db:sqlite3.Connection,*,account_id:str,
+        recipients:list[str],
+    )->dict:
+        """Read-only COMPLETE sealed global archive deny overlay.
+
+        Called by the original Core suppression registry while the
+        immutable draft and no-send review use ONE SQLite snapshot.
+        Unmapped archived sources always force incomplete/deny.
+        """
+        self._reader._require_local_instance_mail_operator()
+        originals=db.execute(
+            "SELECT * FROM v10_core_original_suppression_manifests "
+            "WHERE owner_id=? AND tenant_id=? ORDER BY generation",
+            (self._caller.principal_id,self._caller.tenant_id),
+        ).fetchall()
+        bindings=db.execute(
+            "SELECT * FROM v10_core_original_suppression_bindings "
+            "WHERE owner_id=? AND tenant_id=? AND account_id=? "
+            "ORDER BY generation",
+            (
+                self._caller.principal_id,self._caller.tenant_id,
+                account_id,
+            ),
+        ).fetchall()
+        known={}
+        all_blocks=set()
+        archive_tags=[]
+        for source in originals:
+            verified=self._validated_manifest(
+                db,source,include_blocks=True,
+            )
+            sha=source["source_sha256"]
+            known[sha]=source
+            all_blocks.update(verified["_blocked_addresses"])
+            archive_tags.append({
+                "source":sha,"generation":source["generation"],
+                "manifest_hmac":source["manifest_hmac"],
+            })
+        binding_tags=[]
+        covered=set()
+        for index,binding in enumerate(bindings,1):
+            self._validated_binding(db,binding)
+            if binding["generation"]!=index:
+                raise NativeV10OriginalSuppressionPagesDenied(
+                    "missing append-only original history binding"
+                )
+            sha=binding["source_sha256"]
+            if sha not in known:
+                raise NativeV10OriginalSuppressionPagesDenied(
+                    "original-v9 binding source no longer available"
+                )
+            covered.add(sha)
+            binding_tags.append({
+                "source":sha,"generation":binding["generation"],
+                "binding_hmac":binding["binding_hmac"],
+            })
+        complete=bool(set(known)==covered)
+        # A completely absent archive does NOT claim historical coverage;
+        # it is a neutral old-v10 state. No SMTP path exists either way.
+        projection_hmac=(
+            self._drafts._review_hmac(
+                b"original-v9-suppression-binding-revision-v1",
+                _bytes({
+                    "archives":archive_tags,
+                    "bindings":binding_tags,
+                    "account_id":account_id,
+                    "complete":complete,
+                }),
+            ) if originals or bindings else ""
+        )
+        return {
+            "historical_archive_present":bool(originals),
+            "historical_archive_mapped_to_sender":complete,
+            "historical_archive_source_count":len(originals),
+            "historical_archive_mapped_source_count":len(covered),
+            "historical_blocked_recipient_count":sum(
+                address in all_blocks for address in recipients
+            ),
+            "historical_binding_revision":max(
+                (x["generation"] for x in bindings),default=0,
+            ),
+            "_historical_blocked_addresses":all_blocks,
+            "_projection_hmac":projection_hmac,
+        }
 
     def _inventory(self)->dict:
         self._reader._require_local_instance_mail_operator()

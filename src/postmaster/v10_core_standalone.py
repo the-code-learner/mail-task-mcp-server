@@ -300,6 +300,10 @@ class NativeV10Core:
                 caller=caller,registry=self.suppression_registry,
             ) if self.mail_drafts is not None else None
         )
+        if self.original_history_pages is not None:
+            self.suppression_registry.attach_original_history(
+                self.original_history_pages,
+            )
         self.mail_send_review=(
             NativeV10MailSendReview(
                 broker=broker,drafts=self.mail_drafts,
@@ -373,6 +377,9 @@ class NativeV10Core:
                 "original_global_large_history_archiver_available":
                     self.original_history_pages is not None,
                 "archived_only_history_is_not_recipient_suppression":True,
+                "original_history_explicit_sender_deny_overlay_supported":
+                    self.original_history_pages is not None,
+                "global_history_account_binding_never_grants_smtp":True,
                 "explicit_imap_header_read_enabled":self.imap_headers is not None,
                 "imap_mail_body_download_enabled":False,
                 "untrusted_plugin_execution_enabled":False,
@@ -649,6 +656,10 @@ def main(argv:list[str]|None=None)->int:
         "--host-archive-legacy-suppression-pages",action="store_true",
         help="original nonroot operator ONLY: sealed complete global source pages, NOT local blocks",
     )
+    proto.add_argument(
+        "--host-bind-legacy-suppression-source",action="store_true",
+        help="original nonroot operator ONLY: bind all verified original global history pages to sender deny guard, NO SMTP",
+    )
     parser.add_argument("--private-policy-file",type=Path)
     parser.add_argument("--expected-policy-generation",type=int)
     parser.add_argument("--private-optouts-file",type=Path)
@@ -656,6 +667,8 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--legacy-suppressions-account-id")
     parser.add_argument("--expected-contact-generation",type=int)
     parser.add_argument("--expected-history-generation",type=int)
+    parser.add_argument("--legacy-history-source-sha256")
+    parser.add_argument("--expected-history-binding-generation",type=int)
     parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
@@ -671,6 +684,8 @@ def main(argv:list[str]|None=None)->int:
                 or args.legacy_suppressions_account_id is not None
                 or args.expected_contact_generation is not None
                 or args.expected_history_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
             ):
                 raise NativeV10CoreDenied(
                     "host import requires local operator confirmation and offline mail metadata"
@@ -710,6 +725,8 @@ def main(argv:list[str]|None=None)->int:
                 or args.legacy_suppressions_account_id is not None
                 or args.expected_contact_generation is not None
                 or args.expected_history_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
             ):
                 raise NativeV10CoreDenied(
                     "local opt-out append requires original owner confirmation and exact revision"
@@ -744,6 +761,8 @@ def main(argv:list[str]|None=None)->int:
                 or args.private_optouts_file is not None
                 or args.expected_contact_generation is not None
                 or args.expected_history_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
                 or (
                     args.host_audit_legacy_suppressions
                     and (
@@ -772,6 +791,8 @@ def main(argv:list[str]|None=None)->int:
                 or args.expected_suppression_generation is not None
                 or args.legacy_suppressions_account_id is not None
                 or args.expected_history_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
                 or (
                     args.host_audit_legacy_contacts
                     and (
@@ -803,6 +824,8 @@ def main(argv:list[str]|None=None)->int:
                 or args.expected_suppression_generation is not None
                 or args.legacy_suppressions_account_id is not None
                 or args.expected_contact_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
                 or (
                     args.host_audit_legacy_suppression_pages
                     and (
@@ -821,6 +844,28 @@ def main(argv:list[str]|None=None)->int:
                 raise NativeV10CoreDenied(
                     "global source pages require host operator, exact CAS and no IMAP/MCP"
                 )
+        elif args.host_bind_legacy_suppression_source:
+            if (
+                not args.operator_mail_metadata
+                or not args.operator_confirmed
+                or args.operator_imap_exact_host is not None
+                or not isinstance(args.legacy_suppressions_account_id,str)
+                or not args.legacy_suppressions_account_id
+                or not isinstance(args.legacy_history_source_sha256,str)
+                or not re.fullmatch(
+                    r"[a-f0-9]{64}",args.legacy_history_source_sha256,
+                )
+                or args.expected_history_binding_generation is None
+                or args.private_policy_file is not None
+                or args.expected_policy_generation is not None
+                or args.private_optouts_file is not None
+                or args.expected_suppression_generation is not None
+                or args.expected_contact_generation is not None
+                or args.expected_history_generation is not None
+            ):
+                raise NativeV10CoreDenied(
+                    "verified original historical sender binding requires exact host source and CAS"
+                )
         elif (
             args.private_policy_file is not None
             or args.expected_policy_generation is not None
@@ -829,6 +874,8 @@ def main(argv:list[str]|None=None)->int:
             or args.legacy_suppressions_account_id is not None
             or args.expected_contact_generation is not None
             or args.expected_history_generation is not None
+            or args.legacy_history_source_sha256 is not None
+            or args.expected_history_binding_generation is not None
             or args.operator_confirmed
         ):
             raise NativeV10CoreDenied(
@@ -934,6 +981,21 @@ def main(argv:list[str]|None=None)->int:
                     authorized_operator=args.principal,
                     operator_confirmed=True,
                 )
+            print(json.dumps(result,sort_keys=True))
+            return 0
+        if args.host_bind_legacy_suppression_source:
+            if boot.original_history_pages is None:
+                raise NativeV10CoreDenied(
+                    "original-v9 history sender guard requires exact local owner"
+                )
+            result=boot.original_history_pages.bind_for_sender_by_host(
+                account_id=args.legacy_suppressions_account_id,
+                source_sha256=args.legacy_history_source_sha256,
+                expected_generation=args.expected_history_binding_generation,
+                authorized_operator=args.principal,
+                operator_confirmed=True,
+            )
+            # Counts-only result; no source rows, addresses or Bcc list.
             print(json.dumps(result,sort_keys=True))
             return 0
         # stdio is a local trusted IPC. There is deliberately NO 0.0.0.0

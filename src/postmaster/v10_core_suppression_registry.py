@@ -128,6 +128,10 @@ class NativeV10SuppressionRegistry:
         self._broker=broker
         self._drafts=drafts
         self._caller=caller
+        # Older development v10 states have no original-v9 source
+        # bindings; this is attached only by the exact original Core
+        # after all sealed original sources have been validated.
+        self._historical_archive=None
         self._check()
         with broker._lock,broker._connect() as db:
             db.executescript("""
@@ -144,6 +148,24 @@ class NativeV10SuppressionRegistry:
             """)
             for row in db.execute("SELECT * FROM v10_core_local_optouts"):
                 self._validated_row(row)
+
+    def attach_original_history(self,archive:object)->None:
+        """One-time exact Core injection; never a plugin/MCP setter."""
+        from .v10_core_original_suppression_pages import (
+            NativeV10OriginalSuppressionPageArchive,
+        )
+        if (
+            self._historical_archive is not None
+            or not isinstance(archive,NativeV10OriginalSuppressionPageArchive)
+            or archive._registry is not self
+            or archive._broker is not self._broker
+            or archive._drafts is not self._drafts
+            or archive._caller!=self._caller
+        ):
+            raise NativeV10SuppressionDenied(
+                "original global history guard cannot be replaced or delegated"
+            )
+        self._historical_archive=archive
 
     def _check(self)->None:
         self._drafts._check()
@@ -446,20 +468,82 @@ class NativeV10SuppressionRegistry:
         if row is None:
             generation=0
             digest=""
-            blocked=0
+            local_blocks=set()
         else:
             evidence=self._validated_row(row)
             generation=row["generation"]
             digest=row["entries_hmac"]
-            blocked_set={item["address"] for item in evidence["items"]}
-            blocked=sum(1 for address in recipients if address in blocked_set)
+            local_blocks={item["address"] for item in evidence["items"]}
+        archive=self._historical_archive
+        if archive is None:
+            # Only possible for a standalone pre-integration registry,
+            # NEVER for the native Core after it instantiates history.
+            historical={
+                "historical_archive_present":False,
+                "historical_archive_mapped_to_sender":True,
+                "historical_archive_source_count":0,
+                "historical_archive_mapped_source_count":0,
+                "historical_blocked_recipient_count":0,
+                "historical_binding_revision":0,
+                "_historical_blocked_addresses":set(),
+                "_projection_hmac":"",
+            }
+        else:
+            historical=archive._evaluate_for_sender_in_tx(
+                db,account_id=account_id,recipients=recipients,
+            )
+        combined=local_blocks|historical["_historical_blocked_addresses"]
+        blocked=sum(address in combined for address in recipients)
+        # Exact old development v10 receipt bytes stay unchanged until
+        # an original history source/binding appears. Subsequent
+        # archival / new bindings are HMAC-revision fenced even if the
+        # 2,000-proof local document and draft were not mutated.
+        if historical["_projection_hmac"]:
+            digest=self._drafts._review_hmac(
+                b"original-v9-suppression-composite-review-v1",
+                _bytes({
+                    "account_id":account_id,
+                    "local_generation":generation,
+                    "local_hmac":digest,
+                    "original_history_hmac":historical["_projection_hmac"],
+                }),
+            )
+        known_local=bool(
+            row is not None
+            or (
+                historical["historical_archive_present"]
+                and historical["historical_archive_mapped_to_sender"]
+            )
+        )
+        clear=bool(
+            known_local and blocked==0
+            and historical["historical_archive_mapped_to_sender"]
+        )
         return {
-            "local_suppression_snapshot_configured":row is not None,
+            "local_suppression_snapshot_configured":known_local,
             "suppression_generation":generation,
             "suppression_hmac":digest,
             "recipient_count":len(recipients),
             "locally_blocked_recipient_count":blocked,
-            "local_suppression_clear":bool(row is not None and blocked==0),
+            "local_suppression_clear":clear,
+            "historical_archive_present":historical[
+                "historical_archive_present"
+            ],
+            "historical_archive_mapped_to_sender":historical[
+                "historical_archive_mapped_to_sender"
+            ],
+            "historical_archive_source_count":historical[
+                "historical_archive_source_count"
+            ],
+            "historical_archive_mapped_source_count":historical[
+                "historical_archive_mapped_source_count"
+            ],
+            "historical_blocked_recipient_count":historical[
+                "historical_blocked_recipient_count"
+            ],
+            "historical_binding_revision":historical[
+                "historical_binding_revision"
+            ],
             "all_roles_checked_including_bcc":True,
             "authoritative_optout_ingestion_complete":False,
             "suppression_policy_verified":False,
