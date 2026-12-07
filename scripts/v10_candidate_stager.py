@@ -20,6 +20,9 @@ from v10_state_transition import (
 )
 from v10_v9_restore_rehearsal import rehearse_v9_restore
 from v10_install_preflight import preflight_fresh,preflight_upgrade
+from v10_original_v9_source_freshness import (
+    assert_v9_source_matches_snapshot,
+)
 
 
 class CandidateStagingDenied(PermissionError):
@@ -65,6 +68,16 @@ def prepare_candidate_by_host(
         # Never pass actual old directories to any copy source: the snapshot
         # is exclusively the externally pinned complete v3 backup.
         protected=(*old_roots,original_backup)
+        # A pinned snapshot can be perfectly valid but already obsolete:
+        # new IMAP data, a changed scheduled job or an uploaded File
+        # written AFTER the backup would otherwise be silently excluded.
+        # Fail BEFORE creating the new stage on any such difference.
+        assert_v9_source_matches_snapshot(
+            original_data_root=original_data_root,
+            original_code_root=original_code_root,
+            original_backup=original_backup,
+            pinned_manifest_sha256=pinned_manifest_sha256,
+        )
         stage_verified_upgrade(
             original_backup,staged,
             expected_manifest_sha256=pinned_manifest_sha256,
@@ -75,6 +88,14 @@ def prepare_candidate_by_host(
             expected_manifest_sha256=pinned_manifest_sha256,
             protected=(*protected,staged),
         )
+        # Re-read original sources AFTER all stage+rollback writes too.
+        # If any stray v9 writer raced us, no green readiness report.
+        assert_v9_source_matches_snapshot(
+            original_data_root=original_data_root,
+            original_code_root=original_code_root,
+            original_backup=original_backup,
+            pinned_manifest_sha256=pinned_manifest_sha256,
+        )
         result=preflight_upgrade(
             staged=staged,original_backup=original_backup,
             pinned_manifest_sha256=pinned_manifest_sha256,
@@ -84,6 +105,14 @@ def prepare_candidate_by_host(
         )
         if result.get("offline_v9_rollback_rehearsal_verified") is not True:
             raise CandidateStagingDenied("complete original v9 rollback not verified")
+        # A malicious/errant v9 writer could also race the last preflight.
+        # Double-check original source after expensive audit, fail closed.
+        assert_v9_source_matches_snapshot(
+            original_data_root=original_data_root,
+            original_code_root=original_code_root,
+            original_backup=original_backup,
+            pinned_manifest_sha256=pinned_manifest_sha256,
+        )
     else:
         raise CandidateStagingDenied("only fresh and upgrade are supported")
     if (

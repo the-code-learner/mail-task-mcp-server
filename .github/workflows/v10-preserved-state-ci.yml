@@ -13,6 +13,7 @@ on:
       - 'tests/test_v10_external_config_audit.py'
       - 'scripts/v10_install_preflight.py'
       - 'scripts/v10_candidate_stager.py'
+      - 'scripts/v10_original_v9_source_freshness.py'
       - 'src/postmaster/plugin_core_origin_gate_v10.py'
       - 'src/postmaster/plugin_core_migrated_files_v10.py'
       - 'tests/test_v10_core_migrated_files.py'
@@ -106,7 +107,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_full_real_app_upgrade_pipeline.py' -v
       - name: Real unified v10 Core origin gate with verified fresh/upgrade, version-3 rollback and denied plugin activation
         run: |
-          python -m py_compile scripts/v10_candidate_stager.py src/postmaster/plugin_core_origin_gate_v10.py
+          python -m py_compile scripts/v10_candidate_stager.py scripts/v10_original_v9_source_freshness.py src/postmaster/plugin_core_origin_gate_v10.py
           python -m unittest discover -s tests -p 'test_v10_core_origin_gate.py' -v
       - name: Original migrated Stored Files through real v10 Core actor ACL and exact-scoped plugin permission
         run: |
