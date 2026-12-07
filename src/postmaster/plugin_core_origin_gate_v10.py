@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 from typing import Final
 
 _SHA: Final = re.compile(r"[0-9a-f]{64}\Z")
@@ -81,6 +82,12 @@ class CoreV10OriginGate:
             raise CoreV10OriginDenied("signed application migration validator missing")
         self._validator = script
         self._timeout = timeout_seconds
+        # The result cannot be forged by constructing an equivalent
+        # dataclass. Only THIS Core-owned gate instance admits its latest
+        # successfully validated snapshot. Failed re-admission invalidates
+        # the previous evidence, including for any read-only service.
+        self._lock = threading.RLock()
+        self._last: CoreV10CandidateEvidence | None = None
 
     @staticmethod
     def _checked_file(path: Path) -> Path:
@@ -207,25 +214,30 @@ class CoreV10OriginGate:
             ):
                 raise CoreV10OriginDenied("new-install origin not independently verified")
             jobs = 0
-        return CoreV10CandidateEvidence(
+        receipt = CoreV10CandidateEvidence(
             installation_origin=origin, staged_root=staged,
             runtime_uid=runtime_uid, original_manifest_sha256=pinned_sha,
             original_v9_restore_verified=(origin == "prior-version-upgrade"),
             preserved_email_jobs=jobs,
         )
+        with self._lock:
+            self._last = receipt
+        return receipt
 
     def assess_fresh_by_host(
         self, *, staged: Path, candidate_environment: Path,
         runtime_uid: int,
     ) -> CoreV10CandidateEvidence:
-        root = self._checked_stage(staged)
-        env = self._checked_file(candidate_environment)
-        return self._assess([
-            "--fresh", "--staged", str(root),
-            "--candidate-env", str(env),
-            "--runtime-uid", str(runtime_uid),
-        ], origin="fresh", staged=root, runtime_uid=runtime_uid,
-            pinned_sha=None)
+        with self._lock:
+            self._last = None
+            root = self._checked_stage(staged)
+            env = self._checked_file(candidate_environment)
+            return self._assess([
+                "--fresh", "--staged", str(root),
+                "--candidate-env", str(env),
+                "--runtime-uid", str(runtime_uid),
+            ], origin="fresh", staged=root, runtime_uid=runtime_uid,
+                pinned_sha=None)
 
     def assess_upgrade_by_host(
         self, *, staged: Path, original_backup: Path,
@@ -233,27 +245,44 @@ class CoreV10OriginGate:
         candidate_environment: Path, rollback_rehearsal: Path,
         runtime_uid: int,
     ) -> CoreV10CandidateEvidence:
-        if (type(pinned_manifest_sha256) is not str
-                or not _SHA.fullmatch(pinned_manifest_sha256)):
-            raise CoreV10OriginDenied("original snapshot pin missing or malformed")
-        root=self._checked_stage(staged)
-        old=self._checked_file(original_environment)
-        new=self._checked_file(candidate_environment)
-        backup=self._checked_stage(original_backup)
-        # A full independently prepared original v9 rollback is mandatory.
-        rollback=self._checked_stage(rollback_rehearsal)
-        if len({root,backup,rollback})!=3:
-            raise CoreV10OriginDenied("original snapshot, v10 and rollback must differ")
-        return self._assess([
-            "--upgrade", "--staged", str(root),
-            "--original-backup", str(backup),
-            "--backup-manifest-sha256", pinned_manifest_sha256,
-            "--old-private-env", str(old),
-            "--candidate-env", str(new),
-            "--offline-rollback-rehearsal", str(rollback),
-            "--runtime-uid", str(runtime_uid),
-        ], origin="prior-version-upgrade", staged=root,
-            runtime_uid=runtime_uid, pinned_sha=pinned_manifest_sha256)
+        with self._lock:
+            self._last = None
+            if (type(pinned_manifest_sha256) is not str
+                    or not _SHA.fullmatch(pinned_manifest_sha256)):
+                raise CoreV10OriginDenied("original snapshot pin missing or malformed")
+            root=self._checked_stage(staged)
+            old=self._checked_file(original_environment)
+            new=self._checked_file(candidate_environment)
+            backup=self._checked_stage(original_backup)
+            # A full independently prepared original v9 rollback is mandatory.
+            rollback=self._checked_stage(rollback_rehearsal)
+            if len({root,backup,rollback})!=3:
+                raise CoreV10OriginDenied("original snapshot, v10 and rollback must differ")
+            return self._assess([
+                "--upgrade", "--staged", str(root),
+                "--original-backup", str(backup),
+                "--backup-manifest-sha256", pinned_manifest_sha256,
+                "--old-private-env", str(old),
+                "--candidate-env", str(new),
+                "--offline-rollback-rehearsal", str(rollback),
+                "--runtime-uid", str(runtime_uid),
+            ], origin="prior-version-upgrade", staged=root,
+                runtime_uid=runtime_uid, pinned_sha=pinned_manifest_sha256)
+
+    def assert_current_candidate_by_host(
+        self,evidence: CoreV10CandidateEvidence,
+    )->None:
+        """Gate-owned identity check. Never a plugin-facing bearer token."""
+        with self._lock:
+            if (
+                not isinstance(evidence,CoreV10CandidateEvidence)
+                or evidence is not self._last
+                or evidence.confirmed_no_live_activation is not True
+                or evidence.arbitrary_plugin_execution_authorized is not False
+            ):
+                raise CoreV10OriginDenied(
+                    "candidate not admitted by the current trusted v10 Core gate"
+                )
 
     @staticmethod
     def assert_arbitrary_plugin_execution_allowed(
