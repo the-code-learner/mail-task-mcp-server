@@ -179,6 +179,8 @@ class NativeV10MailDrafts:
                 "v10_core_recipient_policy",
                 "v10_core_local_optouts",
                 "v10_core_original_contacts_snapshots",
+                "v10_core_original_suppression_manifests",
+                "v10_core_original_suppression_pages",
                 "v10_mail_send_review_requests",
             }
             known_tables={

@@ -50,6 +50,7 @@ from .v10_core_host_policy_import import load_private_policy
 from .v10_core_host_optout_import import load_private_optouts
 from .v10_core_legacy_suppression_import import NativeV10LegacySuppressionImport
 from .v10_core_legacy_contacts_archive import NativeV10LegacyContactsArchive
+from .v10_core_original_suppression_pages import NativeV10OriginalSuppressionPageArchive
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -291,6 +292,14 @@ class NativeV10Core:
                 reader=reader,caller=caller,
             ) if self.mail_drafts is not None else None
         )
+        # Complete original-v9 global history pages are ARCHIVE ONLY.
+        # They are not projected into per-sender opt-outs or approvals.
+        self.original_history_pages=(
+            NativeV10OriginalSuppressionPageArchive(
+                broker=broker,drafts=self.mail_drafts,reader=reader,
+                caller=caller,registry=self.suppression_registry,
+            ) if self.mail_drafts is not None else None
+        )
         self.mail_send_review=(
             NativeV10MailSendReview(
                 broker=broker,drafts=self.mail_drafts,
@@ -361,6 +370,9 @@ class NativeV10Core:
                 "original_contact_preference_archive_available":
                     self.original_contacts is not None,
                 "ignored_contact_is_not_a_recipient_optout":True,
+                "original_global_large_history_archiver_available":
+                    self.original_history_pages is not None,
+                "archived_only_history_is_not_recipient_suppression":True,
                 "explicit_imap_header_read_enabled":self.imap_headers is not None,
                 "imap_mail_body_download_enabled":False,
                 "untrusted_plugin_execution_enabled":False,
@@ -629,12 +641,21 @@ def main(argv:list[str]|None=None)->int:
         "--host-archive-legacy-contacts",action="store_true",
         help="original nonroot operator ONLY: preserve full global ContactBook state sealed; never change consent",
     )
+    proto.add_argument(
+        "--host-audit-legacy-suppression-pages",action="store_true",
+        help="original nonroot operator ONLY: count all source rows beyond old 2000 cap (archive-only)",
+    )
+    proto.add_argument(
+        "--host-archive-legacy-suppression-pages",action="store_true",
+        help="original nonroot operator ONLY: sealed complete global source pages, NOT local blocks",
+    )
     parser.add_argument("--private-policy-file",type=Path)
     parser.add_argument("--expected-policy-generation",type=int)
     parser.add_argument("--private-optouts-file",type=Path)
     parser.add_argument("--expected-suppression-generation",type=int)
     parser.add_argument("--legacy-suppressions-account-id")
     parser.add_argument("--expected-contact-generation",type=int)
+    parser.add_argument("--expected-history-generation",type=int)
     parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
@@ -649,6 +670,7 @@ def main(argv:list[str]|None=None)->int:
                 or args.expected_suppression_generation is not None
                 or args.legacy_suppressions_account_id is not None
                 or args.expected_contact_generation is not None
+                or args.expected_history_generation is not None
             ):
                 raise NativeV10CoreDenied(
                     "host import requires local operator confirmation and offline mail metadata"
@@ -687,6 +709,7 @@ def main(argv:list[str]|None=None)->int:
                 or args.expected_policy_generation is not None
                 or args.legacy_suppressions_account_id is not None
                 or args.expected_contact_generation is not None
+                or args.expected_history_generation is not None
             ):
                 raise NativeV10CoreDenied(
                     "local opt-out append requires original owner confirmation and exact revision"
@@ -720,6 +743,7 @@ def main(argv:list[str]|None=None)->int:
                 or args.expected_policy_generation is not None
                 or args.private_optouts_file is not None
                 or args.expected_contact_generation is not None
+                or args.expected_history_generation is not None
                 or (
                     args.host_audit_legacy_suppressions
                     and (
@@ -747,6 +771,7 @@ def main(argv:list[str]|None=None)->int:
                 or args.private_optouts_file is not None
                 or args.expected_suppression_generation is not None
                 or args.legacy_suppressions_account_id is not None
+                or args.expected_history_generation is not None
                 or (
                     args.host_audit_legacy_contacts
                     and (
@@ -766,12 +791,44 @@ def main(argv:list[str]|None=None)->int:
                     "original-v9 ContactBook audit/archive requires exact trusted local operator"
                 )
         elif (
+            args.host_audit_legacy_suppression_pages
+            or args.host_archive_legacy_suppression_pages
+        ):
+            if (
+                not args.operator_mail_metadata
+                or args.operator_imap_exact_host is not None
+                or args.private_policy_file is not None
+                or args.expected_policy_generation is not None
+                or args.private_optouts_file is not None
+                or args.expected_suppression_generation is not None
+                or args.legacy_suppressions_account_id is not None
+                or args.expected_contact_generation is not None
+                or (
+                    args.host_audit_legacy_suppression_pages
+                    and (
+                        args.operator_confirmed
+                        or args.expected_history_generation is not None
+                    )
+                )
+                or (
+                    args.host_archive_legacy_suppression_pages
+                    and (
+                        not args.operator_confirmed
+                        or args.expected_history_generation is None
+                    )
+                )
+            ):
+                raise NativeV10CoreDenied(
+                    "global source pages require host operator, exact CAS and no IMAP/MCP"
+                )
+        elif (
             args.private_policy_file is not None
             or args.expected_policy_generation is not None
             or args.private_optouts_file is not None
             or args.expected_suppression_generation is not None
             or args.legacy_suppressions_account_id is not None
             or args.expected_contact_generation is not None
+            or args.expected_history_generation is not None
             or args.operator_confirmed
         ):
             raise NativeV10CoreDenied(
@@ -856,6 +913,24 @@ def main(argv:list[str]|None=None)->int:
             else:
                 result=boot.original_contacts.archive_by_host(
                     expected_generation=args.expected_contact_generation,
+                    authorized_operator=args.principal,
+                    operator_confirmed=True,
+                )
+            print(json.dumps(result,sort_keys=True))
+            return 0
+        if (
+            args.host_audit_legacy_suppression_pages
+            or args.host_archive_legacy_suppression_pages
+        ):
+            if boot.original_history_pages is None:
+                raise NativeV10CoreDenied(
+                    "original global history requires trusted local owner"
+                )
+            if args.host_audit_legacy_suppression_pages:
+                result=boot.original_history_pages.audit()
+            else:
+                result=boot.original_history_pages.archive_by_host(
+                    expected_generation=args.expected_history_generation,
                     authorized_operator=args.principal,
                     operator_confirmed=True,
                 )
