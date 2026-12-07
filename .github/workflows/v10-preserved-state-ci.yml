@@ -20,6 +20,7 @@ on:
       - 'scripts/v10_configured_storage_audit.py'
       - 'tests/test_v10_configured_storage_audit.py'
       - 'tests/test_v10_real_legacy_source_paths.py'
+      - 'tests/test_v10_real_v9_services_roundtrip.py'
       - 'src/postmaster/account_store.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/email_analytics.py'
@@ -68,6 +69,11 @@ jobs:
         run: |
           python -m py_compile scripts/v10_state_path_audit.py
           python -m unittest discover -s tests -p 'test_v10_state_path_audit.py' -v
+      - name: Real legacy v9 account/file/tracking/scheduler stores on isolated restore, all sockets blocked
+        run: |
+          python -m pip install 'croniter>=6,<8'
+          python -m py_compile tests/test_v10_real_v9_services_roundtrip.py
+          python -m unittest discover -s tests -p 'test_v10_real_v9_services_roundtrip.py' -v
       - name: Static migration contract against actual legacy runtime DB and key paths
         run: python -m unittest discover -s tests -p 'test_v10_real_legacy_source_paths.py' -v
       - name: Custom mail credentials, analytics key and stored-file blob restoration

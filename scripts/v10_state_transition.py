@@ -90,7 +90,7 @@ def _validate_backup(backup: Path, expected_sha256: str) -> dict[str, Any]:
     metadata = json.loads(manifest.read_text(encoding="utf-8"))
     records = metadata.get("backup_manifest")
     if (
-        metadata.get("format_version") != 2
+        metadata.get("format_version") != 3
         or not isinstance(records, list)
         or metadata.get("source_scopes") != ["code", "data"]
         or not {r.get("scope") for r in records}.issubset({"data", "code"})
@@ -227,7 +227,7 @@ def _compare_backup_records(backup_records: list[dict], stage_data: Path) -> int
         raise V10StageDenied("migration did not preserve complete file identities")
     fields = (
         "kind", "bytes", "sha256", "mode", "link_target",
-        "sqlite_user_version", "table_count", "integrity",
+        "sqlite_user_version", "table_count", "integrity", "logical_sha256",
     )
     for key, original in expected.items():
         migrated = observed[key]

@@ -121,3 +121,31 @@ when copied with SQLite's backup API. The verifier and final stage compare
 original/source/staged permissions. Legacy hardlinked files are rejected
 rather than silently split into unrelated files by a normal copy; these
 require a dedicated preservation adapter.
+
+## Stable snapshot journals for real v9 WAL databases
+
+The production v9 MailAccountStore, FileStore, EmailAnalyticsStore and
+SchedulerEngine default to SQLite `journal_mode=WAL`. A logical backup can
+inherit that journal mode and create transient `-wal`/`-shm` files during
+read-only verification, leading to inconsistent inventories. The offline
+snapshot database is now explicitly normalized to `journal_mode=DELETE`
+AFTER SQLite's backup API has copied the data. The original source DB's
+journal mode and live files are NEVER altered. This applies only to the
+separate frozen snapshot; a v10 runtime can later enable WAL on its
+own verified data copy. Tests re-verify the copied DB repeatedly and
+assert its original source remains in WAL mode.
+
+## Version 3: WAL-aware full logical consistency
+
+SQLite's own WAL checkpoint/journal cleanup can modify raw page hashes
+or ephemeral WAL/SHM files during `mode=ro` inspection even with no
+Postmaster writer. The previous all-raw-byte before/after comparison
+could falsely reject a complete snapshot from the real v9 stores.
+Source inventories now include full read-only WAL-aware logical SQL
+SHA-256 digests and compare ALL original rows and schema before and
+after copying. Raw non-SQLite files, permissions and directories remain
+byte-for-byte/metadata checked; only journal sidecars backed by known
+SQLite database files can vary. Orphan sidecars fail. The logical backup
+DB is separately normalized to DELETE journal mode. Source DB is NOT
+checkpointed by the tool. A live concurrent writer with changed logical
+rows still fails, but stopping all actual writers remains mandatory.

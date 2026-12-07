@@ -70,7 +70,7 @@ class V10MigrationFoundationTests(unittest.TestCase):
                              "scheduled")
         manifest = json.loads((dest / "postmaster-v9-backup-manifest.json").read_text())
         self.assertEqual(manifest["source_counts"]["sqlite_databases"], 2)
-        self.assertEqual(manifest["format_version"], 2)
+        self.assertEqual(manifest["format_version"], 3)
         self.assertTrue((dest / "data" / "empty-owner-project").is_dir())
         self.assertTrue((dest / "code" / "empty-workspace-snapshot").is_dir())
         self.assertEqual(
@@ -107,6 +107,35 @@ class V10MigrationFoundationTests(unittest.TestCase):
         empty.mkdir(mode=0o755)
         with self.assertRaises(MigrationSafetyError):
             verify_backup(dest)
+
+    def test_real_v9_wal_database_backup_is_stable_across_multiple_verifications(self):
+        # The real original v9 constructors enable journal_mode=WAL.
+        # Only the offline copied DB may switch to DELETE mode. The old
+        # DB must not be reconfigured during backup.
+        original=self.data/"knowledge.db"
+        db=sqlite3.connect(original)
+        self.assertEqual(
+            db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower(),"wal"
+        )
+        db.commit()
+        db.close()
+        dest=self.root/"backup"
+        create_offline_backup(self.roots,dest,stopped_confirmed=True)
+        copied=sqlite3.connect(dest/"data"/"knowledge.db")
+        self.assertEqual(
+            copied.execute("PRAGMA journal_mode").fetchone()[0].lower(),"delete"
+        )
+        copied.close()
+        for attempt in range(3):
+            with self.subTest(attempt=attempt):
+                self.assertTrue(verify_backup(dest)["ok"])
+        self.assertFalse((dest/"data"/"knowledge.db-wal").exists())
+        self.assertFalse((dest/"data"/"knowledge.db-shm").exists())
+        source=sqlite3.connect(original)
+        self.assertEqual(
+            source.execute("PRAGMA journal_mode").fetchone()[0].lower(),"wal"
+        )
+        source.close()
 
     def test_private_sqlite_database_modes_survive_logical_backup_and_stage(self):
         db=self.data/"knowledge.db"
