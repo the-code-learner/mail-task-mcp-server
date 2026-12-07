@@ -13,6 +13,8 @@ on:
       - 'tests/test_v10_external_config_audit.py'
       - 'scripts/v10_install_preflight.py'
       - 'tests/test_v10_install_preflight.py'
+      - 'scripts/v10_discover_volumes.py'
+      - 'tests/test_v10_volume_discovery.py'
       - '.github/workflows/v10-preserved-state-ci.yml'
   workflow_dispatch:
 
@@ -30,6 +32,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Discover all legacy mounts and forbid reusing a v9 volume for v10
+        run: |
+          python -m py_compile scripts/v10_discover_volumes.py
+          python -m unittest discover -s tests -p 'test_v10_volume_discovery.py' -v
       - name: Syntax compile and original v9 snapshot tests
         run: |
           python -m py_compile scripts/v10_state_transition.py scripts/v10_migration_safety.py

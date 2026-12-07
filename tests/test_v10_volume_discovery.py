@@ -8,7 +8,9 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from v10_discover_volumes import VolumeDiscoveryError, discover, main
+from v10_discover_volumes import (
+    VolumeDiscoveryError, discover, compare_v9_v10_mounts, main,
+)
 
 
 def mounts():
@@ -50,6 +52,65 @@ class VolumeDiscoveryTests(unittest.TestCase):
     def test_duplicate_mount_destination_rejected(self):
         with self.assertRaises(VolumeDiscoveryError):
             discover(mounts() + [mounts()[0]])
+
+    def test_hidden_custom_volume_secret_bind_and_nested_mount_are_blockers(self):
+        for mount in (
+            {"Type":"volume","Name":"special_mails","Destination":"/custom-mail"},
+            {"Type":"volume","Name":"sub_files","Destination":"/data/files"},
+            {"Type":"bind","Source":"/private/external/passwords",
+             "Destination":"/run/secrets/mail"},
+            {"Type":"tmpfs","Destination":"/data/hidden-config"},
+        ):
+            with self.subTest(mount_type=mount["Type"]):
+                report=discover(mounts()+[mount])
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["unreviewed_additional_mount_count"],1)
+                self.assertNotIn("/private/external/passwords",json.dumps(report))
+                self.assertNotIn("/run/secrets/mail",json.dumps(report))
+        report=discover(mounts()+[
+            {"Type":"volume","Name":"hidden",
+             "Destination":"/data/files"}
+        ])
+        self.assertEqual(report["nested_state_mount_count"],1)
+
+    def test_standard_docker_etc_hosts_mount_is_not_hidden_application_state(self):
+        report=discover(mounts()+[
+            {"Type":"bind","Destination":"/etc/hosts","Source":"/var/lib/docker/containers/private"},
+            {"Type":"bind","Destination":"/etc/resolv.conf"},
+        ])
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["unreviewed_additional_mount_count"],0)
+
+    def test_refuses_alias_reuse_for_data_and_code(self):
+        original=mounts()
+        original[1]["Name"]=original[0]["Name"]
+        report=discover(original)
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["ambiguous_reused_volume_identity"])
+
+    def test_v10_cannot_reuse_old_data_or_code_volume_even_if_paths_differ(self):
+        new_mounts=[{"Type":"volume","Name":"completely_fresh_v10_data",
+                     "Destination":"/data"}]
+        report=compare_v9_v10_mounts(mounts(),new_mounts)
+        self.assertTrue(report["separate_new_v10_data_volume_proven"])
+        self.assertFalse(report["live_cutover_authorized"])
+        for bad in (
+            [{"Type":"volume","Name":"postmaster_stack_mcp_data","Destination":"/data"}],
+            [{"Type":"volume","Name":"postmaster_stack_mcp_code","Destination":"/data"}],
+            [{"Type":"bind","Source":"/private/root","Destination":"/data"}],
+            new_mounts+[{"Type":"volume","Name":"unexpected_plugin_data",
+                         "Destination":"/data/plugins"}],
+        ):
+            with self.subTest(bad=bad), self.assertRaises(VolumeDiscoveryError):
+                compare_v9_v10_mounts(mounts(),bad)
+
+    def test_v10_comparison_fails_on_unreviewed_original_extra_mount(self):
+        old=mounts()+[
+            {"Type":"volume","Name":"forgotten_state","Destination":"/plugins"}
+        ]
+        candidate=[{"Type":"volume","Name":"new-volume","Destination":"/data"}]
+        with self.assertRaises(VolumeDiscoveryError):
+            compare_v9_v10_mounts(old,candidate)
 
     def test_cli_prints_no_private_mount_source(self):
         from contextlib import redirect_stdout
