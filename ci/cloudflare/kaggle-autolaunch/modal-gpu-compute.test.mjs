@@ -131,7 +131,7 @@ function mockDb({reserveClaim=true,poll=false}={}){
       return {success:true,results:[row('modal-secondary',dec)]};
      if(sql.includes("state IN ('SUBMITTED','RUNNING')"))
       return {success:true,results:[{...job,workspace_alias:'modal-secondary',
-       receipt_url:'modal:gpu:modal-secondary:fc-mock123456'}]};
+       receipt_url:'modal:gpu:modal-secondary:fc-mock123456',attempt_ms:dec-1000,timeout_seconds:60}]};
      throw Error('unapproved unbound SQL');
     }
    };
@@ -218,4 +218,20 @@ test('counterfeit CUDA proof is FAILED, never COMPLETE',async()=>{
  assert.equal(x.results[0].state,'FAILED');
  assert.equal(x.results[0].evidence_sha256,null);
  assert.equal(db.updates[0].args[4],'physical-gpu-proof-invalid');
+});
+
+
+test('transient Modal FunctionCall failure is NOT a terminal GPU failure',async()=>{
+ const db=mockDb();
+ const x=await pollGpuJobs({...env,JOBS_DB:db},{now:dec,
+  fetchFn:async()=>response({ok:true,state:'FAILED',call_id:'fc-mock123456'})});
+ assert.equal(x.results.length,0);
+ assert.equal(db.updates.length,0);
+});
+test('late repeated provider failure can terminally close same call without resubmit',async()=>{
+ const db=mockDb();
+ const x=await pollGpuJobs({...env,JOBS_DB:db},{now:dec+600000,
+  fetchFn:async()=>response({ok:true,state:'FAILED',call_id:'fc-mock123456'})});
+ assert.equal(x.results[0].state,'FAILED');
+ assert.equal(db.updates[0].args[4],'provider-gpu-failed-after-grace');
 });
