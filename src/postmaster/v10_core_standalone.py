@@ -40,6 +40,7 @@ from .plugin_tool_catalog_v10 import (
     CatalogDenied,ToolCatalog,ToolEntry,TrustedCaller,TENANT_RE,
 )
 from .v10_core_migrated_read import NativeV10MigratedReader
+from .v10_core_mail_drafts import NativeV10MailDrafts
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -229,6 +230,13 @@ class NativeV10Core:
         self._caller=caller
         self._lock=threading.RLock()
         self.migrated=reader
+        # A local instance-global mail operator may prepare draft-only
+        # mail in original private Core security storage. This never
+        # opens a v9 mail constructor, SMTP socket, or automatic scheduler.
+        self.mail_drafts=(
+            NativeV10MailDrafts(broker=broker,reader=reader,caller=caller)
+            if settings.operator_mail_metadata_allowed else None
+        )
         self.catalog=ToolCatalog(
             multi_tenant=True,
             can_discover=self._can_discover,
@@ -277,6 +285,8 @@ class NativeV10Core:
                 "mail_send_enabled":False,
                 "operator_mail_metadata_enabled":
                     self.settings.operator_mail_metadata_allowed,
+                "native_encrypted_drafts_enabled":self.mail_drafts is not None,
+                "native_drafts_never_send":True,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -348,6 +358,55 @@ class NativeV10Core:
             )->dict[str,Any]:
                 """Read raw historical campaign counts, not human-recipient opens."""
                 return self.migrated.tracking_summary(account_id=account_id)
+
+        if self.mail_drafts is not None:
+            @app.tool()
+            def postmaster_mail_draft_create(
+                account_id:str,to:list[str],subject:str,text_body:str,
+                idempotency_key:str,html_body:str="",
+                cc:list[str]|None=None,bcc:list[str]|None=None,
+            )->dict[str,Any]:
+                """Save a NEW encrypted owner/project draft. No SMTP or send consent."""
+                return self.mail_drafts.create(
+                    account_id=account_id,to=to,subject=subject,
+                    text_body=text_body,idempotency_key=idempotency_key,
+                    html_body=html_body,cc=cc,bcc=bcc,
+                )
+
+            @app.tool()
+            def postmaster_mail_draft_list(
+                limit:int=20,offset:int=0,
+            )->dict[str,Any]:
+                """List this host actor's native Core encrypted drafts only."""
+                return self.mail_drafts.list(limit=limit,offset=offset)
+
+            @app.tool()
+            def postmaster_mail_draft_get(draft_id:str)->dict[str,Any]:
+                """Read one encrypted local draft owned by the Core host actor."""
+                return self.mail_drafts.get(draft_id=draft_id)
+
+            @app.tool()
+            def postmaster_mail_draft_revise(
+                draft_id:str,expected_revision:int,
+                account_id:str,to:list[str],subject:str,
+                text_body:str,html_body:str="",
+                cc:list[str]|None=None,bcc:list[str]|None=None,
+            )->dict[str,Any]:
+                """Atomically edit a local Core draft with exact old revision."""
+                return self.mail_drafts.revise(
+                    draft_id=draft_id,expected_revision=expected_revision,
+                    account_id=account_id,to=to,subject=subject,
+                    text_body=text_body,html_body=html_body,cc=cc,bcc=bcc,
+                )
+
+            @app.tool()
+            def postmaster_mail_draft_discard(
+                draft_id:str,expected_revision:int,
+            )->dict[str,Any]:
+                """Discard draft; replace encrypted body by tombstone, never send."""
+                return self.mail_drafts.discard(
+                    draft_id=draft_id,expected_revision=expected_revision,
+                )
 
         @app.tool()
         def postmaster_tool_search(

@@ -237,6 +237,32 @@ class NativeV10MigratedReader:
             "account_database_present":self._paths["accounts"].is_file(),
         }
 
+    def assert_mail_account_for_draft(self,account_id:str)->None:
+        self._require_local_instance_mail_operator()
+        account_id=self._value(account_id)
+        with self._database("accounts") as db:
+            if db is None:
+                raise NativeV10MigratedReadDenied(
+                    "an existing original sender account is required for native drafts"
+                )
+            try:
+                row=db.execute(
+                    "SELECT id,enabled,email_address FROM mail_accounts WHERE id=?",
+                    (account_id,),
+                ).fetchone()
+            except sqlite3.Error as exc:
+                raise NativeV10MigratedReadDenied(
+                    "original sender account index unavailable"
+                ) from exc
+        if (
+            row is None or row["enabled"]!=1
+            or not isinstance(row["email_address"],str)
+            or not row["email_address"]
+        ):
+            raise NativeV10MigratedReadDenied(
+                "original disabled or unknown sender account denied"
+            )
+
     def tracking_summary(self,*,account_id:str)->dict:
         self._require_local_instance_mail_operator()
         account_id=self._value(account_id)
