@@ -148,3 +148,30 @@ restarts require distinct source-based approvals and verified hardware gates.
 Do **not** deploy a new version or register a fresh job solely because a
 provider is still running. Once this pinned snapshot is `CPU_PROOF_VERIFIED`,
 reuse it as the reference until actual source changes require a new SHA.
+
+## First real v4 acceptance and second immutable cached-decode snapshot
+
+- Original source `ca80e4cbb435937805b9a678b0b40dd6c62b0923`:
+  `cortex-fi-ci-ca80e4cbb435` reached **COMPLETE** and independent
+  `CPU_PROOF_VERIFIED` with exact 50 real PyTorch/real-source/4+8-rank
+  tests. Provider JSON evidence SHA-256
+  `a29ef3ae569378f5c1907b2224dc13546cf52fca48dc7bef8c598265556ed13d`.
+  The two source-independent 8-step original Tiny FIM results had **0 of 2
+  exact free-generation holes per seed** for BOTH baseline and auxiliary MTP;
+  tiny/untrained inference quality remains unproven despite successful
+  engineering gates. There was no GPU reservation or GitHub Actions run.
+- Newly prepared cached-decoder source snapshot
+  `c3250f77d5f3bab5edf2b2f61eccf2018c41cff4`, exact research branch
+  `research/native-fim-cache-decode-20261207`:
+  project `cortex-fi-c3250f77d5f3` and job
+  `cortex-fi-ci-c3250f77d5f3` were registered idempotently for Kaggle
+  CPU, same v4 runner, expected 50 pytest cases, zero GPU seconds and no
+  Modal access. This new code requires original full-prefix vs incremental
+  Hybrid/mHC autoregressive-cache parity and actual cached FIM completion
+  in the real-source two-seed ablation. **Status on registration: QUEUED**;
+  never treat as an independently verified result until its unique proof
+  is `CPU_PROOF_VERIFIED`.
+- **No new Worker deployment was required for the second snapshot.** The
+  generic source-locked v4 recipe ships the same fixed audited root files
+  at the newly registered GitHub commit SHA and validates each Git blob. This
+  demonstrates the operational purpose of snapshot decoupling.
