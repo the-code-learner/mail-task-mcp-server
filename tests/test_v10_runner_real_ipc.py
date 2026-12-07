@@ -13,6 +13,7 @@ from pathlib import Path
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -174,6 +175,35 @@ class RustRunnerRealIPC(unittest.IsolatedAsyncioTestCase):
         stale = VerifiedArtifact("com.postmaster.smoke", "inst_smoke123", "b" * 64)
         with self.assertRaises(RunnerIPCRejected):
             self.runner.probe(stale, runner_generation=1)
+
+    async def test_same_uid_unrelated_process_cannot_impersonate_core_pid(self):
+        await self.start_runner(connections=2)
+        # A separate Python child has exactly the same host UID but its
+        # SO_PEERCRED PID differs from the original Core parent process.
+        # It sends NO JSON: denial must precede application-layer parsing.
+        script = (
+            "import socket,sys\\n"
+            "with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:\\n"
+            " s.settimeout(4)\\n"
+            " s.connect(sys.argv[1])\\n"
+            " message=b''\\n"
+            " while not message.endswith(b'\\\\n'):\\n"
+            "  block=s.recv(4096)\\n"
+            "  if not block: break\\n"
+            "  message+=block\\n"
+            " print(message.decode('ascii'),end='')\\n"
+        )
+        attacker = subprocess.run(
+            [sys.executable, "-c", script, str(self.socket_path)],
+            env={"LANG":"C.UTF-8"},
+            capture_output=True, timeout=8, check=False,
+        )
+        self.assertEqual(attacker.returncode, 0,
+                         attacker.stderr.decode(errors="replace"))
+        self.assertEqual(json.loads(attacker.stdout),
+                         {"ok":False,"error":"unauthorized_peer"})
+        # The real Core parent PID remains authorized for the other slot.
+        self.assertEqual(self.runner.probe(self.identity, runner_generation=1), 1)
 
     async def test_runner_rejects_unsolicited_mutation_rpc(self):
         await self.start_runner()

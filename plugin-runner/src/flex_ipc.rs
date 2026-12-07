@@ -9,7 +9,8 @@ use crate::RunnerEngine;
 use crate::flex_wit::{MAX_FLEX_SLOTS,MIN_FLEX_SLOTS};
 use crate::ipc::{
     PROTOCOL_VERSION, MAX_REQUEST_BYTES, MAX_TEST_CONNECTIONS,
-    SocketCleanup,private_listener,peer_uid,handle,reject,reply,
+    SocketCleanup,private_listener,authenticated_core_peer,
+    trusted_core_parent_pid,handle,reject,reply,
 };
 use serde_json::{json,Value};
 use std::io::{BufRead,BufReader,Read};
@@ -155,11 +156,11 @@ fn flex_import(
 
 fn serve_connection(
     mut stream:UnixStream,runner:&RunnerEngine,uid:u32,
-    digest:&str,maxima:&[u8],
+    parent_pid:libc::pid_t,digest:&str,maxima:&[u8],
 )->Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    if peer_uid(&stream)?!=uid {
+    if !authenticated_core_peer(&stream,uid,parent_pid)? {
         reply(&mut stream,&reject("unauthorized_peer"))?;
         return Ok(());
     }
@@ -195,11 +196,12 @@ pub fn serve_flex_n(
     if uid==0||connections==0||connections>MAX_TEST_CONNECTIONS {
         return Err(Error::msg("untrusted Core UID/connection budget"));
     }
+    let parent_pid=trusted_core_parent_pid()?;
     let listener=private_listener(path)?;
     let _cleanup=SocketCleanup(path.to_owned());
     for _ in 0..connections {
         let (stream,_)=listener.accept()?;
-        serve_connection(stream,runner,uid,pinned_digest,maxima)?;
+        serve_connection(stream,runner,uid,parent_pid,pinned_digest,maxima)?;
     }
     Ok(())
 }
