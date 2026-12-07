@@ -286,8 +286,35 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
       // identifier vetted against an exact ASCII enum-like grammar, never
       // GitHub credentials, HTTP source contents, or provider response JSON.
       const raw=String(e?.message||e);
-      const safe=/^(?:github-app-source-denied|original-native-source-bundle-denied|compute-invalid):[a-z0-9-]{1,90}$/.test(raw)
-        ? raw : 'unclassified-source-preflight-error';
+      // Source admission diagnostic is a controlled category only: even a
+      // provider's response with arbitrary text is never persisted as-is.
+      const fixed=[
+        'original-native-import-closure-too-large',
+        'original-native-source-unavailable-404',
+        'original-native-source-unavailable-403',
+        'original-native-source-response-too-large',
+        'original-native-source-size-or-blob-denied',
+        'original-native-total-bytes-over-budget',
+        'original-native-full-2d-import-graph-incomplete',
+        'original-native-source-git-sha-failed',
+        'original-native-source-length-mismatch',
+        'original-native-source-nonutf8',
+        'original-native-source-unsafe-path',
+        'original-native-token-rejected',
+        'original-native-token-unrestricted',
+        'original-native-installation-invalid',
+        'gzip-bundle-over-limit','gzip-not-supported',
+        'verified-preload-over-limit','untrusted-original-2d-bundle',
+        'prelude-over-limit','bundle-json-too-large',
+        'original-native-source-unsupported',
+        'compute-source-rejected',
+      ];
+      const coded=fixed.find(k=>raw.includes(k));
+      const safe=coded ? 'fixed-source-'+coded :
+        /^(?:github-app-source-denied|original-native-source-bundle-denied|compute-job-denied):[a-z0-9-]{1,90}$/.test(raw)
+        ? raw : (['TypeError','ReferenceError','SyntaxError','RangeError',
+                    'TimeoutError','AggregateError'].includes(e?.name)
+          ? 'source-runtime-'+e.name : 'source-unclassified-exception');
       try{
         await db.prepare(
           "INSERT INTO compute_source_admission_diagnostics "+
