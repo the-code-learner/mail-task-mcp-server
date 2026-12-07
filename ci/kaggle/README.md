@@ -56,3 +56,7 @@ kaggle kernels push -p ci/kaggle/generated/t4 --accelerator NvidiaTeslaT4
 - No GitHub workflow dispatch, PR push, automatic schedule, production YAML change or hidden cloud cost is part of this offload.
 
 As soon as a Kaggle run has an authenticated result, a maintainer can attach the `postmaster-v10-cpu-result.json` artifact to the draft PR discussion. The source commit and status are included; do not mark CI green from a GPU smoke alone.
+
+## Immutable CPU validation through the authenticated compute Worker
+
+The entrypoint `ci/kaggle/v10_continuous_cpu.py` is an immutable-source Jupyter notebook cell that receives the Cloudflare D1-approved full Git SHA and repo in a preceding non-secret code cell. It fetches the reviewed `kernel-template.py` from that exact commit, verifies all four placeholders once and clones the pinned Postmaster branch, refusing unexpected HEAD. New security suites and Linux hostile-probe checks run in the Kaggle CPU matrix; missing delegated cgroup records as SKIPPED, not production acceptance.
