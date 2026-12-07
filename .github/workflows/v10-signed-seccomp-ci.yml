@@ -11,6 +11,7 @@ on:
       - 'tests/test_v10_signed_strict_isolation.py'
       - 'tests/test_v10_signed_peer_pid_binding.py'
       - 'tests/test_v10_signed_combined_kernel.py'
+      - 'tests/test_v10_signed_strict_full_chain_e2e.py'
       - 'src/postmaster/plugin_signed_runner_isolation_v10.py'
       - 'tests/test_v10_signed_worker_network_namespace.py'
       - 'plugin-runner/src/namespaces_v10.rs'
@@ -51,6 +52,7 @@ jobs:
       - name: Python static compile and delegated cgroup fail-closed checks
         run: |
           python -m py_compile src/postmaster/plugin_linux_cgroup_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py src/postmaster/plugin_signed_runner_isolation_v10.py tests/test_v10_signed_worker_seccomp.py tests/test_v10_signed_worker_fd_policy.py tests/test_v10_signed_strict_isolation.py tests/test_v10_linux_cgroup_admission.py tests/test_v10_cgroup_stage_abort.py
+          python -m py_compile tests/test_v10_signed_strict_full_chain_e2e.py
           python -m unittest discover -s tests -p 'test_v10_signed_strict_isolation.py' -v
           python -m unittest discover -s tests -p 'test_v10_signed_peer_pid_binding.py' -v
           python -m unittest discover -s tests -p 'test_v10_linux_cgroup_admission.py' -v
@@ -71,6 +73,10 @@ jobs:
         env:
           POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
         run: python -m unittest discover -s tests -p 'test_v10_signed_combined_kernel.py' -v
+      - name: Opt-in actual Ed25519 signed WASM + full strict kernel cgroup/namespace/Landlock WIT chain
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_strict_full_chain_e2e.py' -v
       - name: Network namespace default-off, invalid-marker rejection, optional real-kernel proof
         env:
           POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
