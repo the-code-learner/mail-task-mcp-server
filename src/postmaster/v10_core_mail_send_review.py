@@ -28,6 +28,7 @@ from .v10_core_mail_drafts import (
     _DRAFT,_bytes,
 )
 from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
+from .v10_core_recipient_policy import NativeV10RecipientPolicy
 
 _KEY=re.compile(r"[A-Za-z0-9_.:@-]{12,128}\Z")
 _REQ=re.compile(r"rev_[a-f0-9]{32}\Z")
@@ -46,12 +47,17 @@ class NativeV10MailSendReview:
     def __init__(
         self, *,broker:PermissionBroker,drafts:NativeV10MailDrafts,
         quarantine:NativeV10LegacyMailQuarantine,caller:TrustedCaller,
+        recipient_policy:NativeV10RecipientPolicy,
     )->None:
         if (
             not isinstance(broker,PermissionBroker)
             or not isinstance(drafts,NativeV10MailDrafts)
             or not isinstance(quarantine,NativeV10LegacyMailQuarantine)
             or not isinstance(caller,TrustedCaller)
+            or not isinstance(recipient_policy,NativeV10RecipientPolicy)
+            or recipient_policy._caller!=caller
+            or recipient_policy._drafts is not drafts
+            or recipient_policy._broker is not broker
             or drafts._caller!=caller
             or quarantine._caller!=caller
             or broker is not drafts._broker
@@ -63,6 +69,7 @@ class NativeV10MailSendReview:
         self._broker=broker
         self._drafts=drafts
         self._quarantine=quarantine
+        self._recipient_policy=recipient_policy
         self._caller=caller
         with broker._lock,broker._connect() as db:
             db.executescript("""
@@ -93,6 +100,24 @@ class NativeV10MailSendReview:
                     owner_id,tenant_id,state,created_unix
                 );
             """)
+            # Compatibility with existing unmerged DEVELOPMENT v10
+            # review receipts. Never drop/recreate the table or approve
+            # an old review because a policy changed. Added columns
+            # default to version zero (no policy), so old requests
+            # remain visible but not eligible for future approval.
+            existing={str(x["name"]) for x in db.execute(
+                "PRAGMA table_info(v10_mail_send_review_requests)"
+            )}
+            if "policy_generation" not in existing:
+                db.execute(
+                    "ALTER TABLE v10_mail_send_review_requests "
+                    "ADD COLUMN policy_generation INTEGER NOT NULL DEFAULT 0"
+                )
+            if "policy_hmac" not in existing:
+                db.execute(
+                    "ALTER TABLE v10_mail_send_review_requests "
+                    "ADD COLUMN policy_hmac TEXT NOT NULL DEFAULT ''"
+                )
 
     def _check(self)->None:
         self._drafts._check()
@@ -100,7 +125,7 @@ class NativeV10MailSendReview:
 
     def _intent(self,row:sqlite3.Row,*,db:sqlite3.Connection)->dict:
         draft=db.execute(
-            "SELECT revision,state FROM v10_core_mail_drafts "
+            "SELECT * FROM v10_core_mail_drafts "
             "WHERE id=? AND owner_id=? AND tenant_id=?",
             (
                 row["draft_id"],self._caller.principal_id,
@@ -112,6 +137,27 @@ class NativeV10MailSendReview:
             and draft["state"]=="draft"
             and draft["revision"]==row["draft_revision"]
         )
+        if current:
+            # The exact committed encrypted draft and current recipient
+            # policy are read from this SAME transaction/snapshot. A
+            # host policy change makes an older review obsolete, not
+            # implicitly approved or retroactively rewritten.
+            policy=self._recipient_policy._evaluate_in_tx(
+                db,payload=self._drafts._load(draft),
+            )
+            version_current=(
+                row["policy_generation"]==policy["policy_generation"]
+                and hmac.compare_digest(
+                    row["policy_hmac"],policy["policy_hmac"],
+                )
+            )
+            allowed=bool(
+                version_current
+                and policy["all_recipients_match_current_allowlist"]
+            )
+        else:
+            version_current=False
+            allowed=False
         return {
             "request_id":row["request_id"],
             "draft_id":row["draft_id"],
@@ -122,6 +168,11 @@ class NativeV10MailSendReview:
             "recipient_count":row["recipient_count"],
             "review_state":row["state"],
             "draft_revision_still_current":bool(current),
+            "recipient_policy_generation_at_review":row["policy_generation"],
+            "recipient_policy_still_current":bool(version_current),
+            "recipient_allowlist_check_passed":allowed,
+            "all_roles_checked_including_bcc":True,
+            "recipient_suppression_review_still_required":True,
             "requires_fresh_explicit_human_approval":True,
             "original_v9_scheduled_sends_quarantined":True,
             "recipient_policy_and_suppression_not_yet_rechecked":True,
@@ -192,6 +243,13 @@ class NativeV10MailSendReview:
                 raise NativeV10MailReviewDenied(
                     "atomic review preparation refused changed original draft"
                 )
+            # Recheck the exact To/Cc/Bcc against the CURRENT
+            # host-managed rule version UNDER the same BEGIN IMMEDIATE
+            # write fence. A policy check is not authorization to send,
+            # and an absent policy is always a deny for eligibility.
+            policy=self._recipient_policy._evaluate_in_tx(
+                db,payload=payload,
+            )
             existing=db.execute(
                 "SELECT * FROM v10_mail_send_review_requests "
                 "WHERE owner_id=? AND tenant_id=? AND "
@@ -214,6 +272,8 @@ class NativeV10MailSendReview:
                     or row["preview_mime_sha256"]!=preview["mime_sha256"]
                     or row["sender_account_id"]!=payload["account_id"]
                     or row["recipient_count"]!=count
+                    or row["policy_generation"]!=policy["policy_generation"]
+                    or row["policy_hmac"]!=policy["policy_hmac"]
                     or row["state"]!=_NEEDS
                 ):
                     raise NativeV10MailReviewDenied(
@@ -235,13 +295,15 @@ class NativeV10MailSendReview:
                 "INSERT INTO v10_mail_send_review_requests("
                 "request_id,owner_id,tenant_id,draft_id,draft_revision,"
                 "idempotency_digest,message_commitment,preview_mime_sha256,"
-                "sender_account_id,recipient_count,state,created_unix,updated_unix"
-                ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "sender_account_id,recipient_count,state,created_unix,updated_unix,"
+                "policy_generation,policy_hmac"
+                ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     rid,self._caller.principal_id,self._caller.tenant_id,
                     draft_id,expected_draft_revision,key_digest,
                     commitment,preview["mime_sha256"],payload["account_id"],
                     count,_NEEDS,now,now,
+                    policy["policy_generation"],policy["policy_hmac"],
                 ),
             )
             row=db.execute(
