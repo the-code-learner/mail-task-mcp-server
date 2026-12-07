@@ -116,6 +116,20 @@ class NativeV10SuppressionRegistry:
     def _check(self)->None:
         self._drafts._check()
 
+    def _tag(
+        self,*,owner_id:str,tenant_id:str,account_id:str,
+        generation:int,plaintext:bytes,
+    )->str:
+        # Bind the original key-authenticated evidence to its Core actor,
+        # project group, original sending account AND monotonic revision.
+        # A copied ciphertext+HMAC from another account cannot be admitted.
+        envelope=_bytes({
+            "owner_id":owner_id,"tenant_id":tenant_id,
+            "account_id":account_id,"generation":generation,
+            "content_sha256":hashlib.sha256(plaintext).hexdigest(),
+        })
+        return self._drafts._review_hmac(_HMAC_DOMAIN,envelope)
+
     def _validated_row(self,row:sqlite3.Row)->dict:
         if (
             type(row["generation"]) is not int or row["generation"]<1
@@ -125,7 +139,11 @@ class NativeV10SuppressionRegistry:
             raise NativeV10SuppressionDenied("invalid local opt-out identity or generation")
         try:
             plaintext=self._drafts._cipher.decrypt(bytes(row["entries_ciphertext"]))
-            expected=self._drafts._review_hmac(_HMAC_DOMAIN,plaintext)
+            expected=self._tag(
+                owner_id=row["owner_id"],tenant_id=row["tenant_id"],
+                account_id=row["account_id"],generation=row["generation"],
+                plaintext=plaintext,
+            )
             if (
                 not isinstance(row["entries_hmac"],str)
                 or not hmac.compare_digest(expected,row["entries_hmac"])
@@ -205,8 +223,13 @@ class NativeV10SuppressionRegistry:
             canonical=_canonical(list(combined.values()))
             plaintext=_bytes(canonical)
             ciphertext=self._drafts._cipher.encrypt(plaintext)
-            digest=self._drafts._review_hmac(_HMAC_DOMAIN,plaintext)
             generation=old_gen+1
+            digest=self._tag(
+                owner_id=self._caller.principal_id,
+                tenant_id=self._caller.tenant_id,
+                account_id=account_id,generation=generation,
+                plaintext=plaintext,
+            )
             db.execute(
                 "INSERT INTO v10_core_local_optouts("
                 "owner_id,tenant_id,account_id,generation,"
