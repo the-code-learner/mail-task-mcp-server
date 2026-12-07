@@ -232,3 +232,31 @@ snapshot.
   endpoint, Modal spend or GitHub Actions was necessary for either new
   source-only snapshot. For exact details and limits see
   [disk corpus research dossier](https://github.com/the-code-learner/CORTEX/blob/research/native-verified-streaming-corpus-20261207/docs/CORTEX_NATIVE_VERIFIED_DISK_STREAMING_CORPUS_20261207.md).
+
+## Source snapshot supplant safety — bounded RAM before Kaggle admission
+
+During review of the new streaming source, an API misuse case was identified:
+a future caller could ask for a very large disk window even with bounded
+*on-disk metadata*. The loader was tightened before the new source was
+permitted into Kaggle with `MAX_WINDOW_BYTES=1<<20` and
+`MAX_BATCH_SOURCE_BYTES=8<<20`. Both limits are now covered by adversarial
+assertions in an existing source-bound test case. This is a new commit SHA,
+**not** an in-place mutation of an approved source.
+
+The first draft source `f1ebc8545eb757aaf1ad4e9c08a02c05b6537792`
+was already in D1 as job `cortex-fi-ci-f1ebc8545eb7`, but was
+**QUEUED with no provider attempt/receipt**. Its project
+`cortex-fi-f1ebc8545eb7` was set `enabled=0` via authenticated D1
+*before provider admission*; no Kaggle job was created for that source.
+The superseding, protected full Git SHA is
+`ba998d2dd426cc7f9838c940b8512e21f1f37618` with its unique D1
+project `cortex-fi-ba998d2dd426` and CPU-only job
+`cortex-fi-ci-ba998d2dd426`, temporarily scheduled no earlier than
+one minute after registration. Status at registration: **QUEUED**, not
+verified. Both jobs reserve **zero GPU seconds**. The private snapshot
+transfer keeps the exact same Worker v4 binary and secrets.
+
+This replacement applies ONLY to an unsubmitted job. An UNKNOWN,
+SUBMITTED, RUNNING or provider-UNCERTAIN job must NEVER be rewritten,
+released, or resubmitted to claim that it used a newer SHA. Old receipts
+stay permanently tied to the SHA they actually executed.
