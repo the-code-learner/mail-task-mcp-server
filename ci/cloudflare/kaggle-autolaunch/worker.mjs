@@ -3,6 +3,7 @@ import { processComputeQueue, pollComputeKaggleJobs } from './compute-mcp.mjs';
 import { pollDualModalCanaries } from './modal-dual-bridge.mjs';
 import { pollExistingKaggleEp2 } from './kaggle-original-ep2-readonly.mjs';
 import { refreshGpuApps, processGpuQueue, pollGpuJobs } from './modal-gpu-compute.mjs';
+import { refreshNeuralApp, processNeuralQueue, pollNeuralJobs } from './modal-neural-compute.mjs';
 
 /**
  * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
@@ -276,6 +277,18 @@ export class KaggleAlarmClock extends DurableObject {
         const gpu = await processGpuQueue(this.env);
         if (gpu.processed) console.log('CORTEX Modal GPU queue:', JSON.stringify(gpu));
       } catch { console.error('CORTEX Modal GPU dispatch denied safely'); }
+      // Separate fixed-source original neural GPU pytest control plane. Both
+      // hardware and neural queues share one D1 USD reservation and a global
+      // single-GPU-job concurrency gate. An authenticated ping never runs GPU.
+      try { await refreshNeuralApp(this.env); }
+      catch { console.error('CORTEX private neural app preflight denied'); }
+      try { await pollNeuralJobs(this.env); }
+      catch { console.error('CORTEX private neural result polling failed safely'); }
+      try {
+        const neural = await processNeuralQueue(this.env);
+        if (neural.processed)
+          console.log('CORTEX neural GPU queue:', JSON.stringify(neural));
+      } catch { console.error('CORTEX neural GPU dispatch failed closed'); }
       // Compute queue failure must NEVER block the existing Postmaster tests.
       try {
         const compute = await processComputeQueue(this.env);
@@ -308,8 +321,11 @@ export class KaggleAlarmClock extends DurableObject {
       try {
         if (this.env.COMPUTE_MODAL_GPU_ENABLED === '1' && this.env.JOBS_DB) {
           const pending = await this.env.JOBS_DB.prepare(
-            "SELECT COUNT(*) AS n FROM compute_modal_gpu_jobs WHERE " +
-            "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')"
+            "SELECT " +
+            "(SELECT COUNT(*) FROM compute_modal_gpu_jobs WHERE " +
+            "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) + " +
+            "(SELECT COUNT(*) FROM compute_modal_neural_jobs WHERE " +
+            "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) AS n"
           ).first();
           if (Number(pending?.n) > 0) nextDelay = 60 * 1000;
         }
