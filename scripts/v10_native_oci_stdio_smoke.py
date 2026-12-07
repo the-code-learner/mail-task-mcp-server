@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,9 @@ sys.path.insert(0,str(ROOT/"scripts"))
 sys.path.insert(0,str(ROOT/"tests"))
 
 from v10_state_transition import prepare_fresh
-from v10_migration_safety import verify_backup
+from v10_migration_safety import verify_backup,create_offline_backup
+from postmaster.file_store import FileStore
+from postmaster.knowledge_store import KnowledgeStore
 from v10_original_v9_source_freshness import assert_v9_source_matches_snapshot
 from test_v10_full_real_app_upgrade_pipeline import (
     CompleteOriginalStateToCandidateUpgrade,
@@ -47,6 +50,7 @@ def _container_args(
     rollback:Path|None=None,pin:str|None=None,
     verify_only:bool=False,
     default_image_uid:bool=False,
+    actor:str="original-owner",tenant:str="original-project",
 )->list[str]:
     uid,gid=(10001,10001) if default_image_uid else (os.geteuid(),os.getegid())
     if uid==0:
@@ -84,8 +88,8 @@ def _container_args(
         "--candidate-env","/private-config/v10.env",
         "--broker-db","/private-core/authority.sqlite",
         "--runtime-uid",str(uid),
-        "--tenant","original-project",
-        "--principal","original-owner",
+        "--tenant",tenant,
+        "--principal",actor,
     ])
     if mode=="upgrade":
         command.extend([
@@ -102,14 +106,16 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                          security_dir:Path,backup:Path|None=None,
                          old_env:Path|None=None,rollback:Path|None=None,
                          pin:str|None=None,
-                         default_image_uid:bool=False)->dict:
+                         default_image_uid:bool=False,
+                         actor:str="original-owner",
+                         tenant:str="original-project")->dict:
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client
     args=_container_args(
         image=image,mode=mode,stage=stage,
         env_file=env_file,security_dir=security_dir,
         backup=backup,old_env=old_env,rollback=rollback,pin=pin,
-        default_image_uid=default_image_uid,
+        default_image_uid=default_image_uid,actor=actor,tenant=tenant,
     )
     params=StdioServerParameters(
         command="docker",args=args,
@@ -141,20 +147,70 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 "postmaster_files_list",arguments={},
             ))
             expected_ids=(
-                [] if mode=="fresh" else ["original-file-id-preserved"]
+                ["original-file-id-preserved","original-text-note-id"]
+                if mode=="upgrade" and actor=="original-owner"
+                and tenant=="original-project" else []
             )
             if sorted(x["id"] for x in files.get("files",[]))!=expected_ids:
                 raise AssertionError("original migrated v9 FileStore project scope lost")
             memories=_redacted_tools_result(await session.call_tool(
                 "postmaster_knowledge_list",arguments={},
             ))
-            if memories.get("items")!=[]:
-                raise AssertionError("optional original knowledge store unexpectedly populated")
+            expected_knowledge=(
+                {"original-project-memory","original-project-skill"}
+                if mode=="upgrade" and actor=="original-owner"
+                and tenant=="original-project" else set()
+            )
+            if {r["id"] for r in memories.get("items",[])}!=expected_knowledge:
+                raise AssertionError("old original memory/skill scope not restored")
+            if expected_knowledge:
+                item=_redacted_tools_result(await session.call_tool(
+                    "postmaster_knowledge_get",
+                    arguments={"item_id":"original-project-memory"},
+                ))
+                if item.get("content")!="Original v9 private memory for this project":
+                    raise AssertionError("migration lost full original v9 memory content")
+                note=_redacted_tools_result(await session.call_tool(
+                    "postmaster_file_read_text",
+                    arguments={"file_id":"original-text-note-id"},
+                ))
+                if note.get("content")!="Original project note: keep every byte":
+                    raise AssertionError("v10 native MCP lost original text file bytes")
+                foreign=await session.call_tool(
+                    "postmaster_knowledge_get",
+                    arguments={"item_id":"different-owner-memory"},
+                )
+                if foreign.is_error is not True:
+                    raise AssertionError("cross-owner original memory exposed")
+                wrong_group=await session.call_tool(
+                    "postmaster_file_read_text",
+                    arguments={"file_id":"different-project-file"},
+                )
+                if wrong_group.is_error is not True:
+                    raise AssertionError("cross-project original file exposed")
             pending=_redacted_tools_result(await session.call_tool(
                 "postmaster_scheduler_list",arguments={},
             ))
-            if pending.get("jobs")!=[] or pending.get("autonomous_execution") is not False:
+            expected_job_count=(
+                1 if mode=="upgrade" and actor=="default"
+                and tenant=="scheduled-migration-project" else 0
+            )
+            if (
+                len(pending.get("jobs",[]))!=expected_job_count
+                or pending.get("autonomous_execution") is not False
+            ):
                 raise AssertionError("wrong owner/project or scheduler started unexpectedly")
+            if expected_job_count:
+                job=pending["jobs"][0]
+                if (
+                    job.get("id")!="job_original_mail_send"
+                    or job.get("status")!="scheduled"
+                    or any(key in job for key in
+                           ("payload","payload_json","idempotency_key","message"))
+                ):
+                    raise AssertionError(
+                        "original scheduled mail state lost or private send data leaked"
+                    )
             if (status.get("installation_origin")!=(
                     "fresh" if mode=="fresh" else "prior-version-upgrade")
                 or status.get("live_cutover_authorized") is not False
@@ -186,6 +242,7 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                     raise AssertionError("original binary Stored File leaked as UTF-8 text")
             return {
                 "origin":mode,"mcp_tools":len(names),
+                "actor_project_scope_enforced":True,
                 "registered_external_plugins":0,"mail_send_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -365,6 +422,70 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
                     raise AssertionError("disposable CI temp copy cleanup failed")
 
 
+def _extend_actual_v9_stores_before_new_backup(fixture)->dict:
+    """Old v9 APIs create actual original records, then a NEW pinned snapshot.
+
+    The canonical fixture already took an initial snapshot. We must not
+    alter/overwrite it in place after new writes; a second snapshot with
+    a different external SHA is mandatory for losslessness.
+    """
+    original=fixture.original
+    file_store=FileStore(
+        db_path=str(original.data/"files.db"),
+        root=str(original.data/"files"),
+    )
+    file_store.save_text(
+        owner_id="original-owner",project_id="original-project",
+        filename="note.txt",content="Original project note: keep every byte",
+        file_id="original-text-note-id",
+    )
+    file_store.save_text(
+        owner_id="original-owner",project_id="different-project",
+        filename="other-project.txt",content="UNAUTHORIZED OTHER PROJECT",
+        file_id="different-project-file",
+    )
+    file_store.save_text(
+        owner_id="different-owner",project_id="original-project",
+        filename="other-owner.txt",content="UNAUTHORIZED OTHER ACTOR",
+        file_id="different-owner-file",
+    )
+    original_knowledge=KnowledgeStore(
+        db_path=str(original.data/"knowledge.db"),
+    )
+    for kind,owner,project,item_id,title,content in (
+        ("memory","original-owner","original-project",
+         "original-project-memory","Project requirements",
+         "Original v9 private memory for this project"),
+        ("skill","original-owner","original-project",
+         "original-project-skill","Original scoped skill",
+         "Restored v9 skill for this actor and project"),
+        ("memory","different-owner","original-project",
+         "different-owner-memory","Private other actor",
+         "NEVER READ CROSS OWNER"),
+        ("memory","original-owner","different-project",
+         "different-project-memory","Private other group",
+         "NEVER READ CROSS PROJECT"),
+    ):
+        original_knowledge.create_item(
+            kind=kind,owner_id=owner,project_id=project,
+            title=title,content=content,item_id=item_id,
+        )
+    backup=original.root/"original-v9-full-expanded-native-oci"
+    create_offline_backup(
+        {"data":original.data,"code":original.code},
+        backup,stopped_confirmed=True,
+    )
+    original.backup=backup
+    original.pin=hashlib.sha256(
+        (backup/"postmaster-v9-backup-manifest.json").read_bytes()
+    ).hexdigest()
+    return {
+        "original_v9_store_fixtures_extended":True,
+        "new_complete_snapshot_created_not_overwritten":True,
+        "original_credentials_untouched":True,
+    }
+
+
 def _candidate_env(path:Path)->None:
     path.write_text("TZ=Europe/Rome\nENABLE_SEND=false\n",encoding="utf-8")
     path.chmod(0o600)
@@ -383,6 +504,9 @@ def main(argv:list[str]|None=None)->int:
     try:
         # A true original v9 MailAccountStore/FileStore/analytics/scheduler,
         # encrypted old Fernet keys, binary Stored File and queued SMTP job.
+        # Extend with genuinely created original knowledge/skills/files
+        # and a new NEVER-overwritten full 2-volume snapshot.
+        extended=_extend_actual_v9_stores_before_new_backup(fixture)
         fixture.prepare_all()
         base=fixture.original.root
         fresh=base/"fresh-native-oci"
@@ -404,6 +528,18 @@ def main(argv:list[str]|None=None)->int:
             old_env=fixture.old_env,rollback=fixture.rollback,
             pin=fixture.original.pin,
         ))
+        s3=base/"native-oci-scheduler-owner-authority"
+        s3.mkdir(mode=0o700)
+        scheduler_result=asyncio.run(_exercise_mcp(
+            image=a.image,mode="upgrade",stage=fixture.stage,
+            env_file=fixture.new_env,security_dir=s3,
+            backup=fixture.original.backup,
+            old_env=fixture.old_env,rollback=fixture.rollback,
+            pin=fixture.original.pin,
+            actor="default",tenant="scheduled-migration-project",
+        ))
+        if scheduler_result.get("actor_project_scope_enforced") is not True:
+            raise AssertionError("scoped original scheduler MCP identity lost")
         if not (s1/"authority.sqlite").is_file() or not (s2/"authority.sqlite").is_file():
             raise AssertionError("original nonroot v10 Core broker state not persisted")
         if (s1/"authority.sqlite").stat().st_uid!=os.geteuid():
@@ -423,6 +559,8 @@ def main(argv:list[str]|None=None)->int:
         print(json.dumps({
             "ok":True,"tests":[fresh_result,upgrade_result],
             "actual_mcp_protocol":True,
+            "original_v9_extra_domain_fixtures":extended,
+            "scoped_original_scheduler_mcp":scheduler_result,
             "copy_only_uid_mapping":mapped,
             "original_v9_state_unchanged":True,
             "network_mode":"none","v9_runtime_imports":False,
