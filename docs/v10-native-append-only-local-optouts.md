@@ -23,8 +23,10 @@ generation. Email addresses and evidence references are encrypted with the
 original separately backed-up private Core Fernet key. The keyed HMAC is
 domain-separated and binds the **exact actor, project, account and generation**.
 Updates only add; old blocks cannot disappear through replacement, retry,
-duplicate import or accidental truncation. A retry of an identical set is
-idempotent and does not change the generation.
+duplicate import or accidental truncation. A retry with the **same evidence**
+is idempotent and does not change the generation. A different new evidence
+reference for an already blocked address is **refused rather than discarded**:
+a future audited multi-evidence ingestion adapter is still required.
 
 The private host method is `suppression_registry.append_by_host(...)`. The
 only corresponding original MCP tool is the **read-only counts-only**
