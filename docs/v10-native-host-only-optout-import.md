@@ -50,9 +50,14 @@ MCP descriptions, URLs, network requests or persisted plaintext.
 The Core adds only NEW encrypted HMAC-authenticated evidence to its
 independent per-owner/project/account register under a SQLite
 BEGIN IMMEDIATE CAS. An identical evidence retry remains idempotent.
-A different proof for an already blocked address is refused until a
-separate audited multi-proof ingestion adapter exists. A stale generation
-never overwrites, deletes or rolls back existing blocks.
+A different proof for an already blocked address is now preserved as a
+distinct encrypted, separately verifiable provenance record. The receipt
+reports both added_block_count (newly excluded addresses) and
+added_evidence_count (new independent proofs). Even a new proof for an
+already excluded address advances the monotonic generation, invalidating
+stale review receipts. A stale generation never overwrites, deletes or
+rolls back existing blocks. Older format-v1 ciphertext remains original
+until a new host append atomically promotes that row to format v2.
 
 Previously created draft review receipts are not rewritten; their exact
 suppression revision becomes stale. No host/MCP send approval, SMTP
