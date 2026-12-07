@@ -65,7 +65,7 @@ class MimeCompatibilityPureTests(unittest.TestCase):
         parsed=BytesParser(policy=policy.default).parsebytes(result.wire)
         self.assertEqual(str(parsed["Subject"]),"Caffè e benvenuto ☕")
         self.assertEqual(str(parsed["From"]),"Thérèse <sender@example.org>")
-        self.assertEqual(parsed.get_content(),"È una prova con emoji 👋\r\n")
+        self.assertEqual(parsed.get_content(),"È una prova con emoji 👋\n")
         self.assertIn(parsed.get("Content-Transfer-Encoding"),("base64","quoted-printable"))
         self.assertEqual(str(message["Subject"]),"Caffè e benvenuto ☕")
         # No destructive Unicode body/head rewrites in the original draft.
