@@ -1,0 +1,49 @@
+# DEVELOPMENT / NO-PUBLISH ONLY. First genuine native OSS v10 Core image.
+# Unlike docker/Dockerfile.v10.candidate in PR #134, this image NEVER
+# starts or packages the old v9 server, SMTP, updater or WebGUI.
+# NOT a production artifact: base image/dependency digests must be pinned
+# before public distribution, and #136 kernel isolation must be proven.
+FROM python:3.12-slim-bookworm
+
+LABEL org.opencontainers.image.title="Postmaster OSS v10 native Core (development only)" \
+      org.opencontainers.image.description="Offline first-install/old-v9 origin gate + real local MCP stdio; no v9 runtime or plugin execution"
+
+ENV PYTHONPATH=/app/src \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Minimal deps for actual Core MCP SDK, original encrypted mail audit and
+# version-3 migration checks, not the massive v9 runtime/ML/mail requirements.
+RUN python -m pip install \
+      'mcp>=2,<3' \
+      'cryptography>=45,<51' \
+      'croniter>=6,<8' \
+    && groupadd --system --gid 10001 postmaster \
+    && useradd --system --uid 10001 --gid 10001 \
+      --home-dir /nonexistent --no-create-home postmaster \
+    && mkdir -p /app/src/postmaster /app/scripts
+
+WORKDIR /app
+COPY src/postmaster/__init__.py /app/src/postmaster/
+COPY src/postmaster/v10_core_standalone.py /app/src/postmaster/
+COPY src/postmaster/plugin_authority_ledger_v10.py /app/src/postmaster/
+COPY src/postmaster/plugin_core_origin_gate_v10.py /app/src/postmaster/
+COPY src/postmaster/plugin_permissions_v10.py /app/src/postmaster/
+COPY src/postmaster/plugin_scoped_permissions_v10.py /app/src/postmaster/
+COPY src/postmaster/plugin_tool_catalog_v10.py /app/src/postmaster/
+COPY scripts/v10_*.py /app/scripts/
+
+RUN python -m compileall -q /app/src /app/scripts \
+    && test ! -f /app/src/postmaster/server.py \
+    && test ! -f /app/src/postmaster/runtime.py \
+    && test ! -f /app/src/postmaster/mail_bridge.py \
+    && test ! -f /app/src/postmaster/file_store.py \
+    && test ! -f /app/src/postmaster/email_analytics.py
+
+# No EXPOSE: this is local stdio-only. There is deliberately no built-in
+# HTTP port or Cloudflare Access bypass. Never connect this dev image
+# to a production Portainer stack or any real mail account.
+USER 10001:10001
+ENTRYPOINT ["python", "-m", "postmaster.v10_core_standalone"]
