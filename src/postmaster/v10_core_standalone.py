@@ -47,6 +47,7 @@ from .v10_core_recipient_policy import NativeV10RecipientPolicy
 from .v10_core_suppression_registry import NativeV10SuppressionRegistry
 from .v10_core_imap_headers import NativeV10ImapHeaderRead
 from .v10_core_host_policy_import import load_private_policy
+from .v10_core_host_optout_import import load_private_optouts
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -595,8 +596,14 @@ def main(argv:list[str]|None=None)->int:
         "--host-import-recipient-policy",action="store_true",
         help="trusted local owner ONLY: atomically import private explicit per-project allow/deny rules",
     )
+    proto.add_argument(
+        "--host-import-local-optouts",action="store_true",
+        help="trusted local owner ONLY: append original explicit opt-out evidence, never SMTP",
+    )
     parser.add_argument("--private-policy-file",type=Path)
     parser.add_argument("--expected-policy-generation",type=int)
+    parser.add_argument("--private-optouts-file",type=Path)
+    parser.add_argument("--expected-suppression-generation",type=int)
     parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
@@ -607,6 +614,8 @@ def main(argv:list[str]|None=None)->int:
                 or args.operator_imap_exact_host is not None
                 or args.private_policy_file is None
                 or args.expected_policy_generation is None
+                or args.private_optouts_file is not None
+                or args.expected_suppression_generation is not None
             ):
                 raise NativeV10CoreDenied(
                     "host import requires local operator confirmation and offline mail metadata"
@@ -634,9 +643,43 @@ def main(argv:list[str]|None=None)->int:
             host_policy=load_private_policy(
                 args.private_policy_file,expected_uid=args.runtime_uid,
             )
+        elif args.host_import_local_optouts:
+            if (
+                not args.operator_mail_metadata
+                or not args.operator_confirmed
+                or args.operator_imap_exact_host is not None
+                or args.private_optouts_file is None
+                or args.expected_suppression_generation is None
+                or args.private_policy_file is not None
+                or args.expected_policy_generation is not None
+            ):
+                raise NativeV10CoreDenied(
+                    "local opt-out append requires original owner confirmation and exact revision"
+                )
+            # Never keep a plaintext opt-out/evidence import in a
+            # Core-private full snapshot or any original v9 tree.
+            # Validate the file BEFORE constructing any native Broker.
+            import_path=args.private_optouts_file.resolve(strict=True)
+            protected_paths=(
+                args.broker_db.parent,args.stage,args.backup,
+                args.rollback_rehearsal,
+            )
+            for protected in protected_paths:
+                if protected is None:
+                    continue
+                parent=protected.resolve(strict=False)
+                if import_path==parent or parent in import_path.parents:
+                    raise NativeV10CoreDenied(
+                        "host opt-out source must remain OUTSIDE saved Core and old v9 state"
+                    )
+            host_optouts=load_private_optouts(
+                args.private_optouts_file,expected_uid=args.runtime_uid,
+            )
         elif (
             args.private_policy_file is not None
             or args.expected_policy_generation is not None
+            or args.private_optouts_file is not None
+            or args.expected_suppression_generation is not None
             or args.operator_confirmed
         ):
             raise NativeV10CoreDenied(
@@ -670,6 +713,21 @@ def main(argv:list[str]|None=None)->int:
             )
             # Only count/revision; never print rule strings, ciphertext,
             # account credentials or the private source JSON.
+            print(json.dumps(result,sort_keys=True))
+            return 0
+        if args.host_import_local_optouts:
+            if boot.suppression_registry is None:
+                raise NativeV10CoreDenied(
+                    "no private Core opt-out owner admission possible"
+                )
+            result=boot.suppression_registry.append_by_host(
+                **host_optouts,
+                expected_generation=args.expected_suppression_generation,
+                authorized_operator=args.principal,
+                operator_confirmed=True,
+            )
+            # Counts and monotonic generation only. No addresses, blind
+            # copies, event reference, credentials or plaintext JSON.
             print(json.dumps(result,sort_keys=True))
             return 0
         # stdio is a local trusted IPC. There is deliberately NO 0.0.0.0
