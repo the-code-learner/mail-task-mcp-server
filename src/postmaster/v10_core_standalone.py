@@ -48,6 +48,7 @@ from .v10_core_suppression_registry import NativeV10SuppressionRegistry
 from .v10_core_imap_headers import NativeV10ImapHeaderRead
 from .v10_core_host_policy_import import load_private_policy
 from .v10_core_host_optout_import import load_private_optouts
+from .v10_core_host_provider_optout_import import load_private_provider_export
 from .v10_core_legacy_suppression_import import NativeV10LegacySuppressionImport
 from .v10_core_legacy_contacts_archive import NativeV10LegacyContactsArchive
 from .v10_core_original_suppression_pages import NativeV10OriginalSuppressionPageArchive
@@ -394,6 +395,9 @@ class NativeV10Core:
                 "operator_all_sender_coverage_audit_available":
                     self.original_sender_coverage is not None,
                 "sender_coverage_never_grants_smtp":True,
+                "operator_private_provider_deny_only_import_available":
+                    self.suppression_registry is not None,
+                "operator_provider_export_not_a_verified_live_sync":True,
                 "explicit_imap_header_read_enabled":self.imap_headers is not None,
                 "imap_mail_body_download_enabled":False,
                 "untrusted_plugin_execution_enabled":False,
@@ -647,6 +651,10 @@ def main(argv:list[str]|None=None)->int:
         help="trusted local owner ONLY: append original explicit opt-out evidence, never SMTP",
     )
     proto.add_argument(
+        "--host-import-provider-optouts",action="store_true",
+        help="trusted local owner ONLY: provider export unsubscribe/complaint/hard-bounce DENY evidence, not live sync",
+    )
+    proto.add_argument(
         "--host-audit-legacy-suppressions",action="store_true",
         help="trusted local operator ONLY: counts-only pinned v9 global suppression history audit",
     )
@@ -682,6 +690,7 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--private-policy-file",type=Path)
     parser.add_argument("--expected-policy-generation",type=int)
     parser.add_argument("--private-optouts-file",type=Path)
+    parser.add_argument("--private-provider-export-file",type=Path)
     parser.add_argument("--expected-suppression-generation",type=int)
     parser.add_argument("--legacy-suppressions-account-id")
     parser.add_argument("--expected-contact-generation",type=int)
@@ -691,6 +700,13 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
+        if (
+            args.private_provider_export_file is not None
+            and not args.host_import_provider_optouts
+        ):
+            raise NativeV10CoreDenied(
+                "private provider export only permitted in exact host owner import mode"
+            )
         if args.host_import_recipient_policy:
             if (
                 not args.operator_mail_metadata
@@ -768,6 +784,42 @@ def main(argv:list[str]|None=None)->int:
                     )
             host_optouts=load_private_optouts(
                 args.private_optouts_file,expected_uid=args.runtime_uid,
+            )
+        elif args.host_import_provider_optouts:
+            if (
+                not args.upgrade
+                or not args.operator_mail_metadata
+                or not args.operator_confirmed
+                or args.operator_imap_exact_host is not None
+                or args.private_provider_export_file is None
+                or args.expected_suppression_generation is None
+                or args.private_policy_file is not None
+                or args.expected_policy_generation is not None
+                or args.private_optouts_file is not None
+                or args.legacy_suppressions_account_id is not None
+                or args.expected_contact_generation is not None
+                or args.expected_history_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
+            ):
+                raise NativeV10CoreDenied(
+                    "external export suppression requires explicit trusted local original owner, private file and CAS"
+                )
+            import_path=args.private_provider_export_file.resolve(strict=True)
+            for path in (
+                args.broker_db.parent,args.stage,args.backup,
+                args.rollback_rehearsal,
+            ):
+                if path is not None:
+                    protected=path.resolve(strict=False)
+                    if import_path==protected or protected in import_path.parents:
+                        raise NativeV10CoreDenied(
+                            "plaintext provider export must remain outside original backup and private Core snapshot"
+                        )
+            provider_claim=load_private_provider_export(
+                args.private_provider_export_file,
+                expected_uid=args.runtime_uid,
+                actor_id=args.principal,project_id=args.tenant,
             )
         elif args.host_audit_legacy_suppressions or args.host_import_legacy_suppressions:
             if (
@@ -947,6 +999,20 @@ def main(argv:list[str]|None=None)->int:
             )
             # Only count/revision; never print rule strings, ciphertext,
             # account credentials or the private source JSON.
+            print(json.dumps(result,sort_keys=True))
+            return 0
+        if args.host_import_provider_optouts:
+            if boot.suppression_registry is None:
+                raise NativeV10CoreDenied(
+                    "original Core operator-private provider suppression register unavailable"
+                )
+            result=boot.suppression_registry.append_provider_export_by_host(
+                **provider_claim,
+                expected_generation=args.expected_suppression_generation,
+                authorized_operator=args.principal,operator_confirmed=True,
+            )
+            # Counts-only, never print provider event IDs, recipients,
+            # email content, private filenames or claimed auth tokens.
             print(json.dumps(result,sort_keys=True))
             return 0
         if args.host_import_local_optouts:

@@ -47,6 +47,8 @@ _LOCAL_PROOF=re.compile(r"[A-Za-z0-9_.:@/-]{8,128}\Z")
 _LOCAL_SOURCES=frozenset({
     "explicit_opt_out","manual_do_not_contact",
     "legacy_v9_suppress_event","legacy_v9_active_suppression",
+    "provider_unsubscribe","provider_spam_complaint",
+    "provider_hard_bounce",
 })
 
 
