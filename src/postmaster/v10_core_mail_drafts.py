@@ -14,6 +14,8 @@ Plugins, WIT guests and unauthenticated remote callers get no entrypoint.
 from __future__ import annotations
 
 import hashlib
+from email.message import EmailMessage
+from email.policy import SMTP
 import json
 import os
 from pathlib import Path
@@ -353,6 +355,77 @@ class NativeV10MailDrafts:
             if row["state"]!="draft":
                 raise NativeV10MailDraftDenied("discarded draft cannot be retrieved")
             return self._view(row,full=True)
+
+    def preview_mime(self,*,draft_id:str)->dict:
+        """Deterministic, local RFC 5322/MIME preview; NEVER SMTP delivery.
+
+        The From address is derived from the verified original account,
+        not agent input. Bcc recipients intentionally remain absent from
+        RFC message headers (visible separately only in the owning
+        encrypted draft). Date/Message-ID are not generated because
+        this is NOT a frozen or authorized outbound transmission.
+        """
+        self._check()
+        record=self.get(draft_id=draft_id)
+        payload=record["message"]
+        sender=self._reader.assert_mail_account_for_draft(
+            payload["account_id"],
+        )
+        if not isinstance(sender,str) or not _ADDRESS.fullmatch(sender):
+            raise NativeV10MailDraftDenied(
+                "original sender header is not a validated email address"
+            )
+        # Validate this decrypted payload again: modified/corrupt legacy
+        # state must not escape the MIME preview boundary.
+        validated=_draft_payload(
+            account_id=payload["account_id"],
+            to=payload["to"],cc=payload["cc"],bcc=payload["bcc"],
+            subject=payload["subject"],text_body=payload["text_body"],
+            html_body=payload["html_body"],
+        )
+        msg=EmailMessage(policy=SMTP)
+        msg["From"]=sender
+        msg["To"]=", ".join(validated["to"])
+        if validated["cc"]:
+            msg["Cc"]=", ".join(validated["cc"])
+        msg["Subject"]=validated["subject"]
+        if validated["text_body"] and validated["html_body"]:
+            msg.set_content(validated["text_body"],charset="utf-8")
+            msg.add_alternative(
+                validated["html_body"],subtype="html",
+                charset="utf-8",
+            )
+            # Python's email flattening otherwise generates a random
+            # MIME boundary. A stable boundary makes preview digests
+            # reproducible WITHOUT claiming a delivery Message-ID.
+            digest=hashlib.sha256(_bytes(validated)).hexdigest()
+            msg.set_boundary("=_postmaster_v10_preview_"+digest[:32])
+        elif validated["html_body"]:
+            msg.set_content(
+                validated["html_body"],subtype="html",charset="utf-8",
+            )
+        else:
+            msg.set_content(validated["text_body"],charset="utf-8")
+        raw=msg.as_bytes(policy=SMTP)
+        if b"\r\nBcc:" in raw or b"\nBcc:" in raw:
+            raise NativeV10MailDraftDenied("Bcc leaked into MIME preview")
+        return {
+            "ok":True,"draft_id":draft_id,
+            "revision":record["revision"],
+            "subject":validated["subject"],
+            "account_id":validated["account_id"],
+            "to":validated["to"],
+            "cc":validated["cc"],
+            "bcc_recipient_count":len(validated["bcc"]),
+            "mime_sha256":hashlib.sha256(raw).hexdigest(),
+            "mime_octets":len(raw),
+            "mime_text_excerpt":raw[:4096].decode("utf-8",errors="replace"),
+            "excerpt_is_not_safe_html":True,
+            "has_html_alternative":bool(validated["html_body"]),
+            "preview_only":True,
+            "smtp_send_authorized":False,
+            "smtp_send_possible":False,
+        }
 
     def revise(
         self, *,draft_id:str,expected_revision:int,account_id:str,

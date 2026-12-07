@@ -152,6 +152,7 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                     "postmaster_mail_draft_create",
                     "postmaster_mail_draft_list",
                     "postmaster_mail_draft_get",
+                    "postmaster_mail_draft_preview_mime",
                     "postmaster_mail_draft_revise",
                     "postmaster_mail_draft_discard",
                 })
@@ -210,6 +211,17 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 ))
                 if preview["message"]["text_body"]!="PRIVATE_NATIVE_OCI_DRAFT_CONTENT":
                     raise AssertionError("encrypted OCI draft content not recovered")
+                mime=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_preview_mime",
+                    arguments={"draft_id":draft_id},
+                ))
+                if (
+                    mime.get("preview_only") is not True
+                    or mime.get("smtp_send_possible") is not False
+                    or "Bcc:" in mime.get("mime_text_excerpt","")
+                    or len(mime.get("mime_sha256",""))!=64
+                ):
+                    raise AssertionError("MIME preview leaked Bcc or authorized SMTP")
                 listed=_redacted_tools_result(await session.call_tool(
                     "postmaster_mail_draft_list",arguments={},
                 ))
@@ -492,7 +504,7 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
         # Five new native Core read-only domain tools coexist with the
         # four original status/progressive-catalog entry points. Stale
         # 4-tool assertions would incorrectly reject a valid OCI boot.
-        if runtime.get("mcp_tools")!=17:
+        if runtime.get("mcp_tools")!=18:
             raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
         # The CI host UID 1001 correctly CANNOT traverse the new 0700
         # directory belonging to OCI user 10001. Do NOT chmod it just
@@ -660,7 +672,7 @@ def main(argv:list[str]|None=None)->int:
             pin=fixture.original.pin,
             operator_mail_metadata=True,
         ))
-        if operator_result.get("mcp_tools")!=17:
+        if operator_result.get("mcp_tools")!=18:
             raise AssertionError("host-only mail metadata and draft opt-in not isolated")
         s3=base/"native-oci-scheduler-owner-authority"
         s3.mkdir(mode=0o700)

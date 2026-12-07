@@ -237,7 +237,7 @@ class NativeV10MigratedReader:
             "account_database_present":self._paths["accounts"].is_file(),
         }
 
-    def assert_mail_account_for_draft(self,account_id:str)->None:
+    def assert_mail_account_for_draft(self,account_id:str)->str:
         self._require_local_instance_mail_operator()
         account_id=self._value(account_id)
         with self._database("accounts") as db:
@@ -262,6 +262,9 @@ class NativeV10MigratedReader:
             raise NativeV10MigratedReadDenied(
                 "original disabled or unknown sender account denied"
             )
+        # The sender belongs to the independently preflight-verified
+        # ORIGINAL account. Do not let an agent forge a From header.
+        return row["email_address"]
 
     def tracking_summary(self,*,account_id:str)->dict:
         self._require_local_instance_mail_operator()
