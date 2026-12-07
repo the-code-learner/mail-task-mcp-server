@@ -90,3 +90,9 @@ The public SHA-pinned source contract above is unchanged for the existing Postma
 **Setup/runbook:** [PRIVATE_GITHUB_APP_SETUP.md](PRIVATE_GITHUB_APP_SETUP.md)
 
 **Offline checks performed without Actions:** RSA PKCS#1 and PKCS#8 JWT signing, restricted installation-token request, private pinned fetch with verified Git blob SHA, allowlist rejection, rejection of corrupted source, private no-public-fallback and unchanged public source path. These used synthetic mocked GitHub responses via the authenticated Cloudflare JS runtime; no live GitHub App access was claimed.
+
+## Secondary Modal Proxy Auth transport (CPU-only)
+
+See [MODAL_SECOND_WORKSPACE.md](MODAL_SECOND_WORKSPACE.md). A four-module Cloudflare Worker version now supports the private `cortex-24b-modal-secondary` Python-SDK app over protected HTTPS. The endpoint, approved commit, source path, CPU-only operation, async call receipt and final SHA256 proof are exact-pinned in `modal-secondary-bridge.mjs`.
+
+The new modal compute queue remains fail-closed until D1 `compute_modal_workspaces.bridge_verified=1`, `enabled=1`, per-project and shared `max_modal_jobs=1`, `allow_modal=1`, and the Cloudflare setting `COMPUTE_MODAL_ENABLED=1`. Modal GPU stays disabled at the Python app level regardless of D1 flags. No public Worker endpoint or GitHub Actions job submission is added.
