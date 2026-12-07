@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { processComputeQueue, pollComputeKaggleJobs } from './compute-mcp.mjs';
 import { pollDualModalCanaries } from './modal-dual-bridge.mjs';
 import { pollExistingKaggleEp2 } from './kaggle-original-ep2-readonly.mjs';
+import { refreshGpuApps, processGpuQueue, pollGpuJobs } from './modal-gpu-compute.mjs';
 
 /**
  * Postmaster MCP v10 OSS — private, host-only Kaggle CPU + T4 scheduler.
@@ -264,6 +265,17 @@ export class KaggleAlarmClock extends DurableObject {
         console.error('MCP Modal CPU polling failed safely:',
           modalPollError instanceof Error ? modalPollError.message : 'untrusted-error');
       }
+      // Separate source-locked GPU control plane. Ping/status calls consume
+      // CPU only; dispatch requires COMPUTE_MODAL_GPU_ENABLED=1 and an atomic
+      // per-workspace USD reservation in D1. No GPU on an unverified app.
+      try { await refreshGpuApps(this.env); }
+      catch { console.error('CORTEX Modal GPU preflight failed closed'); }
+      try { await pollGpuJobs(this.env); }
+      catch { console.error('CORTEX Modal GPU receipt polling failed safely'); }
+      try {
+        const gpu = await processGpuQueue(this.env);
+        if (gpu.processed) console.log('CORTEX Modal GPU queue:', JSON.stringify(gpu));
+      } catch { console.error('CORTEX Modal GPU dispatch denied safely'); }
       // Compute queue failure must NEVER block the existing Postmaster tests.
       try {
         const compute = await processComputeQueue(this.env);
