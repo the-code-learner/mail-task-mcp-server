@@ -118,12 +118,31 @@ export async function fetchOriginalNative2DKaggleSource(job,project,env,fetchFn=
   catch {reject('reviewed-runner-fetch-failed');}
   try { bundle=await fetchPinnedPrivateGitHubOriginal2DBundle(pinned,env,fetchFn); }
   catch(e) {
-    if(String(e?.message||'').includes('original-native-import-closure-too-large'))
-      reject('reviewed-original-closure-size-limit');
-    if(String(e?.message||'').includes('original-native-total-bytes-over-budget'))
-      reject('reviewed-original-closure-byte-limit');
-    if(String(e?.message||'').includes('original-native-source-unavailable-404'))
-      reject('reviewed-original-missing-git-path');
+    const error=String(e?.message||'');
+    // Strict fixed taxonomy only. Distinguish missing upstream Git path,
+    // permission/rate limit, malformed source metadata or blob mismatch
+    // WITHOUT logging network response text, App JWTs, signed URLs or source.
+    const distinct=[
+      ['original-native-import-closure-too-large','closure-file-limit'],
+      ['original-native-total-bytes-over-budget','closure-byte-limit'],
+      ['original-native-source-unavailable-404','github-file-missing'],
+      ['original-native-source-unavailable-403','github-read-forbidden'],
+      ['original-native-source-unavailable-429','github-rate-limited'],
+      ['original-native-source-response-too-large','github-json-oversize'],
+      ['original-native-source-size-or-blob-denied','github-content-metadata'],
+      ['original-native-source-length-mismatch','github-length-mismatch'],
+      ['original-native-source-git-sha-failed','github-blob-hash-mismatch'],
+      ['original-native-source-nonutf8','github-non-utf8'],
+      ['original-native-source-null-byte','github-null-byte'],
+      ['original-native-source-unsafe-path','import-path-denied'],
+      ['original-native-token-rejected','github-app-token-rejected'],
+      ['original-native-token-unrestricted','github-app-token-scopes'],
+      ['original-native-installation-invalid','github-app-installation'],
+      ['original-native-source-network-error','github-http-read'],
+      ['original-native-full-2d-import-graph-incomplete','graph-incomplete']
+    ];
+    for(const [needle,label] of distinct)
+      if(error.includes(needle))reject('reviewed-source-'+label);
     reject('reviewed-original-closure-fetch-failed');
   }
   try { preload=await makeSourcePrelude(bundle,
