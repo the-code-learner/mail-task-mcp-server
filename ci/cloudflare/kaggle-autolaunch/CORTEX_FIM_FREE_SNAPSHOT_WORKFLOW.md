@@ -175,3 +175,31 @@ reuse it as the reference until actual source changes require a new SHA.
   generic source-locked v4 recipe ships the same fixed audited root files
   at the newly registered GitHub commit SHA and validates each Git blob. This
   demonstrates the operational purpose of snapshot decoupling.
+
+## Per-token causal-cache parity source — third pinned job
+
+New CORTEX exact SHA `b23bfdffa2cb40a49b0e91cdc5f29fbfff6af652`,
+branch `research/native-fim-cache-parity-20261207`, adds a strict host-only
+causal full-prefix reference check **on each generated token**, not merely
+aggregated FIM exact-completion counts. The new `verify_cache_parity=True`
+mode records an aggregate FP32 maximum logit drift, checks finite full and
+cached logits and rejects a different greedy next token. It never uses the
+heldout target as a forward input. The original PyTorch Hybrid and mHC3
+models, plus two source-real FIM ablations, must satisfy this gate.
+
+The 19-case direct FIM module has a cache-aware deterministic oracle and an
+explicit adversarial divergent-cache rejection. **18/18** standalone CPU
+anti-leakage/cache-oracle cases passed locally on `torch 2.10.0+cpu`; the
+one original Hybrid/mHC integration case was deliberately not included in
+that lightweight local harness. It remains mandatory in the separate full
+source-bound Kaggle 50-case suite.
+
+Kaggle project `cortex-fi-b23bfdffa2cb`, job
+`cortex-fi-ci-b23bfdffa2cb`, CPU only, zero GPU seconds, no internet/no
+Modal, registered with a one-minute initial not-before guard so the previous
+`c3250f77d5f3...` source run can advance. The Worker requires **no new
+module upload or secret change**. Neither QUEUED nor SUBMITTED nor COMPLETE
+alone is PASS: only the independent matching
+`compute_kaggle_ci_proofs.state=CPU_PROOF_VERIFIED` is acceptance. Do not
+resubmit a provider-unknown job or modify the approved SHA of an active
+snapshot.
