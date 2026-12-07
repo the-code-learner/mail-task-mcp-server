@@ -222,7 +222,7 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
                     result=await session.call_tool(
                         "postmaster_core_status",arguments={}
                     )
-                    self.assertFalse(result.isError)
+                    self.assertFalse(result.is_error)
                     raw=[x.text for x in result.content
                          if getattr(x,"type","")=="text"]
                     self.assertTrue(raw)
@@ -232,7 +232,7 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
                     search=await session.call_tool(
                         "postmaster_tool_search",arguments={}
                     )
-                    self.assertFalse(search.isError)
+                    self.assertFalse(search.is_error)
                     filtered=json.loads(next(
                         x.text for x in search.content
                         if getattr(x,"type","")=="text"
@@ -244,7 +244,7 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
                                    "arguments":{},
                                    "expected_schema_digest":"a"*64}
                     )
-                    self.assertTrue(denied.isError)
+                    self.assertTrue(denied.is_error)
         asyncio.run(run())
         self.assertTrue(self.db.exists())
 
