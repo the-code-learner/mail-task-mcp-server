@@ -24,13 +24,16 @@ function verify(o,j){
  // explicitly pinned source SHA of its independent 27-test migration successor.
  const fimV2=(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py' &&
    j.approved_sha==='b915f10e7115168e3eebf0391dccea2902c44a19');
+ const fimV3=(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py' &&
+   j.approved_sha==='7e537dee5cb4e5475fe8551fa80eb36e95464de4');
  const fimV1=(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py' &&
    j.approved_sha==='340ecccc8c9688c5ab72a96c81a75d03ab190bf8');
- const expectedSchema=fimV2
-   ? 'cortex-worker-original-mhc3-FIM-27tests-migration-two-seed-training-v2'
-   : RECIPES[j.source_path]?.[1];
+ const expectedSchema=fimV3
+   ? 'cortex-worker-original-mhc3-FIM-29tests-sparse-migration-two-seed-training-v3'
+   : (fimV2 ? 'cortex-worker-original-mhc3-FIM-27tests-migration-two-seed-training-v2'
+     : RECIPES[j.source_path]?.[1]);
  if(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py' &&
-    !fimV1&&!fimV2)fail('unreviewed-fim-immutable-snapshot');
+    !fimV1&&!fimV2&&!fimV3)fail('unreviewed-fim-immutable-snapshot');
  if(!o||Array.isArray(o)||typeof o!=='object'||
    !RECIPES[j.source_path]||o.schema!==expectedSchema||
    !HEX40.test(j.approved_sha)||!HEX64.test(o.proof_sha256))
@@ -81,11 +84,12 @@ function verify(o,j){
  }else if(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py'){
   const runs=o.real_fim_training_results;
   if(j.profile!=='cpu'||o.source_sha!==j.approved_sha||
-    o.original_git_blobs_verified!==(fimV2?24:22)||
-    o.real_cpu_pytest_passed!==(fimV2?27:15)||
-    (fimV2 && (o.native_migration_test_cases!==12 ||
+    o.original_git_blobs_verified!==(fimV2||fimV3?24:22)||
+    o.real_cpu_pytest_passed!==(fimV3?29:(fimV2?27:15))||
+    ((fimV2||fimV3) && (o.native_migration_test_cases!==(fimV3?14:12) ||
      o.original_legacy_byte256_to_fim261_adamw_migration!==true ||
      o.original_legacy_embedding_rows_preserved!==256))||
+    (fimV3 && o.sparse_moe_uninitialized_optimizer_owners_preserved!==true)||
     o.real_mhc3_native_fim_training_runs!==2||
     o.real_native_training_steps_per_seed!==8||
     o.native_fim_vocabulary!==261||
