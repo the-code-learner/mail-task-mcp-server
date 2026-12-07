@@ -117,16 +117,28 @@ export function normalizeProviderPhase(response){
   const status=s.startsWith('KernelWorkerStatus.')?s.slice(19):s;
   return PHASES.has(status)?status:'UNKNOWN';
 }
+function deniedOutputURL(u) {
+  const err=new Error('ep2-kaggle-readonly:unapproved-provider-output-url');
+  // On the next read-only alarm, record ONLY the provider supplied hostname
+  // and scheme as bounded categorical diagnostics. Never persist full signed
+  // URL, token query, path, username/password or opaque signed credentials.
+  const h=u?.hostname?.toLowerCase();
+  err.safeOutputHost=typeof h==='string' && /^[a-z0-9.-]{1,120}$/.test(h)
+    ?h:'invalid';
+  err.safeOutputScheme=u?.protocol==='https:'?'https':
+    u?.protocol==='http:'?'http':'other';
+  throw err;
+}
 function outputURL(raw){
-  if(typeof raw!=='string'||raw.length>5000)reject('unapproved-provider-output-url');
+  if(typeof raw!=='string'||raw.length>5000)deniedOutputURL(null);
   let u;
-  try {u=new URL(raw);}catch{reject('unapproved-provider-output-url');}
+  try {u=new URL(raw);}catch{deniedOutputURL(null);}
   // A Kaggle output URL comes from an authenticated file-list. Never attach a
   // Kaggle bearer token to a third-party host; never follow redirects.
   if(u.protocol!=='https:'||
      !['storage.googleapis.com','www.kaggle.com','kaggle.com'].includes(u.hostname)||
      u.username||u.password)
-    reject('unapproved-provider-output-url');
+    deniedOutputURL(u);
   return u.toString();
 }
 export async function inspectExistingKaggleEp2(env,{fetchFn=fetch}={}) {
@@ -189,14 +201,20 @@ export async function pollExistingKaggleEp2(env,{fetchFn=fetch,now=Date.now()}={
     const reason=err.startsWith('ep2-kaggle-readonly:')?err.slice('ep2-kaggle-readonly:'.length):'provider-unavailable';
     const diagnostic=SAFE_ERROR.test(reason)?reason:'provider-unavailable';
     const state=diagnostic==='http-401'?'AUTH_ERROR':'UNKNOWN';
+    const safeHost=typeof e?.safeOutputHost==='string'&&
+      /^[a-z0-9.-]{1,120}$/.test(e.safeOutputHost)?e.safeOutputHost:null;
+    const safeScheme=['https','http','other'].includes(e?.safeOutputScheme)
+      ?e.safeOutputScheme:null;
     await db.prepare(
-      "UPDATE compute_external_kaggle_proofs SET state=?,error_code=? WHERE proof_id=? AND last_checked_ms=?"
-    ).bind(state,diagnostic,PROOF_ID,now).run();
-    return {state,error_code:diagnostic};
+      "UPDATE compute_external_kaggle_proofs SET state=?,error_code=?,"+
+      "last_output_host=?,last_output_scheme=? WHERE proof_id=? AND last_checked_ms=?"
+    ).bind(state,diagnostic,safeHost,safeScheme,PROOF_ID,now).run();
+    return {state,error_code:diagnostic,safe_output_host:safeHost,
+      safe_output_scheme:safeScheme};
   }
   const verified=outcome.state==='GPU_PROOF_VERIFIED';
   const saved=await db.prepare(
-    "UPDATE compute_external_kaggle_proofs SET state=?,provider_phase=?,error_code=?,evidence_sha256=?,evidence_json=?,verified_ms=? "+
+    "UPDATE compute_external_kaggle_proofs SET state=?,provider_phase=?,error_code=?,evidence_sha256=?,evidence_json=?,verified_ms=?,last_output_host=NULL,last_output_scheme=NULL "+
     "WHERE proof_id=? AND last_checked_ms=? AND state!='GPU_PROOF_VERIFIED'"
   ).bind(outcome.state,outcome.phase||null,
     outcome.reason||null,verified?outcome.sha256:null,
