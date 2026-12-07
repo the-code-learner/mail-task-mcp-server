@@ -40,3 +40,33 @@ VALUES ('modal-secondary','MODAL_TOKEN_ID_2','MODAL_TOKEN_SECRET_2',3000,0,0);
 **Interpretation:** only a registry of the user's reported available resource. Neither the registry nor the secret names independently proves that the credits can be spent or that this workspace can launch compute.
 
 References: https://modal.com/pricing ; https://modal.com/docs/sdk/js/latest ; https://modal.com/docs/cli/latest/workspace
+
+## Cloudflare to Modal secondary: exact proxy-auth CPU canary (2026-12-07)
+
+The second workspace's **Modal Proxy Auth tokens** have been set as `MODAL_PROXY_TOKEN_ID_2` (wk-) and `MODAL_PROXY_TOKEN_SECRET_2` (ws-) in the existing Cloudflare Worker. Do not copy their values to GitHub or D1.
+
+An explicit **CPU-only adapter** now lives in `modal-secondary-bridge.mjs` and is integrated into the multi-repo compute queue. The Worker has no public job submission interface. The transport is HTTPS POST with Cloudflare-managed proxy secrets. All calls are pinned to this Modal deployment:
+
+- App: `cortex-24b-modal-secondary` (Python Modal SDK v1.7.0)
+- HTTPS: `https://andanotheroneandanotherone--cortex-24b-modal-secondary-bridge.us-east.modal.run`
+- Approved immutable CORTEX commit: `f3ad3d51e656a3f1a979946998a05c980bce8eda`
+- Entrypoint: `ci/modal/private_cpu_canary.py`
+- Only operation: `submit_cpu_canary`; `ping` and `status` are read-only/control operations.
+- The only permitted Modal job has `provider=modal`, `profile=remote`, `planned_gpu_seconds=0`, `timeout_seconds<=300`, source and SHA exactly as above. GPU operations and arbitrary Python uploads are rejected.
+
+### Activation sequence / separate gates
+
+1. Live Worker version includes the adapter and existing SQLite Durable Object bindings. Keep `COMPUTE_MODAL_ENABLED=0`; `compute_modal_workspaces.enabled=0` and `compute_projects.allow_modal=0`.
+2. A private Durable Object alarm runs a **single authenticated `ping`** to the exact endpoint, checks `READY`, commit SHA match, `gpu_enabled=false`, `min_containers=0` and writes `compute_modal_workspaces.bridge_verified=1`. Failed probes are rate-limited to one/hour, never submitted as jobs.
+3. Only after inspecting persisted evidence, set `compute_modal_workspaces.enabled=1`, project `allow_modal=1,max_modal_jobs=1,approved_sha=<above>` and shared `compute_global_budget.max_modal_jobs=1`. Then explicitly enable `COMPUTE_MODAL_ENABLED=1`.
+4. Queue one D1 Modal CPU canary with exact `modal_endpoint`, `modal_payload_json={"op":"submit_cpu_canary"}`, source path, SHA and zero GPU planned seconds. The Worker reads the private GitHub script by GitHub App before reserving D1 capacity and sending the authenticated Modal request.
+5. Modal returns a `fc-...` call ID stored as `modal:call:<id>` in `compute_jobs.receipt_url`. Polling periodically checks status over Modal Proxy Auth, accepts COMPLETE **only** after validating the Python canary fields plus independently calculated SHA-256 proof; no retries on provider uncertainty.
+6. Keep all Modal GPU execution unavailable until a separate reviewed GPU implementation, an actual workspace budget/billing check, a documented rate model and explicit D1 USD reservation are in place.
+
+**No GitHub Actions for job execution.** The one-time GitHub Actions deployment of the Modal Python bridge is already finished; ongoing calls originate from the existing Cloudflare Durable Object.
+
+The previous `modal-sdk-node` prototype is not deployed; the live bridge is Python on Modal, not Node on Cloudflare. The existing generic `MODAL_PROXY_TOKEN_ID` and `MODAL_PROXY_TOKEN_SECRET` (without `_2`) are not used in this new path.
+
+### Testing
+
+Offline code checks covered exact repository, exact commit and path, CPU-only enforcement, reject untrusted URL and operations, proxy credential type, ping signature, call receipt validation, independently verified SHA256 completion and rejection of forged evidence. Runtime test must separately verify real HTTP proxy-auth ping and real CPU job receipt/result; do not treat an uploaded Worker version as proof of that.
