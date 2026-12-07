@@ -44,38 +44,66 @@ def _normalized_addresses(values:Any,*,maximum:int)->list[str]:
     return sorted(result)
 
 
-def _canonical(items:Any)->dict:
-    if not isinstance(items,list) or not 1<=len(items)<=_MAX_ENTRIES:
+def _canonical(items:Any,*,format_version:int=2)->dict:
+    """Strict v1 read + v2 multi-proof write; NEVER discard historic proof.
+
+    v1 held ONE independently authenticated reason per blocked address.
+    v2 holds multiple independently authenticated (address,kind,ref)
+    tuples without changing any SQLite column, Fernet key or HMAC
+    scope/revision binding. Old v1 ciphertext is retained until a real
+    host append; no implicit rewriting on boot, restart or read.
+    """
+    if (
+        type(format_version) is not int
+        or format_version not in (1,2)
+        or not isinstance(items,list)
+        or not 1<=len(items)<=_MAX_ENTRIES
+    ):
         raise NativeV10SuppressionDenied("invalid private opt-out inventory")
     normalized=[]
-    seen=set()
+    seen_proofs=set()
+    seen_addresses=set()
     for entry in items:
         if not isinstance(entry,dict) or set(entry)!={
             "address","source_kind","evidence_ref",
         }:
             raise NativeV10SuppressionDenied("invalid private opt-out evidence")
         address=entry["address"]
+        source=entry["source_kind"]
+        proof=entry["evidence_ref"]
         if (
             not isinstance(address,str)
             or not _ADDRESS.fullmatch(address)
             or address!=address.casefold()
-            or address in seen
-            or entry["source_kind"] not in _SOURCES
-            or not isinstance(entry["evidence_ref"],str)
-            or not _EVIDENCE_REF.fullmatch(entry["evidence_ref"])
+            or not isinstance(source,str) or source not in _SOURCES
+            or not isinstance(proof,str) or not _EVIDENCE_REF.fullmatch(proof)
         ):
-            raise NativeV10SuppressionDenied("invalid or duplicate opt-out evidence")
-        seen.add(address)
+            raise NativeV10SuppressionDenied("invalid opt-out evidence provenance")
+        identity=(address,source,proof)
+        if identity in seen_proofs or (format_version==1 and address in seen_addresses):
+            raise NativeV10SuppressionDenied(
+                "duplicate opt-out evidence in authenticated original document"
+            )
+        seen_proofs.add(identity)
+        seen_addresses.add(address)
         normalized.append({
             "address":address,
-            "source_kind":entry["source_kind"],
-            "evidence_ref":entry["evidence_ref"],
+            "source_kind":source,
+            "evidence_ref":proof,
         })
     return {
-        "format":1,
-        "semantics":"append_only_local_blocks_no_resubscribe",
+        "format":format_version,
+        "semantics":(
+            "append_only_local_blocks_no_resubscribe"
+            if format_version==1 else
+            "append_only_local_multi_proof_no_resubscribe"
+        ),
         "original_v9_optout_import_complete":False,
-        "items":sorted(normalized,key=lambda item:item["address"]),
+        "items":sorted(
+            normalized,key=lambda item:(
+                item["address"],item["source_kind"],item["evidence_ref"]
+            ),
+        ),
     }
 
 
@@ -152,7 +180,9 @@ class NativeV10SuppressionRegistry:
             payload=json.loads(plaintext)
             if not isinstance(payload,dict):
                 raise ValueError("private opt-out document expected")
-            normalized=_canonical(payload["items"])
+            normalized=_canonical(
+                payload["items"],format_version=payload["format"],
+            )
             if _bytes(normalized)!=plaintext:
                 raise NativeV10SuppressionDenied(
                     "noncanonical or altered local opt-out evidence"
@@ -200,40 +230,36 @@ class NativeV10SuppressionRegistry:
             if old_gen!=expected_generation:
                 raise NativeV10SuppressionDenied("stale local opt-out generation")
             existing=self._validated_row(row)["items"] if row is not None else []
-            original={item["address"]:item for item in existing}
+            # Keep ALL earlier evidence, including separately authenticated
+            # independent events for one blocked address. Identity is a
+            # triple, not the address alone. Old v1 rows are upgraded
+            # lazily in the exact same BEGIN IMMEDIATE append transaction.
+            original={
+                (item["address"],item["source_kind"],item["evidence_ref"]):item
+                for item in existing
+            }
             combined=dict(original)
+            originally_blocked={item["address"] for item in existing}
             for address in addresses:
-                if address in combined:
-                    prior=combined[address]
-                    if (
-                        prior["source_kind"]!=source_kind
-                        or prior["evidence_ref"]!=evidence_ref
-                    ):
-                        # A distinct event is NOT a duplicate. Until
-                        # complete event-history persistence is built,
-                        # never silently discard new compliance evidence.
-                        raise NativeV10SuppressionDenied(
-                            "new provenance for an existing opt-out needs an "
-                            "audited multi-evidence ingestion adapter"
-                        )
-                else:
-                    combined[address]={
+                identity=(address,source_kind,evidence_ref)
+                if identity not in combined:
+                    combined[identity]={
                         "address":address,"source_kind":source_kind,
                         "evidence_ref":evidence_ref,
                     }
             if len(combined)>_MAX_ENTRIES:
                 raise NativeV10SuppressionDenied(
-                    "bounded Core opt-out evidence exceeded; never truncate old blocks"
+                    "Core evidence inventory full; do not truncate old proofs"
                 )
             if len(combined)==len(original):
                 return {
                     "ok":True,"account_id":account_id,
                     "suppression_generation":old_gen,
-                    "added_block_count":0,
+                    "added_block_count":0,"added_evidence_count":0,
                     "append_only":True,
                     "smtp_send_possible":False,"approved_to_send":False,
                 }
-            canonical=_canonical(list(combined.values()))
+            canonical=_canonical(list(combined.values()),format_version=2)
             plaintext=_bytes(canonical)
             ciphertext=self._drafts._cipher.encrypt(plaintext)
             generation=old_gen+1
@@ -261,7 +287,10 @@ class NativeV10SuppressionRegistry:
         return {
             "ok":True,"account_id":account_id,
             "suppression_generation":generation,
-            "added_block_count":len(combined)-len(original),
+            "added_block_count":len(
+                {item["address"] for item in combined.values()}-originally_blocked
+            ),
+            "added_evidence_count":len(combined)-len(original),
             "append_only":True,"smtp_send_possible":False,
             "approved_to_send":False,
         }
