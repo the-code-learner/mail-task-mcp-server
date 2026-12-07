@@ -5,7 +5,8 @@ const RECIPES={
 'ci/kaggle/cortex_native_ep2_worker_snapshot.py':['cortex_ep2_native_cold_worker_proof.json','cortex-worker-source-pinned-original-MHC3-KDA-TopK-E32-EP2-2step-COLD-v1'],
 'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':['cortex_mtp_source_ci_proof.json','cortex-worker-original-mhc3-mtp-19tests-5matched-ablation-v1'],
 'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':['cortex_source_code_ci_proof.json','cortex-worker-source-manifest-documents-ci-v1'],
-'ci/kaggle/cortex_native_2d_cpu_worker_runner.py':['cortex_2d_cpu_original_native_bundle_proof.json','cortex-worker-original-source-full-2D-native-4and8rank-ci-v1']
+'ci/kaggle/cortex_native_2d_cpu_worker_runner.py':['cortex_2d_cpu_original_native_bundle_proof.json','cortex-worker-original-source-full-2D-native-4and8rank-ci-v1'],
+'ci/kaggle/cortex_native_fim_worker_snapshot.py':['cortex_fim_original_ci_proof.json','cortex-worker-original-mhc3-FIM-15tests-two-seed-training-v1']
 };
 function fail(s){throw new Error('kaggle-ci:'+s);}
 function canonical(x){
@@ -66,6 +67,27 @@ function verify(o,j){
     eight.strict_native_optimizer_cold_resume!==true||
     eight.source_tamper_fail_closed!==true||eight.real_cuda_used!==false)
     fail('complete-original-2d-four-eight-rank-native-proof');
+ }else if(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py'){
+  const runs=o.real_fim_training_results;
+  if(j.profile!=='cpu'||o.source_sha!==j.approved_sha||
+    o.original_git_blobs_verified!==22||
+    o.real_cpu_pytest_passed!==15||o.real_mhc3_native_fim_training_runs!==2||
+    o.real_native_training_steps_per_seed!==8||
+    o.native_fim_vocabulary!==261||
+    o.true_source_manifest_train_heldout_isolation!==true||
+    o.exact_mtp_v2_optimizer_cold_restart!==true||
+    o.matched_baseline_mtp_source_batches!==true||
+    o.original_mhc_kda_topk!==true||o.generated_fixture_only!==true||
+    o.physical_cuda_gpu_count!==0||o.full_24b_pretraining!==false||
+    o.github_actions_used!==false||
+    !Array.isArray(runs)||runs.length!==2||
+    new Set(runs.map(r=>r.seed)).size!==2||
+    ![2026,2027].every(k=>runs.some(r=>r.seed===k))||
+    !runs.every(r=>r.steps===8&&r.exact_optimizer_and_model_cold_resume===true&&
+      r.matched_source_training_coordinates===true&&
+      Number.isFinite(r.baseline_heldout_ce)&&
+      Number.isFinite(r.mtp_heldout_ce)&&HEX64.test(r.report_sha256)))
+    fail('original-native-fim-15tests-cold-training');
  }else if(j.source_path==='ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py'){
   if(j.profile!=='cpu'||o.approved_sha!==j.approved_sha||
     o.original_git_blobs_verified!==5||o.original_pytest_passed!==14||
@@ -142,7 +164,9 @@ async function readEvidence(j,env,fetchFn){
 async function readFailureTrace(j,env,fetchFn){
  const allowed={
   'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':'native-mtp-pytest.log',
-  'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':'source-data-ci.log'
+  'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':'source-data-ci.log',
+  'ci/kaggle/cortex_native_2d_cpu_worker_runner.py':'dp2ep2.log',
+  'ci/kaggle/cortex_native_fim_worker_snapshot.py':'fim-original-pytest.log'
  };
  const wanted=allowed[j.source_path];
  if(!wanted)return {state:'NO_ALLOWED_TEST_LOG',tail:null,digest:null};
@@ -198,7 +222,8 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "AND j.source_path IN ('ci/kaggle/cortex_native_ep2_worker_snapshot.py',"+
   "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py',"+
   "'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py',"+
-  "'ci/kaggle/cortex_native_2d_cpu_worker_runner.py') "+
+  "'ci/kaggle/cortex_native_2d_cpu_worker_runner.py',"+
+  "'ci/kaggle/cortex_native_fim_worker_snapshot.py') "+
   "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count<5) OR (j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
   "ORDER BY j.created_ms ASC LIMIT 2").all();
  if(!q.success)return {state:'D1_READ_ERROR',checked:0};
