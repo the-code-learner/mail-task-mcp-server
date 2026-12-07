@@ -148,6 +148,11 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                 required.update({
                     "postmaster_mail_accounts_list",
                     "postmaster_tracking_summary",
+                    "postmaster_mail_draft_create",
+                    "postmaster_mail_draft_list",
+                    "postmaster_mail_draft_get",
+                    "postmaster_mail_draft_revise",
+                    "postmaster_mail_draft_discard",
                 })
             if names!=required:
                 raise AssertionError("v10 native MCP tools differ from reviewed Core surface")
@@ -177,6 +182,66 @@ async def _exercise_mcp(*,image:str,mode:str,stage:Path,env_file:Path,
                     or campaigns.get("human_opens_verified") is not False
                 ):
                     raise AssertionError("original tracking aggregate not preserved")
+            if operator_mail_metadata:
+                key="oci-idempotent-native-mail-draft-0001"
+                payload={
+                    "account_id":"migration-mail-account",
+                    "to":["draft-reader@example.test"],
+                    "subject":"Native OCI draft no SMTP",
+                    "text_body":"PRIVATE_NATIVE_OCI_DRAFT_CONTENT",
+                    "idempotency_key":key,
+                }
+                created=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_create",arguments=payload,
+                ))
+                retry=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_create",arguments=payload,
+                ))
+                if (
+                    created.get("draft_id")!=retry.get("draft_id")
+                    or created.get("smtp_send_possible") is not False
+                ):
+                    raise AssertionError("native Core draft duplicate or SMTP enabled")
+                draft_id=created["draft_id"]
+                preview=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_get",
+                    arguments={"draft_id":draft_id},
+                ))
+                if preview["message"]["text_body"]!="PRIVATE_NATIVE_OCI_DRAFT_CONTENT":
+                    raise AssertionError("encrypted OCI draft content not recovered")
+                listed=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_list",arguments={},
+                ))
+                if len(listed.get("drafts",[]))!=1:
+                    raise AssertionError("encrypted native draft not durable")
+                changed=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_revise",
+                    arguments={
+                        "draft_id":draft_id,"expected_revision":1,
+                        "account_id":"migration-mail-account",
+                        "to":["draft-reader@example.test"],
+                        "subject":"Native OCI revised draft no SMTP",
+                        "text_body":"REVISED_CORE_ONLY_DRAFT",
+                    },
+                ))
+                if changed.get("revision")!=2:
+                    raise AssertionError("draft revision CAS not preserved")
+                obsolete=await session.call_tool(
+                    "postmaster_mail_draft_discard",
+                    arguments={"draft_id":draft_id,"expected_revision":1},
+                )
+                if obsolete.is_error is not True:
+                    raise AssertionError("stale draft revision was accepted")
+                discarded=_redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_discard",
+                    arguments={"draft_id":draft_id,"expected_revision":2},
+                ))
+                if discarded.get("state")!="discarded":
+                    raise AssertionError("native encrypted draft discard not durable")
+                if _redacted_tools_result(await session.call_tool(
+                    "postmaster_mail_draft_list",arguments={},
+                )).get("drafts")!=[]:
+                    raise AssertionError("discarded draft leaked to active list")
             files=_redacted_tools_result(await session.call_tool(
                 "postmaster_files_list",arguments={},
             ))
@@ -401,11 +466,12 @@ def _prove_copy_only_oci_uid_mapping(*,image:str,fixture)->dict:
             old_env=private_ready/"private"/"old.env",
             rollback=private_ready/"rollback",
             pin=pin,default_image_uid=True,
+            operator_mail_metadata=True,
         ))
         # Five new native Core read-only domain tools coexist with the
         # four original status/progressive-catalog entry points. Stale
         # 4-tool assertions would incorrectly reject a valid OCI boot.
-        if runtime.get("mcp_tools")!=9:
+        if runtime.get("mcp_tools")!=16:
             raise AssertionError("default nonroot UID10001 v10 MCP protocol failed")
         # The CI host UID 1001 correctly CANNOT traverse the new 0700
         # directory belonging to OCI user 10001. Do NOT chmod it just
@@ -573,8 +639,8 @@ def main(argv:list[str]|None=None)->int:
             pin=fixture.original.pin,
             operator_mail_metadata=True,
         ))
-        if operator_result.get("mcp_tools")!=11:
-            raise AssertionError("host-only mail metadata opt-in not isolated")
+        if operator_result.get("mcp_tools")!=16:
+            raise AssertionError("host-only mail metadata and draft opt-in not isolated")
         s3=base/"native-oci-scheduler-owner-authority"
         s3.mkdir(mode=0o700)
         scheduler_result=asyncio.run(_exercise_mcp(

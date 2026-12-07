@@ -108,8 +108,7 @@ class NativeV10EncryptedMailDraftTests(unittest.TestCase):
         self.assertEqual(key.read_bytes(),key_bytes)
         self.assertEqual(
             again.mail_drafts.get(draft_id=created["draft_id"])["message"],
-            self.draft() | {"idempotency_key":None}
-            if False else {k:v for k,v in self.draft().items() if k!="idempotency_key"},
+            {k:v for k,v in self.draft().items() if k!="idempotency_key"},
         )
         self.assertTrue(verify_backup(self.f.original.backup)["ok"])
         self.assertEqual(core.migrated.mail_accounts_list()["accounts"][0]["id"],
