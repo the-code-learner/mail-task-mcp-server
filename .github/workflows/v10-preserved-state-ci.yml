@@ -21,6 +21,7 @@ on:
       - 'tests/test_v10_configured_storage_audit.py'
       - 'tests/test_v10_real_legacy_source_paths.py'
       - 'tests/test_v10_real_v9_services_roundtrip.py'
+      - 'tests/test_v10_legacy_v7_v8_app_migrations.py'
       - 'scripts/v10_v9_restore_rehearsal.py'
       - 'src/postmaster/account_store.py'
       - 'src/postmaster/file_store.py'
@@ -75,6 +76,10 @@ jobs:
           python -m pip install 'croniter>=6,<8'
           python -m py_compile tests/test_v10_real_v9_services_roundtrip.py
           python -m unittest discover -s tests -p 'test_v10_real_v9_services_roundtrip.py' -v
+      - name: Real early v7 env account and v8 mail/scheduler additive schema compatibility
+        run: |
+          python -m py_compile tests/test_v10_legacy_v7_v8_app_migrations.py
+          python -m unittest discover -s tests -p 'test_v10_legacy_v7_v8_app_migrations.py' -v
       - name: Static migration contract against actual legacy runtime DB and key paths
         run: python -m unittest discover -s tests -p 'test_v10_real_legacy_source_paths.py' -v
       - name: Custom mail credentials, analytics key and stored-file blob restoration
