@@ -203,7 +203,20 @@ class NativeV10SuppressionRegistry:
             original={item["address"]:item for item in existing}
             combined=dict(original)
             for address in addresses:
-                if address not in combined:
+                if address in combined:
+                    prior=combined[address]
+                    if (
+                        prior["source_kind"]!=source_kind
+                        or prior["evidence_ref"]!=evidence_ref
+                    ):
+                        # A distinct event is NOT a duplicate. Until
+                        # complete event-history persistence is built,
+                        # never silently discard new compliance evidence.
+                        raise NativeV10SuppressionDenied(
+                            "new provenance for an existing opt-out needs an "
+                            "audited multi-evidence ingestion adapter"
+                        )
+                else:
                     combined[address]={
                         "address":address,"source_kind":source_kind,
                         "evidence_ref":evidence_ref,
