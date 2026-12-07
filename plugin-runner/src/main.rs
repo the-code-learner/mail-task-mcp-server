@@ -13,7 +13,18 @@ mod seccomp_v10;
 mod namespaces_v10;
 mod landlock_v10;
 mod strict_sandbox_v10;
+#[cfg(target_os = "linux")]
 mod adversarial_v10;
+#[cfg(not(target_os = "linux"))]
+mod adversarial_v10 {
+    pub(crate) fn run(
+        _: &str, _: &str, _: &str, _: &str,
+    ) -> wasmtime::Result<()> {
+        Err(wasmtime::Error::msg(
+            "strict adversarial Linux kernel probe unsupported on this platform",
+        ))
+    }
+}
 
 const MINIMAL_COMPONENT: &[u8] = b"\0asm\r\0\x01\0";
 
