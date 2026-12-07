@@ -27,11 +27,14 @@ future Runner syscalls cannot open new descriptors.
 
 The original worker only needs `socket(AF_UNIX)`, bind, listen/accept and
 `read`/`write` for the authenticated typed Core IPC stream. Seccomp
-explicitly rejects `sendto`, `sendmsg`, `sendmmsg`, `recvmsg`,
-`recvmmsg` and `socketpair` with EPERM: no abstract Unix datagram send,
-SCM_RIGHTS ancillary descriptor transfer or additional paired Unix sockets
-are required. The actual-kernel seccomp probe asserts denials for sendto,
-sendmsg, recvmsg and socketpair, alongside prior TCP, clone and io_uring checks.
+rejects `sendmsg`, `sendmmsg`, `recvmsg`, `recvmmsg` and `socketpair`
+with EPERM. The `sendto` syscall **must remain available without an explicit
+destination** because Rust's ordinary UnixStream writes use
+`send(MSG_NOSIGNAL)`, which enters the same syscall. A dedicated BPF
+branch permits only a NULL destination pointer and exact zero destination
+length (both 64-bit halves checked), denying explicitly addressed AF_UNIX
+datagrams with EPERM. The actual-kernel probe checks both branches, and
+the real Core installation/rollback tests must pass to confirm IPC writes.
 
 ## Non-production limitations and CI economy
 

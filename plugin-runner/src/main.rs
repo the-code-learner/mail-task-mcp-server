@@ -314,12 +314,21 @@ async fn main() -> Result<()> {
                 // denies ancillary descriptor transfer / abstract Unix
                 // datagram send before normal argument validation. No
                 // message, socketpair or external packet is generated.
-                let sendto = unsafe {
+                let addressed_target = 1_u8;
+                let sendto_addressed = unsafe {
+                    libc::syscall(libc::SYS_sendto, -1_i32,
+                                  std::ptr::null::<u8>(),0_usize,0_i32,
+                                  &addressed_target as *const u8,1_usize)
+                };
+                let addressed_errno = std::io::Error::last_os_error().raw_os_error();
+                // Invalid descriptor proves the unaddressed sendto reached
+                // kernel validation, without transmitting any bytes.
+                let sendto_unaddressed = unsafe {
                     libc::syscall(libc::SYS_sendto, -1_i32,
                                   std::ptr::null::<u8>(),0_usize,0_i32,
                                   std::ptr::null::<u8>(),0_usize)
                 };
-                let sendto_errno = std::io::Error::last_os_error().raw_os_error();
+                let unaddressed_errno = std::io::Error::last_os_error().raw_os_error();
                 let sendmsg = unsafe {
                     libc::syscall(libc::SYS_sendmsg,-1_i32,
                                   std::ptr::null::<u8>(),0_i32)
@@ -337,7 +346,8 @@ async fn main() -> Result<()> {
                 };
                 let socketpair_errno = std::io::Error::last_os_error().raw_os_error();
                 println!("{}",serde_json::json!({
-                    "unix_sendto_denied":sendto == -1 && sendto_errno == Some(libc::EPERM),
+                    "unix_sendto_addressed_denied":sendto_addressed == -1 && addressed_errno == Some(libc::EPERM),
+                    "unix_sendto_unaddressed_allowed":sendto_unaddressed == -1 && unaddressed_errno == Some(libc::EBADF),
                     "unix_sendmsg_denied":sendmsg == -1 && sendmsg_errno == Some(libc::EPERM),
                     "unix_recvmsg_denied":recvmsg == -1 && recvmsg_errno == Some(libc::EPERM),
                     "unix_socketpair_denied":socketpair == -1 && socketpair_errno == Some(libc::EPERM),
