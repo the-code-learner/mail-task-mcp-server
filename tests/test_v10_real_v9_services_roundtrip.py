@@ -169,6 +169,10 @@ class ActualV9OfflineRecovery(unittest.TestCase):
                          "next_run_utc":"2999-01-01T10:00:00+00:00",
                      })),
                 )
+            # Python sqlite3.Connection's with-statement commits but does
+            # NOT close. An open WAL connection means the original v9
+            # writers are not quiescent; the backup must refuse to proceed.
+            db.close()
         self.account_key_hash=hashlib.sha256(
             (self.data/"mail_accounts.key").read_bytes()
         ).hexdigest()
