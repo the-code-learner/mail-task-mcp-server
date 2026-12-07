@@ -28,10 +28,44 @@ class RunnerIPCRejected(PermissionError):
     """Runner rejected the request or found a stale incarnation."""
 
 
+def validate_expected_runner_pid(pid: int | None) -> None:
+    if pid is not None and (type(pid) is not int or pid <= 1):
+        raise ValueError("trusted positive Runner process PID required")
+
+
+def authenticate_runner_peer(
+    channel: socket.socket, *, expected_runner_uid: int,
+    expected_runner_pid: int | None = None,
+) -> tuple[int, int, int]:
+    """Kernel peer credentials, checked BEFORE sending any Core data.
+
+    UID alone is insufficient against another same-user process which
+    replaces the pathname of the signed Runner's private Unix socket.
+    """
+    validate_expected_runner_pid(expected_runner_pid)
+    if not hasattr(socket, "SO_PEERCRED"):
+        raise RunnerIPCError("Linux SO_PEERCRED required")
+    raw = channel.getsockopt(
+        socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"),
+    )
+    if len(raw) != struct.calcsize("3i"):
+        raise RunnerIPCRejected("invalid signed Runner kernel peer credential length")
+    pid, uid, gid = struct.unpack("3i", raw)
+    if (
+        pid <= 1 or uid != expected_runner_uid
+        or (expected_runner_pid is not None and pid != expected_runner_pid)
+    ):
+        raise RunnerIPCRejected("signed Runner kernel PID/UID mismatch")
+    return (pid, uid, gid)
+
+
 class RunnerProbeClient:
     """Trusted Core-only transport. Name retained for draft compatibility."""
 
-    def __init__(self, path: Path, *, expected_runner_uid: int) -> None:
+    def __init__(
+        self, path: Path, *, expected_runner_uid: int,
+        expected_runner_pid: int | None = None,
+    ) -> None:
         self.path = Path(path)
         if (
             not self.path.is_absolute()
@@ -39,7 +73,9 @@ class RunnerProbeClient:
             or expected_runner_uid <= 0
         ):
             raise ValueError("absolute socket path and trusted nonroot Runner UID required")
+        validate_expected_runner_pid(expected_runner_pid)
         self.expected_runner_uid = expected_runner_uid
+        self.expected_runner_pid = expected_runner_pid
 
     def _exchange(
         self, identity: VerifiedArtifact, *,
@@ -93,12 +129,10 @@ class RunnerProbeClient:
             channel.settimeout(4.0)
             try:
                 channel.connect(str(self.path))
-                creds = channel.getsockopt(
-                    socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+                authenticate_runner_peer(
+                    channel, expected_runner_uid=self.expected_runner_uid,
+                    expected_runner_pid=self.expected_runner_pid,
                 )
-                _, uid, _ = struct.unpack("3i", creds)
-                if uid != self.expected_runner_uid:
-                    raise RunnerIPCRejected("unauthenticated Runner peer")
                 channel.sendall(request)
                 response = bytearray()
                 while not response.endswith(b"\n") and len(response) <= MAX_RESPONSE_BYTES:

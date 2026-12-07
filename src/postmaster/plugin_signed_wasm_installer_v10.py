@@ -100,6 +100,7 @@ class SignedExternalRunnerSession:
         self.assert_strict_kernel_isolation_by_host()
         return RunnerMultiServiceClient(
             self.path, expected_runner_uid=self.uid,
+            expected_runner_pid=self.process.pid,
             trusted_core_preflight=(
                 self.assert_strict_kernel_isolation_by_host
                 if self.strict_isolation else None
@@ -114,6 +115,7 @@ class SignedExternalRunnerSession:
         self.assert_strict_kernel_isolation_by_host()
         return RunnerFlexibleServiceClient(
             self.path,expected_runner_uid=self.uid,
+            expected_runner_pid=self.process.pid,
             trusted_core_preflight=(
                 self.assert_strict_kernel_isolation_by_host
                 if self.strict_isolation else None
