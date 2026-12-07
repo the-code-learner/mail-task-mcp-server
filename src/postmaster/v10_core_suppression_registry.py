@@ -1,0 +1,311 @@
+"""Host-only append-only local opt-out evidence for native OSS v10.
+
+This is NOT a complete unsubscribe/consent service. A missing registry
+denies local clearance; an empty historic v9 Sent/ContactBook/tracking
+record NEVER establishes opt-in or opt-out completion. No SMTP exists.
+
+Only an explicitly confirmed, exact original host actor can append
+evidence. Neither MCP tools nor plugins can add, erase or view entries.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import sqlite3
+import time
+from typing import Any
+
+from cryptography.fernet import InvalidToken
+from .plugin_permissions_v10 import PermissionBroker
+from .plugin_tool_catalog_v10 import TrustedCaller
+from .v10_core_mail_drafts import NativeV10MailDrafts,_ADDRESS,_DRAFT,_bytes
+
+_MAX_ENTRIES=2000
+_MAX_APPEND=100
+_EVIDENCE_REF=re.compile(r"[A-Za-z0-9_.:@/-]{8,128}\Z")
+_SOURCES=frozenset({"explicit_opt_out","manual_do_not_contact"})
+_HMAC_DOMAIN=b"explicit-optout-register-v1"
+
+
+class NativeV10SuppressionDenied(PermissionError):
+    """Private opt-out evidence cannot be authenticated or accessed."""
+
+
+def _normalized_addresses(values:Any,*,maximum:int)->list[str]:
+    if not isinstance(values,list) or not 1<=len(values)<=maximum:
+        raise NativeV10SuppressionDenied("bounded nonempty opt-out addresses required")
+    result=set()
+    for value in values:
+        if not isinstance(value,str) or not _ADDRESS.fullmatch(value):
+            raise NativeV10SuppressionDenied("invalid explicit opt-out email address")
+        result.add(value.casefold())
+    return sorted(result)
+
+
+def _canonical(items:Any)->dict:
+    if not isinstance(items,list) or not 1<=len(items)<=_MAX_ENTRIES:
+        raise NativeV10SuppressionDenied("invalid private opt-out inventory")
+    normalized=[]
+    seen=set()
+    for entry in items:
+        if not isinstance(entry,dict) or set(entry)!={
+            "address","source_kind","evidence_ref",
+        }:
+            raise NativeV10SuppressionDenied("invalid private opt-out evidence")
+        address=entry["address"]
+        if (
+            not isinstance(address,str)
+            or not _ADDRESS.fullmatch(address)
+            or address!=address.casefold()
+            or address in seen
+            or entry["source_kind"] not in _SOURCES
+            or not isinstance(entry["evidence_ref"],str)
+            or not _EVIDENCE_REF.fullmatch(entry["evidence_ref"])
+        ):
+            raise NativeV10SuppressionDenied("invalid or duplicate opt-out evidence")
+        seen.add(address)
+        normalized.append({
+            "address":address,
+            "source_kind":entry["source_kind"],
+            "evidence_ref":entry["evidence_ref"],
+        })
+    return {
+        "format":1,
+        "semantics":"append_only_local_blocks_no_resubscribe",
+        "original_v9_optout_import_complete":False,
+        "items":sorted(normalized,key=lambda item:item["address"]),
+    }
+
+
+class NativeV10SuppressionRegistry:
+    """Encrypted, monotonically increasing local blocks per actor/project/sender."""
+
+    def __init__(
+        self,*,broker:PermissionBroker,drafts:NativeV10MailDrafts,
+        caller:TrustedCaller,
+    )->None:
+        if (
+            not isinstance(broker,PermissionBroker)
+            or not isinstance(drafts,NativeV10MailDrafts)
+            or not isinstance(caller,TrustedCaller)
+            or drafts._caller!=caller or drafts._broker is not broker
+        ):
+            raise NativeV10SuppressionDenied("trusted Core suppression owner required")
+        self._broker=broker
+        self._drafts=drafts
+        self._caller=caller
+        self._check()
+        with broker._lock,broker._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS v10_core_local_optouts (
+                    owner_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    generation INTEGER NOT NULL CHECK(generation>=1),
+                    entries_ciphertext BLOB NOT NULL,
+                    entries_hmac TEXT NOT NULL,
+                    updated_unix INTEGER NOT NULL,
+                    PRIMARY KEY(owner_id,tenant_id,account_id)
+                );
+            """)
+            for row in db.execute("SELECT * FROM v10_core_local_optouts"):
+                self._validated_row(row)
+
+    def _check(self)->None:
+        self._drafts._check()
+
+    def _validated_row(self,row:sqlite3.Row)->dict:
+        if (
+            type(row["generation"]) is not int or row["generation"]<1
+            or not all(isinstance(row[k],str) and row[k]
+                       for k in ("owner_id","tenant_id","account_id"))
+        ):
+            raise NativeV10SuppressionDenied("invalid local opt-out identity or generation")
+        try:
+            plaintext=self._drafts._cipher.decrypt(bytes(row["entries_ciphertext"]))
+            expected=self._drafts._review_hmac(_HMAC_DOMAIN,plaintext)
+            if (
+                not isinstance(row["entries_hmac"],str)
+                or not hmac.compare_digest(expected,row["entries_hmac"])
+            ):
+                raise NativeV10SuppressionDenied("private local opt-out HMAC mismatch")
+            payload=json.loads(plaintext)
+            if not isinstance(payload,dict):
+                raise ValueError("private opt-out document expected")
+            normalized=_canonical(payload["items"])
+            if _bytes(normalized)!=plaintext:
+                raise NativeV10SuppressionDenied(
+                    "noncanonical or altered local opt-out evidence"
+                )
+            return normalized
+        except (InvalidToken,TypeError,ValueError,KeyError,UnicodeDecodeError) as exc:
+            raise NativeV10SuppressionDenied(
+                "original private opt-out register cannot be authenticated"
+            ) from exc
+
+    def _get_in_tx(self,db:sqlite3.Connection,*,account_id:str)->sqlite3.Row|None:
+        return db.execute(
+            "SELECT * FROM v10_core_local_optouts "
+            "WHERE owner_id=? AND tenant_id=? AND account_id=?",
+            (self._caller.principal_id,self._caller.tenant_id,account_id),
+        ).fetchone()
+
+    def append_by_host(
+        self,*,account_id:str,blocked_emails:list[str],
+        source_kind:str,evidence_ref:str,expected_generation:int,
+        authorized_operator:str,operator_confirmed:bool,
+    )->dict:
+        """Host-only monotonic addition; no MCP/WIT list, delete or replace."""
+        self._check()
+        if (
+            operator_confirmed is not True
+            or type(expected_generation) is not int
+            or expected_generation<0
+            or not isinstance(authorized_operator,str)
+            or authorized_operator!=self._caller.principal_id
+            or not isinstance(source_kind,str)
+            or source_kind not in _SOURCES
+            or not isinstance(evidence_ref,str)
+            or not _EVIDENCE_REF.fullmatch(evidence_ref)
+        ):
+            raise NativeV10SuppressionDenied(
+                "exact original host operator, evidence and CAS required"
+            )
+        addresses=_normalized_addresses(blocked_emails,maximum=_MAX_APPEND)
+        self._drafts._reader.assert_mail_account_for_draft(account_id)
+        with self._broker._lock,self._broker._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=self._get_in_tx(db,account_id=account_id)
+            old_gen=0 if row is None else row["generation"]
+            if old_gen!=expected_generation:
+                raise NativeV10SuppressionDenied("stale local opt-out generation")
+            existing=self._validated_row(row)["items"] if row is not None else []
+            original={item["address"]:item for item in existing}
+            combined=dict(original)
+            for address in addresses:
+                if address not in combined:
+                    combined[address]={
+                        "address":address,"source_kind":source_kind,
+                        "evidence_ref":evidence_ref,
+                    }
+            if len(combined)>_MAX_ENTRIES:
+                raise NativeV10SuppressionDenied(
+                    "bounded Core opt-out evidence exceeded; never truncate old blocks"
+                )
+            if len(combined)==len(original):
+                return {
+                    "ok":True,"account_id":account_id,
+                    "suppression_generation":old_gen,
+                    "added_block_count":0,
+                    "append_only":True,
+                    "smtp_send_possible":False,"approved_to_send":False,
+                }
+            canonical=_canonical(list(combined.values()))
+            plaintext=_bytes(canonical)
+            ciphertext=self._drafts._cipher.encrypt(plaintext)
+            digest=self._drafts._review_hmac(_HMAC_DOMAIN,plaintext)
+            generation=old_gen+1
+            db.execute(
+                "INSERT INTO v10_core_local_optouts("
+                "owner_id,tenant_id,account_id,generation,"
+                "entries_ciphertext,entries_hmac,updated_unix"
+                ") VALUES(?,?,?,?,?,?,?) "
+                "ON CONFLICT(owner_id,tenant_id,account_id) DO UPDATE SET "
+                "generation=excluded.generation,"
+                "entries_ciphertext=excluded.entries_ciphertext,"
+                "entries_hmac=excluded.entries_hmac,"
+                "updated_unix=excluded.updated_unix",
+                (
+                    self._caller.principal_id,self._caller.tenant_id,account_id,
+                    generation,ciphertext,digest,int(time.time()),
+                ),
+            )
+        return {
+            "ok":True,"account_id":account_id,
+            "suppression_generation":generation,
+            "added_block_count":len(combined)-len(original),
+            "append_only":True,"smtp_send_possible":False,
+            "approved_to_send":False,
+        }
+
+    def _evaluate_in_tx(self,db:sqlite3.Connection,*,payload:dict)->dict:
+        self._check()
+        if not isinstance(payload,dict):
+            raise NativeV10SuppressionDenied("decrypted original draft required")
+        account_id=payload.get("account_id")
+        if not isinstance(account_id,str) or not account_id:
+            raise NativeV10SuppressionDenied("original sender missing")
+        recipients=[]
+        for role in ("to","cc","bcc"):
+            values=payload.get(role)
+            if not isinstance(values,list) or len(values)>50:
+                raise NativeV10SuppressionDenied("invalid original recipient roles")
+            for address in values:
+                if not isinstance(address,str) or not _ADDRESS.fullmatch(address):
+                    raise NativeV10SuppressionDenied("invalid original recipient")
+                recipients.append(address.casefold())
+        if not recipients or len(recipients)>50:
+            raise NativeV10SuppressionDenied("bounded original recipients required")
+        row=self._get_in_tx(db,account_id=account_id)
+        if row is None:
+            generation=0
+            digest=""
+            blocked=0
+        else:
+            evidence=self._validated_row(row)
+            generation=row["generation"]
+            digest=row["entries_hmac"]
+            blocked_set={item["address"] for item in evidence["items"]}
+            blocked=sum(1 for address in recipients if address in blocked_set)
+        return {
+            "local_suppression_snapshot_configured":row is not None,
+            "suppression_generation":generation,
+            "suppression_hmac":digest,
+            "recipient_count":len(recipients),
+            "locally_blocked_recipient_count":blocked,
+            "local_suppression_clear":bool(row is not None and blocked==0),
+            "all_roles_checked_including_bcc":True,
+            "authoritative_optout_ingestion_complete":False,
+            "suppression_policy_verified":False,
+        }
+
+    def check_draft(self,*,draft_id:str)->dict:
+        """Read-only actor/project-owned MCP counts, no opt-out evidence or SMTP."""
+        self._check()
+        if not isinstance(draft_id,str) or not _DRAFT.fullmatch(draft_id):
+            raise NativeV10SuppressionDenied("original draft ID required")
+        snapshot=self._drafts.get(draft_id=draft_id)
+        payload=snapshot["message"]
+        self._drafts._reader.assert_mail_account_for_draft(payload["account_id"])
+        with self._broker._lock,self._broker._connect() as db:
+            db.execute("BEGIN")
+            row=db.execute(
+                "SELECT state,revision,payload_sha256 FROM v10_core_mail_drafts "
+                "WHERE id=? AND owner_id=? AND tenant_id=?",
+                (draft_id,self._caller.principal_id,self._caller.tenant_id),
+            ).fetchone()
+            if (
+                row is None or row["state"]!="draft"
+                or row["revision"]!=snapshot["revision"]
+                or not hmac.compare_digest(
+                    str(row["payload_sha256"]),
+                    hashlib.sha256(_bytes(payload)).hexdigest(),
+                )
+            ):
+                raise NativeV10SuppressionDenied("draft changed before local opt-out check")
+            decision=self._evaluate_in_tx(db,payload=payload)
+        return {
+            "ok":True,"draft_id":draft_id,
+            "draft_revision":snapshot["revision"],
+            "account_id":payload["account_id"],
+            **{k:v for k,v in decision.items() if k!="suppression_hmac"},
+            "recipient_authorization_complete":False,
+            "smtp_send_possible":False,
+            "approved_to_send":False,
+            "live_cutover_authorized":False,
+        }
+
+
+__all__=["NativeV10SuppressionRegistry","NativeV10SuppressionDenied"]
