@@ -43,6 +43,7 @@ from .v10_core_migrated_read import NativeV10MigratedReader
 from .v10_core_mail_drafts import NativeV10MailDrafts
 from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
 from .v10_core_mail_send_review import NativeV10MailSendReview
+from .v10_core_recipient_policy import NativeV10RecipientPolicy
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -246,11 +247,16 @@ class NativeV10Core:
             broker=broker,reader=reader,caller=caller,
             expected_original_manifest_sha256=settings.pinned_manifest_sha256,
         )
+        self.recipient_policy=(
+            NativeV10RecipientPolicy(
+                broker=broker,drafts=self.mail_drafts,caller=caller,
+            ) if self.mail_drafts is not None else None
+        )
         self.mail_send_review=(
             NativeV10MailSendReview(
                 broker=broker,drafts=self.mail_drafts,
                 quarantine=self.original_smtp_quarantine,
-                caller=caller,
+                caller=caller,recipient_policy=self.recipient_policy,
             ) if self.mail_drafts is not None else None
         )
         self.catalog=ToolCatalog(
@@ -306,6 +312,9 @@ class NativeV10Core:
                 "original_smtp_handoff_quarantined":True,
                 "outbound_send_review_is_not_approval":True,
                 "new_smtp_transport_disabled":True,
+                "explicit_host_recipient_policy_supported":
+                    self.recipient_policy is not None,
+                "implicit_old_sent_contact_recipient_approval":False,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
@@ -388,6 +397,13 @@ class NativeV10Core:
                 return self.migrated.tracking_summary(account_id=account_id)
 
         if self.mail_drafts is not None:
+            @app.tool()
+            def postmaster_mail_recipient_policy_check(
+                draft_id:str,
+            )->dict[str,Any]:
+                """Check full To/Cc/Bcc against explicit private host policy; NEVER send."""
+                return self.recipient_policy.check_draft(draft_id=draft_id)
+
             @app.tool()
             def postmaster_mail_send_review_prepare(
                 draft_id:str,expected_draft_revision:int,
