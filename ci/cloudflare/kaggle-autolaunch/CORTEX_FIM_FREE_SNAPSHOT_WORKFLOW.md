@@ -1,0 +1,120 @@
+# CORTEX original Tiny FIM: immutable snapshot → Kaggle CPU CI → proof
+
+## Purpose
+
+Replace repeated manual GitHub Actions for the **new source-pinned CORTEX
+FIM free-generation** gate. The authorized `cloudflareAPI` connector uses
+account-authenticated D1 to register an immutable commit SHA; existing private
+GitHub App source transfer, Cloudflare Durable Object dispatch, Kaggle CPU
+execution and independent Cloudflare provider-output verification do the rest.
+
+**No GitHub Actions, workflow_dispatch, notebook resubmission, public HTTP
+routes, private-token exports, or automatic GPU allocation.**
+
+## Versioned recipe
+
+- Original CORTEX source branch:
+  `research/native-fim-free-completion-gate-20261207` (or its reviewed
+  successor), **but jobs ALWAYS pin the actual full 40-character commit**.
+- Path: `ci/kaggle/cortex_native_public_code_cpu_worker_runner.py`.
+- New schema:
+  `cortex-worker-original-four-upstream-repos-native-4and8rank-FIM-neardup-free-v4`.
+- Source-root whitelist, verified GitHub blob SHA-1 for each file, four true
+  immutable upstream source/LICENSE pairs, multi-file PyTorch module closure
+  and strict 1.8MB/120-file bounds remain enforced in the Worker.
+- New unconditionally required source roots for post-v3 snapshots:
+  `tests/test_original_public_code_neardup_audit.py`,
+  `training/code_corpus_neardup_audit.py`,
+  `training/native_tiny_fim_completion_eval.py`, and
+  `tests/test_native_tiny_fim_completion_eval.py`.
+  Earlier three explicitly recognized historical source SHAs retain their
+  original test counts and evidence schemas; do **not** rewrite proof rows.
+- 50 actual pytest cases expected on Kaggle CPU for the updated recipe,
+  including 19 FIM generation tests, 4/8 process native neural proof,
+  authentic upstream Git source audit, 2-seed real heldout Tiny training,
+  full model/optimizer cold resume and generated FIM bytes versus unknown
+  target. No 24B convergence/coding success claims.
+- The Worker proof validator requires both `matched_fim_runs` with integer
+  exact-completion counts 0–2, matching heldout SHA-256, canonical report
+  self-hash, and a provider file SHA-256 before granting
+  `CPU_PROOF_VERIFIED`.
+
+## Idempotent snapshot transition (authorized operator)
+
+1. Read the HEAD SHA with the connected GitHub app, compare it to the last
+   D1 `approved_sha` and inspect the changed files. **Do not use a mutable
+   branch name as the job source identifier.** Never modify the registered
+   SHA of a project that still has QUEUED/SUBMITTED/RUNNING/UNCERTAIN jobs.
+2. After reviewing the source, choose a **new immutable project_id** for the
+   SHA. Use `cortex-fi-<first 10–12 SHA characters>` and the unique job_id
+   `cortex-fi-ci-<first 10–12 SHA characters>`. Check both IDs for existing
+   rows first; a repeated invocation with same IDs must be a no-op, not
+   another provider request.
+3. Insert the project and job in the dedicated `JOBS_DB` through the
+   account-authenticated Cloudflare D1 API. Register new projects with
+   `allow_internet=0`, `allow_modal=0`, `max_modal_jobs=0`,
+   `max_kaggle_gpu_seconds=0`. Job `provider='kaggle'`,
+   `profile='cpu'`, `planned_gpu_seconds=0`, timeout 3600s. Use bound
+   query parameters, exact full SHA and `Date.now()` milliseconds. Keep
+   existing global GPU and Modal budgets untouched.
+4. The already-running Durable Object automatically dispatches admitted
+   jobs and polls Kaggle. Leave jobs with an uncertain provider receipt
+   untouched and **never submit a duplicate notebook**.
+5. The separate read-only evidence verifier accepts only the new recipe's
+   fixed schema/source SHA/Git blob+license identities and independently
+   checks result hashes. `compute_jobs.state='COMPLETE'` alone is not
+   sufficient: report PASS only with
+   `compute_kaggle_ci_proofs.state='CPU_PROOF_VERIFIED'`.
+
+Template D1 queries to run via `cloudflareAPI.execute` (account-authenticated,
+not exposed via public HTTP):
+
+```sql
+SELECT project_id,approved_sha,enabled FROM compute_projects
+WHERE project_id=?;
+SELECT job_id,state,approved_sha,receipt_url,attempt_ms,finished_ms,error_code
+FROM compute_jobs WHERE job_id=?;
+SELECT job_id,state,evidence_sha256,error_code,attempt_count,last_checked_ms
+FROM compute_kaggle_ci_proofs WHERE job_id=?;
+```
+
+Project registration template: `INSERT INTO compute_projects
+(project_id,github_repo,approved_sha,enabled,allow_internet,
+max_kaggle_gpu_seconds,allow_modal,max_modal_jobs,created_ms)
+VALUES (?,'the-code-learner/CORTEX',?,1,0,0,0,0,?)`.
+
+Job registration template: `INSERT INTO compute_jobs
+(job_id,project_id,approved_sha,source_path,provider,profile,
+timeout_seconds,planned_gpu_seconds,created_ms,not_before_ms)
+VALUES (?,?,?,
+'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py',
+'kaggle','cpu',3600,0,?,?)`.
+
+Never issue write queries without first inspecting the exact immutable SHA
+and checking for collisions. Existing `CPU_PROOF_VERIFIED` historical
+results are immutable reference baselines; do not repeat them unless a new
+source change invalidates their coverage.
+
+## Deployment without Actions
+
+A source/module change to the Cloudflare orchestrator itself requires a
+reviewed exact Postmaster feature-branch SHA, account-authenticated
+Cloudflare Workers script-content upload (`.../scripts/.../content`),
+and a before/after audit of unchanged encrypted binding names, D1 IDs,
+Durable Object class, schedules and deployed version. The content-only
+endpoint avoids touching the Worker settings or secrets. Deploy no code
+from branch HEAD without a verified immutable Git SHA, and fail closed
+if another agent has changed the deployed Worker meanwhile.
+
+**Snapshot refresh is a D1 registration operation, NOT a Cloudflare redeploy.**
+The v4 future-recipe source closure uses file names and strict immutable
+source SHA checks rather than a hardcoded single SHA, so new CORTEX commits
+can be tested automatically under the same Worker implementation.
+
+## Limitations
+
+This automation is a **CI plumbing** mechanism. The FIM ablation's code
+completion metric is tiny and heldout-source-specific; it does not prove that
+CORTEX writes functional source code or that MTP improves accuracy/speed.
+Large datasets, 24B model pretraining and physical distributed GPU neural
+restarts require distinct source-based approvals and verified hardware gates.
