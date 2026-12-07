@@ -1,6 +1,6 @@
 # Private CORTEX source through a GitHub App (no GitHub Actions)
 
-Status: **implementation committed on feature branch; NOT enabled in the live Worker**. The CORTEX D1 compute project still targets synthetic public Postmaster scripts. No GitHub App credentials have been created or installed by this change.
+Status (2026-12-07): **LIVE in Worker version 29** (Cloudflare version `49a41e66-28ac-4447-9ed8-2109481364ce`). The GitHub App has been installed with repository-specific `Contents: read` access, all four Cloudflare bindings are present as encrypted secrets, and the compute project `cortex-24b` is pinned to private `the-code-learner/CORTEX` commit `6ea677794aeaeac01531e786020561b98b86426b`. Private-source canary job `cortex-private-app-cpu-20261207a` reached `SUBMITTED` with an authenticated Kaggle notebook receipt. This proves GitHub App/private source retrieval and Kaggle submission, **not yet completed notebook execution**. The original SQLite `KaggleAlarmClock` Durable Object, database bindings, legacy Postmaster queue, and disabled public worker HTTP routes were preserved.
 
 ## Why GitHub App, not PAT
 
