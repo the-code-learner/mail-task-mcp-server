@@ -130,6 +130,15 @@ class NativeV10OptOutEvidenceTests(unittest.TestCase):
         second=self.append(core,generation=1)
         self.assertEqual(second["suppression_generation"],1)
         self.assertEqual(second["added_block_count"],0)
+        with self.assertRaises(NativeV10SuppressionDenied):
+            self.append(
+                core,generation=1,
+                evidence="distinct-second-optout-evidence-2026-002",
+            )
+        # Different provenance is NOT silently thrown away as a retry.
+        self.assertEqual(core.suppression_registry.check_draft(
+            draft_id=draft,
+        )["suppression_generation"],1)
         raw=(self.private/"authority.sqlite").read_bytes()
         for private in (b"hidden@safe.example",b"confirmed-optout-event-2026-001",
                         b"NATIVE-SEPARATE-CORE-OPT-OUT-PRIVATE-BODY"):
