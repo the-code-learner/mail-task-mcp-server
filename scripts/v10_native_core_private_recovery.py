@@ -1211,11 +1211,10 @@ def _verify_independent_provider_head(
         raise NativeV10PrivateBackupDenied(
             "independently retained external signed source SHA-256 pin required"
         )
-    for forbidden in (root,root.parent):
-        if external_file==forbidden or forbidden in external_file.parents:
-            raise NativeV10PrivateBackupDenied(
-                "provider witness must live outside native private Core and snapshot"
-            )
+    if external_file==root or root in external_file.parents:
+        raise NativeV10PrivateBackupDenied(
+            "provider witness must live outside native private Core"
+        )
     node=external_file
     while node!=node.parent:
         if node.is_symlink():
@@ -1447,6 +1446,13 @@ def create_private_snapshot(
             pinned_sha256=provider_head_sha256,
         )
     source_records,source_dirs,source_attrs=_exact_fingerprint(source_core)
+    if provider_head_file is not None and (
+        provider_head_file==destination
+        or destination in provider_head_file.parents
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "external source witness cannot be saved inside Core backup"
+        )
     dest=_new_root(destination,protected=(source_core,))
     try:
         copied=dest/"private_core"
@@ -1567,6 +1573,12 @@ def verify_private_snapshot(
             "unrecognized original private Core backup revision"
         )
     data=snapshot/"private_core"
+    if provider_head_file is not None and (
+        provider_head_file==snapshot or snapshot in provider_head_file.parents
+    ):
+        raise NativeV10PrivateBackupDenied(
+            "external provider witness cannot reside inside its own snapshot"
+        )
     current,dirs,attrs=_exact_fingerprint(data)
     if (
         current!=manifest.get("backed_up_inventory")
