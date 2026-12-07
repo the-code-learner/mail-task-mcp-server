@@ -280,7 +280,7 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
   while(true){
     const next=[...requested].filter(x=>!sources.has(x)).slice(0,6);
     if(next.length===0)break;
-    if(requested.size>90)fail('original-native-import-closure-too-large');
+    if(requested.size>(reviewedPublicCode?120:90))fail('original-native-import-closure-too-large');
     const fetched=await Promise.all(next.map(getOne));
     for(const item of fetched){
       sources.set(item.path,item);
@@ -290,7 +290,7 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
         requested.add(path);
     }
   }
-  if(sources.size<22||sources.size>90||
+  if(sources.size<22||sources.size>(reviewedPublicCode?120:90)||
      !sources.has('training/mhc_dp2ep2_native_checkpoint.py')||
      sources.get('training/mhc_dp2ep2_native_checkpoint.py').bytes<125000||
      !sources.has('tests/test_mhc_original_four_rank_repo_heldout_cold_resume.py')||
