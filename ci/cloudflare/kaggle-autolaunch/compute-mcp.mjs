@@ -4,7 +4,7 @@
  * Host Worker polls this D1 queue from a Durable Object alarm. Modal is OFF.
  */
 import { fetchPinnedPrivateGitHubPython } from './github-app-source.mjs';
-import { validateModalCpuCanaryJob, submitModalSecondaryCanary, probeModalSecondary } from './modal-secondary-bridge.mjs';
+import { verifyModalCpuJob, submitModalCpu, refreshModalAccounts, reroutePendingModalCanaries } from './modal-dual-bridge.mjs';
 const GITHUB_RAW = 'https://raw.githubusercontent.com/';
 const KAGGLE_API = 'https://api.kaggle.com/v1/kernels.KernelsApiService/';
 const MAX_SOURCE = 128 * 1024;
@@ -34,7 +34,7 @@ export function validateComputeJob(job, project) {
   } else if (job.provider === 'modal' && job.profile === 'remote') {
     // Modal bridge is a single SHA-pinned CORTEX CPU canary, never a generic
     // remote Python/GPU launcher. Reject any other D1-provided Modal payload.
-    validateModalCpuCanaryJob(job,project);
+    verifyModalCpuJob(job,project);
   } else invalid('unknown-provider-or-profile');
   return true;
 }
@@ -133,8 +133,17 @@ WHERE job_id=? AND state='QUEUED' AND
       WHERE modal_for_project.project_id=compute_jobs.project_id
       AND modal_for_project.provider='modal' AND modal_for_project.state IN ('RESERVED','SUBMITTED','RUNNING'))
     < (SELECT max_modal_jobs FROM compute_projects WHERE project_id=compute_jobs.project_id)
-    AND (SELECT enabled FROM compute_modal_workspaces WHERE alias='modal-secondary')=1
-    AND (SELECT bridge_verified FROM compute_modal_workspaces WHERE alias='modal-secondary')=1
+    AND EXISTS (
+      SELECT 1 FROM compute_modal_workspaces AS account
+      WHERE account.enabled=1 AND account.bridge_verified=1
+      AND account.endpoint_url=compute_jobs.modal_endpoint
+      AND account.approved_sha=compute_jobs.approved_sha
+      AND account.usage_cycle=strftime('%Y-%m','now')
+      AND account.usage_checked_ms >= (strftime('%s','now')*1000 - 21600000)
+      AND account.billed_cost_cents=0
+      AND account.metered_cost_cents BETWEEN 0 AND 2495
+      AND account.verified_available_credit_cents >= 505
+    )
   ))
   AND (provider <> 'kaggle' OR (
     (SELECT legacy_reserved_gpu_seconds FROM compute_global_budget WHERE id=1)
@@ -210,7 +219,7 @@ async function submitKaggle(job, project, source, env, fetchFn) {
 async function submitModal(job, project, env, fetchFn) {
   // All Modal HTTP calls go only to the pinned secondary-workspace endpoint.
   // Never send GitHub credentials or raw private source in the payload.
-  return submitModalSecondaryCanary(job,project,env,fetchFn);
+  return submitModalCpu(job,project,env,fetchFn);
 }
 
 /**
@@ -224,8 +233,12 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
   const db=env.JOBS_DB;
   // One-time authenticated CPU-only bridge ping. This cannot submit a job:
   // D1 workspace remains disabled until its evidence is checked externally.
-  try { await probeModalSecondary(env,{fetchFn,now}); }
-  catch { /* transient ping failure leaves quota gates shut */ }
+  try {
+    await refreshModalAccounts(env,{fetchFn,now});
+    if (env.COMPUTE_MODAL_ENABLED==='1') {
+      await reroutePendingModalCanaries(env,{now});
+    }
+  } catch { /* missing billing, network or D1 fail closed */ }
   const r=await db.prepare(
     "SELECT j.*,p.github_repo,p.approved_sha AS project_sha,p.enabled,p.max_kaggle_gpu_seconds,"+
     "p.allow_modal,p.allow_internet FROM compute_jobs j JOIN compute_projects p "+
