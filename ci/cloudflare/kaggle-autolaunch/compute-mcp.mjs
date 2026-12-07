@@ -3,6 +3,7 @@
  * MCP/API access to JOBS_DB may enqueue jobs. There is NO public job route.
  * Host Worker polls this D1 queue from a Durable Object alarm. Modal is OFF.
  */
+import { fetchPinnedPrivateGitHubPython } from './github-app-source.mjs';
 const GITHUB_RAW = 'https://raw.githubusercontent.com/';
 const KAGGLE_API = 'https://api.kaggle.com/v1/kernels.KernelsApiService/';
 const MAX_SOURCE = 128 * 1024;
@@ -81,8 +82,19 @@ export function kagglePayload(job, project, owner, source) {
   return request;
 }
 
-export async function getPinnedPython(job, project, fetchFn = fetch) {
+export async function getPinnedPython(job, project, fetchFn = fetch, env = {}) {
   validateComputeJob(job,project);
+  // Private CORTEX files MUST go through the scoped GitHub App. No public
+  // raw fallback, even when the App has not yet been installed or configured.
+  if (project.github_repo === 'the-code-learner/CORTEX' ||
+      (env.GITHUB_APP_ALLOWED_REPO && env.GITHUB_APP_ALLOWED_REPO === project.github_repo)) {
+    const source = await fetchPinnedPrivateGitHubPython({
+      github_repo:project.github_repo,approved_sha:project.approved_sha,
+      source_path:job.source_path,
+    },env,fetchFn);
+    notebookFromPython(source);
+    return source;
+  }
   const url = GITHUB_RAW + project.github_repo + '/' + project.approved_sha + '/' + job.source_path;
   const response = await fetchFn(url, {method:'GET', redirect:'manual',
     headers:{Accept:'text/plain','Cache-Control':'no-store'},
@@ -230,7 +242,7 @@ export async function processComputeQueue(env, {now=Date.now(),fetchFn=fetch,max
       results.push({id:job.job_id,state:'MODAL_DISABLED'});continue;
     }
     let source;
-    try {source=await getPinnedPython(job,project,fetchFn);}
+    try {source=await getPinnedPython(job,project,fetchFn,env);}
     catch(e){results.push({id:job.job_id,state:'SOURCE_INVALID',
       detail:String(e?.message||e).slice(0,100)});continue;}
     let claimed;
