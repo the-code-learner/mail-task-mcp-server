@@ -274,6 +274,65 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
     if(source.includes('\0'))fail('original-native-source-null-byte');
     return {path:file,sha:hex,source,bytes:bytes.length};
   }
+
+  /** Bulk immutable Git-object read for reviewed public-code CI.
+   * Cloudflare Workers Free permits 50 external subrequests per invocation;
+   * 4 additional real upstream code and license blobs plus transitive model
+   * modules would exceed that limit if fetched one REST URL per blob.
+   * This path packs six exact Git objects into ONE GraphQL subrequest;
+   * each Git blob is independently SHA-1 verified afterward. No public raw
+   * access, no branch fallback, no token to notebook, no arbitrary path.
+   */
+  async function getGraphQLBatch(files){
+    if(!reviewedPublicCode||!Array.isArray(files)||files.length<1||
+       files.length>6||files.some(p=>!validPath(p)))
+      fail('original-native-graphql-unsafe-batch');
+    const [owner,name]=github_repo.split('/');
+    const fields=files.map((file,i)=>(
+      'f'+i+': object(expression:'+JSON.stringify(approved_sha+':'+file)+
+      ') { ... on Blob { oid byteSize isBinary isTruncated text } }'
+    )).join('\n');
+    const query='query{repository(owner:'+JSON.stringify(owner)+
+       ',name:'+JSON.stringify(name)+'){'+fields+'}}';
+    const response=await fetchFn(GITHUB_API.replace(/\/$/,'')+'/graphql',{
+      method:'POST',redirect:'manual',signal:AbortSignal.timeout(25000),
+      headers:{...GH_HEADERS,Authorization:'Bearer '+token.token,
+        'Content-Type':'application/json'},
+      body:JSON.stringify({query}),
+    });
+    if(!response.ok||response.redirected)
+      fail('original-native-graphql-http-'+response.status);
+    if(Number(response.headers?.get('content-length')||0)>1800000)
+      fail('original-native-graphql-response-oversized');
+    const result=await response.json();
+    if(!result||!result.data?.repository||
+       (Array.isArray(result.errors)&&result.errors.length>0))
+      fail('original-native-graphql-invalid-query-result');
+    const fetched=[];
+    for(let i=0;i<files.length;i++){
+      const obj=result.data.repository['f'+i];
+      if(!obj||!Number.isSafeInteger(obj.byteSize)||
+         obj.byteSize<1||obj.byteSize>300000||
+         obj.isBinary!==false||obj.isTruncated===true||
+         typeof obj.text!=='string'||
+         !/^[0-9a-f]{40}$/.test(obj.oid||''))
+        fail('original-native-graphql-source-not-complete');
+      const bytes=new TextEncoder().encode(obj.text);
+      if(bytes.length!==obj.byteSize||obj.text.includes('\0'))
+        fail('original-native-graphql-source-size-or-utf8');
+      const header=new TextEncoder().encode('blob '+bytes.length+'\0');
+      const actual=new Uint8Array(await crypto.subtle.digest('SHA-1',
+        concat(header,bytes)));
+      const hex=[...actual].map(n=>n.toString(16).padStart(2,'0')).join('');
+      if(hex!==obj.oid)
+        fail('original-native-graphql-original-git-blob-mismatch');
+      fetched.push({
+        path:files[i],sha:hex,source:obj.text,bytes:bytes.length
+      });
+    }
+    return fetched;
+  }
+
   // Snapshot all transitive original CORTEX Python imports from a single
   // commit; no branch checkout, public raw fallback, pip install or notebook
   // Internet needed. Concurrency is bounded to six provider requests.
@@ -281,7 +340,9 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
     const next=[...requested].filter(x=>!sources.has(x)).slice(0,6);
     if(next.length===0)break;
     if(requested.size>(reviewedPublicCode?120:90))fail('original-native-import-closure-too-large');
-    const fetched=await Promise.all(next.map(getOne));
+    const fetched=reviewedPublicCode
+      ? await getGraphQLBatch(next)
+      : await Promise.all(next.map(getOne));
     for(const item of fetched){
       sources.set(item.path,item);
       byteCount+=item.bytes;
