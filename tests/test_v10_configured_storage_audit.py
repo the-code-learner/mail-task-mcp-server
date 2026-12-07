@@ -13,7 +13,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from v10_configured_storage_audit import (
     audit_configured_application_stores, _mail_account_tokens,
-    _stored_file_references, _analytics_key,
+    _stored_file_references, _analytics_key, LEGACY_DEFAULTS,
 )
 from v10_cutover_audit import V10DataAuditDenied
 from v10_migration_safety import create_offline_backup
@@ -99,6 +99,52 @@ class RealCustomStorePreservation(unittest.TestCase):
         self.assertEqual(r["configured_stored_file_references_verified"],1)
         self.assertTrue(r["configured_analytics_key_verified"])
         self.assertFalse(r["live_cutover_authorized"])
+
+    def test_real_v9_underscore_defaults_work_with_key_path_only_override(self):
+        # The real v9 MailAccountStore defaults to mail_accounts.db, NOT
+        # mail-accounts.db. An override of only the KEY must not hide rows.
+        staged=self.stage/"data"
+        original=Fernet.generate_key()
+        (staged/"alternate-original.key").write_bytes(original)
+        with sqlite3.connect(staged/"mail_accounts.db") as db:
+            db.execute("CREATE TABLE mail_accounts ("
+                       "id TEXT PRIMARY KEY, imap_password_enc TEXT,"
+                       "smtp_password_enc TEXT)")
+            db.execute("INSERT INTO mail_accounts VALUES (?,?,?)",(
+                "account-id",
+                Fernet(original).encrypt(b"imap secret").decode(),
+                Fernet(original).encrypt(b"smtp secret").decode(),
+            ))
+        old={"MAIL_ACCOUNTS_KEY_PATH":b"/data/alternate-original.key"}
+        result=audit_configured_application_stores(old,dict(old),staged)
+        self.assertTrue(result["configured_account_store_present"])
+        self.assertEqual(result["configured_account_password_tokens_verified"],2)
+        (staged/"alternate-original.key").write_bytes(Fernet.generate_key())
+        with self.assertRaises(V10DataAuditDenied):
+            audit_configured_application_stores(old,dict(old),staged)
+
+    def test_real_v9_underscore_tracking_default_works_with_key_override(self):
+        staged=self.stage/"data"
+        with sqlite3.connect(staged/"email_analytics.db") as db:
+            db.execute("CREATE TABLE tracking_campaigns (id TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO tracking_campaigns VALUES ('original-tracked-id')")
+        (staged/"alternate-tracking.key").write_bytes(os.urandom(48))
+        old={"EMAIL_ANALYTICS_KEY_PATH":b"/data/alternate-tracking.key"}
+        self.assertTrue(audit_configured_application_stores(
+            old,dict(old),staged
+        )["configured_analytics_key_verified"])
+        (staged/"alternate-tracking.key").unlink()
+        with self.assertRaises(V10DataAuditDenied):
+            audit_configured_application_stores(old,dict(old),staged)
+
+    def test_custom_path_cannot_skip_a_present_original_default_database(self):
+        staged=self.stage/"data"
+        with sqlite3.connect(staged/"mail_accounts.db") as db:
+            db.execute("CREATE TABLE mail_accounts (id TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO mail_accounts VALUES ('cannot-disappear')")
+        old={"MAIL_ACCOUNTS_DB_PATH":b"/data/none-specified.sqlite"}
+        with self.assertRaises(V10DataAuditDenied):
+            audit_configured_application_stores(old,dict(old),staged)
 
     def test_wrong_custom_mail_key_even_with_intact_db_is_denied(self):
         (self.stage/"data"/"credentials"/"user-mail.key").write_bytes(

@@ -19,6 +19,11 @@ on:
       - 'tests/test_v10_state_path_audit.py'
       - 'scripts/v10_configured_storage_audit.py'
       - 'tests/test_v10_configured_storage_audit.py'
+      - 'tests/test_v10_real_legacy_source_paths.py'
+      - 'src/postmaster/account_store.py'
+      - 'src/postmaster/file_store.py'
+      - 'src/postmaster/email_analytics.py'
+      - 'src/postmaster/scheduler_engine.py'
       - 'scripts/v10_v9_restore_rehearsal.py'
       - 'tests/test_v10_v9_restore_rehearsal.py'
       - 'scripts/v10_scheduled_mail_cutover_audit.py'
@@ -63,6 +68,8 @@ jobs:
         run: |
           python -m py_compile scripts/v10_state_path_audit.py
           python -m unittest discover -s tests -p 'test_v10_state_path_audit.py' -v
+      - name: Static migration contract against actual legacy runtime DB and key paths
+        run: python -m unittest discover -s tests -p 'test_v10_real_legacy_source_paths.py' -v
       - name: Custom mail credentials, analytics key and stored-file blob restoration
         run: |
           python -m py_compile scripts/v10_configured_storage_audit.py
