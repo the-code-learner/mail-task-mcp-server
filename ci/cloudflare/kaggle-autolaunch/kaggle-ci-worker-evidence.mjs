@@ -3,7 +3,8 @@ const API='https://api.kaggle.com/v1/kernels.KernelsApiService/';
 const HEX40=/^[a-f0-9]{40}$/,HEX64=/^[a-f0-9]{64}$/;
 const RECIPES={
 'ci/kaggle/cortex_native_ep2_worker_snapshot.py':['cortex_ep2_native_cold_worker_proof.json','cortex-worker-source-pinned-original-MHC3-KDA-TopK-E32-EP2-2step-COLD-v1'],
-'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':['cortex_mtp_source_ci_proof.json','cortex-worker-original-mhc3-mtp-19tests-5matched-ablation-v1']
+'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py':['cortex_mtp_source_ci_proof.json','cortex-worker-original-mhc3-mtp-19tests-5matched-ablation-v1'],
+'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py':['cortex_source_code_ci_proof.json','cortex-worker-source-manifest-documents-ci-v1']
 };
 function fail(s){throw new Error('kaggle-ci:'+s);}
 function canonical(x){
@@ -42,6 +43,15 @@ function verify(o,j){
     !Number.isSafeInteger(o.source_modules_git_blob_sha1_verified)||
     o.source_modules_git_blob_sha1_verified<15)
     fail('ep2-neural-model-or-resume');
+ }else if(j.source_path==='ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py'){
+  if(j.profile!=='cpu'||o.approved_sha!==j.approved_sha||
+    o.original_git_blobs_verified!==5||o.original_pytest_passed!==14||
+    o.repository_split_independent!==true||o.source_sha_manifest_admission!==true||
+    o.path_traversal_symlink_and_duplicates_refused!==true||
+    o.real_code_byte_rank_determinism!==true||o.real_pytorch_cpu!==true||
+    o.external_source_rights_verified!==false||
+    o.full_24b_pretraining!==false||o.github_actions_used!==false)
+    fail('source-byte-manifest-14tests');
  }else{
   if(j.profile!=='cpu'||o.source_sha!==j.approved_sha||
     o.original_file_git_blobs_verified!==17||
@@ -116,7 +126,8 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "LEFT JOIN compute_kaggle_ci_proofs p ON p.job_id=j.job_id "+
   "WHERE j.provider='kaggle' AND j.state IN ('COMPLETE','FAILED') "+
   "AND j.source_path IN ('ci/kaggle/cortex_native_ep2_worker_snapshot.py',"+
-  "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py') "+
+  "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py',"+
+  "'ci/kaggle/cortex_original_source_data_ci_worker_snapshot.py') "+
   "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count<5)) "+
   "ORDER BY j.created_ms ASC LIMIT 2").all();
  if(!q.success)return {state:'D1_READ_ERROR',checked:0};
