@@ -21,6 +21,8 @@ on:
       - 'tests/test_v10_configured_storage_audit.py'
       - 'scripts/v10_v9_restore_rehearsal.py'
       - 'tests/test_v10_v9_restore_rehearsal.py'
+      - 'scripts/v10_scheduled_mail_cutover_audit.py'
+      - 'tests/test_v10_scheduled_mail_cutover_audit.py'
       - '.github/workflows/v10-preserved-state-ci.yml'
   workflow_dispatch:
 
@@ -69,6 +71,10 @@ jobs:
         run: |
           python -m py_compile scripts/v10_v9_restore_rehearsal.py
           python -m unittest discover -s tests -p 'test_v10_v9_restore_rehearsal.py' -v
+      - name: Scheduled email handoff preserves queue and rejects in-doubt SMTP states
+        run: |
+          python -m py_compile scripts/v10_scheduled_mail_cutover_audit.py
+          python -m unittest discover -s tests -p 'test_v10_scheduled_mail_cutover_audit.py' -v
       - name: All-or-nothing original-state and new-install combined gate
         run: |
           python -m py_compile scripts/v10_install_preflight.py

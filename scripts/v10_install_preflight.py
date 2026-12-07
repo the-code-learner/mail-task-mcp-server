@@ -24,6 +24,7 @@ from v10_state_transition import V10StageDenied
 from v10_state_path_audit import audit_upgrade_state_paths, audit_fresh_state_paths
 from v10_configured_storage_audit import audit_configured_application_stores
 from v10_v9_restore_rehearsal import verify_v9_restore_rehearsal
+from v10_scheduled_mail_cutover_audit import audit_legacy_scheduled_mail_handoff
 
 
 def preflight_fresh(
@@ -70,6 +71,9 @@ def preflight_upgrade(
     application_stores = audit_configured_application_stores(
         old_values,candidate_values,staged/"data",
     )
+    mail_handoff = audit_legacy_scheduled_mail_handoff(
+        old_values,candidate_values,staged/"data",
+    )
     rollback = (
         verify_v9_restore_rehearsal(
             original_backup,rollback_rehearsal,
@@ -105,6 +109,15 @@ def preflight_upgrade(
         ],
         "configured_analytics_key_verified":application_stores[
             "configured_analytics_key_verified"
+        ],
+        "preserved_pending_scheduled_mail_count":mail_handoff[
+            "pending_scheduled_mail_count"
+        ],
+        "past_due_mail_jobs_require_operator_review":mail_handoff[
+            "past_due_scheduled_mail_count"
+        ],
+        "legacy_scheduler_schema_needs_adapter":mail_handoff[
+            "legacy_scheduler_schema_needs_adapter"
         ],
         "requires_external_secret_mount_audit":True,
         "requires_real_v10_runtime_test":True,
