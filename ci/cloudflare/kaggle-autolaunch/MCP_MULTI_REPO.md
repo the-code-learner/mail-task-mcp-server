@@ -187,3 +187,50 @@ The new GPU backend has source `ci/modal/cortex_modal_gpu_bridge.py`, actual pri
 GPU catalog: T4/L4/A10/L40S/A100-80GB/H100/H200, with counts 1/2/4/8 (eight H200 only); not a guarantee of available provider capacity. Only **one global in-flight GPU job**, 30–180s bounds, maximum $2 reserved/job and cumulative observed+reserved ≤$23/cycle of a user-reported $30/month allowance. A fresh provider billing proof showing billed $0, an independently authenticated GPU app, exact SHA, and account eligibility are prerequisites. A provider `UNCERTAIN` GPU job is neither retried nor its reservation released. The fixed `cuda_driver_canary` does **not** accept arbitrary Python, training, model weights, datasets or multi-node launches.
 
 Read [the detailed dynamic GPU runbook](MODAL_GPU_DYNAMIC_RUNBOOK.md), including exact D1 operator queries, modal GPU result SHA256 proof and spending safeguards. The separately validated previous Kaggle mHC/KDA/TopK EP2 training still provides the original neural GPU result; a Modal CUDA driver/memory PASS proves *hardware admission*, not a neural-training run.
+
+## Source-pinned continuous CORTEX CPU CI — 2026-12-07 22:44 UTC
+
+This update supersedes earlier statements in this file that the original
+four-repository 8-rank/near-duplicate job was not yet verified.
+
+- **Actual independent Kaggle CPU evidence: PASS** for
+  `cortex-real4repo-native-dp1ep8-dec07b`, original source SHA
+  `b74c1769a22d4a50f8dbffade6ebd76ce5b1f79d`, D1
+  `compute_kaggle_ci_proofs.state=CPU_PROOF_VERIFIED`, evidence SHA-256
+  `20dfe9b42afab7007c452da28f65b76b42f655fe0f9289709f4732d0bec8add3`.
+- **Actual independent Kaggle CPU evidence: PASS** for
+  `cortex-real4repo-neardup-dp1ep8-dec07c`, original source SHA
+  `e1b12348e467cc17b2d26755292b7a51ad96200d`, 31 PyTorch/Gloo/source
+  and normalized-lexical/AST test cases, D1
+  `CPU_PROOF_VERIFIED`, evidence SHA-256
+  `79c6db76a9732b910fadf96a4066fc9332203a73b59943456d268b68b1212d03`.
+  The four cross-repository comparisons found 38, 87, 23 and 98 shared
+  normalized 12-token shingles, but zero exact large normalized function
+  fingerprints. This is a conservative diagnostic, **not proof of absent
+  semantic contamination**. Two 8-step FIM seeds have mixed heldout CE
+  differences and do not establish MTP quality gain.
+- **New 50-test source snapshot:** CORTEX full immutable commit
+  `ca80e4cbb435937805b9a678b0b40dd6c62b0923`; D1 project
+  `cortex-fi-ca80e4cbb435`, job `cortex-fi-ci-ca80e4cbb435`, CPU-only,
+  no internet, GPU allowance 0. Kaggle accepted the new source-bound 50-case
+  [notebook submission](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-ca80e4cbb435),
+  but the job remained **SUBMITTED**, not a proven PASS, when this section
+  was written. It adds heldout *free-generation* FIM evaluation, host-only
+  ground truth and 19 adversarial/original Hybrid/mHC tests.
+- **Worker source live:** direct authenticated Cloudflare content-only upload
+  from the dedicated Postmaster feature branch, no GitHub Actions, with the
+  same 22 prior bindings and secrets preserved:
+  `fd0c0265-861d-48ef-8271-4dda10b7208d`. This includes the v4
+  source/proof policy, and 60s transient alarm polling while recently
+  submitted Kaggle CPU CI jobs remain active, falling back to five minutes
+  when idle. **Do not mistake deployment for a completed neural test.**
+- Verified **10/10** negative/positive source-receipt checks on the v4
+  validator using a historical real v3 proof and intentionally corrupted
+  synthetic v4 metadata. A durable offline Node regression source is in
+  `kaggle-ci-v4-offline.test.mjs`; this test does not use GitHub Actions.
+
+[Current idempotent multi-snapshot runbook](CORTEX_FIM_FREE_SNAPSHOT_WORKFLOW.md).
+Future reviewed CORTEX source changes require a **new immutable Git commit
+SHA and D1 project/job identity**, but not a Worker redeploy unless the
+source packaging, evidence schema or admission policy itself changes.
+Existing UNCERTAIN provider submissions must never be resubmitted.
