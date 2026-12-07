@@ -50,6 +50,12 @@ prepared review stale even if its draft and allowlist are unchanged. Reprepare
 of that same draft revision is refused. A new draft revision and a distinct
 human review are necessary, never automatic approval.
 
+The native mail draft key loader now refuses to mint a *replacement* key if
+a previous draft-format marker, recipient-policy row, local opt-out row or
+review receipt remains, **even when no actual draft rows exist**. A missing
+original private key requires an explicit backup recovery, preserving the
+existing encrypted/HMAC evidence rather than silently orphaning it.
+
 The independent offline v10→v10 private backup/restore verifier also decrypts
 and authenticates the original Core recipient policy AND local opt-out register
 using the retained private key. It checks ciphertext, HMAC domain, scope
