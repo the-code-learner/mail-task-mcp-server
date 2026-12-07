@@ -49,6 +49,8 @@ from .v10_core_imap_headers import NativeV10ImapHeaderRead
 from .v10_core_host_policy_import import load_private_policy
 from .v10_core_host_optout_import import load_private_optouts
 from .v10_core_host_provider_optout_import import load_private_provider_export
+from .v10_core_host_signed_provider_import import load_signed_provider_batch
+from .v10_core_signed_provider_ledger import NativeV10SignedProviderLedger
 from .v10_core_legacy_suppression_import import NativeV10LegacySuppressionImport
 from .v10_core_legacy_contacts_archive import NativeV10LegacyContactsArchive
 from .v10_core_original_suppression_pages import NativeV10OriginalSuppressionPageArchive
@@ -316,6 +318,19 @@ class NativeV10Core:
                 archive=self.original_history_pages,
             ) if self.original_history_pages is not None else None
         )
+        # Ed25519-verified, exact locally pinned adapter source keys.
+        # Append atomic source batches and deny evidence without any
+        # external provider API/SMTP socket or MCP guest mutation.
+        self.signed_provider_ledger=(
+            NativeV10SignedProviderLedger(
+                broker=broker,drafts=self.mail_drafts,
+                registry=self.suppression_registry,caller=caller,
+            ) if self.mail_drafts is not None else None
+        )
+        if self.signed_provider_ledger is not None:
+            self.suppression_registry.attach_signed_provider(
+                self.signed_provider_ledger,
+            )
         self.mail_send_review=(
             NativeV10MailSendReview(
                 broker=broker,drafts=self.mail_drafts,
@@ -398,6 +413,9 @@ class NativeV10Core:
                 "operator_private_provider_deny_only_import_available":
                     self.suppression_registry is not None,
                 "operator_provider_export_not_a_verified_live_sync":True,
+                "operator_pinned_signed_adapter_denials_available":
+                    self.signed_provider_ledger is not None,
+                "signed_adapter_does_not_verify_external_api":True,
                 "explicit_imap_header_read_enabled":self.imap_headers is not None,
                 "imap_mail_body_download_enabled":False,
                 "untrusted_plugin_execution_enabled":False,
@@ -655,6 +673,10 @@ def main(argv:list[str]|None=None)->int:
         help="trusted local owner ONLY: provider export unsubscribe/complaint/hard-bounce DENY evidence, not live sync",
     )
     proto.add_argument(
+        "--host-import-signed-provider-batch",action="store_true",
+        help="trusted original owner ONLY: pinned Ed25519 signed adapter batch + contiguous cursor, no live API/SMTP",
+    )
+    proto.add_argument(
         "--host-audit-legacy-suppressions",action="store_true",
         help="trusted local operator ONLY: counts-only pinned v9 global suppression history audit",
     )
@@ -691,6 +713,9 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--expected-policy-generation",type=int)
     parser.add_argument("--private-optouts-file",type=Path)
     parser.add_argument("--private-provider-export-file",type=Path)
+    parser.add_argument("--private-signed-provider-batch-file",type=Path)
+    parser.add_argument("--private-provider-signer-key-file",type=Path)
+    parser.add_argument("--expected-signed-feed-sequence",type=int)
     parser.add_argument("--expected-suppression-generation",type=int)
     parser.add_argument("--legacy-suppressions-account-id")
     parser.add_argument("--expected-contact-generation",type=int)
@@ -700,6 +725,17 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
+        if (
+            (
+                args.private_signed_provider_batch_file is not None
+                or args.private_provider_signer_key_file is not None
+                or args.expected_signed_feed_sequence is not None
+            )
+            and not args.host_import_signed_provider_batch
+        ):
+            raise NativeV10CoreDenied(
+                "signed provider key, source and cursor only allowed in exact host owner import"
+            )
         if (
             args.private_provider_export_file is not None
             and not args.host_import_provider_optouts
@@ -784,6 +820,54 @@ def main(argv:list[str]|None=None)->int:
                     )
             host_optouts=load_private_optouts(
                 args.private_optouts_file,expected_uid=args.runtime_uid,
+            )
+        elif args.host_import_signed_provider_batch:
+            if (
+                not args.upgrade
+                or not args.operator_mail_metadata
+                or not args.operator_confirmed
+                or args.operator_imap_exact_host is not None
+                or args.private_signed_provider_batch_file is None
+                or args.private_provider_signer_key_file is None
+                or args.expected_signed_feed_sequence is None
+                or args.expected_suppression_generation is None
+                or args.private_policy_file is not None
+                or args.expected_policy_generation is not None
+                or args.private_optouts_file is not None
+                or args.private_provider_export_file is not None
+                or args.legacy_suppressions_account_id is not None
+                or args.expected_contact_generation is not None
+                or args.expected_history_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
+            ):
+                raise NativeV10CoreDenied(
+                    "signed adapter source requires trusted host owner, pinned public key, immutable batch and both CAS"
+                )
+            protected_paths=(
+                args.broker_db.parent,args.stage,args.backup,
+                args.rollback_rehearsal,
+            )
+            for source_path in (
+                args.private_signed_provider_batch_file,
+                args.private_provider_signer_key_file,
+            ):
+                original_path=source_path.resolve(strict=True)
+                for protected in protected_paths:
+                    if protected is not None:
+                        directory=protected.resolve(strict=False)
+                        if (
+                            original_path==directory
+                            or directory in original_path.parents
+                        ):
+                            raise NativeV10CoreDenied(
+                                "signed source and public key must remain OUTSIDE saved old v9 and new Core private state"
+                            )
+            signed_batch=load_signed_provider_batch(
+                source_file=args.private_signed_provider_batch_file,
+                public_key_file=args.private_provider_signer_key_file,
+                expected_uid=args.runtime_uid,
+                actor_id=args.principal,project_id=args.tenant,
             )
         elif args.host_import_provider_optouts:
             if (
@@ -999,6 +1083,21 @@ def main(argv:list[str]|None=None)->int:
             )
             # Only count/revision; never print rule strings, ciphertext,
             # account credentials or the private source JSON.
+            print(json.dumps(result,sort_keys=True))
+            return 0
+        if args.host_import_signed_provider_batch:
+            if boot.signed_provider_ledger is None:
+                raise NativeV10CoreDenied(
+                    "signed adapter ledger unavailable under trusted original host"
+                )
+            result=boot.signed_provider_ledger.append_by_host(
+                verified=signed_batch,
+                expected_feed_sequence=args.expected_signed_feed_sequence,
+                expected_suppression_generation=args.expected_suppression_generation,
+                authorized_operator=args.principal,operator_confirmed=True,
+            )
+            # Counts-only, never print the signed source's original
+            # recipient, sender, event, provider IDs or cursor text.
             print(json.dumps(result,sort_keys=True))
             return 0
         if args.host_import_provider_optouts:
