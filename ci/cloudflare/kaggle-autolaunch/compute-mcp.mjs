@@ -53,12 +53,29 @@ export function allowedModalEndpoint(raw) {
   } catch { return null; }
 }
 
-export function notebookFromPython(source) {
+export function notebookFromPython(source, provenance=null) {
   if (typeof source !== 'string' || source.length < 1 || source.length > MAX_SOURCE ||
       source.indexOf('\u0000') !== -1) throw new Error('compute-source-rejected');
+  const cells=[];
+  if (provenance !== null) {
+    if (!provenance || !SHA.test(provenance.sha) ||
+        !REPO.test(provenance.repository) ||
+        !PATH.test(provenance.sourcePath)) throw new Error('compute-notebook-provenance-invalid');
+    // Separate initial code cell: Python from __future__ imports in the
+    // approved script retain their required first-statement positioning.
+    // These are public, immutable commit identifiers, NEVER bearer secrets.
+    cells.push({
+      cell_type:'code',id:'mcp-reviewed-source-identity',
+      execution_count:null,metadata:{},outputs:[],
+      source: 'POSTMASTER_APPROVED_SHA = '+JSON.stringify(provenance.sha)+'\n' +
+        'POSTMASTER_APPROVED_REPO = '+JSON.stringify(provenance.repository)+'\n' +
+        'POSTMASTER_SOURCE_PATH = '+JSON.stringify(provenance.sourcePath),
+    });
+  }
+  cells.push({cell_type:'code',id:'mcp-approved-source',execution_count:null,
+    metadata:{},outputs:[],source});
   return JSON.stringify({
-    cells: [{cell_type: 'code', id: 'mcp-approved-source', execution_count: null,
-      metadata: {}, outputs: [], source}],
+    cells,
     metadata: {kernelspec: {display_name:'Python 3', language:'python', name:'python3'},
       language_info:{name:'python'}},
     nbformat:4, nbformat_minor:5,
@@ -71,7 +88,9 @@ export function kagglePayload(job, project, owner, source) {
   const slug = 'mcp-' + job.job_id;
   const request = {
     slug: owner + '/' + slug, newTitle: slug,
-    text: notebookFromPython(source), kernelType:'notebook', language:'python',
+    text: notebookFromPython(source,{sha:project.approved_sha,
+      repository:project.github_repo,sourcePath:job.source_path}),
+    kernelType:'notebook', language:'python',
     isPrivate:true, enableInternet: project.allow_internet === 1,
     enableGpu: job.profile === 't4', enableTpu:false,
     sessionTimeoutSeconds: job.timeout_seconds,
@@ -84,8 +103,6 @@ export function kagglePayload(job, project, owner, source) {
 
 export async function getPinnedPython(job, project, fetchFn = fetch, env = {}) {
   validateComputeJob(job,project);
-  // Private CORTEX files MUST go through the scoped GitHub App. No public
-  // raw fallback, even when the App has not yet been installed or configured.
   if (project.github_repo === 'the-code-learner/CORTEX' ||
       (env.GITHUB_APP_ALLOWED_REPO && env.GITHUB_APP_ALLOWED_REPO === project.github_repo)) {
     const source = await fetchPinnedPrivateGitHubPython({
