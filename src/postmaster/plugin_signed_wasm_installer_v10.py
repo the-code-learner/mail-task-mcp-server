@@ -29,6 +29,7 @@ import time
 
 from .plugin_authority_ledger_v10 import CoreAuthorityLedger
 from .plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
+from .plugin_signed_runner_isolation_v10 import attest_strict_worker_kernel_by_host
 from .plugin_core_wit_import_catalog_v10 import (
     CoreWitImportCatalog, PinnedWitImportContract,
     contact_fixture_manifest, signed_mixed_provider_read_manifest,
@@ -127,6 +128,7 @@ class CoreSignedExternalRunnerLauncher:
         cgroup_admission: CoreLinuxCgroupV2Admission | None = None,
         require_network_namespace: bool = False,
         require_landlock: bool = False,
+        require_strict_isolation: bool = False,
         reviewed_policy: CoreReviewedSignedWitPolicy | None = None,
     ) -> None:
         if reviewed_policy is not None and not isinstance(
@@ -145,6 +147,17 @@ class CoreSignedExternalRunnerLauncher:
         if type(require_landlock) is not bool:
             raise TypeError("explicit boolean host Landlock filesystem policy required")
         self._require_landlock = require_landlock
+        if type(require_strict_isolation) is not bool:
+            raise TypeError("explicit boolean strict Runner isolation policy required")
+        self._strict_isolation = require_strict_isolation
+        if self._strict_isolation and (
+            self._cgroup_admission is None or
+            not self._require_landlock or
+            not self._require_network_namespace
+        ):
+            raise SignedWasmPackageDenied(
+                "strict signed Runner requires cgroup v2, Landlock and private network namespaces"
+            )
         if (
             not self._binary.is_absolute()
             or not self._directory.is_absolute()
@@ -244,6 +257,14 @@ class CoreSignedExternalRunnerLauncher:
             ))
         elif generation > 1:
             command.append(str(generation))
+        if self._strict_isolation:
+            # No downgrade to the legacy development mode when the host
+            # requests strict isolation. Check delegation BEFORE spawning.
+            if (self._cgroup_admission is None
+                or not self._require_landlock
+                or not self._require_network_namespace):
+                raise SignedWasmPackageDenied("strict signed Runner host policy changed")
+            self._cgroup_admission._verify_root()
         proc = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, env=env, close_fds=True,
@@ -331,6 +352,19 @@ class CoreSignedExternalRunnerLauncher:
                 if worker_net == host_net or proc.poll() is not None:
                     raise SignedWasmPackageDenied(
                         "signed Runner did not enter isolated network namespace"
+                    )
+            if self._strict_isolation:
+                # The signed Runner's IPC receipt does not prove OS isolation.
+                # Independently inspect kernel state before Core activation.
+                attest_strict_worker_kernel_by_host(
+                    child_pid=proc.pid, core_pid=os.getpid(),
+                    core_uid=os.getuid(), core_gid=os.getgid(),
+                    cgroup_directory=cgroup_directory,
+                    cgroup_budget=self._cgroup_admission.budget,
+                )
+                if proc.poll() is not None:
+                    raise SignedWasmPackageDenied(
+                        "strict signed Runner exited during kernel attestation"
                     )
             verifier.assert_verified_current(verified)
             return SignedExternalRunnerSession(
