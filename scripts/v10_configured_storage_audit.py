@@ -133,15 +133,30 @@ def _stored_file_references(db_path: Path, store_root: Path) -> tuple[bool,int]:
         raise V10DataAuditDenied("custom Stored File consistency unavailable") from exc
 
 
+def load_exact_original_tracking_hmac_key(key_path: Path) -> bytes:
+    """Preserve all original v9 binary HMAC bytes without normalization.
+
+    v9 creates 32 cryptographically random bytes, *not text*. Calling
+    bytes.strip() can destroy a leading/trailing TAB/LF/SPACE and turn
+    a valid original key into a different key or an invalid short key.
+    No generated replacement or implicit key rotation is permitted.
+    """
+    if key_path.is_symlink() or not key_path.is_file():
+        raise V10DataAuditDenied("original tracking HMAC key missing")
+    try:
+        raw = key_path.read_bytes()
+    except OSError as exc:
+        raise V10DataAuditDenied("original tracking HMAC key unavailable") from exc
+    if not 32 <= len(raw) <= 4096:
+        raise V10DataAuditDenied("original tracking HMAC key length invalid")
+    return raw
+
+
 def _analytics_key(db_path: Path, key_path: Path) -> bool:
     if not db_path.exists():
         return False
-    if key_path.is_symlink() or not key_path.is_file():
-        raise V10DataAuditDenied("custom tracking HMAC key missing")
+    raw=load_exact_original_tracking_hmac_key(key_path)
     try:
-        raw=key_path.read_bytes().strip()
-        if len(raw)<32:
-            raise V10DataAuditDenied("custom tracking HMAC key too short")
         with _db_readonly(db_path) as db:
             if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
                 raise V10DataAuditDenied("custom tracking database corrupt")
