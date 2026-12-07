@@ -5,7 +5,7 @@ import {
  verifyModalCpuJob,inspectModalRoute,submitModalCpu,refreshModalAccounts,
  reroutePendingModalCanaries,
 } from './modal-dual-bridge.mjs';
-import {validateComputeJob} from './compute-mcp.mjs';
+import {validateComputeJob,processComputeQueue} from './compute-mcp.mjs';
 
 const routes=modalRoutes();
 const dec=Date.parse('2026-12-07T12:00:00Z');
@@ -118,4 +118,48 @@ test('Preflight only checks the workspace eligible for current UTC month',async(
  assert.equal(res.results[0].state,'ELIGIBLE_CPU');
  assert.ok(queried.every(url=>url===routes['modal-secondary'].endpoint));
  assert.ok(writes.some(x=>x.sql.includes('enabled=?')));
+});
+
+
+test('Actual compute queue submits only pinned packaged Modal CPU source; never fetches private Python again',async()=>{
+ const networkCalls=[],storageCalls=[];
+ const dataRow={...job,github_repo:project.github_repo,
+   project_sha:project.approved_sha,enabled:1,allow_modal:1,max_kaggle_gpu_seconds:900,
+   allow_internet:0,not_before_ms:dec-1};
+ const db={prepare(sql) {return {
+   bind(...args){return {
+     async all(){
+       storageCalls.push({method:'all',sql,args});
+       if(sql.includes('SELECT j.*'))return {success:true,results:[dataRow]};
+       if(sql.includes('UPDATE compute_jobs')&&sql.includes('RETURNING'))
+         return {success:true,results:[{job_id:job.job_id}]};
+       throw Error('mock-unapproved-query');
+     },
+     async run(){
+       storageCalls.push({method:'run',sql,args});
+       return {success:true,meta:{changes:1}};
+     }
+   };},
+   async all(){
+     storageCalls.push({method:'all',sql});
+     if(sql.includes('FROM compute_modal_workspaces'))return {success:true,results:[]};
+     if(sql.includes('SELECT * FROM compute_modal_workspaces'))return {success:true,results:[]};
+     throw Error('mock-unapproved-unbound-query');
+   },
+   async first(){return null;},
+ };}};
+ const fetchFn=async(url,opt)=>{
+   const payload=JSON.parse(opt.body);
+   networkCalls.push({url,operation:payload.op});
+   assert.equal(url,routes['modal-secondary'].endpoint);
+   assert.equal(payload.op,'submit_cpu_canary');
+   return response({ok:true,state:'SUBMITTED',job_id:job.job_id,
+     deployment_sha:APPROVED_DEPLOY_SHA,call_id:'fc-mocked123456'});
+ };
+ const result=await processComputeQueue({...env,JOBS_DB:db},{now:dec,fetchFn,maxJobs:2});
+ assert.equal(result.state,'PROCESSED');
+ assert.deepEqual(result.results,[{id:job.job_id,state:'SUBMITTED',provider:'modal'}]);
+ assert.deepEqual(networkCalls.map(x=>x.operation),['submit_cpu_canary']);
+ assert.equal(storageCalls.filter(x=>x.sql.includes('RETURNING')).length,1);
+ assert.ok(storageCalls.some(x=>x.sql.includes('state=?')));
 });
