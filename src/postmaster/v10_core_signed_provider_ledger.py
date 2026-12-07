@@ -331,6 +331,24 @@ class NativeV10SignedProviderLedger:
         with self._broker._lock,self._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self._verify_all_in_tx(db)
+            # A second feed_id for one original owner/account/provider
+            # would silently fork/reset the source cursor. Refuse until
+            # an explicit separately audited rekey/transition exists.
+            forks=db.execute(
+                "SELECT DISTINCT feed_id FROM v10_core_signed_provider_batches "
+                "WHERE owner_id=? AND tenant_id=? AND account_id=? "
+                "AND provider_id=?",
+                (
+                    self._caller.principal_id,self._caller.tenant_id,
+                    account,payload["provider_id"],
+                ),
+            ).fetchall()
+            if forks and (
+                len(forks)!=1 or forks[0]["feed_id"]!=payload["feed_id"]
+            ):
+                raise NativeV10SignedProviderLedgerDenied(
+                    "signed source feed identity fork requires audited transition"
+                )
             last=db.execute(
                 "SELECT * FROM v10_core_signed_provider_batches "
                 "WHERE owner_id=? AND tenant_id=? AND account_id=? "
