@@ -51,6 +51,11 @@ from .v10_core_host_optout_import import load_private_optouts
 from .v10_core_host_provider_optout_import import load_private_provider_export
 from .v10_core_host_signed_provider_import import load_signed_provider_batch
 from .v10_core_signed_provider_ledger import NativeV10SignedProviderLedger
+from .v10_core_signed_provider_witness import (
+    _read_pinned as _read_signed_provider_checkpoint,
+    _host_export as _export_signed_provider_checkpoint,
+    _host_verify as _verify_signed_provider_checkpoint,
+)
 from .v10_core_legacy_suppression_import import NativeV10LegacySuppressionImport
 from .v10_core_legacy_contacts_archive import NativeV10LegacyContactsArchive
 from .v10_core_original_suppression_pages import NativeV10OriginalSuppressionPageArchive
@@ -416,6 +421,9 @@ class NativeV10Core:
                 "operator_pinned_signed_adapter_denials_available":
                     self.signed_provider_ledger is not None,
                 "signed_adapter_does_not_verify_external_api":True,
+                "independently_pinned_signed_source_head_supported":
+                    self.signed_provider_ledger is not None,
+                "no_automatic_external_source_head_witness":True,
                 "explicit_imap_header_read_enabled":self.imap_headers is not None,
                 "imap_mail_body_download_enabled":False,
                 "untrusted_plugin_execution_enabled":False,
@@ -677,6 +685,14 @@ def main(argv:list[str]|None=None)->int:
         help="trusted original owner ONLY: pinned Ed25519 signed adapter batch + contiguous cursor, no live API/SMTP",
     )
     proto.add_argument(
+        "--host-export-signed-provider-head",action="store_true",
+        help="trusted host owner ONLY: create non-overwriteable signed feed head witness OUTSIDE old v9/new Core; retain SHA separately",
+    )
+    proto.add_argument(
+        "--host-verify-signed-provider-head",action="store_true",
+        help="trusted original owner ONLY: verify independent SHA-pinned signed source floor; no DB writes",
+    )
+    proto.add_argument(
         "--host-audit-legacy-suppressions",action="store_true",
         help="trusted local operator ONLY: counts-only pinned v9 global suppression history audit",
     )
@@ -716,6 +732,8 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--private-signed-provider-batch-file",type=Path)
     parser.add_argument("--private-provider-signer-key-file",type=Path)
     parser.add_argument("--expected-signed-feed-sequence",type=int)
+    parser.add_argument("--provider-head-checkpoint-file",type=Path)
+    parser.add_argument("--pinned-provider-head-sha256")
     parser.add_argument("--expected-suppression-generation",type=int)
     parser.add_argument("--legacy-suppressions-account-id")
     parser.add_argument("--expected-contact-generation",type=int)
@@ -725,6 +743,20 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
+        if (
+            (
+                args.provider_head_checkpoint_file is not None
+                or args.pinned_provider_head_sha256 is not None
+            )
+            and not (
+                args.host_import_signed_provider_batch
+                or args.host_export_signed_provider_head
+                or args.host_verify_signed_provider_head
+            )
+        ):
+            raise NativeV10CoreDenied(
+                "independent signed feed head file/pin unavailable to other Core host or MCP modes"
+            )
         if (
             (
                 args.private_signed_provider_batch_file is not None
@@ -821,6 +853,67 @@ def main(argv:list[str]|None=None)->int:
             host_optouts=load_private_optouts(
                 args.private_optouts_file,expected_uid=args.runtime_uid,
             )
+        elif (
+            args.host_export_signed_provider_head
+            or args.host_verify_signed_provider_head
+        ):
+            if (
+                not args.upgrade
+                or not args.operator_mail_metadata
+                or args.operator_imap_exact_host is not None
+                or args.provider_head_checkpoint_file is None
+                or args.private_signed_provider_batch_file is not None
+                or args.private_provider_signer_key_file is not None
+                or args.expected_signed_feed_sequence is not None
+                or args.private_provider_export_file is not None
+                or args.private_policy_file is not None
+                or args.private_optouts_file is not None
+                or args.expected_policy_generation is not None
+                or args.expected_suppression_generation is not None
+                or args.legacy_suppressions_account_id is not None
+                or args.expected_contact_generation is not None
+                or args.expected_history_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
+                or (
+                    args.host_export_signed_provider_head
+                    and (
+                        not args.operator_confirmed
+                        or args.pinned_provider_head_sha256 is not None
+                    )
+                )
+                or (
+                    args.host_verify_signed_provider_head
+                    and (
+                        args.operator_confirmed
+                        or args.pinned_provider_head_sha256 is None
+                    )
+                )
+            ):
+                raise NativeV10CoreDenied(
+                    "external source checkpoint requires exact owner-only isolated export/verify mode"
+                )
+            # Never store external pins IN an old v9/rollback
+            # or new Core backup; avoid pretending to have independent
+            # evidence after full rollback of both the DB and its
+            # alleged witness.
+            witness_path=args.provider_head_checkpoint_file.resolve(strict=False)
+            for protected in (
+                args.broker_db.parent,args.stage,args.backup,
+                args.rollback_rehearsal,
+            ):
+                if protected is not None:
+                    scope=protected.resolve(strict=False)
+                    if witness_path==scope or scope in witness_path.parents:
+                        raise NativeV10CoreDenied(
+                            "external signed source head cannot live in old v9 or new Core private snapshots"
+                        )
+            if args.host_verify_signed_provider_head:
+                _read_signed_provider_checkpoint(
+                    args.provider_head_checkpoint_file,
+                    expected_uid=args.runtime_uid,
+                    pinned_sha256=args.pinned_provider_head_sha256,
+                )
         elif args.host_import_signed_provider_batch:
             if (
                 not args.upgrade
@@ -863,6 +956,30 @@ def main(argv:list[str]|None=None)->int:
                             raise NativeV10CoreDenied(
                                 "signed source and public key must remain OUTSIDE saved old v9 and new Core private state"
                             )
+            if (
+                (args.provider_head_checkpoint_file is None)!=(args.pinned_provider_head_sha256 is None)
+            ):
+                raise NativeV10CoreDenied(
+                    "external head file and independently retained SHA required together"
+                )
+            prior_signed_head=None
+            if args.provider_head_checkpoint_file is not None:
+                witness_path=args.provider_head_checkpoint_file.resolve(strict=False)
+                for protected in (
+                    args.broker_db.parent,args.stage,args.backup,
+                    args.rollback_rehearsal,
+                ):
+                    if protected is not None:
+                        scope=protected.resolve(strict=False)
+                        if witness_path==scope or scope in witness_path.parents:
+                            raise NativeV10CoreDenied(
+                                "signed source head must live outside old v9/new Core backup"
+                            )
+                prior_signed_head=_read_signed_provider_checkpoint(
+                    args.provider_head_checkpoint_file,
+                    expected_uid=args.runtime_uid,
+                    pinned_sha256=args.pinned_provider_head_sha256,
+                )
             signed_batch=load_signed_provider_batch(
                 source_file=args.private_signed_provider_batch_file,
                 public_key_file=args.private_provider_signer_key_file,
@@ -1085,6 +1202,33 @@ def main(argv:list[str]|None=None)->int:
             # account credentials or the private source JSON.
             print(json.dumps(result,sort_keys=True))
             return 0
+        if (
+            args.host_export_signed_provider_head
+            or args.host_verify_signed_provider_head
+        ):
+            if boot.signed_provider_ledger is None:
+                raise NativeV10CoreDenied(
+                    "full signed source ledger unavailable for external checkpoint"
+                )
+            if args.host_export_signed_provider_head:
+                result=_export_signed_provider_checkpoint(
+                    boot.signed_provider_ledger,
+                    destination=args.provider_head_checkpoint_file,
+                    expected_uid=args.runtime_uid,
+                    authorized_operator=args.principal,
+                    operator_confirmed=True,
+                )
+            else:
+                result=_verify_signed_provider_checkpoint(
+                    boot.signed_provider_ledger,
+                    file=args.provider_head_checkpoint_file,
+                    pinned_sha256=args.pinned_provider_head_sha256,
+                    expected_uid=args.runtime_uid,
+                )
+            # Only counts / external manifest digest. Never leak
+            # account, provider, feed IDs, raw cursor or event addresses.
+            print(json.dumps(result,sort_keys=True))
+            return 0
         if args.host_import_signed_provider_batch:
             if boot.signed_provider_ledger is None:
                 raise NativeV10CoreDenied(
@@ -1095,6 +1239,7 @@ def main(argv:list[str]|None=None)->int:
                 expected_feed_sequence=args.expected_signed_feed_sequence,
                 expected_suppression_generation=args.expected_suppression_generation,
                 authorized_operator=args.principal,operator_confirmed=True,
+                external_witness_doc=prior_signed_head,
             )
             # Counts-only, never print the signed source's original
             # recipient, sender, event, provider IDs or cursor text.
