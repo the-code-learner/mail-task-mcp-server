@@ -36,6 +36,10 @@ class RealSignedRunnerSeccompTests(unittest.TestCase):
             "execve_denied":True,
             "process_clone_denied":True,
             "clone3_unavailable":True,
+            "io_uring_setup_denied":True,
+            "io_uring_enter_denied":True,
+            "io_uring_register_denied":True,
+            "pidfd_getfd_denied":True,
         })
 
     def test_host_test_runner_does_not_inherit_secret_environment(self):
