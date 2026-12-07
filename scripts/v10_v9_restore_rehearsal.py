@@ -74,8 +74,15 @@ def rehearse_v9_restore(
     protected: tuple[Path,...] = (),
 ) -> dict:
     """Create only an ISOLATED new clone, never overwrite a live volume."""
-    _validate_backup(backup,expected_manifest_sha256)
-    dest=_safe_destination(destination,(backup,*protected))
+    try:
+        _validate_backup(backup,expected_manifest_sha256)
+        dest=_safe_destination(destination,(backup,*protected))
+    except V10StageDenied as exc:
+        # Keep a uniform rollback-denied result even if the protection
+        # rejected an overlapping LIVE mount before creating any files.
+        raise V10RollbackRehearsalDenied(
+            "rollback rehearsal prerequisite or isolated destination denied"
+        ) from exc
     dest.mkdir(mode=0o700)
     try:
         for scope in ("data","code"):
