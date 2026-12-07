@@ -84,7 +84,7 @@ test('forged GPU, owner, source, optimizer, rank and heldout are denied',()=>{
   r=>{r.ep_cpu_adamw_offload=false;},
   r=>{r.source_sha='0'.repeat(40);},
   r=>{r.original_native_ep2_evidence.global_experts=31;},
-  r=>{r.original_native_ep2_evidence.same_weight_full_model_gradients_passed=false;},
+  r=>{r.original_native_ep2_evidence.global_mean_full_model_gradients_passed=false;},
   r=>{r.original_native_ep2_evidence.ranks[1].device='cuda:0';},
   r=>{r.original_native_ep2_evidence.ranks[1].owned_global_expert_ids_per_layer=[1,2];},
   r=>{r.original_native_ep2_evidence.ranks[1].peak_reserved_bytes=100;},
