@@ -4,6 +4,7 @@
  * Host Worker polls this D1 queue from a Durable Object alarm. Modal is OFF.
  */
 import { fetchPinnedPrivateGitHubPython } from './github-app-source.mjs';
+import { fetchOriginalNative2DKaggleSource, originalNative2DNotebook } from './kaggle-native-source-bundle.mjs';
 import { verifyModalCpuJob, submitModalCpu, refreshModalAccounts, reroutePendingModalCanaries } from './modal-dual-bridge.mjs';
 const GITHUB_RAW = 'https://raw.githubusercontent.com/';
 const KAGGLE_API = 'https://api.kaggle.com/v1/kernels.KernelsApiService/';
@@ -86,8 +87,11 @@ export function kagglePayload(job, project, owner, source) {
   const slug = 'mcp-' + job.job_id;
   const request = {
     slug: owner + '/' + slug, newTitle: slug,
-    text: notebookFromPython(source,{sha:project.approved_sha,
-      repository:project.github_repo,sourcePath:job.source_path}),
+    text: source?.kind==='original-native-2d-bundle-v1'
+      ? originalNative2DNotebook(source,{sha:project.approved_sha,
+          repository:project.github_repo,sourcePath:job.source_path},notebookFromPython)
+      : notebookFromPython(source,{sha:project.approved_sha,
+          repository:project.github_repo,sourcePath:job.source_path}),
     kernelType:'notebook', language:'python',
     isPrivate:true, enableInternet: project.allow_internet === 1,
     enableGpu: job.profile === 't4', enableTpu:false,
@@ -101,6 +105,11 @@ export function kagglePayload(job, project, owner, source) {
 
 export async function getPinnedPython(job, project, fetchFn = fetch, env = {}) {
   validateComputeJob(job,project);
+  if (job.source_path==='ci/kaggle/cortex_native_2d_cpu_worker_runner.py') {
+    const source=await fetchOriginalNative2DKaggleSource(job,project,env,fetchFn);
+    notebookFromPython(source.runner);
+    return source;
+  }
   if (project.github_repo === 'the-code-learner/CORTEX' ||
       (env.GITHUB_APP_ALLOWED_REPO && env.GITHUB_APP_ALLOWED_REPO === project.github_repo)) {
     const source = await fetchPinnedPrivateGitHubPython({
