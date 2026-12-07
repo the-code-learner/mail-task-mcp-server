@@ -140,7 +140,7 @@ test('stable JSON hash independent of property insertion order',async()=>{
 });
 test('separate account cycle, billed cost and stale proof forbid admission',()=>{
  const s=spec(),cost=workbenchReserveCents(s);
- assert.equal(chooseWorkbenchAccount([account()],{now,reserve:cost,existing:{
+ assert.equal(chooseWorkbenchAccount([account()],{now,reserve:cost,sourceSha:SHA,existing:{
    'modal-secondary':0}}).alias,'modal-secondary');
  for(const bad of [
   {app_enabled:0},{app_verified:0},{workspace_enabled:0},
@@ -151,7 +151,7 @@ test('separate account cycle, billed cost and stale proof forbid admission',()=>
   {app_url:'https://example.com'},
   {metered_cost_cents:2300},
  ])assert.equal(chooseWorkbenchAccount([account(now,bad)],
-  {now,reserve:cost}),null);
+  {now,reserve:cost,sourceSha:SHA}),null);
 });
 test('workbench Modal CPU ping validates actual SHA/Volume and protected app',async()=>{
  const events=[];
