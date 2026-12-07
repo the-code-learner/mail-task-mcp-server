@@ -249,10 +249,22 @@ class NativeV10OriginalSuppressionPageArchive:
                 )
             # Existing archive-only v10 states have an empty table: no
             # rewriting old ciphertext, old manifest or old reviews.
+            last_revision={}
             for binding in db.execute(
-                "SELECT * FROM v10_core_original_suppression_bindings"
+                "SELECT * FROM v10_core_original_suppression_bindings "
+                "ORDER BY owner_id,tenant_id,account_id,generation"
             ):
                 self._validated_binding(db,binding)
+                scope=(
+                    binding["owner_id"],binding["tenant_id"],
+                    binding["account_id"],
+                )
+                expected=last_revision.get(scope,0)+1
+                if binding["generation"]!=expected:
+                    raise NativeV10OriginalSuppressionPagesDenied(
+                        "lost historic sender binding generation"
+                    )
+                last_revision[scope]=expected
 
     def _page_tag(self,*,owner:str,tenant:str,source_sha:str,
                   generation:int,index:int,plaintext:bytes)->str:
@@ -626,8 +638,12 @@ class NativeV10OriginalSuppressionPageArchive:
             })
         binding_tags=[]
         covered=set()
-        for binding in bindings:
+        for index,binding in enumerate(bindings,1):
             self._validated_binding(db,binding)
+            if binding["generation"]!=index:
+                raise NativeV10OriginalSuppressionPagesDenied(
+                    "missing append-only original history binding"
+                )
             sha=binding["source_sha256"]
             if sha not in known:
                 raise NativeV10OriginalSuppressionPagesDenied(
