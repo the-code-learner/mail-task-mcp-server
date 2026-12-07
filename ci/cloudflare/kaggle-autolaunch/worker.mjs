@@ -299,7 +299,22 @@ export class KaggleAlarmClock extends DurableObject {
       // D1 UNIQUE lease prevents duplicate CPU/T4 submissions on any retry.
       // Keep generic MCP queue alive even after legacy Postmaster window expires.
       // Five-minute polling needs no extra account Cron Trigger.
-      await this.ctx.storage.setAlarm(Date.now() + 5 * 60 * 1000);
+      // Keep the five-minute legacy Postmaster cadence when idle. Only while
+      // *explicitly queued/running* CORTEX GPU tests exist, temporarily poll
+      // once per minute for their receipts; do not activate any GPU here.
+      // An UNCERTAIN job is not auto-retried and therefore does not trigger a
+      // fast polling loop. A failed D1 lookup falls back to five minutes.
+      let nextDelay = 5 * 60 * 1000;
+      try {
+        if (this.env.COMPUTE_MODAL_GPU_ENABLED === '1' && this.env.JOBS_DB) {
+          const pending = await this.env.JOBS_DB.prepare(
+            "SELECT COUNT(*) AS n FROM compute_modal_gpu_jobs WHERE " +
+            "state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')"
+          ).first();
+          if (Number(pending?.n) > 0) nextDelay = 60 * 1000;
+        }
+      } catch { /* never interrupt durable alarm re-arming */ }
+      await this.ctx.storage.setAlarm(Date.now() + nextDelay);
     }
   }
 }
