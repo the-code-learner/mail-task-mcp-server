@@ -51,6 +51,7 @@ from .v10_core_host_optout_import import load_private_optouts
 from .v10_core_legacy_suppression_import import NativeV10LegacySuppressionImport
 from .v10_core_legacy_contacts_archive import NativeV10LegacyContactsArchive
 from .v10_core_original_suppression_pages import NativeV10OriginalSuppressionPageArchive
+from .v10_core_sender_coverage_audit import NativeV10SenderCoverageAudit
 
 _ACTOR = re.compile(r"[A-Za-z][A-Za-z0-9_.:@-]{0,127}\Z")
 
@@ -304,6 +305,16 @@ class NativeV10Core:
             self.suppression_registry.attach_original_history(
                 self.original_history_pages,
             )
+        # Operator-only complete original GLOBAL sender/source reconciliation:
+        # never a guest MCP tool or send-approval operation.
+        self.original_sender_coverage=(
+            NativeV10SenderCoverageAudit(
+                broker=broker,reader=reader,caller=caller,
+                drafts=self.mail_drafts,
+                registry=self.suppression_registry,
+                archive=self.original_history_pages,
+            ) if self.original_history_pages is not None else None
+        )
         self.mail_send_review=(
             NativeV10MailSendReview(
                 broker=broker,drafts=self.mail_drafts,
@@ -380,6 +391,9 @@ class NativeV10Core:
                 "original_history_explicit_sender_deny_overlay_supported":
                     self.original_history_pages is not None,
                 "global_history_account_binding_never_grants_smtp":True,
+                "operator_all_sender_coverage_audit_available":
+                    self.original_sender_coverage is not None,
+                "sender_coverage_never_grants_smtp":True,
                 "explicit_imap_header_read_enabled":self.imap_headers is not None,
                 "imap_mail_body_download_enabled":False,
                 "untrusted_plugin_execution_enabled":False,
@@ -660,6 +674,11 @@ def main(argv:list[str]|None=None)->int:
         "--host-bind-legacy-suppression-source",action="store_true",
         help="original nonroot operator ONLY: bind all verified original global history pages to sender deny guard, NO SMTP",
     )
+    proto.add_argument(
+        "--host-audit-all-sender-suppression-coverage",
+        action="store_true",
+        help="original local operator ONLY: full original-account and HMAC source/mapping counts; no addresses, consent or SMTP",
+    )
     parser.add_argument("--private-policy-file",type=Path)
     parser.add_argument("--expected-policy-generation",type=int)
     parser.add_argument("--private-optouts-file",type=Path)
@@ -844,6 +863,25 @@ def main(argv:list[str]|None=None)->int:
                 raise NativeV10CoreDenied(
                     "global source pages require host operator, exact CAS and no IMAP/MCP"
                 )
+        elif args.host_audit_all_sender_suppression_coverage:
+            if (
+                not args.upgrade
+                or not args.operator_mail_metadata
+                or args.operator_imap_exact_host is not None
+                or args.operator_confirmed
+                or args.private_policy_file is not None
+                or args.expected_policy_generation is not None
+                or args.private_optouts_file is not None
+                or args.expected_suppression_generation is not None
+                or args.legacy_suppressions_account_id is not None
+                or args.expected_contact_generation is not None
+                or args.expected_history_generation is not None
+                or args.legacy_history_source_sha256 is not None
+                or args.expected_history_binding_generation is not None
+            ):
+                raise NativeV10CoreDenied(
+                    "all-sender original v9 coverage inventory is read-only host upgrade mode"
+                )
         elif args.host_bind_legacy_suppression_source:
             if (
                 not args.operator_mail_metadata
@@ -981,6 +1019,17 @@ def main(argv:list[str]|None=None)->int:
                     authorized_operator=args.principal,
                     operator_confirmed=True,
                 )
+            print(json.dumps(result,sort_keys=True))
+            return 0
+        if args.host_audit_all_sender_suppression_coverage:
+            if boot.original_sender_coverage is None:
+                raise NativeV10CoreDenied(
+                    "all-account historical source coverage requires trusted original operator"
+                )
+            result=boot.original_sender_coverage.audit_by_host()
+            # Strictly counts, verified staged source SHA and boolean
+            # limitations; no original sender IDs or addresses, secrets,
+            # historic recipients, tracking IDs or link tokens.
             print(json.dumps(result,sort_keys=True))
             return 0
         if args.host_bind_legacy_suppression_source:
