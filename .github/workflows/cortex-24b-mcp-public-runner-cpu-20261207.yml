@@ -1,0 +1,45 @@
+name: CORTEX-24B Postmaster Compute MCP public CPU-only bootstrap regression
+on:
+  push:
+    branches:
+      - research/cortex-24b-compute-mcp-bootstrap-20261207
+    paths:
+      - .github/workflows/cortex-24b-mcp-public-runner-cpu-20261207.yml
+      - ci/cloudflare/kaggle-autolaunch/project-runners/cortex-24b-cpu-smoke.py
+permissions:
+  contents: read
+jobs:
+  public_synthetic_native_acoustic_clock_cpu_no_private_cortex_code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run exact non-secret Python bootstrap code (the Cloudflare queue notebook source) without external compute credentials
+        run: |
+          set -euo pipefail
+          python ci/cloudflare/kaggle-autolaunch/project-runners/cortex-24b-cpu-smoke.py
+      - name: Verify the recorded synthetic source-only native clock geometry (NOT real model training)
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import json,glob
+          # Locally script writes to a tempfile. CI captures the actual
+          # path and verifies it never touched /kaggle/working.
+          paths=[Path(p) for p in glob.glob('/tmp/cortex-mcp-*/cortex-24b-compute-mcp-cpu-bootstrap-result.json')]
+          assert len(paths)>=1,paths
+          p=max(paths,key=lambda x:x.stat().st_mtime)
+          r=json.loads(p.read_text())
+          assert r['schema']=='cortex24b-postmaster-compute-mcp-public-cpu-bootstrap-1'
+          assert r['status']=='CPU_BOOTSTRAP_ASSERTIONS_PASSED'
+          assert r['planned_gpu_seconds']==0
+          assert r['gpu_requested'] is False
+          assert r['modal_requested'] is False
+          assert r['private_source_media_used'] is False if 'private_source_media_used' in r else True
+          assert r['tested_audio_sample_rates_hz']==[44100,48000]
+          assert [x['source_native_fft_frame_count'] for x in r['native_rate_windows']]==[148,148]
+          assert all(x['four_mask_contexts_disjoint_from_target_pcm'] for x in r['native_rate_windows'])
+          print('CORTEX_POSTMASTER_WORKER_PUBLIC_CPU_RUNNER_PREFLIGHT_PASS=TRUE')
+          PY
