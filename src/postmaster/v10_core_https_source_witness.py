@@ -73,8 +73,9 @@ def _verified_heads(journal:NativeV10HttpsSourceJournal,db:sqlite3.Connection)->
 
 def _sealed(journal:NativeV10HttpsSourceJournal,db:sqlite3.Connection)->dict:
     body=_verified_heads(journal,db)
-    if not body["heads"]:
-        raise NativeV10HttpsSourceHeadDenied("cannot pin an empty original HTTPS journal")
+    # The empty original Core is itself a signed genesis state. Without
+    # a pinned ZERO-source checkpoint an older complete rollback could
+    # masquerade as an entirely new installation and bypass the head floor.
     return {
         **body,
         "seal_hmac":journal._drafts._review_hmac(_HEAD_DOMAIN,_bytes(body)),
@@ -89,7 +90,7 @@ def _validate_document(doc:dict)->dict:
         or doc["semantics"]!="original_https_adapter_heads_not_provider_completeness"
         or not _hex(doc["actor_scope_hmac"]) or not _hex(doc["seal_hmac"])
         or type(doc["heads"]) is not list
-        or not 1<=len(doc["heads"])<=2000
+        or not 0<=len(doc["heads"])<=2000
         or any(
             type(row) is not dict
             or set(row)!={"scope_hmac","sequence","source_sha256","receipt_hmac"}
