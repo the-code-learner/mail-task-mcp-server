@@ -46,6 +46,7 @@ CORE_FILE_TOOL_NAME = "v10_core_files"
 # a file only if it was delivered by the native ChatGPT attachment channel
 # for this exact actor/request; the source URL is never a tool parameter.
 NativeFileResolver = Callable[[CoreRequestIdentity, str], OpenAIFile]
+DeleteApproval = Callable[[CoreRequestIdentity, str, str], bool]
 
 
 class CoreMcpFileDispatchDenied(PermissionError):
@@ -74,18 +75,24 @@ class CoreMcpFileStoreV10:
     def __init__(
         self, *, bridge: CoreAccessSessionBridge, store: FileStore,
         resolve_native_attachment: NativeFileResolver,
+        deletion_authorized_by_host: DeleteApproval | None = None,
         explicit_development_opt_in: bool = False,
     ) -> None:
         if (
             not isinstance(bridge, CoreAccessSessionBridge)
             or not isinstance(store, FileStore)
             or not callable(resolve_native_attachment)
+            or (deletion_authorized_by_host is not None
+                and not callable(deletion_authorized_by_host))
             or explicit_development_opt_in is not True
         ):
             raise TypeError("explicit verified Core MCP File Store assembly required")
         self._bridge = bridge
         self._store = store
         self._resolve = resolve_native_attachment
+        # A model's "confirm":true is NOT human approval. Explicit host
+        # authorization and revalidation are mandatory for destructive tools.
+        self._approve_delete = deletion_authorized_by_host
 
     @staticmethod
     def tool_definition() -> dict[str, Any]:
@@ -251,8 +258,16 @@ class CoreMcpFileStoreV10:
                 raise CoreMcpFileDispatchDenied(
                     "delete requires an exact SHA-256 and explicit confirmation"
                 )
+            if self._approve_delete is None:
+                raise CoreMcpFileDispatchDenied(
+                    "Core file deletion requires separate trusted host approval"
+                )
             def authorized_delete_guard():
                 self._assert_same_current_identity(headers, ctx)
+                if self._approve_delete(ctx, fid, sha) is not True:
+                    raise CoreMcpFileDispatchDenied(
+                        "trusted Core file deletion approval unavailable"
+                    )
                 return self._original_session_guard(ctx)
             with self._original_session_guard(ctx):
                 try:
