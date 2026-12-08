@@ -60,7 +60,7 @@ jobs:
           assert 'audit["event"]' in boot
           snapshot=Path('scripts/v10_native_core_private_recovery.py').read_text()
           assert 'def _verify_original_signed_package_backup(' in snapshot
-          assert '_verify_original_signed_package_backup(db,tables)' in snapshot
+          assert '_verify_original_signed_package_backup(db,tables,root)' in snapshot
           assert 'hashlib.sha256(packed[0]).hexdigest()!=package_sha' in snapshot
           assert 'orphan signed package event' in snapshot
           assert '_can_invoke(caller:TrustedCaller,entry:ToolEntry)' in native
