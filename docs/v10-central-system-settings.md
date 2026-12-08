@@ -22,7 +22,7 @@ All **71** environment keys in the preserved v9 Compose YAML are represented in 
 
 Restart-staged settings are exported only as a **new process-environment dictionary** by the dedicated startup_environment method for the eventual trusted v10 Core supervisor. The registry does not mutate os.environ or change live v9 processes; no generic plugin-provided setting is allowed in this restart environment.
 
-Admin updates are bounded and strictly typed; SQLite WAL + BEGIN IMMEDIATE and revision compare-and-swap prevent concurrent lost updates. Each change records an append-only audit row with authenticated actor, key, revision, action and previous/next configuration source. Secrets are not included in the audit.
+Admin updates are bounded and strictly typed; SQLite WAL + BEGIN IMMEDIATE and revision compare-and-swap prevent concurrent lost updates. Each change records an append-only audit row with authenticated actor, key, revision, action, previous/next configuration source and SHA-256 of the canonical nonsecret override. The offline cutover verifier checks revision continuity, last-value digests and current override state; an inconsistent or older candidate audit is rejected rather than silently repaired. SHA-256 detects accidental corruption, **not** deliberate anti-rollback tampering. Secrets and plaintext values are not included in the audit.
 
 ## Secured v10 browser endpoint
 
@@ -46,7 +46,9 @@ Illustrative host bootstrap (NOT a deployment command):
 
 ## File Store limits, concurrency and integrity
 
-The fixed 10 MiB HARD_MAX_BYTES clamp and fixed 1 GiB total-capacity clamp are removed. A new upload computes its maximum from:
+The fixed 10 MiB HARD_MAX_BYTES clamp and fixed 1 GiB total-capacity clamp are removed. New v10 streaming writes read **at most 1 MiB per chunk**, increment the SQLite reservation atomically before accepting each chunk, hash incrementally and commit metadata only after the content-addressed blob is fsynced and verified. Failed, truncated, quota-exceeding or tampered streams remove their reservation and temporary blob. The direct in-band base64 response is separately bounded to 16 MiB; larger files remain accessible through authorized streaming resources. Text reads now validate UTF-8 and SHA-256 incrementally instead of materializing an arbitrarily large file in RAM.
+
+The administrative view reports actual filesystem free bytes and configured logical quota; the displayed next-file maximum is capped by physical disk space and remaining file slots. This is diagnostic, not protection against external filesystem writers racing an upload. A new upload computes its logical maximum from:
 
     used = SUM(stored_files.size_bytes)
     reserved = SUM(file_store_reservations.size_bytes)
@@ -72,6 +74,12 @@ Diagnostics preserve existing keys and add:
 
 MCP save_file, native ChatGPT uploads, WebGUI upload and base64 ingestion share FileStore when created by the v10 Core with the settings instance. HTTPS/proxy multipart, SMTP attachment and transfer tool limits are separate and must not be bypassed silently. File downloads and tracked links retain their individual access policies; **private artifacts must not be exposed through public tracking URLs**.
 
+## Offline v10 configuration admission
+
+The `scripts/v10_settings_preflight.py` verifier is **read-only**, requires an explicit frozen-stage path and never authorizes cutover by itself. It is also invoked by `v10_cutover_audit.py` for fresh and migrated staging. It confirms the settings database is a valid, checkpointed offline snapshot, checks typed immutable/secret boundaries, audit revision continuity and most recent value digests, and refuses unfinished File Store upload reservations, unresolved blob GC or residual temporary uploads. Original v9 File Store databases without v10 reservation tables remain accepted.
+
+This admission intentionally fails closed on unknown plugin settings until the v10 Core can supply independently reviewed plugin manifests and settings schemas. It does not silently drop such settings. Independent configured-store and external Portainer environment checks remain mandatory, especially for custom data paths.
+
 ## Fresh install and v9-to-v10 migration
 
 - Fresh v10 installations create the additive settings registry, with no overrides by default.
@@ -85,6 +93,6 @@ Implemented in this v10 candidate branch: typed durable settings with provenance
 
 The development tests include a real ZIP_STORED archive containing 36 MiB of random bytes, with byte-for-byte recovery, ZIP CRC validation and SHA-256 integrity. A separate POSIX **OS-process**, rather than only thread, concurrency regression now verifies atomic quota admission.
 
-**Not yet proven:** actual production HTTP/proxy 50 MiB upload, a real 36 MiB ZIP end-to-end over HTTPS in the upgraded container, final v10 OCI deployment integration, all restart-staged settings consumers, full migration rehearsals, abrupt-crash reservation recovery, cross-process delete/upload race and complete CI. These must be checked before v10 can be called finished.
+**Not yet proven:** production HTTP/Cloudflare/proxy 50 MiB upload, a 36 MiB ZIP end-to-end through the actual upgraded OCI container and back, the final v10 OCI deployment wiring, every restart-staged setting consumer, full offline backup/restore and rollback rehearsal, power-loss durability under abrupt kernel termination, physical-disk race with external writers, plugin-provided settings schemas at cutover and the full release-level CI. These remain hard gates before v10 is called finished. The in-memory v9 WebGUI multipart handler must not be mistaken for the new native streaming backend until the v10-native HTTP upload endpoint is connected and exercised.
 
 Source: Postmaster 9.8.11-beta.2 File Store configuration feature request, adopted and broadened for v10.
