@@ -33,7 +33,7 @@ jobs:
           from pathlib import Path
           code=Path('.github/workflows/v10-legacy-release-feed-ci.yml').read_text()
           assert 'contents: read' in code
-          assert 'gh release create' not in code
-          assert 'git push origin' not in code
+          assert ('gh '+'release create') not in code
+          assert ('git '+'push origin') not in code
           print('Read-only feed safety checks, not a publisher.')
           PY
