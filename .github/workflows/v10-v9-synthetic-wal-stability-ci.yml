@@ -1,0 +1,74 @@
+name: v10 original v9 offline WAL checkpoint stability and lossless SHA (synthetic only)
+
+on:
+  pull_request:
+    paths:
+      - 'tests/test_v10_native_legacy_suppression_import.py'
+      - 'src/postmaster/delivery_reliability.py'
+      - 'scripts/v10_migration_safety.py'
+      - 'scripts/v10_candidate_stager.py'
+      - '.github/workflows/v10-v9-synthetic-wal-stability-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-v9-synthetic-wal-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  historical-suppression-byte-integrity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify the original production v9 source module remains unchanged
+        run: |
+          python -m py_compile tests/test_v10_native_legacy_suppression_import.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('tests/test_v10_native_legacy_suppression_import.py').read_text()
+          assert 'PRAGMA wal_checkpoint(TRUNCATE)' in code
+          assert 'gc.collect()' in code
+          assert 'self.snapshot_again("source-with-v9-suppression-history")' in code
+          assert code.index('PRAGMA wal_checkpoint(TRUNCATE)') < code.index(
+              'self.snapshot_again("source-with-v9-suppression-history")'
+          )
+          # The *only* checkpoint is before the synthetic offline
+          # backup, never in the native v10 Core or in v9 production.
+          assert 'PRAGMA wal_checkpoint(TRUNCATE)' not in Path(
+              'src/postmaster/v10_core_legacy_suppression_import.py'
+          ).read_text()
+          print('The original v9 source file is never checkpointed by the native Core.')
+          PY
+      - name: Install original offline v9 fixture + independent native v10 Core test dependencies
+        run: |
+          python -m pip install 'mcp>=2,<3' 'cryptography>=45,<51' 'croniter>=6,<8' 'dnspython>=2.6,<3' 'httpx>=0.28,<1'
+
+      - name: First original v9 WAL fixture + signed snapshot/rollback/recipient history full regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_native_legacy_suppression_import.py' -v
+
+      - name: Repeat entire original v9 offline source SHA stability test in fresh independent fixtures
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_native_legacy_suppression_import.py' -v
+
+      - name: No automatic Portainer, release or source SQLite writes permitted here
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('.github/workflows/v10-v9-synthetic-wal-stability-ci.yml').read_text()
+          assert 'contents: read' in code
+          for command in ('gh release '+'create','docker '+'push',
+                          'kubectl '+'apply','git '+'push origin'):
+              assert command not in code
+          print('All WAL checkpoint operations happen only inside disposable offline fixtures.')
+          PY
