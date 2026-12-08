@@ -921,12 +921,22 @@ def _verify_original_signed_package_backup(
         tables_trust={str(x[0]) for x in trust.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
-        if not {"v10_publisher_trust_audit","v10_publisher_historical_keys"}.issubset(
+        # Legacy native v10 private snapshots may predate the new
+        # provenance-only historical table but still preserve the exact
+        # ORIGINAL active public key, its initial trust audit and revision.
+        # Read it as legacy provenance WITHOUT any schema write or grant.
+        # Once the historical table exists, missing rows MUST fail closed:
+        # otherwise deleting a previously witnessed public key could be
+        # disguised as a harmless old schema migration.
+        if not {"v10_publisher_trust_audit","v10_publisher_trust"}.issubset(
             tables_trust
         ):
             raise NativeV10PrivateBackupDenied(
                 "original public publisher signature history not recoverable"
             )
+        old_trust_without_archive=(
+            "v10_publisher_historical_keys" not in tables_trust
+        )
     try:
         for (
             tenant,installation,plugin,artifact_sha,package_sha,package_length,
@@ -1020,12 +1030,22 @@ def _verify_original_signed_package_backup(
             # Revocation must erase CURRENT trust, not rewrite historical
             # Ed25519 provenance. Historical public keys + their original
             # trust events are read-only proof, NEVER activation authority.
-            provenance=trust.execute(
-                """SELECT public_key,allowed_plugins FROM
-                   v10_publisher_historical_keys
-                   WHERE publisher_id=? AND key_id=? AND revision=?""",
-                (publisher,key_id,original_trust_revision),
-            ).fetchone()
+            if old_trust_without_archive:
+                # A revocation deletes this CURRENT row; previously
+                # revoked unsigned-backup history is NEVER reconstructed.
+                provenance=trust.execute(
+                    """SELECT public_key,allowed_plugins FROM
+                       v10_publisher_trust
+                       WHERE publisher_id=? AND key_id=? AND revision=?""",
+                    (publisher,key_id,original_trust_revision),
+                ).fetchone()
+            else:
+                provenance=trust.execute(
+                    """SELECT public_key,allowed_plugins FROM
+                       v10_publisher_historical_keys
+                       WHERE publisher_id=? AND key_id=? AND revision=?""",
+                    (publisher,key_id,original_trust_revision),
+                ).fetchone()
             approved=trust.execute(
                 """SELECT event,publisher_id,key_id,allowed_plugins
                    FROM v10_publisher_trust_audit WHERE id=?""",
