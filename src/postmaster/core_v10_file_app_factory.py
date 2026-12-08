@@ -32,6 +32,9 @@ from .core_v10_asgi_assembly import (
     CoreV10ASGIAssembly, CoreV10SignedBrowserASGI,
 )
 from .file_store import FileStore
+from .core_v10_live_readiness import (
+    CoreV10LiveFileMcpReadiness,CoreV10ReadOnlyIngress,
+)
 from .plugin_access_jwt_v10 import CoreAccessSessionBridge
 from .plugin_signed_wit_access_gateway_v10 import CoreSignedWitAccessGateway
 
@@ -42,6 +45,7 @@ def create_v10_core_files_app(
     file_store:FileStore,
     public_host:str,
     deletion_authorized_by_host:DeleteApproval|None=None,
+    verified_readiness_by_host:CoreV10LiveFileMcpReadiness|None=None,
     explicit_development_opt_in:bool=False,
 ) -> Starlette:
     """Trusted Core startup assembly, one process-local instance per host.
@@ -62,6 +66,18 @@ def create_v10_core_files_app(
         or signed_gateway._files._store is not file_store
         or type(public_host) is not str
         or signed_gateway._host!=public_host
+        or (
+            verified_readiness_by_host is not None
+            and (
+                not isinstance(
+                    verified_readiness_by_host,CoreV10LiveFileMcpReadiness
+                )
+                or verified_readiness_by_host._bridge is not access_bridge
+                or verified_readiness_by_host._gateway is not signed_gateway
+                or verified_readiness_by_host._store is not file_store
+                or verified_readiness_by_host._host!=public_host
+            )
+        )
     ):
         raise TypeError("paired signed original Core JWT, browser and FileStore required")
     native=CoreNativeAttachmentScopeV10(bridge=access_bridge)
@@ -107,21 +123,40 @@ def create_v10_core_files_app(
         mcp_asgi=mcp_subapp,explicit_development_opt_in=True,
     )
 
+    guarded_ingress = (
+        CoreV10ReadOnlyIngress(assembly,verified_readiness_by_host)
+        if verified_readiness_by_host is not None else assembly
+    )
+
     @asynccontextmanager
     async def startup(app:Starlette):
         # The production SDK runs its Streamable HTTP session-manager in
         # an ASGI lifespan. The parent Starlette app owns that lifespan,
         # never the unrelated legacy v9 app/session-manager singleton.
-        async with mcp.session_manager.run():
-            yield
+        if verified_readiness_by_host is not None:
+            receipt=verified_readiness_by_host.start_by_host(app)
+            app.state.v10_core_live_readiness_receipt=receipt
+        try:
+            async with mcp.session_manager.run():
+                yield
+        finally:
+            if verified_readiness_by_host is not None:
+                verified_readiness_by_host.stop_by_host()
+                app.state.v10_core_live_readiness_receipt=None
 
-    app=Starlette(routes=[Mount("/",app=assembly)],lifespan=startup)
+    app=Starlette(routes=[Mount("/",app=guarded_ingress)],lifespan=startup)
+    if verified_readiness_by_host is not None:
+        guarded_ingress.bind_by_host(app)
     # Private in-process host diagnostics only; not exposed as MCP or
     # ASGI routes and never directly serialized to a client response.
     app.state.v10_core_mcp=mcp
     app.state.v10_core_files=core_files
     app.state.v10_native_scope=native
     app.state.v10_signed_browser=browser
+    # Core files-only staging: no fake claims about the other seven
+    # Core/Runner services or a signed production runtime.
+    app.state.v10_live_readiness_policy=verified_readiness_by_host
+    app.state.v10_core_live_readiness_receipt=None
     return app
 
 
