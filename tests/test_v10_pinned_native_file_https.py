@@ -15,6 +15,7 @@ from pathlib import Path
 import socket
 import ssl
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import zipfile
@@ -61,7 +62,8 @@ class RealNativeFilePinnedTlsTests(unittest.TestCase):
         }
         self.verifications=[]
 
-    def _peer(self,host,body=b"verified-bytes",*,status=200,headers=None):
+    def _peer(self,host,body=b"verified-bytes",*,status=200,headers=None,
+              release_response=None):
         folder=self.root/host
         folder.mkdir(exist_ok=True)
         now=datetime.now(timezone.utc)
@@ -113,6 +115,7 @@ class RealNativeFilePinnedTlsTests(unittest.TestCase):
         key.chmod(0o600)
         peer=LocalTlsPeer(
             cert,key,response_status=status,headers=headers,body=body,
+            release_response=release_response,
         )
         self.addCleanup(peer.close)
         return self._test_ca_path,peer
@@ -334,6 +337,45 @@ class RealNativeFilePinnedTlsTests(unittest.TestCase):
         self.assertEqual(
             len(list(self.store.blob_root.glob("[0-9a-f][0-9a-f]/*"))),0,
         )
+
+    def test_absolute_transfer_timeout_interrupts_trickling_tls_peer(self):
+        release=threading.Event()
+        ca,peer=self._peer(
+            self.origin,body=b"no-response-without-hold-release",
+            release_response=release,
+        )
+        self._patch_tls(
+            {"8.8.8.8":peer},{self.origin:"8.8.8.8"},[ca],
+        )
+        try:
+            with self.assertRaises(RemoteFileError):
+                with open_pinned_https_file_v10(
+                    self.source["download_url"],max_transfer_seconds=0.25,
+                ) as response:
+                    response.iter_raw().__next__()
+            self.assertTrue(peer.sent.is_set())
+            self._assert_empty()
+        finally:
+            release.set()
+
+    def test_invalid_budget_refuses_source_before_tls_and_never_ingests(self):
+        for invalid in (0,-1,3601):
+            with self.subTest(invalid=invalid):
+                with mock.patch(
+                    "postmaster.native_file_https_pinned_v10.resolve_records_in_subprocess",
+                    return_value=[dns("8.8.8.8")],
+                ),mock.patch(
+                    "postmaster.plugin_core_pinned_https_v10.socket.create_connection",
+                    side_effect=AssertionError("invalid transfer budget dialed"),
+                ) as dial:
+                    with self.assertRaises(RemoteFileError):
+                        with open_pinned_https_file_v10(
+                            self.source["download_url"],
+                            max_transfer_seconds=invalid,
+                        ):
+                            self.fail("source opened despite invalid budget")
+                dial.assert_not_called()
+        self._assert_empty()
 
     def test_strict_request_target_and_authority_parser(self):
         for url in (
