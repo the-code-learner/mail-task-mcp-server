@@ -260,6 +260,22 @@ class CoreV10LiveOperationalReadiness:
             ) from exc
 
     def _workers_are_fenced(self)->None:
+        # Check actual instance linkage each time; a plugin must not
+        # substitute a different analytics/key/backend object post-start.
+        if (
+            self._scheduled.scheduler is not self._scheduler
+            or self._scheduler.mail_client is not None
+            or self._links.analytics is not self._analytics
+            or self._generic.analytics is not self._analytics
+            or Path(self._scheduler.settings.db_path)!=self._paths["scheduler"]
+            or Path(self._analytics.db_path)!=self._paths["tracking"]
+            or Path(self._mail.db_path)!=self._paths["mail_accounts"]
+            or Path(self._analytics.key_path)!=self._live_keys["tracking"]
+            or Path(self._mail.key_path)!=self._live_keys["mail_accounts"]
+        ):
+            raise CoreV10OperationalReadinessDenied(
+                "real original operational service binding changed"
+            )
         for thread in (self._scheduler._thread,self._scheduled._thread):
             if thread is not None:
                 # A stopped worker that ran earlier in this same candidate
@@ -353,11 +369,17 @@ class CoreV10LiveOperationalReadiness:
                 uri=("file:"+quote(str(staged["mail_accounts"]),safe="/")
                      +"?mode=ro&immutable=1")
                 with closing(sqlite3.connect(uri,uri=True,timeout=3)) as db:
+                    from cryptography.fernet import InvalidToken
                     for (imap,smtp) in db.execute(
                         "SELECT imap_password_enc,smtp_password_enc FROM mail_accounts"
                     ):
                         for ciphertext in (imap,smtp):
-                            self._mail._fernet.decrypt(ciphertext.encode("ascii"))
+                            try:
+                                self._mail._fernet.decrypt(ciphertext.encode("ascii"))
+                            except (InvalidToken,AttributeError) as exc:
+                                raise CoreV10OperationalReadinessDenied(
+                                    "actual in-memory original Fernet runtime changed"
+                                ) from exc
                 for name in _KEY_NAMES:
                     # Only hash protected **private original key bytes into
                     # the non-secret domain root**, never print the key.
