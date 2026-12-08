@@ -15,7 +15,7 @@ import json
 import re
 import sqlite3
 import time
-from typing import Any
+from typing import Any,Callable
 
 from cryptography.fernet import InvalidToken
 from .plugin_permissions_v10 import PermissionBroker
@@ -473,6 +473,7 @@ class NativeV10SuppressionRegistry:
         self,*,account_id:str,evidence:list[dict],
         provider_export_sha256:str,expected_generation:int,
         authorized_operator:str,operator_confirmed:bool,
+        verify_original_grants_in_tx:Callable[[sqlite3.Connection],None]|None=None,
     )->dict:
         """Atomic, bounded, PRIVATE owner-confirmed external export events.
 
@@ -489,6 +490,10 @@ class NativeV10SuppressionRegistry:
             or not re.fullmatch(r"[a-f0-9]{64}",provider_export_sha256)
             or not isinstance(evidence,list)
             or not 1<=len(evidence)<=_MAX_ENTRIES
+            or (
+                verify_original_grants_in_tx is not None
+                and not callable(verify_original_grants_in_tx)
+            )
         ):
             raise NativeV10SuppressionDenied(
                 "provider export requires bounded trusted original owner and exact CAS"
@@ -526,6 +531,12 @@ class NativeV10SuppressionRegistry:
         self._drafts._reader.assert_mail_account_for_draft(account_id)
         with self._broker._lock,self._broker._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Trusted Core HTTPS bridge: original signed installation,
+            # actor session, network ACL and selected grant verified
+            # INSIDE this SAME SQL write transaction. A different
+            # process cannot revoke between preflight and append.
+            if verify_original_grants_in_tx is not None:
+                verify_original_grants_in_tx(db)
             row=self._get_in_tx(db,account_id=account_id)
             old_generation=0 if row is None else row["generation"]
             if old_generation!=expected_generation:
