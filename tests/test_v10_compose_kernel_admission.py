@@ -38,7 +38,8 @@ def valid_kernel()->dict:
         "Config":{
             "User":"10001:10001","Entrypoint":_EXPECTED_ENTRY,
             "ExposedPorts":None,
-            "Env":["PATH=/usr/bin","POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK=1"],
+            "Env":["PATH=/usr/bin","POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK=1",
+                   "POSTMASTER_V10_TEST_COMPOSE_STRICT_DENY=1"],
             "Labels":{
                 "com.docker.compose.project":"pmv10kernel-test",
                 "com.docker.compose.service":SERVICE,
@@ -158,6 +159,17 @@ class ComposeKernelAdmissionTests(unittest.TestCase):
                 container["Config"][key]=bad
                 with self.assertRaises(ComposeKernelDenied):
                     _physical_container(container,project="pmv10kernel-test")
+
+    def test_compose_kernel_requires_actual_strict_denial_and_landlock_optin(self):
+        for required in (
+            "POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK=1",
+            "POSTMASTER_V10_TEST_COMPOSE_STRICT_DENY=1",
+        ):
+            with self.subTest(required=required):
+                doc=valid_kernel()
+                doc["Config"]["Env"].remove(required)
+                with self.assertRaises(ComposeKernelDenied):
+                    _physical_container(doc,project="pmv10kernel-test")
 
     def test_other_project_or_service_cannot_substitute_container_identity(self):
         for name,value in (
