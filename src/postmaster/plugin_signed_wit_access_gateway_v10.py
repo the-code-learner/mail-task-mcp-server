@@ -35,12 +35,15 @@ from .plugin_signed_wit_owner_consent_web_v10 import (
 from .plugin_signed_wit_owner_grant_flow_v10 import CoreSignedWitOwnerGrantFlow
 from .plugin_signed_wasm_package_v10 import VerifiedSignedWasm
 from .plugin_tool_catalog_v10 import TrustedCaller
+from .system_settings_v10 import SystemSettingsV10
+from .webgui_system_settings_v10 import CoreSystemSettingsWSGI
 from .plugin_wit_permission_review_v10 import (
     CoreSignedWitPermissionReviewer,SignedWitPermissionReview,
 )
 
 _ADMIN="/admin/v10/wit"
 _OWNER="/owner/v10/wit"
+_SETTINGS="/admin/v10/settings"
 _IDENTITY_MARKER=object()  # Unforgeable through WSGI HTTP string keys.
 _MAX_RESPONSE=512*1024
 
@@ -53,6 +56,7 @@ class CoreSignedWitAccessGatewayDenied(SurfaceDenied):
 class CoreSignedWitGatewayPaths:
     admin_path:str=_ADMIN
     resource_owner_path:str=_OWNER
+    system_settings_path:str=_SETTINGS
 
 
 class CoreSignedWitAccessGateway:
@@ -92,6 +96,9 @@ class CoreSignedWitAccessGateway:
         explicit_development_opt_in:bool=False,
         selected_inventory:object|None=None,
         owner_assignment_flow:object|None=None,
+        system_settings:SystemSettingsV10|None=None,
+        settings_csrf_host_key:bytes|None=None,
+        file_store_status:Callable[[],dict]|None=None,
     )->None:
         if owner_assignment_flow is not None:
             from .plugin_signed_wit_owner_assignment_v10 import (
@@ -158,6 +165,20 @@ class CoreSignedWitAccessGateway:
                 "explicit opt-in verified Access + original Core signing, "
                 "owner grants, inventories and independent HTTPS CSRF keys required"
             )
+        if (
+            (system_settings is None) != (settings_csrf_host_key is None)
+            or (system_settings is not None and (
+                not isinstance(system_settings,SystemSettingsV10)
+                or type(settings_csrf_host_key) is not bytes
+                or len(settings_csrf_host_key)!=32
+                or hmac.compare_digest(settings_csrf_host_key,admin_csrf_host_key)
+                or hmac.compare_digest(settings_csrf_host_key,owner_csrf_host_key)
+            ))
+            or (file_store_status is not None and (
+                system_settings is None or not callable(file_store_status)
+            ))
+        ):
+            raise TypeError("independent v10 System Settings store and CSRF host key required")
         self._bridge=bridge
         self._authority=bridge._authority
         self._origin=allowed_origin
@@ -179,6 +200,15 @@ class CoreSignedWitAccessGateway:
             trusted_signed_plans=trusted_signed_plans,
             allowed_origin=allowed_origin,
             csrf_host_key=owner_csrf_host_key,
+        )
+        self._settings=(
+            CoreSystemSettingsWSGI(
+                store=system_settings,admin_flow=admin_flow,
+                trusted_identity=self._admin_identity,
+                allowed_origin=allowed_origin,
+                csrf_host_key=settings_csrf_host_key,
+                file_store_status=file_store_status,
+            ) if system_settings is not None else None
         )
 
     @staticmethod
@@ -252,6 +282,8 @@ class CoreSignedWitAccessGateway:
             return "admin"
         if path==_OWNER or path.startswith(_OWNER+"/"):
             return "owner"
+        if path==_SETTINGS:
+            return "settings"
         return None
 
     @staticmethod
@@ -281,6 +313,10 @@ class CoreSignedWitAccessGateway:
             return self._simple(
                 start_response,"404 Not Found","Page not found",
             )
+        if route=="settings" and self._settings is None:
+            return self._simple(
+                start_response,"404 Not Found","Page not found",
+            )
         try:
             token,original=self._authenticate(environ)
         except CoreSignedWitAccessGatewayDenied:
@@ -292,7 +328,10 @@ class CoreSignedWitAccessGateway:
         # request can alter the identity while the Core handler executes.
         protected=dict(environ)
         protected[_IDENTITY_MARKER]=original
-        application=self._admin if route=="admin" else self._owner
+        application=(
+            self._admin if route=="admin" else
+            self._owner if route=="owner" else self._settings
+        )
         captured=[]
         def hold_response(status,headers,exc_info=None):
             if captured or type(status) is not str or type(headers) is not list:
