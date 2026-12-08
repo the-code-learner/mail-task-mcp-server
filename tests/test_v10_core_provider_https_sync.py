@@ -605,7 +605,7 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
         self.assertTrue(receipt[
             "encrypted_original_https_source_pages_committed_atomically"
         ])
-        self.assertFalse(receipt["external_source_head_pinned"])
+        self.assertTrue(receipt["external_source_head_pinned"])
         self.assertEqual(self.bridge._source_journal.verify_by_host()[
             "sources_verified"
         ],1)
