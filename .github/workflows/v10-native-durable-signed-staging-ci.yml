@@ -8,6 +8,8 @@ on:
       - 'src/postmaster/v10_core_signed_plugin_recovery.py'
       - 'src/postmaster/plugin_signed_package_journal_v10.py'
       - 'scripts/v10_native_core_private_recovery.py'
+      - 'scripts/v10_signed_archive_offline_proof.py'
+      - 'tests/test_v10_signed_archive_offline_proof.py'
       - 'src/postmaster/plugin_durable_publisher_trust_v10.py'
       - 'tests/test_v10_native_signed_package_staging.py'
       - 'tests/test_v10_durable_signed_plugin_lifecycle.py'
@@ -58,7 +60,7 @@ jobs:
           assert 'audit["event"]' in boot
           snapshot=Path('scripts/v10_native_core_private_recovery.py').read_text()
           assert 'def _verify_original_signed_package_backup(' in snapshot
-          assert '_verify_original_signed_package_backup(db,tables)' in snapshot
+          assert '_verify_original_signed_package_backup(db,tables,root)' in snapshot
           assert 'hashlib.sha256(packed[0]).hexdigest()!=package_sha' in snapshot
           assert 'orphan signed package event' in snapshot
           assert '_can_invoke(caller:TrustedCaller,entry:ToolEntry)' in native
@@ -74,6 +76,9 @@ jobs:
           assert 'COPY src/postmaster/runtime.py' not in image
           print('The original Core native signed journal cannot execute, activate or grant.')
           PY
+      - name: Offline original signed ZIP independent Ed25519 and WIT contract negative tests
+        run: python -m unittest discover -s tests -p 'test_v10_signed_archive_offline_proof.py' -v
+
       - name: Real private native Core signed stage, reboot, copy-restore, pinned trust, tamper, revoke/retrust, CAS and tenant collision
         run: python -m unittest discover -s tests -p 'test_v10_native_signed_package_staging.py' -v
 

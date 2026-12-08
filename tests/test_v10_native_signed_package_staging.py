@@ -65,9 +65,10 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
             principal_id=self.caller.principal_id,
         )
         self.core=NativeV10Core(settings=self.settings)
-        trusted=self.root/"separate-private-publisher-roots"
-        trusted.mkdir(mode=0o700)
-        self.trust_file=trusted/"public-trust.sqlite"
+        # Original durable public signer approval must travel in the SAME
+        # Core-private copy-first snapshot as original signed ZIP bytes.
+        trusted=security
+        self.trust_file=trusted/"publisher-trust.sqlite"
         self.trust=DurablePublisherTrustStore(self.trust_file)
         self.private=Ed25519PrivateKey.generate()
         self.pub=self.private.public_key().public_bytes(
@@ -326,20 +327,199 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
         self.assertEqual(self.core.status()["signed_candidate_staged_unactivated_count"],0)
         self.assert_no_guest_authority(self.core)
 
+    def test_original_core_refuses_nonrecoverable_external_public_publisher_root(self):
+        external=self.root/"separate-external-key-store"
+        external.mkdir(mode=0o700)
+        key=DurablePublisherTrustStore(external/"publisher-trust.sqlite")
+        key.trust_by_host(
+            publisher_id=PUBLISHER,public_key=self.pub,
+            allowed_plugins=(PLUGIN,),
+            authorized_actor=self.caller.principal_id,user_confirmed=True,
+        )
+        with self.assertRaises(NativeV10SignedStagingDenied):
+            self.stage(verifier=CoreSignedWasmPackageVerifier(trust=key))
+        # Host-only PREVIEW may still use independent pinned public roots,
+        # but durable ZIP stage may not create orphaned provenance.
+        with sqlite3.connect(self.db) as db:
+            count=db.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name='v10_signed_packages'"
+            ).fetchone()[0]
+        self.assertEqual(count,0)
+
+    def test_revoked_publisher_retains_original_public_signature_evidence_in_private_backup(self):
+        self.stage()
+        self.trust.revoke_by_host(
+            publisher_id=PUBLISHER,key_id=self.key_id,
+            authorized_actor=self.caller.principal_id,user_confirmed=True,
+        )
+        with self.assertRaises(NativeV10SignedStagingDenied):
+            self.reinspect()
+        # A revoked publisher is NEVER trusted for new runtime execution,
+        # but the historic public key+original approval+signed bytes survive.
+        backup=self.root/"revoked-original-publisher-private-backup"
+        pin=create_private_snapshot(
+            source_core=self.db.parent,destination=backup,
+            stopped_confirmed=True,
+        )["manifest_sha256"]
+        self.assertTrue(verify_private_snapshot(
+            backup,pinned_manifest_sha256=pin,
+        )["ok"])
+        self.assertTrue(
+            restore_private_core_copy(
+                snapshot=backup,pinned_manifest_sha256=pin,
+                destination=self.root/"revoked-original-public-root-restored",
+            )["ok"]
+        )
+        restored=self.root/"revoked-original-public-root-restored"
+        with sqlite3.connect(restored/"publisher-trust.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_publisher_trust"
+            ).fetchone()[0],0)
+            history=db.execute(
+                "SELECT public_key,revision FROM v10_publisher_historical_keys"
+            ).fetchall()
+            self.assertEqual(len(history),1)
+            self.assertEqual(history[0][0],self.pub)
+        copied=NativeV10Core(
+            settings=replace(self.settings,broker_db=restored/"authority.sqlite"),
+        )
+        self.assertEqual(copied.status()["signed_candidate_staged_unactivated_count"],1)
+        with self.assertRaises(NativeV10SignedStagingDenied):
+            copied.reinspect_staged_signed_candidate_by_host(
+                installation_id=INSTALL,expected_package_sha256=self.pin,
+                verifier=CoreSignedWasmPackageVerifier(
+                    trust=DurablePublisherTrustStore(
+                        restored/"publisher-trust.sqlite",
+                    ),
+                ),
+                actor=self.caller,host_authenticated=True,
+                host_is_administrator=True,user_confirmed=True,
+            )
+        self.assert_no_guest_authority(self.core)
+
+    def test_rehashing_tampered_zip_and_original_sql_audit_cannot_forge_ed25519(self):
+        self.stage()
+        altered=signed_bundle(
+            self.private,self.component,
+            other_signature=b"X"*64,
+        )
+        altered_sha=hashlib.sha256(altered).hexdigest()
+        # Simulate compromised original Core private DB that rewrites
+        # BOTH raw ZIP and its persisted SQL SHA and last audit SHA.
+        # Old backup checked only these matching internal hashes;
+        # new offline independent Ed25519 verification MUST reject.
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "UPDATE v10_signed_packages "
+                "SET package_bytes=?,package_sha256=? WHERE installation_id=?",
+                (altered,altered_sha,INSTALL),
+            )
+            db.execute(
+                "UPDATE v10_signed_package_audit "
+                "SET package_sha256=? WHERE installation_id=?",
+                (altered_sha,INSTALL),
+            )
+        snapshot=self.root/"forged-matching-hashes-original-snapshot"
+        with self.assertRaises(NativeV10PrivateBackupDenied):
+            create_private_snapshot(
+                source_core=self.db.parent,destination=snapshot,
+                stopped_confirmed=True,
+            )
+        self.assertFalse(snapshot.exists())
+
+    def test_signed_valid_signature_but_changed_wit_declared_capabilities_denied_in_snapshot(self):
+        self.stage()
+        bad=signed_bundle(
+            self.private,self.component,
+            manifest_changes={"requested_capabilities":["contacts.list_full"]},
+        )
+        altered_sha=hashlib.sha256(bad).hexdigest()
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "UPDATE v10_signed_packages "
+                "SET package_bytes=?,package_sha256=? WHERE installation_id=?",
+                (bad,altered_sha,INSTALL),
+            )
+            db.execute(
+                "UPDATE v10_signed_package_audit "
+                "SET package_sha256=? WHERE installation_id=?",
+                (altered_sha,INSTALL),
+            )
+        with self.assertRaises(NativeV10PrivateBackupDenied):
+            create_private_snapshot(
+                source_core=self.db.parent,
+                destination=self.root/"valid-signature-but-invalid-WIT",
+                stopped_confirmed=True,
+            )
+
+    def test_previous_v10_snapshot_current_approved_pub_without_history_is_read_only_verified(self):
+        # A previous *valid* v10 private state might contain a publisher
+        # root and exact trust audit but no newer historical-key table.
+        # The offline copy/restore must preserve those original bytes and
+        # verify the original Ed25519 without creating any new table in
+        # its source. Newly opened restored Core may backfill the old root.
+        self.stage()
+        with sqlite3.connect(self.trust_file) as db:
+            db.execute("DROP TABLE v10_publisher_historical_keys")
+        before=self.db_rows()
+        backup=self.root/"prior-native-core-public-trust-snapshot"
+        pin=create_private_snapshot(
+            source_core=self.db.parent,destination=backup,
+            stopped_confirmed=True,
+        )["manifest_sha256"]
+        self.assertTrue(verify_private_snapshot(
+            backup,pinned_manifest_sha256=pin,
+        )["ok"])
+        self.assertEqual(self.db_rows(),before)
+        with sqlite3.connect(self.trust_file) as db:
+            self.assertIsNone(db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='v10_publisher_historical_keys'"
+            ).fetchone())
+        restored=self.root/"prior-native-core-public-trust-restored"
+        self.assertTrue(restore_private_core_copy(
+            snapshot=backup,pinned_manifest_sha256=pin,
+            destination=restored,
+        )["ok"])
+        recovered=NativeV10Core(
+            settings=replace(self.settings,broker_db=restored/"authority.sqlite"),
+        )
+        verifier=CoreSignedWasmPackageVerifier(
+            trust=DurablePublisherTrustStore(restored/"publisher-trust.sqlite"),
+        )
+        self.assertTrue(recovered.reinspect_staged_signed_candidate_by_host(
+            installation_id=INSTALL,expected_package_sha256=self.pin,
+            verifier=verifier,actor=self.caller,
+            host_authenticated=True,host_is_administrator=True,
+            user_confirmed=True,
+        )["signed_package_reverified_after_restart"])
+        with sqlite3.connect(restored/"publisher-trust.sqlite") as db:
+            historical=db.execute(
+                "SELECT public_key FROM v10_publisher_historical_keys",
+            ).fetchone()
+            self.assertEqual(historical[0],self.pub)
+        self.assertEqual(self.db_rows(),before)
+
+    def test_erased_original_publisher_history_denies_backup_without_losing_source(self):
+        self.stage()
+        with sqlite3.connect(self.trust_file) as db:
+            db.execute("DELETE FROM v10_publisher_historical_keys")
+        original=self.db_rows()
+        target=self.root/"missing-original-signer-history"
+        with self.assertRaises(NativeV10PrivateBackupDenied):
+            create_private_snapshot(
+                source_core=self.db.parent,destination=target,
+                stopped_confirmed=True,
+            )
+        self.assertFalse(target.exists())
+        self.assertEqual(self.db_rows(),original)
+
     def test_signed_staging_survives_full_pinned_original_core_copy_restore(self):
         # The durable public publisher root must live inside the original
         # Core's private snapshot scope to avoid losing the trust revision
         # when moving from one nonroot v10 host volume to another.
-        bundled_trust=DurablePublisherTrustStore(
-            self.db.parent/"publisher-trust.sqlite",
+        verifier=CoreSignedWasmPackageVerifier(
+            trust=DurablePublisherTrustStore(self.trust_file),
         )
-        bundled_trust.trust_by_host(
-            publisher_id=PUBLISHER,public_key=self.pub,
-            allowed_plugins=(PLUGIN,),
-            authorized_actor=self.caller.principal_id,
-            user_confirmed=True,
-        )
-        verifier=CoreSignedWasmPackageVerifier(trust=bundled_trust)
         self.stage(verifier=verifier)
         source_rows=self.db_rows()
         backup=self.root/"private-original-core-signed-backup"

@@ -19,6 +19,8 @@ on:
       - 'tests/test_v10_native_signed_candidate_review.py'
       - 'src/postmaster/plugin_signed_wasm_package_v10.py'
       - 'src/postmaster/plugin_durable_publisher_trust_v10.py'
+      - 'scripts/v10_signed_archive_offline_proof.py'
+      - 'tests/test_v10_signed_archive_offline_proof.py'
       - 'tests/test_v10_native_signed_plugin_recovery.py'
       - 'src/postmaster/v10_core_migrated_read.py'
       - 'src/postmaster/v10_core_mail_drafts.py'

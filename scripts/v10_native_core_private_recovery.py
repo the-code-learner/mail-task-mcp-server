@@ -36,6 +36,9 @@ from v10_migration_safety import (
     _xattr_inventory,_logical_source_invariant,_backup_sqlite,
     _copy_user_xattrs,
 )
+from v10_signed_archive_offline_proof import (
+    OfflineSignedArchiveDenied,verify_signed_archive_offline,
+)
 
 _MANIFEST="postmaster-v10-private-core-snapshot.json"
 _FORMAT=1
@@ -853,7 +856,7 @@ def _exact_fingerprint(root:Path)->tuple:
 
 
 def _verify_original_signed_package_backup(
-    db:sqlite3.Connection,tables:set[str],
+    db:sqlite3.Connection,tables:set[str],root:Path,
 )->int:
     """Independent stopped-Core archive SHA/audit proof across ALL projects.
 
@@ -874,7 +877,8 @@ def _verify_original_signed_package_backup(
     rows=db.execute(
         """SELECT tenant_id,installation_id,plugin_id,artifact_sha256,
                   package_sha256,LENGTH(package_bytes),
-                  generation,revision,status
+                  generation,revision,status,publisher_id,publisher_key_id,
+                  publisher_trust_revision,plugin_version
            FROM v10_signed_packages ORDER BY tenant_id,installation_id
            LIMIT 4097"""
     ).fetchall()
@@ -886,94 +890,201 @@ def _verify_original_signed_package_backup(
         )
     per_tenant={}
     globally_reserved=set()
-    for (
-        tenant,installation,plugin,artifact_sha,package_sha,package_length,
-        generation,revision,status,
-    ) in rows:
-        per_tenant[tenant]=per_tenant.get(tenant,0)+1
+    trust=None
+    if rows:
+        # EXACT owner-private public root file travels inside the same
+        # Core-native private copy-first snapshot as original signed
+        # archives. Never trust a ZIP-supplied key or open a remote URL.
+        trust_path=root/"publisher-trust.sqlite"
+        if trust_path.is_symlink() or not trust_path.is_file():
+            raise NativeV10PrivateBackupDenied(
+                "signed Core archive lacks private publisher proof in snapshot"
+            )
+        details=trust_path.lstat()
         if (
-            not isinstance(tenant,str) or not tenant
-            or per_tenant[tenant]>64
-            or not isinstance(installation,str) or not installation
-            or installation in globally_reserved
-            or not isinstance(plugin,str) or not plugin
-            or not isinstance(artifact_sha,str) or len(artifact_sha)!=64
-            or not isinstance(package_sha,str) or len(package_sha)!=64
-            or type(package_length) is not int
-            or not 1<=package_length<=8*1024*1024
-            or type(generation) is not int or generation<=0
-            or type(revision) is not int or revision<=0
-            or status not in ("staged","failed","active","disabled")
+            details.st_uid!=os.geteuid()
+            or stat.S_IMODE(details.st_mode)&0o077
+            or details.st_nlink!=1
         ):
             raise NativeV10PrivateBackupDenied(
-                "original signed package state cannot be losslessly preserved"
+                "private historical publisher roots have insecure owner or access"
             )
-        globally_reserved.add(installation)
-        packed=db.execute(
-            """SELECT package_bytes FROM v10_signed_packages
-               WHERE tenant_id=? AND installation_id=?""",
-            (tenant,installation),
-        ).fetchone()
-        if (
-            packed is None or type(packed[0]) is not bytes
-            or len(packed[0])!=package_length
-            or hashlib.sha256(packed[0]).hexdigest()!=package_sha
+        trust=sqlite3.connect(
+            "file:"+quote(str(trust_path),safe="/")+"?mode=ro",
+            uri=True,timeout=5,
+        )
+        trust.execute("PRAGMA query_only=ON")
+        if trust.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
+            raise NativeV10PrivateBackupDenied(
+                "original Ed25519 public publisher trust database inconsistent"
+            )
+        tables_trust={str(x[0]) for x in trust.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        # Legacy native v10 private snapshots may predate the new
+        # provenance-only historical table but still preserve the exact
+        # ORIGINAL active public key, its initial trust audit and revision.
+        # Read it as legacy provenance WITHOUT any schema write or grant.
+        # Once the historical table exists, missing rows MUST fail closed:
+        # otherwise deleting a previously witnessed public key could be
+        # disguised as a harmless old schema migration.
+        if not {"v10_publisher_trust_audit","v10_publisher_trust"}.issubset(
+            tables_trust
         ):
             raise NativeV10PrivateBackupDenied(
-                "signed Core private package archive SHA proof unavailable"
+                "original public publisher signature history not recoverable"
             )
-        audit=db.execute(
-            """SELECT tenant_id,installation_id,plugin_id,
-                      artifact_sha256,package_sha256,generation,event
-               FROM v10_signed_package_audit
-               WHERE tenant_id=? AND installation_id=?
-               ORDER BY id DESC LIMIT 1""",
-            (tenant,installation),
-        ).fetchone()
-        if (
-            audit is None or audit[:6] != (
-                tenant,installation,plugin,artifact_sha,package_sha,generation,
-            )
-        ):
-            raise NativeV10PrivateBackupDenied(
-                "signed Core private package original audit missing or mismatched"
-            )
-        event=audit[6]
-        identity=db.execute(
-            """SELECT tenant_id,plugin_id,artifact_sha256,generation,enabled
-               FROM v10_plugin_installations
-               WHERE installation_id=?""",
-            (installation,),
-        ).fetchone()
-        if status=="staged":
+        old_trust_without_archive=(
+            "v10_publisher_historical_keys" not in tables_trust
+        )
+    try:
+        for (
+            tenant,installation,plugin,artifact_sha,package_sha,package_length,
+            generation,revision,status,publisher,key_id,original_trust_revision,
+            plugin_version,
+        ) in rows:
+            per_tenant[tenant]=per_tenant.get(tenant,0)+1
             if (
-                event!="stage" or generation!=1 or revision!=1
-                or identity is not None
+                not isinstance(tenant,str) or not tenant
+                or per_tenant[tenant]>64
+                or not isinstance(installation,str) or not installation
+                or installation in globally_reserved
+                or not isinstance(plugin,str) or not plugin
+                or not isinstance(artifact_sha,str) or len(artifact_sha)!=64
+                or not isinstance(package_sha,str) or len(package_sha)!=64
+                or type(package_length) is not int
+                or not 1<=package_length<=8*1024*1024
+                or type(generation) is not int or generation<=0
+                or type(revision) is not int or revision<=0
+                or status not in ("staged","failed","active","disabled")
             ):
                 raise NativeV10PrivateBackupDenied(
-                    "staged signed Core package cannot be preactivated"
+                    "original signed package state cannot be losslessly preserved"
                 )
-        elif status=="failed":
-            if event!="failed" or (identity is not None and identity[4]==1):
-                raise NativeV10PrivateBackupDenied(
-                    "failed signed Core package retains active installation"
-                )
-        elif status=="active":
+            globally_reserved.add(installation)
+            packed=db.execute(
+                """SELECT package_bytes FROM v10_signed_packages
+                   WHERE tenant_id=? AND installation_id=?""",
+                (tenant,installation),
+            ).fetchone()
             if (
-                event!="promote" or identity!=(
-                    tenant,plugin,artifact_sha,generation,1,
+                packed is None or type(packed[0]) is not bytes
+                or len(packed[0])!=package_length
+                or hashlib.sha256(packed[0]).hexdigest()!=package_sha
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "signed Core private package archive SHA proof unavailable"
+                )
+            audit=db.execute(
+                """SELECT tenant_id,installation_id,plugin_id,
+                          artifact_sha256,package_sha256,generation,event
+                   FROM v10_signed_package_audit
+                   WHERE tenant_id=? AND installation_id=?
+                   ORDER BY id DESC LIMIT 1""",
+                (tenant,installation),
+            ).fetchone()
+            if (
+                audit is None or audit[:6] != (
+                    tenant,installation,plugin,artifact_sha,package_sha,generation,
                 )
             ):
                 raise NativeV10PrivateBackupDenied(
-                    "active package missing exact original Core installation"
+                    "signed Core private package original audit missing or mismatched"
                 )
-        elif (
-            event!="worker_failed"
-            or identity is not None and identity[4]==1
-        ):
-            raise NativeV10PrivateBackupDenied(
-                "disabled package cannot retain enabled Core installation"
-            )
+            event=audit[6]
+            identity=db.execute(
+                """SELECT tenant_id,plugin_id,artifact_sha256,generation,enabled
+                   FROM v10_plugin_installations
+                   WHERE installation_id=?""",
+                (installation,),
+            ).fetchone()
+            if status=="staged":
+                if (
+                    event!="stage" or generation!=1 or revision!=1
+                    or identity is not None
+                ):
+                    raise NativeV10PrivateBackupDenied(
+                        "staged signed Core package cannot be preactivated"
+                    )
+            elif status=="failed":
+                if event!="failed" or (identity is not None and identity[4]==1):
+                    raise NativeV10PrivateBackupDenied(
+                        "failed signed Core package retains active installation"
+                    )
+            elif status=="active":
+                if (
+                    event!="promote" or identity!=(
+                        tenant,plugin,artifact_sha,generation,1,
+                    )
+                ):
+                    raise NativeV10PrivateBackupDenied(
+                        "active package missing exact original Core installation"
+                    )
+            elif (
+                event!="worker_failed"
+                or identity is not None and identity[4]==1
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "disabled package cannot retain enabled Core installation"
+                )
+            # Revocation must erase CURRENT trust, not rewrite historical
+            # Ed25519 provenance. Historical public keys + their original
+            # trust events are read-only proof, NEVER activation authority.
+            if old_trust_without_archive:
+                # A revocation deletes this CURRENT row; previously
+                # revoked unsigned-backup history is NEVER reconstructed.
+                provenance=trust.execute(
+                    """SELECT public_key,allowed_plugins FROM
+                       v10_publisher_trust
+                       WHERE publisher_id=? AND key_id=? AND revision=?""",
+                    (publisher,key_id,original_trust_revision),
+                ).fetchone()
+            else:
+                provenance=trust.execute(
+                    """SELECT public_key,allowed_plugins FROM
+                       v10_publisher_historical_keys
+                       WHERE publisher_id=? AND key_id=? AND revision=?""",
+                    (publisher,key_id,original_trust_revision),
+                ).fetchone()
+            approved=trust.execute(
+                """SELECT event,publisher_id,key_id,allowed_plugins
+                   FROM v10_publisher_trust_audit WHERE id=?""",
+                (original_trust_revision,),
+            ).fetchone()
+            if (
+                provenance is None or approved is None
+                or approved[:3]!=("trust",publisher,key_id)
+                or provenance[1]!=approved[3]
+                or type(provenance[0]) is not bytes
+                or hashlib.sha256(provenance[0]).hexdigest()!=key_id
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "original signed publisher historical public proof missing"
+                )
+            try:
+                permitted=json.loads(provenance[1])
+                if (
+                    type(permitted) is not list
+                    or plugin not in permitted
+                    or permitted!=sorted(set(permitted))
+                    or json.dumps(
+                        permitted,separators=(",",":"),ensure_ascii=True,
+                    )!=provenance[1]
+                ):
+                    raise ValueError("signed publisher original plugin allowlist invalid")
+                verify_signed_archive_offline(
+                    packed[0],installation_id=installation,plugin_id=plugin,
+                    plugin_version=plugin_version,publisher_id=publisher,
+                    publisher_key_id=key_id,artifact_sha256=artifact_sha,
+                    package_sha256=package_sha,public_key=provenance[0],
+                )
+            except (OfflineSignedArchiveDenied,ValueError,TypeError) as exc:
+                raise NativeV10PrivateBackupDenied(
+                    "original signed Core ZIP provenance or WIT metadata invalid"
+                ) from exc
+    finally:
+        if trust is not None:
+            trust.close()
     # If the package row vanished while its original audit remained,
     # neither a restored file nor a new manifest may falsely attest
     # that the signed history is complete.
@@ -1041,7 +1152,7 @@ def _complete_native_state(root:Path)->dict:
             # Verify the *entire* original signed package journal in the
             # private copy before declaring an offline snapshot usable.
             # A staged plugin is never approval or execution authority.
-            _verify_original_signed_package_backup(db,tables)
+            _verify_original_signed_package_backup(db,tables,root)
             records=[]
             if "v10_core_mail_drafts" in tables:
                 records=db.execute(

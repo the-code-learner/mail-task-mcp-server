@@ -93,6 +93,31 @@ class NativeV10SignedPackageStaging:
             authority=authority,verifier=verifier,
         )
 
+    def _require_recoverable_original_public_trust(
+        self, verifier:CoreSignedWasmPackageVerifier,
+    )->None:
+        """Never stage an archive whose publisher root can be lost on restore.
+
+        Host-only preview may inspect a separately pinned public key, but
+        durable staging requires the reviewed root+revocation+public
+        historical archive to be included in the SAME original Core
+        copy-first private snapshot as its signed package bytes.
+        """
+        if (
+            not isinstance(verifier,CoreSignedWasmPackageVerifier)
+            or type(verifier.trust) is not DurablePublisherTrustStore
+        ):
+            raise NativeV10SignedStagingDenied(
+                "durable original Core publisher root required"
+            )
+        # Both paths originate in the exact original Core configuration;
+        # no signed guest supplies either one.
+        expected=self._authority._broker._path.parent/"publisher-trust.sqlite"
+        if verifier.trust._dbpath!=expected:
+            raise NativeV10SignedStagingDenied(
+                "signed publisher root must be protected by original Core snapshot"
+            )
+
     def _capacity(self)->None:
         # Keep the native boot's later read-only SHA audit bounded.
         # This is NOT a cleanup API and NEVER deletes old failed stages.
@@ -121,6 +146,7 @@ class NativeV10SignedPackageStaging:
             host_is_administrator=host_is_administrator,
             user_confirmed=user_confirmed,
         )
+        self._require_recoverable_original_public_trust(verifier)
         try:
             preview=self._reviewer.inspect_by_host(
                 package=package,installation_id=installation_id,
@@ -196,6 +222,7 @@ class NativeV10SignedPackageStaging:
             raise NativeV10SignedStagingDenied(
                 "exact original host package identity required"
             )
+        self._require_recoverable_original_public_trust(verifier)
         try:
             journal=self._journal(authority=self._authority,verifier=verifier)
             record,package=journal._record(

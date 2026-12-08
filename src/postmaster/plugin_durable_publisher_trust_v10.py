@@ -4,7 +4,10 @@ The Ed25519 public key, its approved plugin allowlist and every trust/revoke
 event persist across Core process restarts. Every verification consults the DB:
 revocation in another process invalidates even a cached original _PublisherTrust
 snapshot, including after an attacker re-trusts the exact same public key.
-Private signing keys are NEVER stored. No automatic trust on bundle upload.
+Private signing keys are NEVER stored. Old public key bytes are retained as
+PROVENANCE-ONLY history across revoke/retrust; historical roots can never be
+used by the live package verifier or become implicit authorization.
+No automatic trust on bundle upload.
 
 This open-source draft is an opt-in Core host service, not a live WebGUI/MCP
 endpoint. OS owner-only file permissions complement, not replace, SQLite.
@@ -51,6 +54,14 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
             ):
                 raise SignedWasmPackageDenied("unsafe existing publisher trust DB file")
         with self._lock, self._db() as db:
+            # One-time upgrade only: backfill from an original approved
+            # active root WHEN the historical schema is introduced. If
+            # an already-existing archive row is later deleted/tampered,
+            # reopening this trust store must NEVER silently repair it.
+            had_historical_table=db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='v10_publisher_historical_keys'"
+            ).fetchone() is not None
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS v10_publisher_trust (
                     publisher_id TEXT NOT NULL,
@@ -69,7 +80,36 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
                     allowed_plugins TEXT NOT NULL,
                     created_at INTEGER NOT NULL
                 );
+                -- ARCHIVAL PUBLIC KEY, never a publisher authority. A
+                -- revoked root is deleted from v10_publisher_trust, but
+                -- its old Ed25519 signatures still need offline proof.
+                CREATE TABLE IF NOT EXISTS v10_publisher_historical_keys (
+                    publisher_id TEXT NOT NULL,
+                    key_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL CHECK(revision>0),
+                    public_key BLOB NOT NULL CHECK(length(public_key)=32),
+                    allowed_plugins TEXT NOT NULL,
+                    PRIMARY KEY (publisher_id,key_id,revision)
+                );
             """)
+            if not had_historical_table:
+                # Only first schema upgrade backfills audited, active old
+                # public keys. Future missing historical rows fail closed.
+                db.execute(
+                    """INSERT OR IGNORE INTO v10_publisher_historical_keys
+                       (publisher_id,key_id,revision,public_key,allowed_plugins)
+                       SELECT t.publisher_id,t.key_id,t.revision,
+                              t.public_key,t.allowed_plugins
+                         FROM v10_publisher_trust t
+                        WHERE EXISTS (
+                           SELECT 1 FROM v10_publisher_trust_audit a
+                            WHERE a.id=t.revision
+                              AND a.publisher_id=t.publisher_id
+                              AND a.key_id=t.key_id
+                              AND a.event='trust'
+                              AND a.allowed_plugins=t.allowed_plugins
+                        )"""
+                )
         os.chmod(self._dbpath, 0o600)
 
     def _db(self) -> sqlite3.Connection:
@@ -133,6 +173,15 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
                        VALUES (?,?,?,?,?)""",
                     (publisher_id,key_id,public_key,allowed_json,cur.lastrowid),
                 )
+                # Public provenance material is separately immutable by
+                # normal host APIs, even if this signer is later revoked.
+                # Reading historical roots NEVER returns a trusted _root.
+                db.execute(
+                    """INSERT INTO v10_publisher_historical_keys
+                       (publisher_id,key_id,revision,public_key,allowed_plugins)
+                       VALUES (?,?,?,?,?)""",
+                    (publisher_id,key_id,cur.lastrowid,public_key,allowed_json),
+                )
                 db.commit()
             except Exception:
                 db.rollback()
@@ -184,10 +233,49 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
             if row is None:
                 self._trusted.pop((publisher,key_id),None)
                 raise SignedWasmPackageDenied("publisher root revoked or untrusted")
+            # Current trust is allowed ONLY when all ORIGINAL host approval
+            # evidence agrees with the exact current public key and revision.
+            # A matching forged/rewritten package SHA is no replacement
+            # for Ed25519 key pinning or the first host consent event.
+            historical=db.execute(
+                """SELECT public_key,allowed_plugins FROM
+                   v10_publisher_historical_keys
+                   WHERE publisher_id=? AND key_id=? AND revision=?""",
+                (publisher,key_id,row["revision"]),
+            ).fetchone()
+            proof=db.execute(
+                """SELECT publisher_id,key_id,event,allowed_plugins
+                   FROM v10_publisher_trust_audit WHERE id=?""",
+                (row["revision"],),
+            ).fetchone()
             try:
-                allowed = tuple(json.loads(row["allowed_plugins"]))
+                decoded=json.loads(row["allowed_plugins"])
+                allowed=tuple(decoded)
+                if (
+                    type(decoded) is not list
+                    or not 1<=len(decoded)<=32
+                    or any(type(x) is not str or not PLUGIN_RE.fullmatch(x) for x in decoded)
+                    or decoded!=sorted(set(decoded))
+                    or json.dumps(
+                        decoded,separators=(",",":"),ensure_ascii=True,
+                    )!=row["allowed_plugins"]
+                    or type(row["public_key"]) is not bytes
+                    or len(row["public_key"])!=32
+                    or hashlib.sha256(row["public_key"]).hexdigest()!=key_id
+                    or type(row["revision"]) is not int or row["revision"]<1
+                    or historical is None
+                    or historical["public_key"]!=row["public_key"]
+                    or historical["allowed_plugins"]!=row["allowed_plugins"]
+                    or proof is None
+                    or tuple(proof)!=(publisher,key_id,"trust",row["allowed_plugins"])
+                ):
+                    raise SignedWasmPackageDenied(
+                        "original Core publisher approval history does not match live trust"
+                    )
             except (ValueError,TypeError) as exc:
-                raise SignedWasmPackageDenied("corrupted durable publisher allowlist") from exc
+                raise SignedWasmPackageDenied(
+                    "corrupted durable publisher allowlist or public key"
+                ) from exc
             if plugin not in allowed:
                 raise SignedWasmPackageDenied("publisher not approved for requested plugin")
             cached = self._trusted.get((publisher,key_id))

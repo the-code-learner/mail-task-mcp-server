@@ -1,0 +1,83 @@
+name: v10 original signed ZIP offline Ed25519 provenance and lossless revoked-root recovery
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_signed_archive_offline_proof.py'
+      - 'scripts/v10_native_core_private_recovery.py'
+      - 'src/postmaster/plugin_durable_publisher_trust_v10.py'
+      - 'src/postmaster/v10_core_signed_package_staging.py'
+      - 'tests/test_v10_signed_archive_offline_proof.py'
+      - 'tests/test_v10_native_signed_package_staging.py'
+      - 'docs/v10-signed-snapshot-ed25519-proof.md'
+      - '.github/workflows/v10-signed-snapshot-ed25519-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-offline-ed25519-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  original-core-signed-offline-provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install original native v10 Core + Ed25519 tests only
+        run: python -m pip install 'mcp>=2,<3' 'cryptography>=45,<51' 'croniter>=6,<8'
+
+      - name: Offline proof cannot import original v9 mail runtime or plugins/Runner
+        run: |
+          python -m py_compile scripts/v10_signed_archive_offline_proof.py scripts/v10_native_core_private_recovery.py src/postmaster/plugin_durable_publisher_trust_v10.py src/postmaster/v10_core_signed_package_staging.py
+          python - <<'PY'
+          from pathlib import Path
+          offline=Path('scripts/v10_signed_archive_offline_proof.py').read_text()
+          private=Path('scripts/v10_native_core_private_recovery.py').read_text()
+          stage=Path('src/postmaster/v10_core_signed_package_staging.py').read_text()
+          trusted=Path('src/postmaster/plugin_durable_publisher_trust_v10.py').read_text()
+          assert 'from v10_signed_archive_offline_proof import' in private
+          assert 'verify_signed_archive_offline(' in private
+          assert 'v10_publisher_historical_keys' in private
+          assert 'v10_publisher_historical_keys' in trusted
+          assert 'self._require_recoverable_original_public_trust(verifier)' in stage
+          assert 'PRAGMA query_only=ON' in private
+          assert 'mode=ro' in private
+          assert 'LIMIT 4097' in private
+          for forbidden in (
+              'from postmaster','import postmaster','smtplib','requests',
+              'subprocess','CoreSignedExternalRunnerLauncher',
+              'activate_installation_by_host',
+          ):
+              assert forbidden not in offline,forbidden
+          assert 'contents: read' in Path(
+              '.github/workflows/v10-signed-snapshot-ed25519-ci.yml'
+          ).read_text()
+          print('Independent offline ZIP signature proof never executes guest or sends mail.')
+          PY
+
+      - name: Independent canonical ZIP, original WIT policy and Ed25519 negative proofs
+        run: python -m unittest discover -s tests -p 'test_v10_signed_archive_offline_proof.py' -v
+
+      - name: Real private native Core stopped snapshot/restore, signer revocation and forged SQL hashes
+        run: python -m unittest discover -s tests -p 'test_v10_native_signed_package_staging.py' -v
+
+      - name: Every original nonroot private Core draft/key/scheduler snapshot still restores
+        run: python -m unittest discover -s tests -p 'test_v10_native_core_private_recovery.py' -v
+
+      - name: Original previous trusted publisher and signer revision tests remain supported
+        run: python -m unittest discover -s tests -p 'test_v10_durable_signed_plugin_lifecycle.py' -v
+
+      - name: Real original native Core untrusted plugin invoke remains denied
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_native_signed_plugin_recovery.py' -v
+          python -m unittest discover -s tests -p 'test_v10_native_signed_candidate_review.py' -v
