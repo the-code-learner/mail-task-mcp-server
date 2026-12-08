@@ -9,6 +9,8 @@ on:
       - 'scripts/v10_migration_safety.py'
       - 'scripts/v10_native_core_private_recovery.py'
       - 'scripts/v10_signed_archive_offline_proof.py'
+      - 'scripts/v10_publisher_external_rollback_head.py'
+      - 'tests/test_v10_publisher_external_rollback_head.py'
       - 'tests/test_v10_signed_archive_offline_proof.py'
       - 'src/postmaster/plugin_durable_publisher_trust_v10.py'
       - 'tests/test_v10_native_core_private_recovery.py'
@@ -181,6 +183,11 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_signed_candidate_review.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_signed_candidate_review.py' -v
+      - name: Exact external original publisher trust + signed package antirollback witness, fresh/upgrade private restore
+        run: |
+          python -m py_compile scripts/v10_publisher_external_rollback_head.py scripts/v10_native_core_private_recovery.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_publisher_external_rollback_head.py' -v
+
       - name: Independent offline original Ed25519/WIT proof and archived revoked public keys
         run: |
           python -m py_compile scripts/v10_signed_archive_offline_proof.py scripts/v10_native_core_private_recovery.py
