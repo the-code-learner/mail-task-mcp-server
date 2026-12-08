@@ -76,6 +76,14 @@ mod native {
             libc::SYS_io_uring_register,
             // Prevent obtaining other-process descriptors using a pidfd.
             libc::SYS_pidfd_getfd,
+            // A signed Runner shares numeric UID with its original Core
+            // parent, so Linux would otherwise allow a compromised worker
+            // to send SIGKILL or queued signals to Core or siblings.
+            // No process-signaling host import exists in this Wasm runner.
+            // Preserve rt_sigaction/rt_sigreturn for normal Wasmtime traps.
+            libc::SYS_kill, libc::SYS_tkill, libc::SYS_tgkill,
+            libc::SYS_rt_sigqueueinfo, libc::SYS_rt_tgsigqueueinfo,
+            libc::SYS_pidfd_send_signal,
             // Abstract AF_UNIX datagram sendto can reach another local
             // process without connect(2). Ancillary sendmsg/recvmsg can
             // transfer SCM_RIGHTS despite the Core-owned typed IPC. The
@@ -229,6 +237,9 @@ mod native {
         fn forbidden_syscalls_are_returned_as_errno_not_allowed() {
             let f = program();
             for nr in [
+                libc::SYS_kill,libc::SYS_tkill,libc::SYS_tgkill,
+                libc::SYS_rt_sigqueueinfo,libc::SYS_rt_tgsigqueueinfo,
+                libc::SYS_pidfd_send_signal,
                 libc::SYS_execve, libc::SYS_mount, libc::SYS_ptrace,
                 libc::SYS_connect, libc::SYS_io_uring_setup,
                 libc::SYS_io_uring_enter, libc::SYS_io_uring_register,
