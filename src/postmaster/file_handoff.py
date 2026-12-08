@@ -226,6 +226,11 @@ def stored_file_resource_result(store: FileStore, file_id: str, transport: str =
         if mode == "http":
             uri = build_signed_file_url(store, file_id)
         else:
+            if int(info["size_bytes"]) > store.MAX_INLINE_BASE64_BYTES:
+                raise FileHandoffError(
+                    "in-band MCP resource too large; use an authorized streaming "
+                    "HTTPS File Store download instead"
+                )
             uri = f"postmaster://files/{quote(file_id, safe='')}"
 
         description = str(info.get("description") or "").strip() or "Postmaster stored file"
@@ -248,7 +253,18 @@ def stored_file_resource_result(store: FileStore, file_id: str, transport: str =
 
 
 def read_stored_file_resource(store: FileStore, file_id: str) -> bytes:
-    """Return verified original bytes; MCP SDK performs protocol Base64 encoding for BlobResourceContents."""
+    """Bound inline MCP resource encoding; large originals require HTTPS streaming.
+
+    Protocol Base64 serializes the whole blob in memory and into the model
+    transport. FileStore's configured upload quota may be vastly larger,
+    so a separate in-band limit is mandatory even for existing v9 resources.
+    """
+    info = store.get_info(file_id)
+    if int(info["size_bytes"]) > store.MAX_INLINE_BASE64_BYTES:
+        raise FileHandoffError(
+            "in-band MCP resource too large; use an authorized streaming "
+            "HTTPS File Store download instead"
+        )
     return store.raw_bytes(file_id)[1]
 
 
