@@ -1,6 +1,6 @@
 # Compute MCP — multi-repository Kaggle & Modal orchestration
 
-> **CURRENT OPERATING GUIDE — verified against live Cloudflare API/D1 on 2026-12-08.** Last observed Worker deployment: 2026-12-08 **14:52:25 UTC**, version `433b201e-e68b-43fc-b7d8-2b68c82d5412` (100%). All SHA, budget and provider facts below are **dated observations**, not permanent availability promises. **Read the live ledgers before every submission.** The previous 2026-12-07 guide, including historical CPU-only statements and Action deployment links, is preserved at [MCP_MULTI_REPO_HISTORY_20261207.md](MCP_MULTI_REPO_HISTORY_20261207.md).
+> **CURRENT OPERATING GUIDE — verified against live Cloudflare API/D1 on 2026-12-08.** Last observed Worker deployment: 2026-12-08 **19:05:58 UTC**, version `206ed90b-7ddb-4fb7-b0ff-4efe78d06ad0` (100%). All SHA, budget and provider facts below are **dated observations**, not permanent availability promises. **Read the live ledgers before every submission.** The previous 2026-12-07 guide, including historical CPU-only statements and Action deployment links, is preserved at [MCP_MULTI_REPO_HISTORY_20261207.md](MCP_MULTI_REPO_HISTORY_20261207.md).
 
 ## 1. Which compute path should an authorized agent use?
 
@@ -32,7 +32,7 @@ Modal SDK deployment tokens and Modal Proxy Auth `wk-` / `ws-` tokens are **diff
 | Resource | Current identity / ledger |
 | --- | --- |
 | Worker | `postmaster-v10-kaggle-autolaunch` |
-| Live deployed version | `433b201e-e68b-43fc-b7d8-2b68c82d5412`, 100%, deployment `d2f213fd-0b93-4788-a136-a20fdfdcd169` |
+| Live deployed version | `206ed90b-7ddb-4fb7-b0ff-4efe78d06ad0`, 100%, deployment `7ce74f10-1b23-4858-8edd-1aafb3d152ae` |
 | Compute queue D1 | `postmaster-compute-mcp` / binding `JOBS_DB` / `b364098a-920c-4349-ab1d-8f47f9472a86` |
 | Shared Postmaster launch D1 | `postmaster-v10-kaggle-launches` / `RUN_DB` / `e5601388-b983-4cfa-8ff3-6b41ceb53fb8` |
 | Scheduler | Existing `KaggleAlarmClock` Durable Object; normally polls around every five minutes, with special shorter checks for active GPU jobs |
@@ -54,7 +54,7 @@ For the secondary Modal workspace, last observed December 2026 billing was `mete
 - **Modal Workbench:** 7 ledger jobs `COMPLETE` with non-null evidence SHA-256. Examples at pinned source `ae15b1a6...`: `cortex-run-four-real-t4-nccl-dec07a` (**4 real T4**, torchrun/NCCL); `cortex-run-hybrid-fsdp2-t4x2-20261207a` (**2 T4**, Hybrid FSDP2 test); `cortex-run-kda-fp16-amp-t4x2-20261207a` (**2 T4**, FP16 AMP/KDA resume); `cortex-run-kda-fsdp2-t4x2-20261207b` (**2 T4**, NCCL KDA sharding/resume). These prove the recorded checks **on that image source only**, not that 24B training has finished.
 - **Modal dynamic GPU:** prior source-/device-bound physical CUDA driver canaries include a real Tesla T4 memory transfer. The fixed `cuda_driver_canary` remains a hardware check, **not** general MTP/KDA training.
 - **Kaggle original EP2:** `compute_external_kaggle_proofs` records `original-ep2-cpu-offload-47692803180-1` at **`GPU_PROOF_VERIFIED`**, provider `COMPLETE`, evidence SHA-256 `5c4f6474bdbd68d8f8d4a6f950d6932da552774c97abaa96972c4316f31f7c00`. This was the original research Tiny **two physical T4, NCCL, EP2 CPU AdamW offload** test; it is **not** a final trained 24.03B model.
-- **Kaggle CORTEX new source-bundle examples:** `cortex-kda-mtp-blobci-cpu-dec08a` (earlier KDA-MTP) and `cortex-mhc-bank-source-ci-dec08a` (new shared mHC/KDA/MTP), both provider `COMPLETE` on CPU, with `planned_gpu_seconds=0`, `reserved_gpu_seconds=0` and **independent proof `WAITING_OUTPUT`**. The mHC runner's submitted source SHA was `94a615c4b8e15f108961852805f144217afa1d73`, with 24 verified source/test Git blob entries from `d504c2c14e38635bd4ca9db19e1fd27accc3d5cb`; the project source approval subsequently advanced to merged CORTEX main `66eb578...`. **Neither queue receipt alone is pytest CI PASS.** The current worker's source-specific native CI validator does not yet admit this new generic bundle path; independent stdout/receipt verification or a reviewed extension is still required.
+- **Kaggle CORTEX new source-bundle examples:** `cortex-kda-mtp-blobci-cpu-dec08a` (earlier KDA-MTP) and `cortex-mhc-bank-source-ci-dec08a` (new shared mHC/KDA/MTP), both provider `COMPLETE` on CPU, with `planned_gpu_seconds=0`, `reserved_gpu_seconds=0` and **independent proof `WAITING_OUTPUT`**. The mHC runner's submitted source SHA was `94a615c4b8e15f108961852805f144217afa1d73`, with 24 verified source/test Git blob entries from `d504c2c14e38635bd4ca9db19e1fd27accc3d5cb`; the project source approval subsequently advanced to merged CORTEX main `66eb578...`. **Neither queue receipt alone is pytest CI PASS.** The new reviewed and deployed read-only collector now admits this exact job/schema (as well as four other immutable source-bundle jobs), but no successful independent receipt is assumed before its D1 evidence row has been populated by actual Kaggle output.
 - **Other Kaggle CPU CI:** some older source-bound jobs have `CPU_PROOF_VERIFIED`; others have `PROVIDER_FAILED`. Read the exact job-specific source and evidence row rather than inferring a global CI status.
 
 Provider `COMPLETE` means the provider reported a terminal job, **not that Python tests passed**. An `evidence_sha256` only supports the **specific validated schema/source/job/test** in its ledger; it never upgrades another source SHA. Do not retry `UNCERTAIN` submissions or duplicate notebooks.
@@ -66,9 +66,29 @@ Provider `COMPLETE` means the provider reported a terminal job, **not that Pytho
 - **Corrected source-bound Kaggle BF16 CPU:** `cortex-mhc-bank-amp-bf16-cpu-dec08a`: provider `COMPLETE`, zero GPU reservation; no independently verified pytest receipt yet. Its notebook is [here](https://www.kaggle.com/code/itsameeee/mcp-cortex-mhc-bank-amp-bf16-cpu-dec08a).
 - **Corrected real 2×T4 NCCL/FP16 neural workload:** `cortex-mhc-bank-t4x2-ampfix-dec08b`: at the last authenticated query `SUBMITTED`, 1200 GPU-seconds reserved, [Kaggle notebook](https://www.kaggle.com/code/itsameeee/mcp-cortex-mhc-bank-t4x2-ampfix-dec08b). **No independent CUDA proof or neural pytest PASS has been established**; even a future provider `COMPLETE` would not change that without checking the actual two-rank source-bound report.
 - **Separate CPU-only source project:** `cortex-csa-topk-cpu-dec08`, source pin `7e33cefb1ac083bd453c0ab47ebd43b6526be52f`, project GPU allowance 0, to avoid editing the live GPU job's source admission. Its new `cortex-csa-topk-blobci-cpu-dec08a` uses the 25-blob source-exact streaming TopK+BF16 test bundle and currently was `QUEUED`, planned/reserved GPU seconds 0. No result or PASS was implied.
-- **Independent proof gap is explicit:** the currently deployed Cloudflare source-specific `compute_kaggle_ci_proofs` collector recognizes older native job schemas, not the new generic `CORTEX_SOURCE_CI_RECEIPT_JSON` bundle path. Existing `WAITING_OUTPUT`, missing proof rows and provider receipts **must not** be marked `CPU_PROOF_VERIFIED`/`GPU_PROOF_VERIFIED` until a reviewed validator actually retrieves and checks the output. The [CORTEX two-rank offline receipt verifier](https://github.com/the-code-learner/CORTEX/blob/main/ci/kaggle/verify_mhc_t4x2_receipt.py) checks content/hash fields but alone does **not** authenticate provider origin.
+- **Independent proof gate deployed at 19:05:58 UTC:** Cloudflare Worker `206ed90b-7ddb-4fb7-b0ff-4efe78d06ad0` preserves all 10 prior modules and adds [the reviewed source-bundle receipt collector](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-source-bundle-proof-ledger-20261208/ci/cloudflare/kaggle-autolaunch/kaggle-source-bundle-proof.mjs). It uses the Worker-held Kaggle API credentials only to read **version `v1` notebook stdout**, matches exact job IDs, registered CORTEX source SHA, 25/26 Git-blob closure SHA-256, test list and true return code; GPU additionally requires two physical T4, FP16, FP32 KDA state, synchronized NCCL optimizer hashes and all gradient/cached-greedy assertions. It stores a **sanitized**, SHA-256-bound receipt without raw stdout or secrets. Its [11 executable mock tests](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-source-bundle-proof-ledger-20261208/ci/cloudflare/kaggle-autolaunch/kaggle-source-bundle-proof.test.mjs) passed **75 assertions** in Cloudflare's JS runtime. The poller rotates by `last_checked_ms` and **never resubmits a job**. It is now deployed but **no `CPU_PROOF_VERIFIED`/`GPU_PROOF_VERIFIED` is claimed until real provider output is retrieved and an evidence row exists**. The CORTEX offline [two-rank proof verifier](https://github.com/the-code-learner/CORTEX/blob/main/ci/kaggle/verify_mhc_t4x2_receipt.py) separately checks content but not provider identity.
 
 These are time-stamped ledger observations; requery D1 and active Worker deployments before using them. **No GitHub Actions** are part of these runs.
+
+### Evidence collector release — verified 2026-12-08 19:05 UTC
+
+**Production deployment:** `7ce74f10-1b23-4858-8edd-1aafb3d152ae` at 100%, version `206ed90b-7ddb-4fb7-b0ff-4efe78d06ad0`. Live checks confirmed 11 modules, all **22 inherited bindings** (14 `secret_text`, five `plain_text`, two D1, one SQLite Durable Object); older Worker version `433b201e-e68b-43fc-b7d8-2b68c82d5412` remains available for rollback. The first upload explicitly lacked the required SQLite DO `exports` declaration and was **not deployed**; the corrected version retained `KaggleAlarmClock` as a live SQLite export.
+
+The new collector is **source- and job-specific**. It supports the existing CPU source-bundle job IDs `cortex-kda-mtp-blobci-cpu-dec08a`, `cortex-mhc-bank-source-ci-dec08a`, `cortex-mhc-bank-amp-bf16-cpu-dec08a`, `cortex-csa-topk-blobci-cpu-dec08a` plus physical 2×T4 `cortex-mhc-bank-t4x2-ampfix-dec08b`. Its Git-blob manifest hashes and embedded source SHAs were independently reconstructed from the reviewed private GitHub source. Provider `COMPLETE` remains insufficient; only the distinct D1 proof row can certify tests. For a live source-bound PASS, inspect:
+
+```sql
+SELECT job_id,state,attempt_count,evidence_sha256,error_code,last_checked_ms
+FROM compute_kaggle_ci_proofs
+WHERE job_id IN (
+ 'cortex-kda-mtp-blobci-cpu-dec08a',
+ 'cortex-mhc-bank-source-ci-dec08a',
+ 'cortex-mhc-bank-amp-bf16-cpu-dec08a',
+ 'cortex-csa-topk-blobci-cpu-dec08a',
+ 'cortex-mhc-bank-t4x2-ampfix-dec08b'
+);
+```
+
+If `state` is `WAITING_OUTPUT`, `TESTS_FAILED`, `PROOF_UNVERIFIED`, `PROVIDER_FAILED`, or no row exists, **do not claim a verified PASS**. A `GPU_PROOF_VERIFIED` for one source is not transferable to a later `main` or to another CUDA path. The collector performs **no GPU launch, no retries and no GitHub Actions**.
 
 ## 5. Safe read-only inspection (authorized Cloudflare account)
 
