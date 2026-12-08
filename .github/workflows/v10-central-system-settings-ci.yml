@@ -9,6 +9,7 @@ on:
       - 'src/postmaster/webgui_file_stream_v10.py'
       - 'src/postmaster/remote_file_stream_v10.py'
       - 'src/postmaster/file_store.py'
+      - 'src/postmaster/file_handoff.py'
       - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
       - 'tests/test_v10_system_settings_file_store.py'
       - 'tests/test_v10_signed_wit_access_gateway.py'
@@ -54,6 +55,7 @@ jobs:
             src/postmaster/webgui_file_stream_v10.py \
             src/postmaster/remote_file_stream_v10.py \
             src/postmaster/file_store.py \
+            src/postmaster/file_handoff.py \
             src/postmaster/plugin_signed_wit_access_gateway_v10.py \
             tests/test_v10_system_settings_file_store.py \
             tests/test_v10_signed_wit_access_gateway.py \
@@ -65,6 +67,7 @@ jobs:
       - name: Run existing and new File Store and System Settings regressions
         run: |
           python -m unittest discover -s tests -p 'test_file_store.py' -v
+          python -m unittest discover -s tests -p 'test_v9_3_file_handoff.py' -v
           python -m unittest discover -s tests -p 'test_v10_remote_file_stream.py' -v
           python -m unittest discover -s tests -p 'test_v10_system_settings_file_store.py' -v
           python -m unittest discover -s tests -p 'test_v10_settings_preflight.py' -v
