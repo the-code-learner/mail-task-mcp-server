@@ -95,11 +95,12 @@ def _one_compose_service(doc:object,*,repo_root:Path)->dict:
     _check(type(tmpfs) is list and len(tmpfs)==1 and
            type(tmpfs[0]) is str and tmpfs[0].startswith("/tmp:"),
            "exactly one private Core-owned temporary directory required")
+    tmp_flags=tmpfs[0].split(":",1)[1].split(",")
     for flag in (
         "rw","noexec","nosuid","nodev","size=67108864",
         "uid=10001","gid=10001","mode=0700",
     ):
-        _check(flag in tmpfs[0].split(","),
+        _check(flag in tmp_flags,
                "synthetic IPC tmpfs permissions/budget may not be relaxed")
     return service
 
