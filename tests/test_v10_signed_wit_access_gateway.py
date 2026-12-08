@@ -11,7 +11,9 @@ from io import BytesIO
 import json
 import re
 import time
+import tempfile
 import unittest
+from pathlib import Path
 from urllib.parse import urlencode
 
 from cryptography.hazmat.primitives import hashes
@@ -29,6 +31,8 @@ from postmaster.plugin_signed_wit_admin_console_v10 import (
 from postmaster.plugin_signed_wit_admin_flow_v10 import CoreSignedWitAdminReviewFlow
 from postmaster.plugin_permissions_v10 import PermissionRequest,PluginPermissionDenied
 from postmaster.plugin_tool_catalog_v10 import TrustedCaller
+from postmaster.file_store import FileStore
+from postmaster.system_settings_v10 import SystemSettingsV10
 from test_v10_access_jwt_auth import (
     ISSUER,AUDIENCE,KID,encode,
 )
@@ -40,6 +44,7 @@ ORIGIN="https://core-v10.example.test"
 HOST="core-v10.example.test"
 ADMIN="/admin/v10/wit"
 OWNER_PATH="/owner/v10/wit"
+SETTINGS_PATH="/admin/v10/settings"
 
 
 class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
@@ -113,7 +118,8 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
         self.gateway=self.new_gateway()
 
     def new_gateway(self,*,enabled=True,admin_key=b"C"*32,
-                    owner_key=b"O"*32):
+                    owner_key=b"O"*32,settings=None,settings_key=b"S"*32,
+                    file_store_status=None):
         return CoreSignedWitAccessGateway(
             bridge=self.bridge,admin_flow=self.admin_flow,
             reviewed_policy=self.fixture.base.policy,
@@ -132,6 +138,9 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
             allowed_origin=ORIGIN,
             admin_csrf_host_key=admin_key,
             owner_csrf_host_key=owner_key,
+            system_settings=settings,
+            settings_csrf_host_key=settings_key if settings is not None else None,
+            file_store_status=file_store_status,
             explicit_development_opt_in=enabled,
         )
 
@@ -426,6 +435,116 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
         )
         self.assertEqual(status,"200 OK")
         self.assertIn("Original resource permission revoked",body)
+
+    def test_signed_core_admin_system_settings_full_browser_lifecycle(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root=Path(temp.name)
+        env={
+            "FILE_STORE_MAX_BYTES":"8388608",
+            "FILE_STORE_MAX_TOTAL_BYTES":"94371840",
+            "MAIL_PASSWORD":"NEVER_EXPOSE_THE_MAIL_PASSWORD",
+        }
+        registry=SystemSettingsV10(str(root/"settings.db"),environment=env)
+        files=FileStore(db_path=str(root/"files.db"),
+                        root=str(root/"files"),settings=registry)
+        self.gateway=self.new_gateway(
+            settings=registry,file_store_status=files.status,
+        )
+        status,html,_=self.request(SETTINGS_PATH)
+        self.assertEqual(status,"200 OK")
+        self.assertIn("System Settings",html)
+        self.assertIn("File Store capacity",html)
+        self.assertIn("FILE_STORE_MAX_BYTES",html)
+        self.assertIn("MAIL_PASSWORD",html)
+        self.assertNotIn("NEVER_EXPOSE_THE_MAIL_PASSWORD",html)
+        self.assertEqual(files.status()["max_bytes_per_file"],8*1024*1024)
+        self.assertIn("System Settings",self.request(ADMIN)[1])
+        csrf=self.csrf(SETTINGS_PATH)
+        status,html,_=self.request(
+            SETTINGS_PATH,"POST",fields={
+                "csrf":csrf,"action":"save",
+                "key":"FILE_STORE_MAX_BYTES",
+                "value":"50","unit":"MiB","revision":"0",
+            },
+        )
+        self.assertEqual(status,"200 OK")
+        self.assertIn("Saved FILE_STORE_MAX_BYTES",html)
+        self.assertEqual(files.status()["max_bytes_per_file"],50*1024*1024)
+        self.assertEqual(registry.audit()[0]["actor"],self.admin_principal)
+        self.assertEqual(registry.revision(),1)
+        status,html,_=self.request(
+            SETTINGS_PATH,"POST",fields={
+                "csrf":self.csrf(SETTINGS_PATH),"action":"reset",
+                "key":"FILE_STORE_MAX_BYTES","revision":"1",
+                "confirm":"yes",
+            },
+        )
+        self.assertEqual(status,"200 OK")
+        self.assertIn("Restored inherited configuration",html)
+        self.assertEqual(files.status()["max_bytes_per_file"],8*1024*1024)
+        self.assertEqual(registry.revision(),2)
+
+    def test_system_settings_signed_identity_csrf_role_and_invalid_forms(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        registry=SystemSettingsV10(
+            str(Path(temp.name)/"settings.db"),
+            environment={"FILE_STORE_MAX_BYTES":"8388608"},
+        )
+        self.assertEqual(self.request(SETTINGS_PATH)[0],"404 Not Found")
+        self.gateway=self.new_gateway(settings=registry)
+        good=self.csrf(SETTINGS_PATH)
+        change={
+            "csrf":good,"action":"save",
+            "key":"FILE_STORE_MAX_BYTES",
+            "value":"50","unit":"MiB","revision":"0",
+        }
+        for scenario,kwargs in (
+            ("invalid token",{"token":"forged"}),
+            ("wrong HTTPS host",{"host":"untrusted.example.test"}),
+            ("wrong origin",{"origin":"https://untrusted.example.test"}),
+            ("another tenant",{"token":self.sign(subject="person-2")}),
+            ("missing csrf",{"fields":dict(change,csrf="invalid")}),
+            ("unknown key",{"fields":dict(change,key="MCP_PORT")}),
+        ):
+            with self.subTest(scenario=scenario):
+                request_fields=kwargs.pop("fields",change)
+                status,body,_=self.request(
+                    SETTINGS_PATH,"POST",fields=request_fields,**kwargs,
+                )
+                if scenario=="unknown key":
+                    # Denied by typed settings API and no mutation.
+                    self.assertIn("Settings not changed",body)
+                else:
+                    self.assertEqual(status,"403 Forbidden")
+                self.assertEqual(registry.revision(),0)
+        # Actual Core session revocation closes both settings and plugin UI.
+        self.request(SETTINGS_PATH)
+        with self.fixture.broker._connect() as db:
+            session=db.execute(
+                "SELECT session_id FROM v10_external_access_sessions "
+                "WHERE principal_id=?",(self.admin_principal,),
+            ).fetchone()[0]
+        self.fixture.auth.revoke_session_by_host(
+            session,authorized_actor=self.admin_principal,
+            user_confirmed=True,
+        )
+        status,body,_=self.request(SETTINGS_PATH)
+        self.assertEqual(status,"403 Forbidden")
+        self.assertNotIn("FILE_STORE_MAX_BYTES",body)
+
+    def test_system_settings_requires_separate_csrf_key_and_trusted_store(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        registry=SystemSettingsV10(str(Path(temp.name)/"settings.db"))
+        for kwargs in (
+            {"settings":registry,"settings_key":b"C"*32},
+            {"settings":registry,"settings_key":b"O"*32},
+            {"settings":registry,"settings_key":b"short"},
+        ):
+            with self.subTest(kwargs=str(kwargs)[:80]),self.assertRaises(TypeError):
+                self.new_gateway(**kwargs)
 
     def test_requires_explicit_opt_in_and_separate_host_csrf_secrets(self):
         for kw in (
