@@ -25,7 +25,7 @@ from mcp.server.mcpserver import Context
 _MODE_FULL="full"
 _MODE_COMPACT="compact"
 _GATEWAY=frozenset({
-    "postmaster_tool_find","postmaster_tool_describe","postmaster_tool_run",
+    "postmaster_compact_find","postmaster_compact_describe","postmaster_compact_invoke",
 })
 _DIRECT=frozenset({"runtime_status","postmaster_core_status"})
 _MAX_QUERY=160
@@ -297,7 +297,7 @@ def install_v9_compact_tool_mode(mcp:Any,*,mode:str="full")->CompactMCPToolFacad
         list_original=original_list,call_original=original_call,
     )
 
-    async def postmaster_tool_find(
+    async def postmaster_compact_find(
         query:str="",category:str|None=None,
         limit:int=8,cursor:str|None=None,
     )->dict:
@@ -305,11 +305,11 @@ def install_v9_compact_tool_mode(mcp:Any,*,mode:str="full")->CompactMCPToolFacad
         return await facade.find(query=query,category=category,
                                  limit=limit,cursor=cursor)
 
-    async def postmaster_tool_describe(name:str)->dict:
+    async def postmaster_compact_describe(name:str)->dict:
         """Get full exact original JSON input schema for a discovered tool."""
         return await facade.describe(name)
 
-    async def postmaster_tool_run(
+    async def postmaster_compact_invoke(
         name:str,arguments:dict[str,Any],expected_schema_digest:str,
         ctx:Context,
     )->Any:
@@ -322,7 +322,7 @@ def install_v9_compact_tool_mode(mcp:Any,*,mode:str="full")->CompactMCPToolFacad
     if names & _GATEWAY:
         raise CompactMCPDenied("compact entrypoint collision in original MCP")
     for func in (
-        postmaster_tool_find,postmaster_tool_describe,postmaster_tool_run,
+        postmaster_compact_find,postmaster_compact_describe,postmaster_compact_invoke,
     ):
         mcp.add_tool(func,name=func.__name__)
     async def compact_list_tools():
