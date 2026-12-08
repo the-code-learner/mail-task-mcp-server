@@ -141,6 +141,25 @@ test('source mismatch cannot verify a different committed model or test set',asy
     /immutable-job-source-not-allowlisted/);
 });
 
+test('full FIM/MTP CLI compressed 38-blob sourcepack has an exact 190550-byte reviewed code closure',async()=>{
+  const id='cortex-mhc-fim-mtp-e2e-cli-cpu-dec08a';
+  const spec=sourceBundleSpec(id);
+  assert.equal(spec.profile,'cpu');
+  assert.equal(spec.count,38);
+  assert.equal(spec.expected_uncompressed_bytes,190550);
+  const proof=receipt(id);
+  proof.source_uncompressed_bytes=190550;
+  const accepted=await verifyCortexBundleReceipt(job(id),proof);
+  assert.equal(accepted.pytest_returncode,0);
+  assert.equal(accepted.source_files,38);
+  const bad={...proof,source_uncompressed_bytes:190551};
+  await assert.rejects(verifyCortexBundleReceipt(job(id),bad),
+    /private-source-manifest-or-test-list-mismatch/);
+  const stale={...proof,source_sha:'0'.repeat(40)};
+  await assert.rejects(verifyCortexBundleReceipt(job(id),stale),
+    /private-source-manifest-or-test-list-mismatch/);
+});
+
 test('NCCL two physical T4 synchronized real gradient receipt accepts only exact assertions',async()=>{
   const checked=await verifyCortexBundleReceipt(job(GPU_JOB),gpuReceipt());
   assert.equal(checked.physical_gpu_count,2);
