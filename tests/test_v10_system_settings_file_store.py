@@ -357,6 +357,16 @@ e = os.getenv("not_a_system_key", "")
         )
         with self.assertRaisesRegex(FileStoreError, "in-band base64"):
             store.read_base64(info["id"])
+        from postmaster.file_handoff import (
+            read_stored_file_resource, stored_file_resource_result,
+        )
+        with self.assertRaisesRegex(FileStoreError, "in-band MCP resource"):
+            read_stored_file_resource(store, info["id"])
+        response = stored_file_resource_result(
+            store, info["id"], transport="mcp",
+        )
+        self.assertTrue(response.is_error)
+        self.assertIn("streaming HTTPS",response.content[0].text)
         self.assertEqual(store.resolve_blob(info["id"])[1].stat().st_size,
                          17 * 1024 * 1024)
 
