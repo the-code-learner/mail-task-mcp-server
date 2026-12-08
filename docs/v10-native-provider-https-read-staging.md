@@ -224,3 +224,31 @@ The test `tests/test_v10_core_provider_https_sync.py` uses:
 Tests run in a dedicated no-network Python GitHub Actions workflow,
 plus original v9→v10 lossless migration regression workflow.
 No production deploy, release, merge, or Portainer alteration.
+
+
+## Encrypted entire-source replay journal (additive development hardening)
+
+The original trusted Core now retains **all accepted HTTPS adapter pages**
+(including exact event ID, event timestamps, page cursors and original endpoint
+identities) as a canonical Fernet-encrypted, HMAC-authenticated private source
+record. Each record has an append-only per-account/provider/feed HMAC receipt
+chain. Every prior page body is rechecked against its own source SHA256,
+complete local cursor sequence, and the independently encrypted active
+negative recipient evidence. A subsequent source must continue the same
+original feed cursor; source replay, truncation, feed fork and missing independent
+recipient proof fail closed.
+
+The full source journal and the original recipient CAS are inserted in **the
+same native SQLite transaction**. No recipient gets committed if the source
+journal cannot commit, and vice versa. A new development-only table is created
+additively in the native v10 private database; legacy original v9 files,
+Portainer/YAML and external providers are never written.
+
+**Important limitations:** this is NOT proof that the external provider itself
+exported all events. The adapter may have lied or provided an incomplete
+snapshot before its declared starting cursor. An independently externally
+pinned, immutable witness of THIS unsigned HTTPS receipt head is still
+required to detect a rollback of the complete private v10 database and key;
+existing signed-provider Ed25519 witnesses are a separate trust chain.
+Consequently all production source-completeness, provider-reconciliation,
+consent, sending and cutover flags remain FALSE.
