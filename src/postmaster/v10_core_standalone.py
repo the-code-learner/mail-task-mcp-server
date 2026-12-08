@@ -45,6 +45,7 @@ from .v10_core_legacy_mail_quarantine import NativeV10LegacyMailQuarantine
 from .v10_core_mail_send_review import NativeV10MailSendReview
 from .v10_core_recipient_policy import NativeV10RecipientPolicy
 from .v10_core_suppression_registry import NativeV10SuppressionRegistry
+from .v10_core_https_source_journal import NativeV10HttpsSourceJournal
 from .v10_core_imap_headers import NativeV10ImapHeaderRead
 from .v10_core_host_policy_import import load_private_policy
 from .v10_core_host_optout_import import load_private_optouts
@@ -336,6 +337,15 @@ class NativeV10Core:
             self.suppression_registry.attach_signed_provider(
                 self.signed_provider_ledger,
             )
+        # Verify EVERY retained HTTPS adapter page and its original Core
+        # recipient proof at native startup, before MCP tools are exposed.
+        # Prior versions only initialized this journal inside the temporary
+        # HTTPS bridge: a restarted Core could otherwise skip source checks.
+        # No network fetch, guest API, grant or mail send is enabled here.
+        self.https_source_journal=(
+            NativeV10HttpsSourceJournal(registry=self.suppression_registry)
+            if self.suppression_registry is not None else None
+        )
         self.mail_send_review=(
             NativeV10MailSendReview(
                 broker=broker,drafts=self.mail_drafts,
@@ -424,6 +434,10 @@ class NativeV10Core:
                 "independently_pinned_signed_source_head_supported":
                     self.signed_provider_ledger is not None,
                 "no_automatic_external_source_head_witness":True,
+                "original_https_source_journal_verified_at_boot":
+                    self.https_source_journal is not None,
+                "original_https_source_external_head_verified_at_boot":False,
+                "external_provider_optouts_reconciled":False,
                 "explicit_imap_header_read_enabled":self.imap_headers is not None,
                 "imap_mail_body_download_enabled":False,
                 "untrusted_plugin_execution_enabled":False,
