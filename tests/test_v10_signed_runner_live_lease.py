@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 import struct
 import unittest
-from unittest.mock import Mock,patch
+from unittest.mock import MagicMock,patch
 
 from postmaster.plugin_core_wit_import_catalog_v10 import (
     WIT_ABI, PinnedWitImportContract, bounded_three_slot_manifest,
@@ -37,11 +37,11 @@ UID=10001
 
 
 def fake_socket():
-    wire=Mock()
-    wire.__enter__=Mock(return_value=wire)
-    wire.__exit__=Mock(return_value=False)
+    wire=MagicMock()
+    wire.__enter__.return_value=wire
+    wire.__exit__.return_value=False
     wire.getsockopt.return_value=struct.pack("3i",PID,UID,UID)
-    wire.sendall=Mock()
+    wire.sendall=MagicMock()
     return wire
 
 
