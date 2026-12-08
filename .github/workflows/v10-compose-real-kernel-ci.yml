@@ -7,6 +7,7 @@ on:
       - 'scripts/v10_compose_runner_kernel_proof.py'
       - 'tests/test_v10_compose_kernel_admission.py'
       - 'docker/Dockerfile.v10.core-runner-parent.dev'
+      - 'docker/Dockerfile.v10.core-runner-parent.dev.dockerignore'
       - 'plugin-runner/**'
       - 'tests/test_v10_signed_external_wasm_installer.py'
       - '.github/workflows/v10-compose-real-kernel-ci.yml'
@@ -52,6 +53,18 @@ jobs:
           for forbidden in ('ports:','env_file:','secrets:','host_path:',
                             'volumes:','docker.sock','POSTMASTER_MASTER_KEY:'):
               assert forbidden not in code,forbidden
+          ignore=Path('docker/Dockerfile.v10.core-runner-parent.dev.dockerignore').read_text()
+          allowed=[
+              '!src/postmaster/__init__.py',
+              '!src/postmaster/plugin_*_v10.py',
+              '!tests/test_v10_signed_external_wasm_installer.py',
+              '!plugin-runner/target/debug/postmaster-plugin-runner',
+          ]
+          assert ignore.splitlines()[8]=='**'
+          assert all(item in ignore.splitlines() for item in allowed)
+          assert '!postmaster-mcp.yml' not in ignore
+          assert '!**/*.env' not in ignore
+          assert '!src/postmaster/runtime.py' not in ignore
           assert 'HostConfig' in script
           assert 'host.get("Init") is True' in script
           assert 'host.get("CgroupnsMode")=="private"' in script
