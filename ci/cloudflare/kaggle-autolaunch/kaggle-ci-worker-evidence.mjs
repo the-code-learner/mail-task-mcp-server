@@ -495,12 +495,40 @@ async function readFailureTrace(j,env,fetchFn){
    Number(response.headers.get('content-length')||0)>100000)
    return{state:'PROVIDER_LIST_UNAVAILABLE',tail:null,digest:null};
  const listing=await response.json();
- if(!Array.isArray(listing?.files)||listing.files.length>100)
+ // Kaggle SDK kernels_logs() reads the *log* property of this exact
+ // authenticated ListKernelSessionOutput response. A notebook raising
+ // before publishing its output files often returns an empty files
+ // array but a useful original Python traceback in listing.log.
+ // This path is strictly read-only; never relaunch the kernel.
+ const boundedProviderLog=(
+   typeof listing?.log==='string'&&listing.log.length<=125000
+   ?listing.log:null);
+ const redactedDiagnostic=raw=>{
+   const tail=raw.split('\\n').filter(l=>
+     /(?:Traceback|Exception|Error|FAILED|AssertionError|ModuleNotFoundError|ImportError|RuntimeError|PermissionError|FileNotFoundError|KeyError|TypeError|ValueError|torchrun|Worker failed|[0-9]+ passed|[0-9]+ failed|^E\\s)/.test(l))
+     .slice(-30).join('\\n').slice(-6500).replace(
+       /(?:ghp_|github_pat_|kaggle_api_key|Bearer\\s+)[A-Za-z0-9_+=.\\/-]{8,}/gi,
+       '[REDACTED_TOKEN]');
+   return tail;
+ };
+ if(!Array.isArray(listing?.files)||listing.files.length>100){
+   if(boundedProviderLog){
+     const filtered=redactedDiagnostic(boundedProviderLog);
+     return {state:'KAGGLE_EXECUTION_LOG_DIAGNOSED',
+       tail:filtered,digest:await sha(boundedProviderLog)};
+   }
    return{state:'PROVIDER_LIST_INVALID',tail:null,digest:null};
+ }
  const candidates=listing.files.filter(f=>f&&
    String(f.fileName||f.file_name||'').split('/').pop()===wanted);
- if(candidates.length!==1)
+ if(candidates.length!==1){
+   if(boundedProviderLog){
+     return {state:'KAGGLE_EXECUTION_LOG_DIAGNOSED',
+       tail:redactedDiagnostic(boundedProviderLog),
+       digest:await sha(boundedProviderLog)};
+   }
    return{state:'NO_TEST_LOG_IN_OUTPUT',tail:null,digest:null};
+ }
  const url=signedOutput(candidates[0].url);
  const output=await fetchFn(url,{method:'GET',redirect:'manual',
    headers:{Accept:'text/plain'},signal:AbortSignal.timeout(15000)});
@@ -554,8 +582,12 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "((p.state='WAITING_OUTPUT' OR (j.profile='t4' AND " +
   "p.state='PROOF_UNVERIFIED')) AND p.attempt_count < CASE WHEN " +
   "j.profile='t4' THEN 60 ELSE 5 END) OR " +
-  "(j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM " +
-  "compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
+  "(j.state='FAILED' AND (NOT EXISTS (SELECT 1 FROM " +
+  "compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id) OR " +
+  "EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d " +
+  "WHERE d.job_id=j.job_id AND d.state IN " +
+  "('NO_TEST_LOG_IN_OUTPUT','PROVIDER_LIST_INVALID') AND " +
+  "d.checked_ms < 1796739300000))) "+
   "ORDER BY j.created_ms ASC LIMIT 2").bind(now-300000).all();
  if(!q.success)return {state:'D1_READ_ERROR',checked:0};
  const results=[];
