@@ -38,6 +38,7 @@ from .plugin_permissions_v10 import PermissionBroker
 from .plugin_scoped_permissions_v10 import ScopedPermissionBroker
 from .v10_core_signed_plugin_recovery import NativeV10SignedPluginRecovery
 from .v10_core_signed_candidate_review import NativeV10SignedCandidateReview
+from .v10_core_signed_package_staging import NativeV10SignedPackageStaging
 from .plugin_signed_wasm_package_v10 import CoreSignedWasmPackageVerifier
 from .plugin_tool_catalog_v10 import (
     CatalogDenied,ToolCatalog,ToolEntry,TrustedCaller,TENANT_RE,
@@ -275,6 +276,15 @@ class NativeV10Core:
         self.signed_candidate_review=NativeV10SignedCandidateReview(
             authority=authority,caller=caller,
         )
+        # Host-only persistence of the already verified original Ed25519
+        # component into the EXISTING private Core broker SQLite. The
+        # journal records a "staged" candidate, not an installed plugin:
+        # no new publisher trust, Rust Runner process, WIT service pin,
+        # owner grants, permission inheritance or implicit SMTP.
+        self.signed_package_staging=NativeV10SignedPackageStaging(
+            authority=authority,caller=caller,
+            reviewer=self.signed_candidate_review,
+        )
         self.settings=settings
         self.gate=gate
         self.evidence=evidence
@@ -406,6 +416,68 @@ class NativeV10Core:
                 user_confirmed=user_confirmed,
             )
 
+    def stage_signed_candidate_by_host(
+        self, *,package:bytes,installation_id:str,
+        expected_package_sha256:str,
+        verifier:CoreSignedWasmPackageVerifier,
+        actor:TrustedCaller,
+        host_authenticated:bool,
+        host_is_administrator:bool,
+        user_confirmed:bool,
+    )->dict[str,Any]:
+        """Original host administrator ONLY; persist inert ZIP + audit, no run."""
+        with self._lock:
+            self.gate.assert_current_candidate_by_host(self.evidence)
+            self.signed_plugin_recovery.snapshot_by_host()
+            return self.signed_package_staging.stage_by_host(
+                package=package,installation_id=installation_id,
+                expected_package_sha256=expected_package_sha256,
+                verifier=verifier,actor=actor,
+                host_authenticated=host_authenticated,
+                host_is_administrator=host_is_administrator,
+                user_confirmed=user_confirmed,
+            )
+
+    def reinspect_staged_signed_candidate_by_host(
+        self, *,installation_id:str,expected_package_sha256:str,
+        verifier:CoreSignedWasmPackageVerifier,
+        actor:TrustedCaller,host_authenticated:bool,
+        host_is_administrator:bool,user_confirmed:bool,
+    )->dict[str,Any]:
+        """Reread real private Core ZIP and reverify original publisher root."""
+        with self._lock:
+            self.gate.assert_current_candidate_by_host(self.evidence)
+            self.signed_plugin_recovery.snapshot_by_host()
+            return self.signed_package_staging.reinspect_staged_by_host(
+                installation_id=installation_id,
+                expected_package_sha256=expected_package_sha256,
+                verifier=verifier,actor=actor,
+                host_authenticated=host_authenticated,
+                host_is_administrator=host_is_administrator,
+                user_confirmed=user_confirmed,
+            )
+
+    def abandon_staged_signed_candidate_by_host(
+        self, *,installation_id:str,
+        expected_package_sha256:str,expected_journal_revision:int,
+        verifier:CoreSignedWasmPackageVerifier,
+        actor:TrustedCaller,host_authenticated:bool,
+        host_is_administrator:bool,user_confirmed:bool,
+    )->dict[str,Any]:
+        """Host-only CAS to fail an inert candidate, preserve all audits."""
+        with self._lock:
+            self.gate.assert_current_candidate_by_host(self.evidence)
+            self.signed_plugin_recovery.snapshot_by_host()
+            return self.signed_package_staging.abandon_staged_by_host(
+                installation_id=installation_id,
+                expected_package_sha256=expected_package_sha256,
+                expected_journal_revision=expected_journal_revision,
+                verifier=verifier,actor=actor,
+                host_authenticated=host_authenticated,
+                host_is_administrator=host_is_administrator,
+                user_confirmed=user_confirmed,
+            )
+
     def _can_discover(self,caller:TrustedCaller,entry:ToolEntry)->bool:
         return (
             isinstance(caller,TrustedCaller)
@@ -489,6 +561,8 @@ class NativeV10Core:
                 "imap_mail_body_download_enabled":False,
                 "host_only_signed_candidate_inspection_available":True,
                 "signed_candidate_inspection_never_activates_plugins":True,
+                "host_only_durable_signed_package_staging_available":True,
+                "signed_candidate_staging_cannot_admit_runner":True,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
