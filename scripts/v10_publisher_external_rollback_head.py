@@ -15,6 +15,7 @@ network, private signing keys, plugin imports, SMTP or guest execution.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import hmac
 import json
@@ -130,7 +131,7 @@ def _readonly_database(file:Path)->sqlite3.Connection:
 
 
 def _digest_table(
-    db:sqlite3.Connection,*,sql:str,bound:int|None,
+    db:sqlite3.Connection,*,sql:str,bound:int|None,domain:str,
 )->dict[str,int|str]:
     """Domain separated SHA256 of exact ordered original audit prefix.
 
@@ -138,7 +139,7 @@ def _digest_table(
     records with id>N are permissible; rewriting/deleting ANY earlier
     event or original historical public key changes the witnessed digest.
     """
-    digest=hashlib.sha256(_DOMAIN+sql.encode("ascii")+b"\x00")
+    digest=hashlib.sha256(_DOMAIN+domain.encode("ascii")+b"\x00")
     count=0
     last_id=0
     try:
@@ -256,6 +257,18 @@ def _current_root_consistency(db:sqlite3.Connection)->None:
                 "historical publisher approval/revision corrupted"
             )
         seen.add((publisher,key_id,revision))
+    # A formerly approved public key remains essential provenance even
+    # after revocation removed it from the live authorization table.
+    # Do NOT accept a "complete" external witness that simply omits the
+    # historical public bytes of an original trust event.
+    for event_id,publisher,key_id in db.execute(
+        "SELECT id,publisher_id,key_id FROM v10_publisher_trust_audit "
+        "WHERE event='trust'"
+    ):
+        if (publisher,key_id,event_id) not in seen:
+            raise OriginalPublisherHeadDenied(
+                "original historical public signing key disappeared"
+            )
     for row in db.execute(
         "SELECT publisher_id,key_id,revision FROM v10_publisher_trust"
     ):
@@ -278,17 +291,18 @@ def _prefix_sql(query:str, anchor:int)->str:
 def _attest(root:Path, witness:dict|None=None)->dict:
     _private_core(root)
     data={}
-    with _readonly_database(root/"publisher-trust.sqlite") as db:
+    with closing(_readonly_database(root/"publisher-trust.sqlite")) as db:
         _current_root_consistency(db)
         for key in ("trust_audit","historical_public"):
             if witness is None:
-                data[key]=_digest_table(db,sql=_QUERIES[key],bound=None)
+                data[key]=_digest_table(db,sql=_QUERIES[key],bound=None,domain=key)
             else:
                 anchor=witness[key]["last_id"]
                 data[key]=_digest_table(
                     db,sql=_prefix_sql(_QUERIES[key],anchor),bound=anchor,
+                    domain=key,
                 )
-    with _readonly_database(root/"authority.sqlite") as db:
+    with closing(_readonly_database(root/"authority.sqlite")) as db:
         tables={x[0] for x in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
@@ -299,6 +313,7 @@ def _attest(root:Path, witness:dict|None=None)->dict:
             db,sql=(_QUERIES[key] if witness is None
                    else _prefix_sql(_QUERIES[key],witness[key]["last_id"])),
             bound=None if witness is None else witness[key]["last_id"],
+            domain=key,
         )
     return data
 
