@@ -30,7 +30,7 @@ from .core_candidate_copy_parity_v10 import (
     prove_frozen_three_store_parity_v10,
 )
 from .core_candidate_file_store_probe_v10 import (
-    FrozenFileStoreDenied, _path,
+    FrozenFileStoreDenied, _path, _hash_inode,
 )
 from .core_candidate_operational_probes_v10 import (
     FrozenOperationalStateDenied,
@@ -279,7 +279,7 @@ def prove_frozen_four_store_mail_identity_parity_v10(
             original["mail_accounts"],expected_original_database_sha256["mail_accounts"],
             limit=max_db_bytes,
         )
-        staged_account_sha,_=__import__("postmaster.core_candidate_file_store_probe_v10",fromlist=["_hash_inode"])._hash_inode(
+        staged_account_sha,_=_hash_inode(
             _path(staged["mail_accounts"],directory=False),max_bytes=max_db_bytes,
         )
         _check_frozen(staged["mail_accounts"],staged_account_sha,limit=max_db_bytes)
