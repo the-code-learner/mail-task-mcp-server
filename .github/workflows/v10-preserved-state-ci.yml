@@ -56,6 +56,8 @@ on:
       - 'tests/test_v10_core_migrated_files.py'
       - 'tests/test_v10_core_origin_gate.py'
       - 'src/postmaster/v10_core_standalone.py'
+      - 'src/postmaster/v10_core_signed_candidate_review.py'
+      - 'tests/test_v10_native_signed_candidate_review.py'
       - 'src/postmaster/v10_core_migrated_read.py'
       - 'tests/test_v10_native_migrated_read.py'
       - 'tests/test_v10_native_owner_mail_metadata.py'
@@ -168,6 +170,10 @@ jobs:
           python -m pip install 'mcp>=2,<3'
           python -m py_compile src/postmaster/v10_core_standalone.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_core_stdio_boot.py' -v
+      - name: Original native Core host-only signed Ed25519 candidate preview, never executes or grants
+        run: |
+          python -m py_compile src/postmaster/v10_core_signed_candidate_review.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_signed_candidate_review.py' -v
       - name: Real migrated v9 FileStore, knowledge and scheduler native Core read-only ownership boundary
         run: |
           python -m py_compile src/postmaster/v10_core_migrated_read.py
