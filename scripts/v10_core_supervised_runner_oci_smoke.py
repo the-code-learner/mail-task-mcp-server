@@ -55,6 +55,11 @@ def _policy(info:dict)->None:
     image=info["Config"]
     _check(image.get("User")=="10001:10001","Core and child cannot be root")
     _check(host.get("Privileged") is False,"privileged OCI denied")
+    # Docker's tiny PID1 init reaps its children; the actual trusted Core
+    # MUST be a separate PID>1 so Rust can pin its ORIGINAL living parent.
+    # NEVER weaken PR_SET_PDEATHSIG/getppid/SO_PEERCRED to accept PID1.
+    _check(host.get("Init") is True,
+           "container must use Docker --init to keep original Core parent PID>1")
     _check(host.get("ReadonlyRootfs") is True,"root filesystem must be immutable")
     _check(host.get("NetworkMode")=="none","test container must have no network")
     _check(host.get("PidMode") not in ("host",),"shared host PID namespace denied")
@@ -155,6 +160,7 @@ def main(argv:list[str]|None=None)->int:
         try:
             created=_docker([
                 "create",
+                "--init",
                 "--network","none","--read-only",
                 "--user","10001:10001",
                 "--cap-drop","ALL",
