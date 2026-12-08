@@ -68,6 +68,20 @@ const SPEC = Object.freeze({
     count: 38, profile: 'cpu',
     expected_uncompressed_bytes: 190550
   },
+  'cortex-csa-grad-e2e-cpu-dec08a': {
+    approved_sha: '898591a4437b1b05cdca1bb04f26eecfc705f3d8',
+    source_path: 'ci/kaggle/private_mhc_streamed_topk_grad_e2e_cpu_20261208.py',
+    embedded_sha: 'e2752a054c66c30c1c645bc80b743e99b0e39c30',
+    manifest_sha256: '1a72879d2a44ac7c53008f8f2328971420493ad46709dc7ba0699e5d0c12ffbc',
+    schema: 'cortex-offline-mhc-streamed-topk-grad-e2e-cpu-v1',
+    test_paths: [
+      'tests/test_shared_bank_amp.py',
+      'tests/test_shared_bank_streaming.py',
+      'tests/test_shared_bank_streaming_cli.py',
+      'tests/test_mhc_mtp_cli.py'
+    ], count: 38, profile: 'cpu',
+    expected_uncompressed_bytes: 197549
+  },
   'cortex-mhc-bank-t4x2-ampfix-dec08b': {
     approved_sha: '126cb20122df832ea97f89d6bebb1db2b9c31b59',
     source_path: 'ci/kaggle/private_mhc_shared_bank_sourcebundle_t4x2_ampfixed_20261208.py',
