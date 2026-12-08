@@ -27,7 +27,7 @@ _MODE_COMPACT="compact"
 _GATEWAY=frozenset({
     "postmaster_tool_find","postmaster_tool_describe","postmaster_tool_run",
 })
-_DIRECT=frozenset({"runtime_status"})
+_DIRECT=frozenset({"runtime_status","postmaster_core_status"})
 _MAX_QUERY=160
 _MAX_RESULTS=12
 _MAX_JSON=16*1024*1024
@@ -281,7 +281,7 @@ def install_v9_compact_tool_mode(mcp:Any,*,mode:str="full")->CompactMCPToolFacad
     """Opt-in once *after* full original v9 runtime tool registration.
 
     full: a strict no-op (no extra tools, no mutation).
-    compact: 3 stable gateway tools plus unchanged direct runtime_status.
+    compact: 3 stable gateway tools plus unchanged direct runtime status.
     Original tools are still callable by existing clients by their exact
     original names; tools/list alone becomes compact for newer clients.
     """
