@@ -31,6 +31,12 @@ class RealSignedRunnerSeccompTests(unittest.TestCase):
         outcome = json.loads(result.stdout)
         self.assertEqual(outcome,{
             "seccomp_mode":2,
+            "core_parent_signal_denied":True,
+            "thread_signal_denied":True,
+            "thread_group_signal_denied":True,
+            "queued_process_signal_denied":True,
+            "queued_thread_signal_denied":True,
+            "pidfd_signal_denied":True,
             "ipv4_socket_denied":True,
             "unix_socket_allowed":True,
             "execve_denied":True,
