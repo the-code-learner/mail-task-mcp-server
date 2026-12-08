@@ -86,8 +86,13 @@ class CoreLinuxCgroupV2Admission:
             raw = self.root.lstat()
             # No path component may be a symlink.
             if (not stat.S_ISDIR(raw.st_mode) or raw.st_uid != os.getuid()
-                or self.root.resolve(strict=True) != self.root):
-                raise SignedWasmPackageDenied("owned nonsymlink cgroup delegation required")
+                or self.root.resolve(strict=True) != self.root
+                or not (raw.st_mode & stat.S_IWUSR)
+                or not (raw.st_mode & stat.S_IXUSR)
+                or not os.access(self.root,os.W_OK | os.X_OK)):
+                raise SignedWasmPackageDenied(
+                    "owned writable nonsymlink cgroup delegation required"
+                )
             if not _is_cgroup2_mount(
                 self.root, Path("/proc/self/mountinfo").read_text(),
             ):
