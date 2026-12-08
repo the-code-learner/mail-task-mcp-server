@@ -1,0 +1,77 @@
+name: 'v10 real Rust Runner OCI rootless kernel-denial acceptance (no publish)'
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'docker/Dockerfile.v10.runner-kernel.dev'
+      - 'scripts/v10_runner_oci_kernel_smoke.py'
+      - '.github/workflows/v10-runner-oci-kernel-ci.yml'
+      - 'docs/v10-runner-oci-kernel-acceptance.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-runner-oci-kernel-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runner-oci-kernel-denial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C debuginfo=0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+
+      - name: Confirm no WASI/network imports or privileged guest execution
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('plugin-runner/src/lib.rs').read_text()
+          manifest=Path('plugin-runner/Cargo.toml').read_text()
+          script=Path('scripts/v10_runner_oci_kernel_smoke.py').read_text()
+          image=Path('docker/Dockerfile.v10.runner-kernel.dev').read_text()
+          assert 'wasmtime-wasi' not in manifest
+          assert 'cap-drop","ALL"' in script
+          assert '"--network","none"' in script
+          assert '"--read-only"' in script
+          assert '"--security-opt","no-new-privileges"' in script
+          assert 'USER 10001:10001' in image
+          assert 'COPY src/postmaster/' not in image
+          assert 'FROM debian:trixie-slim' in image
+          assert 'EMPTY linker' in code
+          print('The Runner has no ambient WASI and the OCI harness is fail closed.')
+          PY
+      - name: Compile real Wasmtime Component Model Rust process
+        run: |
+          cargo build --manifest-path plugin-runner/Cargo.toml
+          test -x plugin-runner/target/debug/postmaster-plugin-runner
+      - name: Validate Rust kernel security filters before OCI tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Actual Docker read-only nonroot no-network OCI + Landlock + seccomp + Wasmtime
+        run: |
+          python -m py_compile scripts/v10_runner_oci_kernel_smoke.py
+          python scripts/v10_runner_oci_kernel_smoke.py \
+            --runner-bin plugin-runner/target/debug/postmaster-plugin-runner
+      - name: Never publish images or edit old Portainer deployment
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          text=Path('.github/workflows/v10-runner-oci-kernel-ci.yml').read_text()
+          assert 'contents: read' in text
+          assert 'docker push' not in text
+          assert 'gh release create' not in text
+          assert 'kubectl apply' not in text
+          assert 'postmaster-mcp.yml' not in Path('scripts/v10_runner_oci_kernel_smoke.py').read_text()
+          print('OCI admission is development-only; never published or deployed.')
+          PY
