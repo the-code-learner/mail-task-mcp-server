@@ -41,6 +41,10 @@ LEGACY_DEFAULTS = {
     # This is explicitly inventoried rather than silently accepting
     # a missing default knowledge database as an empty replacement.
     "CONTEXT_DB_PATH": b"/data/knowledge.db",
+    # Original v9 MailboxCacheStore and UnsubscribeManager are configured
+    # through these exact runtime environment variables.
+    "MAILBOX_CACHE_DB_PATH": b"/data/mailbox_cache.db",
+    "UNSUBSCRIBE_KEY_PATH": b"/data/unsubscribe.key",
 }
 
 

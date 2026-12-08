@@ -27,6 +27,7 @@ from v10_v9_restore_rehearsal import verify_v9_restore_rehearsal
 from v10_scheduled_mail_cutover_audit import audit_legacy_scheduled_mail_handoff
 from v10_strict_four_store_preflight import audit_strict_four_store_v10_backup
 from v10_strict_five_store_preflight import audit_strict_five_store_v10_backup
+from v10_strict_eight_store_preflight import audit_strict_eight_store_v10_backup
 
 
 def preflight_fresh(
@@ -59,9 +60,12 @@ def preflight_upgrade(
     rollback_rehearsal: Path | None = None,
     strict_four_store: bool = False,
     strict_five_store: bool = False,
+    strict_eight_store: bool = False,
 ) -> dict:
     """One read-only acceptance gate for volume state AND external settings."""
-    if type(strict_four_store) is not bool or type(strict_five_store) is not bool:
+    if (type(strict_four_store) is not bool
+        or type(strict_five_store) is not bool
+        or type(strict_eight_store) is not bool):
         raise V10DataAuditDenied("strict source-parity options must be explicit bools")
     data = audit_upgrade(
         original_backup,staged,
@@ -110,21 +114,30 @@ def preflight_upgrade(
     # Older source versions must implement dedicated original-data adapters,
     # never silently pass with an empty replacement store. No deployment.
     strict_report = (
-        audit_strict_five_store_v10_backup(
+        audit_strict_eight_store_v10_backup(
             backup=original_backup,stage=staged,
             expected_manifest_sha256=pinned_manifest_sha256,
             old_environment=old_values,
             candidate_environment=candidate_values,
         )
-        if strict_five_store
+        if strict_eight_store
         else (
-            audit_strict_four_store_v10_backup(
+            audit_strict_five_store_v10_backup(
                 backup=original_backup,stage=staged,
                 expected_manifest_sha256=pinned_manifest_sha256,
                 old_environment=old_values,
                 candidate_environment=candidate_values,
             )
-            if strict_four_store else None
+            if strict_five_store
+            else (
+                audit_strict_four_store_v10_backup(
+                    backup=original_backup,stage=staged,
+                    expected_manifest_sha256=pinned_manifest_sha256,
+                    old_environment=old_values,
+                    candidate_environment=candidate_values,
+                )
+                if strict_four_store else None
+            )
         )
     )
     return {
@@ -134,20 +147,43 @@ def preflight_upgrade(
         "strict_five_store_source_pinned":bool(
             strict_report and strict_report.get("strict_five_store_source_pinned")
         ),
+        "strict_eight_store_source_pinned":bool(
+            strict_report and strict_report.get("strict_eight_store_source_pinned")
+        ),
+        "strict_eight_store_mailbox_messages":(
+            strict_report["mailbox_original_messages"]
+            if strict_eight_store else 0
+        ),
+        "strict_eight_store_saved_contacts":(
+            strict_report["contacts_original_saved"]
+            if strict_eight_store else 0
+        ),
+        "strict_eight_store_ignored_contacts":(
+            strict_report["contacts_original_ignored"]
+            if strict_eight_store else 0
+        ),
+        "strict_eight_store_consumed_tracking_approvals":(
+            strict_report["tracking_original_consumed_approvals"]
+            if strict_eight_store else 0
+        ),
+        "strict_eight_store_unsubscribe_key_preserved":
+            bool(strict_eight_store),
+        "requires_strict_eight_store_or_versioned_legacy_adapter":
+            not bool(strict_eight_store),
         "strict_five_store_knowledge_items_verified":(
             strict_report["knowledge_original_items"]
-            if strict_five_store else 0
+            if strict_five_store or strict_eight_store else 0
         ),
         "strict_five_store_knowledge_scope_links_verified":(
             strict_report["knowledge_original_scoped_links"]
-            if strict_five_store else 0
+            if strict_five_store or strict_eight_store else 0
         ),
         "strict_five_store_embedded_chunks_verified":(
             strict_report["knowledge_original_embedded_chunks"]
-            if strict_five_store else 0
+            if strict_five_store or strict_eight_store else 0
         ),
         "requires_strict_five_store_or_versioned_legacy_adapter":
-            not bool(strict_five_store),
+            not bool(strict_five_store or strict_eight_store),
         "strict_four_store_account_rows_verified":(
             strict_report["original_mail_accounts"] if strict_report else 0
         ),
@@ -218,6 +254,10 @@ def main(argv: list[str] | None = None) -> int:
         help="opt-in all prior four stores plus original knowledge/scope/FTS/embedding full backup manifest parity",
     )
     parser.add_argument(
+        "--strict-eight-store",action="store_true",
+        help="opt-in all prior five plus original mailbox cache, contacts, tracking approval and unsubscribe key preservation",
+    )
+    parser.add_argument(
         "--offline-rollback-rehearsal",type=Path,
         help="optional already-prepared isolated rollback clone (read-only verify)",
     )
@@ -231,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
                 or args.offline_rollback_rehearsal is not None
                 or args.strict_four_store
                 or args.strict_five_store
+                or args.strict_eight_store
             ):
                 raise V10StageDenied("fresh setup cannot silently load v9 state")
             report=preflight_fresh(
@@ -253,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
                 rollback_rehearsal=args.offline_rollback_rehearsal,
                 strict_four_store=args.strict_four_store,
                 strict_five_store=args.strict_five_store,
+                strict_eight_store=args.strict_eight_store,
             )
         print(json.dumps(report,sort_keys=True))
         return 0
