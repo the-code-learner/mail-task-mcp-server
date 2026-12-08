@@ -849,6 +849,35 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
             self.assertEqual(len(self.core.suppression_registry._validated_row(
                 row
             )["items"]),3)
+    def test_https_source_audit_is_project_scoped_even_if_other_rows_exist(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        # A foreign project has a distinct Core authority boundary. Its
+        # records must neither be reported nor allowed to make this
+        # original project's source ledger inaccessible.
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            db.execute(
+                "INSERT INTO v10_core_https_adapter_sources ("
+                "owner_id,tenant_id,account_id,provider_id,feed_id,sequence,"
+                "source_sha256,previous_receipt_hmac,entries_ciphertext,"
+                "entries_hmac,receipt_hmac,created_unix) "
+                "SELECT ?,?,account_id,provider_id,feed_id,sequence,"
+                "source_sha256,previous_receipt_hmac,entries_ciphertext,"
+                "entries_hmac,receipt_hmac,created_unix "
+                "FROM v10_core_https_adapter_sources WHERE sequence=1",
+                ("separate-actor","separate-project"),
+            )
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+        path,pin=self.save_independent_source_head("scoped-head.json")
+        self.assertEqual(verify_https_source_head(
+            self.bridge._source_journal,file=path,
+            expected_uid=os.geteuid(),pinned_sha256=pin
+        )["current_heads"],1)
+
 
 if __name__=="__main__":
     unittest.main()
