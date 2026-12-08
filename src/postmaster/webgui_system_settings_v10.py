@@ -300,7 +300,7 @@ class CoreSystemSettingsWSGI:
             output = self._body(identity, message).encode("utf-8")
         start_response("200 OK", [
             ("Content-Type", "text/html; charset=utf-8"),
-            ("Cache-Control", "private, no-store, max-age=0"),
+            ("Cache-Control", "no-store, private, max-age=0"),
             ("X-Frame-Options", "DENY"),
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
