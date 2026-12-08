@@ -5,6 +5,9 @@ on:
     paths:
       - 'src/postmaster/plugin_v9_compact_tools_v10.py'
       - 'src/postmaster/runtime.py'
+      - 'src/postmaster/v10_core_standalone.py'
+      - 'docker/Dockerfile.v10.native.dev'
+      - 'tests/test_v10_native_core_stdio_boot.py'
       - 'tests/test_v10_v9_compact_tool_exposure.py'
       - '.github/workflows/v10-v9-compact-tool-ci.yml'
       - 'docs/v10-compact-original-mcp-tools.md'
