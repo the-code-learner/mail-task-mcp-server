@@ -173,9 +173,15 @@ class NativeV10HttpsSourceJournal:
         return proofs
 
     def _verify_all_in_tx(self,db:sqlite3.Connection)->dict:
+        # Scope the independently encrypted source audit to the original
+        # Core actor/project. Another project in the same private SQLite
+        # cannot inject records into, or deny availability of, this view.
+        # Each project's rows are authenticated when its Core is opened.
         rows=db.execute(
             "SELECT * FROM v10_core_https_adapter_sources "
-            "ORDER BY owner_id,tenant_id,account_id,provider_id,feed_id,sequence"
+            "WHERE owner_id=? AND tenant_id=? "
+            "ORDER BY account_id,provider_id,feed_id,sequence",
+            (self._caller.principal_id,self._caller.tenant_id),
         ).fetchall()
         if len(rows)>_MAX_ROWS:
             raise NativeV10HttpsSourceJournalDenied("too many original source receipts")
