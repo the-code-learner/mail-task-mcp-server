@@ -22,6 +22,7 @@ import httpx
 
 from postmaster.core_mcp_file_dispatch_v10 import (
     CORE_FILE_TOOL_NAME, CoreMcpFileStoreV10, CoreMcpFileDispatchDenied,
+    attach_core_file_tool_to_mcp_v10,
 )
 from postmaster.file_store import FileStore, FileStoreError
 from postmaster.plugin_access_jwt_v10 import CoreAccessSessionBridge
@@ -360,6 +361,99 @@ class CoreMcpFileDispatchTests(unittest.TestCase):
         self.assertEqual(self.store.status()["files"],1)
         self.store.delete(record["id"],expected_sha256=old)
         self.assertEqual(self.store.status()["files"],0)
+
+    def test_real_mcp_tool_registration_obtains_current_signed_headers_per_call(self):
+        class FakeFastMCP:
+            def __init__(self):
+                self.tools={}
+            def add_tool(self,func,*,name):
+                if name in self.tools:
+                    raise ValueError("duplicate Core tool")
+                self.tools[name]=func
+        mcp=FakeFastMCP()
+        current={"headers":self.headers}
+        audited=[]
+        def headers_from_original_mcp_request():
+            audited.append(current["headers"])
+            return current["headers"]
+        attach_core_file_tool_to_mcp_v10(
+            mcp,router=self.router,
+            original_request_headers_by_host=headers_from_original_mcp_request,
+        )
+        self.assertEqual(list(mcp.tools),[CORE_FILE_TOOL_NAME])
+        original=self.save(data=b"my-file")
+        foreign=self.save(
+            data=b"other-file",owner=self.other.caller.principal_id,
+            filename="other.bin",
+        )
+        tool=mcp.tools[CORE_FILE_TOOL_NAME]
+        my_list=tool(action="list",limit=10)
+        self.assertEqual(
+            [x["id"] for x in my_list["files"]],[original["id"]],
+        )
+        current["headers"]=self.other_headers
+        other_list=tool(action="list",limit=10)
+        self.assertEqual(
+            [x["id"] for x in other_list["files"]],[foreign["id"]],
+        )
+        with self.assertRaises(CoreMcpFileDispatchDenied):
+            tool(action="inspect",file_id=original["id"])
+        self.assertEqual(
+            audited,[self.headers,self.other_headers,self.other_headers],
+        )
+        with self.assertRaises(TypeError):
+            tool(action="list",owner_id=self.identity.caller.principal_id)
+        with self.assertRaises(TypeError):
+            tool(action="import_attached",download_url="https://evil.test/")
+        with self.assertRaises(TypeError):
+            attach_core_file_tool_to_mcp_v10(
+                None,router=self.router,
+                original_request_headers_by_host=headers_from_original_mcp_request,
+            )
+
+    def test_racing_delete_cannot_remove_a_replaced_file_id(self):
+        original=self.save(data=b"original-before-host-approval")
+        fid=original["id"]
+        replacement=b"replacement-after-host-approval"
+        changed=[]
+        def host_changes_file_between_preflight_and_delete(identity,file_id,digest):
+            self.assertEqual(digest,original["sha256"])
+            self.store.delete(file_id)
+            self.store.save_bytes(
+                owner_id=identity.caller.principal_id,
+                project_id=identity.caller.tenant_id,
+                filename="replacement.bin",data=replacement,
+                file_id=file_id,
+            )
+            changed.append(True)
+            return True
+        router=self.new_router(approve=host_changes_file_between_preflight_and_delete)
+        with self.assertRaisesRegex(FileStoreError,"digest changed"):
+            router.invoke(headers=self.headers,arguments={
+                "action":"delete","file_id":fid,
+                "expected_sha256":original["sha256"],"confirm":True,
+            })
+        self.assertEqual(changed,[True])
+        self.assertEqual(self.store.raw_bytes(fid)[1],replacement)
+        self.assertEqual(self.store.status()["files"],1)
+
+    def test_revocation_during_separate_host_delete_approval_blocks_commit(self):
+        saved=self.save(data=b"never-delete-on-revoked-original-session")
+        def revoke_during_host_approval(identity,file_id,digest):
+            self.fixture.authority.revoke_session_by_host(
+                identity.host_session_id,
+                authorized_actor="alice",user_confirmed=True,
+            )
+            return True
+        router=self.new_router(approve=revoke_during_host_approval)
+        with self.assertRaises(CoreMcpFileDispatchDenied):
+            router.invoke(headers=self.headers,arguments={
+                "action":"delete","file_id":saved["id"],
+                "expected_sha256":saved["sha256"],"confirm":True,
+            })
+        self.assertEqual(self.store.status()["files"],1)
+        self.assertEqual(self.store.raw_bytes(saved["id"])[1],
+                         b"never-delete-on-revoked-original-session")
 
     def test_original_core_session_revocation_denies_all_followup_actions(self):
         saved=self.save()
