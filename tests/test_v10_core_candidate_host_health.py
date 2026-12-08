@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 import hashlib
+from contextlib import closing
+import shutil
 from pathlib import Path
 import os
 import sqlite3
@@ -24,6 +26,10 @@ from postmaster.core_candidate_supervisor_v10 import (
     CoreCandidateCommandV10, LocalCoreCandidateSupervisorV10,
 )
 from postmaster.system_settings_restart_v10 import SystemSettingsRestartGateV10
+from postmaster.file_store import FileStore
+from postmaster.core_candidate_file_store_probe_v10 import (
+    audit_original_frozen_filestore_v10,
+)
 from postmaster.system_settings_v10 import SystemSettingsV10
 
 _READY=(
@@ -314,6 +320,59 @@ class HostHealthTests(unittest.TestCase):
                     for name in SERVICE_MODES
                 },
             )
+
+
+    def _real_original_file_store_frozen_proof(self):
+        source=self.root/"real-file-store"
+        source.mkdir()
+        original=FileStore(
+            db_path=str(source/"files.db"),root=str(source/"files"),
+            max_bytes=8*1024*1024,max_total_bytes=16*1024*1024,
+        )
+        saved=original.save_bytes(
+            owner_id="host-fixture",project_id="synthetic-project",
+            filename="real-probe.bin",data=b"host-original"*262144,
+        )
+        frozen=self.root/"real-file-store-frozen"
+        frozen.mkdir()
+        db_file=frozen/"files.db"
+        with closing(sqlite3.connect(original.db_path)) as from_db:
+            with closing(sqlite3.connect(db_file)) as to_db:
+                from_db.backup(to_db)
+        shutil.copytree(original.root,frozen/"files")
+        def original_probe(pid,revision,digest):
+            self.assertGreater(pid,1)
+            self.assertEqual(digest,self.sha)
+            return audit_original_frozen_filestore_v10(
+                database=db_file,store_root=frozen/"files",
+            ).host_health_evidence()
+        expected=original_probe(2,0,self.sha).evidence_sha256
+        return original_probe,expected,frozen,saved
+
+    def test_real_original_file_store_host_probe_joins_ten_service_plan(self):
+        original_probe,expected,frozen,saved=self._real_original_file_store_frozen_proof()
+        probes={key:self.make_probe(key) for key in SERVICE_MODES}
+        pins=dict(self.plan()._expected)
+        probes["file_store"]=original_probe
+        pins["file_store"]=expected
+        with self.stage(self.plan(probes=probes,expected=pins)) as state:
+            self.assertTrue(state.host_health_verified)
+            self.assertEqual(state.host_services_verified,10)
+            self.assertTrue(self.alive(state.pid))
+
+    def test_tampering_real_original_file_blob_invalidates_host_health(self):
+        original_probe,expected,frozen,saved=self._real_original_file_store_frozen_proof()
+        probes={key:self.make_probe(key) for key in SERVICE_MODES}
+        pins=dict(self.plan()._expected)
+        probes["file_store"]=original_probe
+        pins["file_store"]=expected
+        digest=saved["sha256"]
+        blob=frozen/"files"/"blobs"/digest[:2]/digest[2:]
+        blob.write_bytes(b"invalid-after-host-freeze")
+        with self.assertRaises(CandidateHealthDenied):
+            with self.stage(self.plan(probes=probes,expected=pins)):
+                self.fail("corrupted real FileStore must abort candidate before acceptance")
+
 
 
 if __name__=="__main__":
