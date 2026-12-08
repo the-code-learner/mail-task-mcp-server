@@ -541,13 +541,13 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
         self.assertEqual(self.bridge._stage_seals,{})
 
     def test_replaced_staged_authority_or_count_denied_without_write(self):
+        self.grant()
+        self.bind()
         for field,replacement in (
             ("negative_evidence_count",999),
             ("_credential_revisions",(0,0)),
         ):
             self.serve()
-            self.grant()
-            self.bind()
             staged=self.stage()
             object.__setattr__(staged,field,replacement)
             with self.assertRaises(NativeV10ProviderHttpsSyncDenied):
