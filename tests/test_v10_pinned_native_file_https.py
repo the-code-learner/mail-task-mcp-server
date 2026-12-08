@@ -8,6 +8,7 @@ which records original TLS SNI and raw Host/request headers.
 from __future__ import annotations
 
 from io import BytesIO
+from datetime import datetime, timedelta, timezone
 import hashlib
 import ipaddress
 from pathlib import Path
@@ -17,6 +18,11 @@ import tempfile
 import unittest
 from unittest import mock
 import zipfile
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from postmaster.file_store import FileStore
 from postmaster.native_file_https_pinned_v10 import (
@@ -28,9 +34,7 @@ from postmaster.plugin_core_dns_deadline_v10 import (
 from postmaster.remote_file import RemoteFileError
 from postmaster.remote_file_stream_v10 import import_openai_file_v10
 from test_v10_core_pinned_https import dns
-from test_v10_core_real_tls_loopback import (
-    LocalTlsPeer, issue_ca_and_leaf,
-)
+from test_v10_core_real_tls_loopback import LocalTlsPeer
 
 
 class RealNativeFilePinnedTlsTests(unittest.TestCase):
@@ -60,12 +64,58 @@ class RealNativeFilePinnedTlsTests(unittest.TestCase):
     def _peer(self,host,body=b"verified-bytes",*,status=200,headers=None):
         folder=self.root/host
         folder.mkdir(exist_ok=True)
-        ca,cert,key=issue_ca_and_leaf(folder,leaf_hostname=host)
+        now=datetime.now(timezone.utc)
+        if not hasattr(self,"_test_ca_key"):
+            # All simulated CDN hosts belong to ONE ephemeral test CA,
+            # avoiding OpenSSL duplicate-subject chain ambiguity.
+            self._test_ca_key=ec.generate_private_key(ec.SECP256R1())
+            self._test_ca_name=x509.Name([
+                x509.NameAttribute(NameOID.COMMON_NAME,"Postmaster v10 native temporary CA"),
+            ])
+            cert=(
+                x509.CertificateBuilder()
+                .subject_name(self._test_ca_name).issuer_name(self._test_ca_name)
+                .public_key(self._test_ca_key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now-timedelta(days=1))
+                .not_valid_after(now+timedelta(days=2))
+                .add_extension(x509.BasicConstraints(ca=True,path_length=0),
+                               critical=True)
+                .sign(self._test_ca_key,hashes.SHA256())
+            )
+            self._test_ca_path=self.root/"single-test-ca.pem"
+            self._test_ca_path.write_bytes(
+                cert.public_bytes(serialization.Encoding.PEM)
+            )
+        server_key=ec.generate_private_key(ec.SECP256R1())
+        leaf_name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,host)])
+        leaf=(
+            x509.CertificateBuilder()
+            .subject_name(leaf_name).issuer_name(self._test_ca_name)
+            .public_key(server_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now-timedelta(hours=1))
+            .not_valid_after(now+timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]),
+                           critical=False)
+            .add_extension(x509.ExtendedKeyUsage([
+                x509.oid.ExtendedKeyUsageOID.SERVER_AUTH,
+            ]),critical=False)
+            .sign(self._test_ca_key,hashes.SHA256())
+        )
+        cert=folder/"test-leaf.pem"
+        key=folder/"test-leaf.key"
+        cert.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+        key.write_bytes(server_key.private_bytes(
+            serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ))
+        key.chmod(0o600)
         peer=LocalTlsPeer(
             cert,key,response_status=status,headers=headers,body=body,
         )
         self.addCleanup(peer.close)
-        return ca,peer
+        return self._test_ca_path,peer
 
     def _patch_tls(self,ip_to_peer,host_to_ip,ca_files,*,trust=True):
         bundle=self.root/"test-only-trust-bundle.pem"
