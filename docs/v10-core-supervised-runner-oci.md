@@ -84,3 +84,15 @@ verification and these development fixture tests.
 **Issue #136 remains OPEN** and arbitrary plugin ZIPs remain DISABLED
 until actual Portainer-tested Core/Runner isolation and malicious-plugin
 negative tests are complete. No production release/publish/cutover claimed.
+
+## Defense-in-depth: same-UID process signal fence
+
+The development Runner's Linux seccomp BPF denies `kill`, `tkill`,
+`tgkill`, queued process/thread signals and `pidfd_send_signal`. Without
+this the same-UID worker could send `SIGKILL` to its authenticated
+Core parent even though filesystem, socket and WASI imports are denied.
+The actual OCI kernel regression issues safe **signal 0 only** syscall
+probes and demands kernel `EPERM` before argument validation. Normal
+Linux signal handlers needed by Wasmtime are retained. The final deployed
+per-plugin namespace/cgroup controls remain mandatory; this does not
+establish full production-grade isolation alone.
