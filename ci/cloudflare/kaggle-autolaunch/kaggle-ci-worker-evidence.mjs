@@ -118,7 +118,9 @@ function verify(o,j){
       JSON.stringify(Object.keys(expected).sort())&&
     Object.keys(expected).every(key=>value[key]===expected[key]);
   const matched=o.matched_fim_runs;
-  if(j.profile!=='cpu'||o.approved_original_cortex_sha!==j.approved_sha||
+  const realCudaT4=publicV4&&j.profile==='t4';
+  if((j.profile!=='cpu'&&!realCudaT4)||
+    o.approved_original_cortex_sha!==j.approved_sha||
     !HEX64.test(o.source_bundle_sha256)||o.real_public_upstream_repository_count!==4||
     o.real_public_upstream_code_files!==4||o.real_public_upstream_license_blobs!==4||
     o.real_public_upstream_git_content_sha_verified!==true||
@@ -178,7 +180,16 @@ function verify(o,j){
     o.near_duplicate_or_dataset_contamination_audited!==false||
     o.general_coding_task_success_measured!==false||
     o.full_24b_model_pretrained!==false||
-    o.physical_cuda_gpu_count!==0||o.github_actions_used!==false)
+    o.physical_cuda_gpu_count!==(realCudaT4?2:0)||
+    (realCudaT4&&(
+      o.real_original_2T4_source_cuda_distributed_training!==true||
+      o.real_original_2T4_GPU_new_process_adamw_resume_exact!==true||
+      !HEX64.test(o.real_original_2T4_GPU_evidence_sha256)||
+      !HEX64.test(o.real_original_2T4_GPU_model_sha256)||
+      !Number.isFinite(o.real_original_2T4_GPU_source_heldout_ce)||
+      o.real_original_2T4_GPU_source_heldout_ce<=0))||
+    (!realCudaT4&&o.real_original_2T4_source_cuda_distributed_training===true)||
+    o.github_actions_used!==false)
     fail('real-public-upstream-four-source-2d-native-and-fim');
  }else if(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py'){
   const runs=o.real_fim_training_results;
@@ -289,6 +300,99 @@ async function listExactEvidenceFiles(j,env,fetchFn,wanted){
  }
  fail('provider-list-pagination-over-limit');
 }
+/** Independent physical dual-T4 proof: re-read provider-delivered GPU output,
+ * not just a source-authored summary boolean. Never infer GPU PASS from a
+ * successful Kaggle notebook status or a CPU-only PyTorch result.
+ * This is a true distributed original Tiny test; NOT full 24B training.
+ */
+function verifyOriginalDualT4Evidence(g,outer,approvedSha){
+ const h=HEX64;
+ if(!g||Array.isArray(g)||typeof g!=='object'||
+   g.schema!=='cortex-original-real-upstream-2physical-T4-NCCL-disjoint-FIM-MTP-AdamW-v1'||
+   g.approved_original_source_sha!==approvedSha||
+   g.real_nvidia_t4_physical_devices!==2||
+   g.true_separate_cuda_os_rank_count!==2||
+   g.real_nccl_allreduce_gpu_gradient_training!==true||
+   g.real_mhc3_kda_compressed_topk_original_mtp!==true||
+   g.real_four_upstream_git_python_repositories!==true||
+   g.sha_verified_real_source_disjoint_global_windows!==true||
+   g.real_RAM_to_sha_disk_new_2rank_process_cold_optimizer_model_exact!==true||
+   g.original_cuda_incremental_cache_full_prefix_greedy_verified!==true||
+   g.actual_original_gpu_mtp_adamw_steps_per_rank!==4||
+   g.full_24b_model_trained!==false||
+   g.gpu_24b_hardware_speedup_measured!==false||
+   g.github_actions_used!==false||
+   !h.test(g.proof_sha256)||g.proof_sha256!==outer.real_original_2T4_GPU_evidence_sha256||
+   !h.test(g.gpu_model_sha256)||
+   g.gpu_model_sha256!==outer.real_original_2T4_GPU_model_sha256||
+   !h.test(g.gpu_optimizer_sha256)||
+   !Number.isFinite(g.mean_heldout_fim_ce)||
+   g.mean_heldout_fim_ce<=0||
+   g.mean_heldout_fim_ce!==outer.real_original_2T4_GPU_source_heldout_ce||
+   !Array.isArray(g.gpu_names)||g.gpu_names.length!==2||
+   !g.gpu_names.every(x=>typeof x==='string'&&x.includes('T4'))||
+   !Array.isArray(g.gpu_peak_memory_bytes)||g.gpu_peak_memory_bytes.length!==2||
+   !g.gpu_peak_memory_bytes.every(x=>Number.isSafeInteger(x)&&x>0)||
+   !Array.isArray(g.real_rank_receipts)||g.real_rank_receipts.length!==2||
+   !Array.isArray(g.new_process_resume_rank_receipts)||
+   g.new_process_resume_rank_receipts.length!==2)
+   fail('original-real-two-T4-evidence-schema-or-source');
+ for(let i=0;i<2;i++){
+   const r=g.real_rank_receipts[i],c=g.new_process_resume_rank_receipts[i];
+   if(!r||!c||r.rank!==i||c.rank!==i||
+     r.local_cuda_index!==i||c.local_cuda_index!==i||
+     r.actual_nccl_backend!=='nccl'||c.actual_nccl_backend!=='nccl'||
+     !r.gpu_name.includes('T4')||!c.gpu_name.includes('T4')||
+     !Array.isArray(r.cuda_compute_capability)||
+     JSON.stringify(r.cuda_compute_capability)!=='[7,5]'||
+     !Number.isFinite(r.gpu_total_bytes)||r.gpu_total_bytes<12*1024**3||
+     typeof r.torch_cuda_version!=='string'||!r.torch_cuda_version||
+     r.actual_original_GPU_MTP_adamw_updates!==4||
+     c.actual_original_GPU_MTP_adamw_updates!==2||
+     !h.test(r.model_sha256)||r.model_sha256!==c.model_sha256||
+     !h.test(r.adamw_full_state_sha256)||
+     r.adamw_full_state_sha256!==c.adamw_full_state_sha256||
+     !h.test(r.original_source_train_sha256)||
+     r.original_source_train_sha256!==c.original_source_train_sha256||
+     !h.test(r.original_source_heldout_sha256)||
+     r.original_source_heldout_sha256!==c.original_source_heldout_sha256||
+     !h.test(r.source_manifest_sha256)||
+     r.source_manifest_sha256!==c.source_manifest_sha256||
+     !Array.isArray(r.source_train_batch_sha256)||
+     r.source_train_batch_sha256.length!==4||
+     !r.source_train_batch_sha256.every(x=>h.test(x))||
+     !Array.isArray(c.source_train_batch_sha256)||
+     c.source_train_batch_sha256.length!==2||
+     r.source_train_batch_sha256.slice(2).join(',')!==c.source_train_batch_sha256.join(',')||
+     !Number.isFinite(r.heldout_fim_cross_entropy)||
+     r.heldout_fim_cross_entropy!==c.heldout_fim_cross_entropy)
+     fail('original-real-two-T4-NCCL-rank-cold-adamw');
+ }
+ const ranks=g.real_rank_receipts;
+ if(ranks[0].model_sha256!==ranks[1].model_sha256||
+    ranks[0].gpu_name!==g.gpu_names[0]||
+    ranks[1].gpu_name!==g.gpu_names[1]||
+    ranks[0].original_source_train_sha256!==ranks[1].original_source_train_sha256||
+    ranks[0].original_source_heldout_sha256!==ranks[1].original_source_heldout_sha256||
+    ranks[0].source_manifest_sha256!==ranks[1].source_manifest_sha256||
+    ranks[0].original_source_train_sha256===ranks[0].original_source_heldout_sha256||
+    (ranks[0].heldout_fim_cross_entropy+ranks[1].heldout_fim_cross_entropy)/2!==
+    g.mean_heldout_fim_ce||
+    !ranks.every((r,i)=>r.source_train_batch_sha256.every((sha,step)=>
+      sha!==ranks[1-i].source_train_batch_sha256[step])))
+   fail('original-real-two-T4-source-not-disjoint-or-model-not-synchronized');
+ const dec=ranks[0].free_generation;
+ if(!dec||dec.evaluated_holes!==2||
+    dec.incremental_cache_used!==true||
+    dec.incremental_vs_full_prefix_greedy_parity_verified!==true||
+    dec.free_generation_not_teacher_forced!==true||
+    dec.ground_truth_length_not_used_as_stop_condition!==true||
+    !h.test(dec.proof_sha256))
+    fail('original-real-two-T4-FIM-cached-decode');
+ return canonical(Object.fromEntries(
+   Object.entries(g).filter(([k])=>k!=='proof_sha256')));
+}
+
 async function readEvidence(j,env,fetchFn){
  const wanted=RECIPES[j.source_path][0];
  const items=await listExactEvidenceFiles(j,env,fetchFn,wanted);
@@ -305,6 +409,24 @@ async function readEvidence(j,env,fetchFn){
  let obj;try{obj=JSON.parse(raw)}catch{fail('provider-proof-invalid-json')}
  const canon=verify(obj,j);
  if(await sha(canon)!==obj.proof_sha256)fail('provider-self-sha-invalid');
+ if(j.profile==='t4'&&j.source_path===
+    'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py'){
+   const gpuItems=await listExactEvidenceFiles(
+     j,env,fetchFn,'source-physical-T4x2-evidence.json');
+   if(gpuItems.length!==1)fail('two-physical-T4-proof-file-missing');
+   const gpuRes=await fetchFn(signedOutput(gpuItems[0].url),{
+     method:'GET',redirect:'manual',headers:{Accept:'application/json'},
+     signal:AbortSignal.timeout(15000)});
+   if(!gpuRes.ok||gpuRes.redirected||
+      Number(gpuRes.headers.get('content-length')||0)>100000)
+     fail('two-physical-T4-proof-provider-denied');
+   const gpuRaw=await gpuRes.text();
+   if(gpuRaw.length>100000)fail('two-physical-T4-proof-oversized');
+   let gpu;try{gpu=JSON.parse(gpuRaw)}catch{fail('two-physical-T4-proof-json')}
+   const gpuCanon=verifyOriginalDualT4Evidence(gpu,obj,j.approved_sha);
+   if(await sha(gpuCanon)!==gpu.proof_sha256)
+     fail('two-physical-T4-self-SHA-invalid');
+ }
  return {json:JSON.stringify(obj),sha256:await sha(raw)};
 }
 /** Read a bounded Kaggle-produced unittest log after a terminal ERROR.
