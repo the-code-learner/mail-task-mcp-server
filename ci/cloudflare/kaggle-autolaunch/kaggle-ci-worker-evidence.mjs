@@ -701,7 +701,7 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d " +
   "WHERE d.job_id=j.job_id AND d.state IN " +
   "('NO_TEST_LOG_IN_OUTPUT','PROVIDER_LIST_INVALID') AND " +
-  "d.checked_ms < 1796739300000))) "+
+  "d.checked_ms < 1796739300000)))) "+
   // Give completed, not-yet-attested immutable PyTorch notebooks
   // priority over old provider-failed diagnostics. Otherwise an
   // historical 'NO_TEST_LOG_IN_OUTPUT' row can occupy both result slots
