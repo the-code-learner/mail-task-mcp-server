@@ -281,10 +281,15 @@ form.addEventListener("submit", async event => {
             (_PATH, "GET"), (_UPLOAD, "POST"),
         }:
             raise CoreFileStoreUploadDenied("unsupported method/path")
+        # Never hold the Core authority DB writer transaction or publisher
+        # trust lock while ingesting tens of MiB over a slow client network.
+        # The lease is checked in a SHORT original authority transaction
+        # before and again after the upload, immediately before publication.
         with self._admin._authenticated(identity.caller, identity.session_id):
-            if path == _PATH:
-                return self._page(identity, start_response)
-            return self._upload(env, identity, start_response)
+            pass
+        if path == _PATH:
+            return self._page(identity, start_response)
+        return self._upload(env, identity, start_response)
 
 
 __all__ = ["CoreFileStoreUploadWSGI", "CoreFileStoreUploadDenied"]
