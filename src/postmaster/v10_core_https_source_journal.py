@@ -249,9 +249,25 @@ class NativeV10HttpsSourceJournal:
                 "live_cutover_authorized":False}
 
     def append_in_tx(self,db:sqlite3.Connection,*,source:dict,
-                     expected_source_sha256:str)->None:
+                     expected_source_sha256:str,
+                     external_witness_doc:dict|None=None)->None:
         """CALL ONLY after recipient proof CAS, inside the SAME BEGIN IMMEDIATE."""
         existing=self._verify_all_in_tx(db)
+        # A complete rollback of all private encrypted source rows and
+        # their private HMAC key is internally self-consistent. Starting
+        # with the second source, require a separately SHA-pinned OUTSIDE
+        # Core head snapshot matching the exact current database.
+        if existing["sources_verified"]:
+            if external_witness_doc is None:
+                raise NativeV10HttpsSourceJournalDenied(
+                    "independently pinned complete original HTTPS source head required"
+                )
+            from .v10_core_https_source_witness import _verify_in_tx
+            _verify_in_tx(self,db,external_witness_doc,exact=True)
+        elif external_witness_doc is not None:
+            raise NativeV10HttpsSourceJournalDenied(
+                "external head cannot match an empty original HTTPS archive"
+            )
         if existing["sources_verified"]>=_MAX_ROWS:
             raise NativeV10HttpsSourceJournalDenied("original source journal full")
         owner=self._caller.principal_id
