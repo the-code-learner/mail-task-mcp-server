@@ -50,7 +50,24 @@ jobs:
           assert 'COPY src/postmaster/' not in image
           assert 'FROM debian:trixie-slim' in image
           assert 'EMPTY linker' in code
-          print('The Runner has no ambient WASI and the OCI harness is fail closed.')
+          rust=Path('plugin-runner/src/main.rs').read_text()
+          section=rust.split('if cmd == "--oci-kernel-wit-probe" => {',1)[1].split(
+              '[cmd, socket_parent, secret_file] if cmd == "--landlock-filesystem-probe"',1
+          )[0]
+          for statement in (
+              'external_worker_os_limits()?',
+              'landlock_v10::enforce_if_requested(&socket_path)?',
+              'std::fs::read(secret_file)',
+              'loaded_runner()?',
+              'runner.invoke_proposal(',
+          ):
+              assert statement in section,statement
+          assert section.index('external_worker_os_limits()?') < section.index(
+              'landlock_v10::enforce_if_requested(&socket_path)?'
+          ) < section.index('std::fs::read(secret_file)') < section.index(
+              'loaded_runner()?'
+          ) < section.index('runner.invoke_proposal(')
+          print('The Runner has no ambient WASI and actual WIT occurs AFTER seccomp and Landlock.')
           PY
       - name: Compile real Wasmtime Component Model Rust process
         run: |
