@@ -159,6 +159,41 @@ class CompactV9MCPTests(unittest.TestCase):
         self.assertEqual(info["name"],"get_email")
         self.assertTrue(info["existing_original_approval_and_auth_required"])
 
+    def test_sdk_gateway_run_preserves_original_result_without_repacking(self):
+        install_v9_compact_tool_mode(self.mcp,mode="compact")
+        describe=self.json_of(self.go(self.mcp.call_tool(
+            "postmaster_tool_describe",{"name":"get_email"},
+        )))
+        original=self.go(self.mcp.call_tool(
+            "get_email",{"email_id":"mail_x"},
+        ))
+        through_gateway=self.go(self.mcp.call_tool(
+            "postmaster_tool_run",{
+                "name":"get_email","arguments":{"email_id":"mail_x"},
+                "expected_schema_digest":describe["schema_digest"],
+            },
+        ))
+        self.assertEqual(self.json_of(through_gateway),self.json_of(original))
+        self.assertEqual(through_gateway.is_error,original.is_error)
+
+    def test_sdk_gateway_does_not_hide_original_denial_results(self):
+        install_v9_compact_tool_mode(self.mcp,mode="compact")
+        describe=self.json_of(self.go(self.mcp.call_tool(
+            "postmaster_tool_describe",{"name":"send_email"},
+        )))
+        try:
+            denied=self.go(self.mcp.call_tool("postmaster_tool_run",{
+                "name":"send_email",
+                "arguments":{"to":"recipient@example.invalid","subject":"denied"},
+                "expected_schema_digest":describe["schema_digest"],
+            }))
+        except Exception:
+            pass  # The exact SDK may throw rather than encode is_error.
+        else:
+            self.assertTrue(denied.is_error)
+        self.assertFalse(self.sent)
+        self.assertEqual(len(self.received_contexts),1)
+
     def test_reference_scale_134_original_tools_reduce_advertised_count(self):
         mcp=MCPServer("synthetic-134-v9-tool-catalog")
         for idx in range(134):
