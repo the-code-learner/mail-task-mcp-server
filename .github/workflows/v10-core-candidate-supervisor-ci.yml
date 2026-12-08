@@ -49,7 +49,8 @@ jobs:
             tests/test_v10_core_candidate_supervisor.py \
             tests/test_v10_core_candidate_host_health.py \
             tests/test_v10_core_candidate_file_store_probe.py \
-            tests/test_v10_core_candidate_operational_probes.py
+            tests/test_v10_core_candidate_operational_probes.py \
+            tests/test_v10_core_candidate_operational_health.py
       - name: Execute original strict restart gate and new REAL Linux child tests
         run: |
           python -m unittest discover -s tests -p 'test_v10_settings_restart_gate.py' -v
@@ -57,6 +58,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_core_candidate_host_health.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_file_store_probe.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_operational_probes.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_operational_health.py' -v
       - name: Verify v9 and production entrypoints remain inert
         run: |
           python - <<'PY'
