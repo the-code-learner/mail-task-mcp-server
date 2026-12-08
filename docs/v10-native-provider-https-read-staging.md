@@ -252,3 +252,31 @@ required to detect a rollback of the complete private v10 database and key;
 existing signed-provider Ed25519 witnesses are a separate trust chain.
 Consequently all production source-completeness, provider-reconciliation,
 consent, sending and cutover flags remain FALSE.
+
+
+## Independently SHA-pinned unsigned HTTPS source witness
+
+Unlike a single internal encrypted/HMAC chain (which cannot itself detect a
+rollback of the entire private database and original key), the trusted host
+can create a unique O_EXCL 0600 external immutable-head file in an explicitly
+owned 0700 directory **outside** the original Core data. The file contains
+ONLY keyed opaque actor/scope tags, source SHA, receipt HMAC and sequence,
+plus an original Core-key HMAC. The exact file SHA-256 must be separately
+retained by the owner (not merely copied into the same Core backup).
+
+Before the SECOND or any subsequent HTTPS source append, the original Core
+requires that owner-provided external witness and separately pinned SHA.
+The host reads/checks inode, ownership and canonical data safely; the actual
+source head is revalidated **inside the same SQLite transaction** as the
+recipient CAS. Pinned historic sequence+SHA+receipt must exist, not just a
+claimed higher sequence. Stale checkpoint, missing independent pin, mismatched
+head, old full Core rollback or source fork denies with ZERO new blocks.
+A new unique checkpoint must be exported and independently retained after
+each successful append before the next one.
+
+This mechanism detects older rollback only if the owner truly retains a
+**trusted immutable independent SHA-256** and supplies it to the host. It is
+not a network service, real SaaS provider attestation, key management system,
+complete provider export, consent or SMTP authorization. No automatic
+provider API or production install was activated. All approval/send flags
+remain FALSE.
