@@ -58,6 +58,16 @@ const SPEC = Object.freeze({
     test_paths: ['tests/test_shared_bank_amp.py', 'tests/test_shared_bank_streaming.py'],
     count: 25, profile: 'cpu'
   },
+  'cortex-mhc-fim-mtp-e2e-cli-cpu-dec08a': {
+    approved_sha: '8567a7dc60cad8ec1895e61c61add7204878310e',
+    source_path: 'ci/kaggle/private_mhc_shared_streaming_e2e_cli_cpu_20261208.py',
+    embedded_sha: '54bed3a381465bfa715ba04f9ebee0c0ae2c197d',
+    manifest_sha256: '786b067019a93c36158ebf0ce75721fc21d6f0d78be499a7890a9400e24fdc6e',
+    schema: 'cortex-offline-mhc-fim-mtp-full-cli-cpu-v1',
+    test_paths: ['tests/test_shared_bank_streaming_cli.py', 'tests/test_mhc_mtp_cli.py'],
+    count: 38, profile: 'cpu',
+    expected_uncompressed_bytes: 190550
+  },
   'cortex-mhc-bank-t4x2-ampfix-dec08b': {
     approved_sha: '126cb20122df832ea97f89d6bebb1db2b9c31b59',
     source_path: 'ci/kaggle/private_mhc_shared_bank_sourcebundle_t4x2_ampfixed_20261208.py',
@@ -147,7 +157,9 @@ export async function verifyCortexBundleReceipt(job, receipt) {
       !sameArray(receipt.test_paths, expected.test_paths) ||
       !Number.isSafeInteger(receipt.source_uncompressed_bytes) ||
       receipt.source_uncompressed_bytes < 5000 ||
-      receipt.source_uncompressed_bytes > 128*1024)
+      receipt.source_uncompressed_bytes > 256*1024 ||
+      (expected.expected_uncompressed_bytes !== undefined &&
+       receipt.source_uncompressed_bytes !== expected.expected_uncompressed_bytes))
     denied('private-source-manifest-or-test-list-mismatch');
   if (receipt.success === false ||
       (receipt.pytest_returncode !== null &&
