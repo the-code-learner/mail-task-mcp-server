@@ -4,7 +4,10 @@ The Ed25519 public key, its approved plugin allowlist and every trust/revoke
 event persist across Core process restarts. Every verification consults the DB:
 revocation in another process invalidates even a cached original _PublisherTrust
 snapshot, including after an attacker re-trusts the exact same public key.
-Private signing keys are NEVER stored. No automatic trust on bundle upload.
+Private signing keys are NEVER stored. Old public key bytes are retained as
+PROVENANCE-ONLY history across revoke/retrust; historical roots can never be
+used by the live package verifier or become implicit authorization.
+No automatic trust on bundle upload.
 
 This open-source draft is an opt-in Core host service, not a live WebGUI/MCP
 endpoint. OS owner-only file permissions complement, not replace, SQLite.
@@ -69,6 +72,35 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
                     allowed_plugins TEXT NOT NULL,
                     created_at INTEGER NOT NULL
                 );
+                -- ARCHIVAL PUBLIC KEY, never a publisher authority. A
+                -- revoked root is deleted from v10_publisher_trust, but
+                -- its old Ed25519 signatures still need offline proof.
+                CREATE TABLE IF NOT EXISTS v10_publisher_historical_keys (
+                    publisher_id TEXT NOT NULL,
+                    key_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL CHECK(revision>0),
+                    public_key BLOB NOT NULL CHECK(length(public_key)=32),
+                    allowed_plugins TEXT NOT NULL,
+                    PRIMARY KEY (publisher_id,key_id,revision)
+                );
+                -- Upgrade old v10 development stores, without altering
+                -- current authorization. Backfill ONLY an active root
+                -- whose original trust audit event still matches its
+                -- exact public key and revision. Already revoked older
+                -- roots have no public key and cannot be fabricated.
+                INSERT OR IGNORE INTO v10_publisher_historical_keys
+                    (publisher_id,key_id,revision,public_key,allowed_plugins)
+                SELECT t.publisher_id,t.key_id,t.revision,
+                       t.public_key,t.allowed_plugins
+                  FROM v10_publisher_trust t
+                 WHERE EXISTS (
+                    SELECT 1 FROM v10_publisher_trust_audit a
+                     WHERE a.id=t.revision
+                       AND a.publisher_id=t.publisher_id
+                       AND a.key_id=t.key_id
+                       AND a.event='trust'
+                       AND a.allowed_plugins=t.allowed_plugins
+                 );
             """)
         os.chmod(self._dbpath, 0o600)
 
@@ -132,6 +164,15 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
                        (publisher_id,key_id,public_key,allowed_plugins,revision)
                        VALUES (?,?,?,?,?)""",
                     (publisher_id,key_id,public_key,allowed_json,cur.lastrowid),
+                )
+                # Public provenance material is separately immutable by
+                # normal host APIs, even if this signer is later revoked.
+                # Reading historical roots NEVER returns a trusted _root.
+                db.execute(
+                    """INSERT INTO v10_publisher_historical_keys
+                       (publisher_id,key_id,revision,public_key,allowed_plugins)
+                       VALUES (?,?,?,?,?)""",
+                    (publisher_id,key_id,cur.lastrowid,public_key,allowed_json),
                 )
                 db.commit()
             except Exception:
