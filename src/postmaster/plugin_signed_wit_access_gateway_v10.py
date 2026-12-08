@@ -48,6 +48,7 @@ _OWNER="/owner/v10/wit"
 _SETTINGS="/admin/v10/settings"
 _FILES="/admin/v10/files"
 _FILES_UPLOAD="/admin/v10/files/upload"
+_FILES_DOWNLOAD="/admin/v10/files/download/"
 _IDENTITY_MARKER=object()  # Unforgeable through WSGI HTTP string keys.
 _MAX_RESPONSE=512*1024
 
@@ -63,6 +64,7 @@ class CoreSignedWitGatewayPaths:
     system_settings_path:str=_SETTINGS
     file_store_path:str=_FILES
     file_store_upload_path:str=_FILES_UPLOAD
+    private_file_download_prefix:str=_FILES_DOWNLOAD
 
 
 class CoreSignedWitAccessGateway:
@@ -331,6 +333,8 @@ class CoreSignedWitAccessGateway:
             return "settings"
         if path in (_FILES, _FILES_UPLOAD):
             return "files"
+        if path.startswith(_FILES_DOWNLOAD) and len(path)>len(_FILES_DOWNLOAD):
+            return "files_download"
         return None
 
     @staticmethod
@@ -361,7 +365,7 @@ class CoreSignedWitAccessGateway:
                 start_response,"404 Not Found","Page not found",
             )
         if (route=="settings" and self._settings is None
-            or route=="files" and self._files is None):
+            or route in ("files","files_download") and self._files is None):
             return self._simple(
                 start_response,"404 Not Found","Page not found",
             )
@@ -388,6 +392,63 @@ class CoreSignedWitAccessGateway:
                     "unexpected signed WIT WSGI response"
                 )
             captured.append((status,headers))
+        if route=="files_download":
+            # Byte-stream exception to the 512 KiB browser-page limit: the
+            # private Core FileStore has already opened and verified the
+            # original blob inode, and owns its file descriptor. Revalidate
+            # the signed JWT + original Core session *for every chunk*
+            # instead of buffering large file responses in memory.
+            result=None
+            try:
+                result=application(protected,hold_response)
+                if len(captured)!=1:
+                    raise CoreSignedWitAccessGatewayDenied(
+                        "original Core download response unavailable"
+                    )
+                status,headers=captured[0]
+                if (status not in ("200 OK","404 Not Found")
+                    or any(
+                        type(k) is not str or type(v) is not str
+                        or k.lower() in (
+                            "set-cookie","location","transfer-encoding",
+                        )
+                        for k,v in headers
+                    )
+                    or not any(k.lower()=="content-length" for k,v in headers)):
+                    raise CoreSignedWitAccessGatewayDenied(
+                        "untrusted Core download response metadata"
+                    )
+                self._revalidate_admin(protected,self._admin_identity(protected))
+            except (SurfaceDenied,AccessAuthenticationDenied,TypeError,ValueError):
+                if result is not None and callable(getattr(result,"close",None)):
+                    result.close()
+                return self._simple(
+                    start_response,"403 Forbidden","Authentication required",
+                )
+            except Exception:
+                if result is not None and callable(getattr(result,"close",None)):
+                    result.close()
+                return self._simple(
+                    start_response,"503 Service Unavailable","Service unavailable",
+                )
+            start_response(status,headers)
+            def stream_verified_chunks():
+                try:
+                    for part in result:
+                        if type(part) is not bytes or len(part)>1024*1024:
+                            raise CoreSignedWitAccessGatewayDenied(
+                                "unbounded private Core file chunk"
+                            )
+                        # No successful JWT/session lease = no next private
+                        # chunk. The declared Content-Length prevents a
+                        # partial stream from looking like a complete file.
+                        self._revalidate_admin(protected,self._admin_identity(protected))
+                        yield part
+                finally:
+                    closer=getattr(result,"close",None)
+                    if callable(closer):
+                        closer()
+            return stream_verified_chunks()
         try:
             result=application(protected,hold_response)
             try:
