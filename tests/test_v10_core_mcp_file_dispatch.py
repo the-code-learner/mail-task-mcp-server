@@ -362,6 +362,28 @@ class CoreMcpFileDispatchTests(unittest.TestCase):
         self.store.delete(record["id"],expected_sha256=old)
         self.assertEqual(self.store.status()["files"],0)
 
+    def test_actual_mcp_sdk_registers_one_stable_v10_core_file_tool(self):
+        # This is the real installed mcp>=2,<3 SDK object, NOT a stub
+        # pretending add_tool works. No transport/listener is started.
+        from mcp.server import MCPServer
+        real=MCPServer(
+            "Postmaster v10 isolated first-party File Store integration",
+        )
+        attach_core_file_tool_to_mcp_v10(
+            real,router=self.router,
+            original_request_headers_by_host=lambda:self.headers,
+        )
+        registrations=real._tool_manager.list_tools()
+        names=[tool.name for tool in registrations]
+        self.assertEqual(names,[CORE_FILE_TOOL_NAME])
+        declared=registrations[0].parameters
+        self.assertIn("action",declared["properties"])
+        self.assertIn("native_file_id",declared["properties"])
+        self.assertNotIn("download_url",declared["properties"])
+        self.assertNotIn("owner_id",declared["properties"])
+        self.assertNotIn("project_id",declared["properties"])
+        self.assertNotIn("session_id",declared["properties"])
+
     def test_real_mcp_tool_registration_obtains_current_signed_headers_per_call(self):
         class FakeFastMCP:
             def __init__(self):
