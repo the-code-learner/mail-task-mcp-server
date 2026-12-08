@@ -67,8 +67,8 @@ class CompactV9MCPTests(unittest.TestCase):
         facade=install_v9_compact_tool_mode(self.mcp,mode="compact")
         visible=self.go(self.mcp.list_tools())
         self.assertEqual({t.name for t in visible},{
-            "runtime_status","postmaster_tool_find",
-            "postmaster_tool_describe","postmaster_tool_run",
+            "runtime_status","postmaster_compact_find",
+            "postmaster_compact_describe","postmaster_compact_invoke",
         })
         page=self.go(facade.find(query="send",category="mail"))
         self.assertEqual([x["name"] for x in page["results"]],["send_email"])
@@ -109,7 +109,7 @@ class CompactV9MCPTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.go(facade.run("get_email",{"wrong":"x"},desc["schema_digest"],ctx))
         with self.assertRaises(CompactMCPDenied):
-            self.go(facade.run("postmaster_tool_run",{},desc["schema_digest"],ctx))
+            self.go(facade.run("postmaster_compact_invoke",{},desc["schema_digest"],ctx))
         self.mcp.remove_tool("get_email")
 
         @self.mcp.tool(name="get_email")
@@ -152,7 +152,7 @@ class CompactV9MCPTests(unittest.TestCase):
 
     def test_sdk_registered_gateway_describe_returns_bounded_original_schema(self):
         install_v9_compact_tool_mode(self.mcp,mode="compact")
-        result=self.go(self.mcp.call_tool("postmaster_tool_describe",
+        result=self.go(self.mcp.call_tool("postmaster_compact_describe",
                                          {"name":"get_email"}))
         info=self.json_of(result)
         self.assertIn("input_schema",info)
@@ -162,13 +162,13 @@ class CompactV9MCPTests(unittest.TestCase):
     def test_sdk_gateway_run_preserves_original_result_without_repacking(self):
         install_v9_compact_tool_mode(self.mcp,mode="compact")
         describe=self.json_of(self.go(self.mcp.call_tool(
-            "postmaster_tool_describe",{"name":"get_email"},
+            "postmaster_compact_describe",{"name":"get_email"},
         )))
         original=self.go(self.mcp.call_tool(
             "get_email",{"email_id":"mail_x"},
         ))
         through_gateway=self.go(self.mcp.call_tool(
-            "postmaster_tool_run",{
+            "postmaster_compact_invoke",{
                 "name":"get_email","arguments":{"email_id":"mail_x"},
                 "expected_schema_digest":describe["schema_digest"],
             },
@@ -179,10 +179,10 @@ class CompactV9MCPTests(unittest.TestCase):
     def test_sdk_gateway_does_not_hide_original_denial_results(self):
         install_v9_compact_tool_mode(self.mcp,mode="compact")
         describe=self.json_of(self.go(self.mcp.call_tool(
-            "postmaster_tool_describe",{"name":"send_email"},
+            "postmaster_compact_describe",{"name":"send_email"},
         )))
         try:
-            denied=self.go(self.mcp.call_tool("postmaster_tool_run",{
+            denied=self.go(self.mcp.call_tool("postmaster_compact_invoke",{
                 "name":"send_email",
                 "arguments":{"to":"recipient@example.invalid","subject":"denied"},
                 "expected_schema_digest":describe["schema_digest"],
