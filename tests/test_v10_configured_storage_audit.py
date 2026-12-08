@@ -4,6 +4,8 @@ from __future__ import annotations
 from cryptography.fernet import Fernet
 import hashlib
 import os
+import shutil
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
@@ -88,10 +90,34 @@ class RealCustomStorePreservation(unittest.TestCase):
             "EMAIL_ANALYTICS_KEY_PATH":b"/data/tracking/hmac.key",
         }
         self.candidate=dict(self.old)
+        self.snapshot_index=0
+
+    def _offline_copy(self):
+        """Freeze changes in the staging fixture into a WAL-aware second copy."""
+        self.snapshot_index+=1
+        newroot=self.root/("offline-configured-"+str(self.snapshot_index))
+        original=self.stage/"data"
+        shutil.copytree(
+            original,newroot,
+            symlinks=True,
+            ignore=shutil.ignore_patterns(
+                "*.db", "*.sqlite", "*.sqlite3", "*-wal", "*-shm",
+            ),
+        )
+        for path in original.rglob("*"):
+            if path.suffix not in (".db",".sqlite",".sqlite3") or not path.is_file():
+                continue
+            relative=path.relative_to(original)
+            target=newroot/relative
+            target.parent.mkdir(parents=True,exist_ok=True)
+            with closing(sqlite3.connect(path)) as source:
+                with closing(sqlite3.connect(target)) as target_db:
+                    source.backup(target_db)
+        return newroot
 
     def verify(self):
         return audit_configured_application_stores(
-            self.old,self.candidate,self.stage/"data",
+            self.old,self.candidate,self._offline_copy(),
         )
 
     def test_all_custom_stores_are_decodable_and_blobs_match(self):
