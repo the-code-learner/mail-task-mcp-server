@@ -21,7 +21,7 @@ import re
 import time
 from typing import Any, Callable, Mapping
 
-from .file_store import FileStore, FileStoreError
+from .file_store import FileStore, FileStoreError, _safe_filename
 from .plugin_access_jwt_v10 import (
     AccessAuthenticationDenied, CoreAccessSessionBridge,
     CoreRequestIdentity,
@@ -301,6 +301,9 @@ class CoreMcpFileStoreV10:
             or type(description) is not str or len(description) > 4000
         ):
             raise CoreMcpFileDispatchDenied("invalid native attachment arguments")
+        if filename is not None:
+            # Reject path traversal BEFORE host source resolver or network.
+            filename = _safe_filename(filename)
         # Host resolver MUST obtain its source from the original authenticated
         # MCP request's native-file channel, never model-provided download_url.
         with self._original_session_guard(ctx):
