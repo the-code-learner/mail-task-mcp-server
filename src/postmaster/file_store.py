@@ -10,6 +10,7 @@ import mimetypes
 import os
 import shutil
 import sqlite3
+import stat
 import threading
 import time
 import uuid
@@ -376,9 +377,17 @@ class FileStore:
         if blob.stat().st_size != length:
             raise FileStoreError("existing file blob failed size verification")
         hash_value = hashlib.sha256()
-        with blob.open("rb") as handle:
-            while chunk := handle.read(self.IO_CHUNK_BYTES):
-                hash_value.update(chunk)
+        # Open the inode itself without following a swapped symlink between
+        # validation and read. This is a Core-owned trust boundary.
+        fd = os.open(blob, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise FileStoreError("existing file blob is not a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as handle:
+                while chunk := handle.read(self.IO_CHUNK_BYTES):
+                    hash_value.update(chunk)
+        finally:
+            os.close(fd)
         if hash_value.hexdigest() != expected_digest:
             raise FileStoreError("existing file blob failed integrity verification")
 
@@ -419,6 +428,9 @@ class FileStore:
         now = _now()
         token = uuid.uuid4().hex
         incoming = self.incoming_root / token
+        if (self.root.is_symlink() or self.blob_root.is_symlink()
+                or self.incoming_root.is_symlink()):
+            raise FileStoreError("upload staging directory is untrusted")
         if incoming.is_symlink() or incoming.exists():
             raise FileStoreError("unsafe upload staging path")
         with self._lock, self._conn() as db:
@@ -760,9 +772,9 @@ class FileStore:
         if physical_free is not None:
             effective = min(effective, physical_free)
         config_source = (
-            self._settings.resolve("FILE_STORE_MAX_BYTES")["source"]
+            "explicit" if self._explicit_limits["FILE_STORE_MAX_BYTES"] is not None
+            else self._settings.resolve("FILE_STORE_MAX_BYTES")["source"]
             if self._settings is not None
-            else "explicit" if self._explicit_limits["FILE_STORE_MAX_BYTES"] is not None
             else "environment" if "FILE_STORE_MAX_BYTES" in os.environ
             else "default"
         )
