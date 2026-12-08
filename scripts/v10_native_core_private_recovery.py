@@ -875,7 +875,8 @@ def _verify_original_signed_package_backup(
         """SELECT tenant_id,installation_id,plugin_id,artifact_sha256,
                   package_sha256,LENGTH(package_bytes),
                   generation,revision,status
-           FROM v10_signed_packages ORDER BY tenant_id,installation_id"""
+           FROM v10_signed_packages ORDER BY tenant_id,installation_id
+           LIMIT 4097"""
     ).fetchall()
     # The original native boot enforces 64 per tenant and an 8 MiB limit
     # per ZIP. Unlike native MCP this offline snapshot covers EVERY project.
