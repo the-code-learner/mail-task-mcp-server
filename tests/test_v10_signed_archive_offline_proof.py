@@ -229,6 +229,9 @@ class DurablePublicPublisherHistoryTests(unittest.TestCase):
                 "VALUES (?,?,?,?,?)",
                 (PUBLISHER,self.key_id,self.pub,allowed,original),
             )
+        # Mimic the original Core's private owner-only 0600 SQLite:
+        # legacy schema migration must not weaken the real file ACL.
+        self.db.chmod(0o600)
         from postmaster.plugin_durable_publisher_trust_v10 import DurablePublisherTrustStore
         trust=DurablePublisherTrustStore(self.db)
         trust.assert_original_revision(
