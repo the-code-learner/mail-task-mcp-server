@@ -388,3 +388,41 @@ Never add an unverified seventh job to that ledger, treat provider
 `COMPLETE` as a PASS, retry an uncertain provider job or run any
 GitHub Actions. Modal physical eight-H200 source training still needs a
 separate credit/reset and source-approved hardware gate.
+
+## Eighth source-attested global-disjoint real FIM neural Kaggle job — 2026-12-08
+
+D1 project `cortex-fi-40bc4a4826f4`, exact original source SHA
+`40bc4a4826f4bdf9d194a5ba0c8a4ca7fcda4ea7`, job
+`cortex-fi-ci-40bc4a4826f4`, CPU profile, source-only GitHub App bundle,
+**0 planned/reserved GPU seconds**, Modal disabled, no public network.
+Kaggle provider has accepted the immutable source and returned
+[notebook receipt](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-40bc4a4826f4).
+State at latest read: **RUNNING** with no CI error, not yet proof verified.
+
+New scope: true original mHC3/KDA/compressed-TopK Tiny 261-symbol causal
+FIM baseline versus parallel-MTP train/heldout ablation on actual
+`pytest`/`requests` train, independent `flask`/`httpx` heldout.
+An ADDITIONAL real eight-step seed2027 source-disjoint FIM neural
+AdamW run uses SHA-chunk disk windows, source-SHA-keyed disjoint raw
+train positions, exact model/optimizer cold continuation, and unchanged
+heldout CE/free greedy FIM coordinates. The original seed2027 RAM and
+seed2028 disk runs remain mandatory. The same 50-case pytest runner
+now validates numeric baseline and MTP heldout CE and new sampler SHA.
+A second independent source mode deliberately changes train window
+coordinates while preserving model initialization; this is a measured
+ablation, not an a priori claim of MTP or model quality gain.
+
+The follow-up branch
+`research/native-2d-disjoint-checkpoint-source-20261208` further
+stages this globally unique source train schedule inside the original
+4-rank DP2EP2 and 8-rank DP1EP8 FSDP2 E32 neural trainer itself,
+with the sampler SHA in the *checkpoint fingerprint*. Separate real
+four/eight OS-process source training, native model/optimizer cold
+resume across RAM→disk, and wrong-sampling-mode DCP refusal are now
+tested in the same source-locked 50-case Kaggle recipe, but the newer
+branch must receive a NEW immutable source SHA and separate proof.
+**Do not prematurely queue it solely on provider SUBMITTED/RUNNING**:
+inspect the eighth source's independent proof and diagnose first.
+
+The existing Worker binary and all bindings remain unchanged. No
+GitHub Actions workflow was triggered or spent by this work.
