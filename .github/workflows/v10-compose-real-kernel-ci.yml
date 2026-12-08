@@ -10,6 +10,8 @@ on:
       - 'docker/Dockerfile.v10.core-runner-parent.dev.dockerignore'
       - 'plugin-runner/**'
       - 'tests/test_v10_signed_external_wasm_installer.py'
+      - 'src/postmaster/plugin_linux_cgroup_v10.py'
+      - 'src/postmaster/plugin_signed_runner_isolation_v10.py'
       - '.github/workflows/v10-compose-real-kernel-ci.yml'
       - 'docs/v10-compose-real-kernel-acceptance.md'
   workflow_dispatch:
@@ -65,6 +67,16 @@ jobs:
           assert '!postmaster-mcp.yml' not in ignore
           assert '!**/*.env' not in ignore
           assert '!src/postmaster/runtime.py' not in ignore
+          signed=Path('tests/test_v10_signed_external_wasm_installer.py').read_text()
+          docker=Path('docker/Dockerfile.v10.core-runner-parent.dev').read_text()
+          assert 'POSTMASTER_V10_TEST_COMPOSE_STRICT_DENY=1' in docker
+          for mandatory in (
+              'test_real_compose_private_cgroup_without_delegation_fails_before_bytes',
+              'test_owned_tmpfs_directory_cannot_spoof_linux_cgroup_v2',
+              'test_strict_host_policy_cannot_drop_namespace_or_landlock',
+              'forbidden.assert_not_called()',
+          ):
+              assert mandatory in signed,mandatory
           assert 'HostConfig' in script
           assert 'host.get("Init") is True' in script
           assert 'host.get("CgroupnsMode")=="private"' in script
@@ -96,6 +108,10 @@ jobs:
           docker compose -f "$FILE" --project-name "$P" up \
             --no-build --abort-on-container-exit \
             --exit-code-from signed-runner-kernel-probe
+          # An exit-0 suite itself is the proof: all strict denial test
+          # methods above are in the same actual Dockerfile unittest
+          # discovery pattern as the signed positive guest fixture.
+          echo "Signed Core/WIT positive tests and strict cgroup-negative admission passed in the SAME OCI."
       - name: Verify the CI never deployed a real Portainer or release image
         run: |
           python - <<'PY'
