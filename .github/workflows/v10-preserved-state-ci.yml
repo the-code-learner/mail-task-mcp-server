@@ -57,6 +57,10 @@ on:
       - 'tests/test_v10_core_origin_gate.py'
       - 'src/postmaster/v10_core_standalone.py'
       - 'src/postmaster/v10_core_signed_candidate_review.py'
+      - 'src/postmaster/v10_core_signed_package_staging.py'
+      - 'src/postmaster/plugin_signed_package_journal_v10.py'
+      - 'src/postmaster/v10_core_signed_plugin_recovery.py'
+      - 'tests/test_v10_native_signed_package_staging.py'
       - 'tests/test_v10_native_signed_candidate_review.py'
       - 'src/postmaster/v10_core_migrated_read.py'
       - 'tests/test_v10_native_migrated_read.py'
@@ -174,6 +178,10 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_signed_candidate_review.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_signed_candidate_review.py' -v
+      - name: Native durable signed ZIP archived and audited in original Core broker, NEVER activates after reboot
+        run: |
+          python -m py_compile src/postmaster/v10_core_signed_package_staging.py src/postmaster/v10_core_signed_plugin_recovery.py
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_signed_package_staging.py' -v
       - name: Real migrated v9 FileStore, knowledge and scheduler native Core read-only ownership boundary
         run: |
           python -m py_compile src/postmaster/v10_core_migrated_read.py
