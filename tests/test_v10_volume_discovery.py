@@ -90,13 +90,13 @@ class VolumeDiscoveryTests(unittest.TestCase):
 
     def test_v10_cannot_reuse_old_data_or_code_volume_even_if_paths_differ(self):
         new_mounts=[{"Type":"volume","Name":"completely_fresh_v10_data",
-                     "Destination":"/data"}]
+                     "Destination":"/data","RW":True}]
         report=compare_v9_v10_mounts(mounts(),new_mounts)
         self.assertTrue(report["separate_new_v10_data_volume_proven"])
         self.assertFalse(report["live_cutover_authorized"])
         for bad in (
-            [{"Type":"volume","Name":"postmaster_stack_mcp_data","Destination":"/data"}],
-            [{"Type":"volume","Name":"postmaster_stack_mcp_code","Destination":"/data"}],
+            [{"Type":"volume","Name":"postmaster_stack_mcp_data","Destination":"/data","RW":True}],
+            [{"Type":"volume","Name":"postmaster_stack_mcp_code","Destination":"/data","RW":True}],
             [{"Type":"bind","Source":"/private/root","Destination":"/data"}],
             new_mounts+[{"Type":"volume","Name":"unexpected_plugin_data",
                          "Destination":"/data/plugins"}],
@@ -108,9 +108,52 @@ class VolumeDiscoveryTests(unittest.TestCase):
         old=mounts()+[
             {"Type":"volume","Name":"forgotten_state","Destination":"/plugins"}
         ]
-        candidate=[{"Type":"volume","Name":"new-volume","Destination":"/data"}]
+        candidate=[{"Type":"volume","Name":"new-volume","Destination":"/data","RW":True}]
         with self.assertRaises(VolumeDiscoveryError):
             compare_v9_v10_mounts(old,candidate)
+
+    def test_original_mounts_require_real_boolean_read_only_state(self):
+        for invalid in ("true","false",1,0,None,{},[]):
+            with self.subTest(value=invalid):
+                values=mounts()
+                values[0]["RW"]=invalid
+                report=discover(values)
+                self.assertFalse(report["ok"])
+                self.assertFalse(report["volumes"]["mcp_data"]["found"])
+        values=mounts()
+        values[0]["RW"]=False
+        report=discover(values)
+        self.assertTrue(report["ok"])
+        self.assertTrue(report["volumes"]["mcp_data"]["read_only"])
+        self.assertFalse(report["migration_allowed"])
+
+    def test_candidate_cannot_be_readonly_unnamed_or_ambiguous_volume(self):
+        for wrong in (
+            {"Type":"volume","Name":"brand_new_core_v10","Destination":"/data","RW":False},
+            {"Type":"volume","Name":"brand_new_core_v10","Destination":"/data"},
+            {"Type":"volume","Name":"brand_new_core_v10","Destination":"/data","RW":"true"},
+            {"Type":"volume","Name":"brand_new_core_v10","Destination":"/data","RW":1},
+            {"Type":"volume","Name":"../../other_project","Destination":"/data","RW":True},
+            {"Type":"volume","Name":"","Destination":"/data","RW":True},
+            {"Type":"volume","Name":None,"Destination":"/data","RW":True},
+        ):
+            with self.subTest(wrong=wrong):
+                with self.assertRaises(VolumeDiscoveryError):
+                    compare_v9_v10_mounts(mounts(),[wrong])
+        good=compare_v9_v10_mounts(mounts(),[
+            {"Type":"volume","Name":"new_portainer_project_mcp_data",
+             "Destination":"/data","RW":True},
+        ])
+        self.assertTrue(good["new_v10_data_volume_writable_mount_proven"])
+        self.assertFalse(good["live_cutover_authorized"])
+
+    def test_original_named_volume_identifier_must_not_be_a_path(self):
+        original=mounts()
+        original[0]["Name"]="/var/lib/docker/volumes/original/_data"
+        report=discover(original)
+        self.assertFalse(report["ok"])
+        self.assertNotIn("/var/lib/docker",json.dumps(report))
+        self.assertFalse(report["volumes"]["mcp_data"]["found"])
 
     def test_cli_prints_no_private_mount_source(self):
         from contextlib import redirect_stdout

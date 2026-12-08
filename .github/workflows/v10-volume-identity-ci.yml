@@ -1,0 +1,50 @@
+name: 'v10 Portainer original volume identity and writable-target admission (no deploy)'
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_discover_volumes.py'
+      - 'tests/test_v10_volume_discovery.py'
+      - 'docs/v10-yaml-transition-plan.md'
+      - '.github/workflows/v10-volume-identity-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-volume-identity-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mounts-only-admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate pure offline Docker Mounts-only acceptance (no docker socket)
+        run: |
+          python -m py_compile scripts/v10_discover_volumes.py tests/test_v10_volume_discovery.py
+          python -m unittest discover -s tests -p 'test_v10_volume_discovery.py' -v
+      - name: Require actual target volume read/write identity and no live cutover
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('scripts/v10_discover_volumes.py').read_text()
+          tests=Path('tests/test_v10_volume_discovery.py').read_text()
+          assert 'data["RW"] is not True' in code
+          assert '_VOLUME_NAME.fullmatch(candidate_name)' in code
+          assert 'candidate_name not in old_names' in code
+          assert '"live_cutover_authorized": False' in code
+          assert '"migration_allowed": False' in code
+          for word in ('"RW":False', '"RW":"true"', '"/var/lib/docker'):
+              assert word in tests,word
+          assert 'docker run' not in code
+          assert 'docker.sock' not in code
+          print('The original v9 mount is preserved, v10 target distinct/writable; no deploy.')
+          PY

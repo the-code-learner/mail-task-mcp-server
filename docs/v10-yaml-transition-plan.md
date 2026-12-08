@@ -68,3 +68,17 @@ The current v9 tags, bootstrap, Portainer YAML and update semantics remain
 untouched. This gate alone cannot create a valid v10 image or independent
 release feed: use a verified separate v10 release channel with immutable OCI
 digests and safe cutover; do not turn off this v9 gate for convenience.
+
+
+## Exact writable v10 target /data identity
+
+The read-only original Docker `.Mounts`-only discovery now rejects
+noncanonical/empty/path-like named volumes and nonboolean RW fields. For a
+real *new* v10 Core `/data`, merely having a different Docker volume name
+is insufficient: the proposed mount must be an **independently named,
+writable (`RW:true`)** Docker volume with zero additional application
+mounts, never the existing original v9 `mcp_data` or `mcp_code` volume.
+An original v9 volume may have been remounted read-only for inspection, but
+this cannot produce approval for migration or live cutover. No private bind
+source paths are printed. This is still only offline candidate comparison,
+not authority to invoke Portainer or to recreate an existing Docker volume.
