@@ -354,8 +354,17 @@ export class KaggleAlarmClock extends DurableObject {
             // No new Kaggle push or GPU job is created by this read.
             "(SELECT COUNT(*) FROM compute_jobs WHERE provider='kaggle' " +
             "AND profile='cpu' AND created_ms >= ? " +
-            "AND state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) AS n"
-          ).bind(Date.now() - 45 * 60 * 1000).first();
+            "AND state IN ('QUEUED','RESERVED','SUBMITTED','RUNNING')) + " +
+            // True Kaggle T4 neural original source CI may return a null
+            // provider status even while a submitted notebook is alive.
+            // Proof polling is entirely READ-ONLY, never allocates GPU;
+            // accelerate until actual provider proof or 45-minute horizon.
+            "(SELECT COUNT(*) FROM compute_jobs WHERE provider='kaggle' " +
+            "AND profile='t4' AND source_path=" +
+            "'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py' " +
+            "AND attempt_ms >= ? AND state IN ('SUBMITTED','RUNNING')) AS n"
+          ).bind(Date.now() - 45 * 60 * 1000,
+                 Date.now() - 45 * 60 * 1000).first();
           if (Number(pending?.n) > 0) nextDelay = 60 * 1000;
         }
       } catch { /* never interrupt durable alarm re-arming */ }
