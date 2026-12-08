@@ -26,7 +26,7 @@ from .v10_core_suppression_registry import NativeV10SuppressionRegistry
 
 _SOURCE_DOMAIN=b"v10-core-https-adapter-original-source-v1"
 _RECEIPT_DOMAIN=b"v10-core-https-adapter-source-chain-v1"
-_SHA=re.compile(r"[a-f0-9]{64}\\Z")
+_SHA=re.compile(r"[a-f0-9]{64}\Z")
 _MAX_ROWS=2000
 
 
