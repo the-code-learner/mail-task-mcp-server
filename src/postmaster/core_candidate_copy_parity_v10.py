@@ -288,7 +288,7 @@ def prove_frozen_three_store_parity_v10(
     staged_sha={}
     try:
         for name in _STORE_NAMES:
-            if type(original[name]) is not Path or type(staged[name]) is not Path:
+            if not isinstance(original[name],Path) or not isinstance(staged[name],Path):
                 raise FrozenMigrationParityDenied("staged database path must be trusted")
             original_sha[name]=_check_frozen(
                 original[name],expected_original_database_sha256[name],
