@@ -661,6 +661,77 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM v10_core_https_adapter_sources"
             ).fetchone()[0],0)
+    def test_second_complete_page_source_keeps_cursor_and_all_prior_proofs(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        first=self.commit(self.stage())
+        self.assertEqual(first["suppression_generation"],1)
+        second_plan=NativeV10ProviderHttpsPagePlan(
+            original_account_id="migration-mail-account",
+            provider_id="synthetic-provider",feed_id="synthetic-adapter-read-001",
+            destinations=("provider_page_a",),
+            cursor_before="cursor002",expected_final_cursor="cursor003",
+        )
+        self.serve([page(idx=0,
+            events=[event("unsubscribe","followup@safe.example",
+                          "provider-deny-event-00004")],
+            cursor_before="cursor002",cursor_after="cursor003",
+            has_more=False,complete=True)])
+        second_stage=self.stage(second_plan)
+        second=self.commit(second_stage,generation=1)
+        self.assertEqual(second["added_evidence_count"],1)
+        self.assertEqual(second["suppression_generation"],2)
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],2)
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            rows=db.execute(
+                "SELECT sequence,previous_receipt_hmac,receipt_hmac "
+                "FROM v10_core_https_adapter_sources ORDER BY sequence"
+            ).fetchall()
+        self.assertEqual([x[0] for x in rows],[1,2])
+        self.assertEqual(rows[1][1],rows[0][2])
+        core=self.old.core()
+        with core.broker._lock,core.broker._connect() as db:
+            local=core.suppression_registry._get_in_tx(
+                db,account_id="migration-mail-account"
+            )
+            proofs=core.suppression_registry._validated_row(local)["items"]
+        self.assertEqual(len(proofs),4)
+
+    def test_removed_independent_recipient_table_rejects_complete_source_recovery(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            db.execute("DELETE FROM v10_core_local_optouts")
+        with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+            self.bridge._source_journal.verify_by_host()
+
+    def test_original_private_snapshot_retains_https_page_chain_and_denials(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        snapshot=self.old.f.original.root/"https-journal-native-backup"
+        restore=self.old.f.original.root/"https-journal-native-restore"
+        pinned=create_private_snapshot(
+            source_core=self.old.private,destination=snapshot,
+            stopped_confirmed=True,
+        )["manifest_sha256"]
+        self.assertTrue(restore_private_core_copy(
+            snapshot=snapshot,pinned_manifest_sha256=pinned,
+            destination=restore,
+        )["ok"])
+        recovered=self.old.core(private=restore)
+        journal=NativeV10HttpsSourceJournal(
+            registry=recovered.suppression_registry
+        )
+        self.assertEqual(journal.verify_by_host()["sources_verified"],1)
+        self.assertTrue(verify_backup(self.old.f.original.backup)["ok"])
+
 
 if __name__=="__main__":
     unittest.main()
