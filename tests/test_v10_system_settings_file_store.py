@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+from postmaster.file_store import FileStore, FileStoreError
+from postmaster.system_settings_v10 import (
+    CORE_SETTINGS, SettingSpec, SettingsConflict, SettingsError, SystemSettingsV10,
+)
+from postmaster.webgui_system_settings_v10 import CoreSystemSettingsWSGI
+
+
+class SystemSettingsV10Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name)
+        self.settings_path = str(self.path / "settings.db")
+        self.env = {
+            "FILE_STORE_MAX_BYTES": str(8 * 1024 * 1024),
+            "FILE_STORE_MAX_TOTAL_BYTES": str(90 * 1024 * 1024),
+            "MAIL_PASSWORD": "never-expose-me",
+            "MCP_HOST": "0.0.0.0",
+        }
+        self.settings = SystemSettingsV10(self.settings_path, environment=self.env)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def store(self, **kw):
+        return FileStore(
+            db_path=str(self.path / "files.db"),
+            root=str(self.path / "files"),
+            settings=self.settings,
+            **kw,
+        )
+
+    def test_precedence_persistence_audit_restore_and_cas(self):
+        self.assertEqual(self.settings.get("FILE_STORE_MAX_BYTES"), str(8 * 1024 * 1024))
+        self.assertEqual(self.settings.resolve("FILE_STORE_MAX_BYTES")["source"], "environment")
+        self.assertEqual(self.settings.revision(), 0)
+        revision = self.settings.update(
+            {"FILE_STORE_MAX_BYTES": str(50 * 1024 * 1024)},
+            expected_revision=0, actor="admin@example.org",
+        )
+        self.assertEqual(revision, 1)
+        self.assertEqual(self.settings.resolve("FILE_STORE_MAX_BYTES")["source"], "webgui")
+        other = SystemSettingsV10(self.settings_path, environment=self.env)
+        self.assertEqual(other.get("FILE_STORE_MAX_BYTES"), str(50 * 1024 * 1024))
+        self.assertEqual(other.revision(), 1)
+        self.assertEqual(other.audit()[0]["action"], "set")
+        with self.assertRaises(SettingsConflict):
+            other.update({"FILE_STORE_MAX_BYTES": "1"}, actor="admin", expected_revision=0)
+        self.assertEqual(self.settings.reset(
+            ["FILE_STORE_MAX_BYTES"], actor="admin", expected_revision=1
+        ), 2)
+        self.assertEqual(self.settings.get("FILE_STORE_MAX_BYTES"), str(8 * 1024 * 1024))
+        self.assertEqual(self.settings.resolve("FILE_STORE_MAX_BYTES")["source"], "environment")
+        self.assertEqual(other.audit()[0]["action"], "reset")
+
+    def test_invalid_unknown_bootstrap_secret_and_review(self):
+        before = self.settings.revision()
+        for bad in ("0", "-1", "abc", "inf", "1.5", str(2**46)):
+            with self.subTest(bad=bad), self.assertRaises(SettingsError):
+                self.settings.update(
+                    {"FILE_STORE_MAX_BYTES": bad}, actor="admin", expected_revision=before
+                )
+        for forbidden in ("MCP_PORT", "MAIL_PASSWORD", "SUPER_ADMIN_BYPASS"):
+            with self.subTest(forbidden=forbidden), self.assertRaises(SettingsError):
+                self.settings.update({forbidden: "123"}, actor="admin", expected_revision=before)
+        with self.assertRaises(SettingsError):
+            self.settings.update(
+                {"ALLOW_PREVIOUS_SENT_RECIPIENTS": "false"},
+                actor="admin", expected_revision=before
+            )
+        self.assertEqual(self.settings.revision(), before)
+        self.assertNotIn("never-expose-me", str(self.settings.catalog()))
+        self.assertIsNone(self.settings.resolve("MAIL_PASSWORD")["value"])
+        self.assertFalse(self.settings.resolve("MAIL_PASSWORD")["editable"])
+        self.assertFalse(self.settings.resolve("MCP_HOST")["editable"])
+        self.assertTrue(all(k in CORE_SETTINGS for k in (
+            "FILE_STORE_MAX_BYTES", "FILE_STORE_MAX_TOTAL_BYTES",
+            "FILE_STORE_MAX_FILES", "FILE_STORE_TEXT_MAX_CHARS",
+        )))
+
+    def test_plugin_settings_must_be_registered(self):
+        with self.assertRaises(SettingsError):
+            self.settings.register(SettingSpec("MCP_PRIVILEGED", "false", "bool"))
+        self.settings.register(SettingSpec("PLUGIN_CRM_BATCH_LIMIT", "100", "int", 1, 1000, "hot"))
+        self.assertEqual(self.settings.get("PLUGIN_CRM_BATCH_LIMIT"), "100")
+        self.settings.update(
+            {"PLUGIN_CRM_BATCH_LIMIT": "400"}, actor="admin", expected_revision=0
+        )
+        self.assertEqual(self.settings.get("PLUGIN_CRM_BATCH_LIMIT"), "400")
+
+    def test_large_archive_36_mib_and_integrity(self):
+        store = self.store()
+        self.settings.update({
+            "FILE_STORE_MAX_BYTES": str(50 * 1024 * 1024),
+            "FILE_STORE_MAX_TOTAL_BYTES": str(500 * 1024 * 1024),
+        }, actor="admin", expected_revision=0)
+        payload = os.urandom(36 * 1024 * 1024)
+        sha256 = hashlib.sha256(payload).hexdigest()
+        info = store.save_bytes(owner_id="alice", filename="private-archive.zip", data=payload)
+        self.assertEqual(info["sha256"], sha256)
+        self.assertEqual(store.resolve_blob(info["id"])[1].read_bytes(), payload)
+        status = store.status()
+        self.assertEqual(status["logical_bytes"], len(payload))
+        self.assertEqual(status["reserved_bytes"], 0)
+        self.assertEqual(status["max_bytes_per_file"], 50 * 1024 * 1024)
+        self.assertEqual(status["available_bytes"], 500 * 1024 * 1024 - len(payload))
+        self.assertEqual(status["effective_max_file_bytes"], 50 * 1024 * 1024)
+        self.assertEqual(status["configuration_source"], "webgui")
+
+    def test_capacity_reduction_preserves_existing_files(self):
+        store = self.store()
+        entry = store.save_bytes(owner_id="alice", filename="existing.bin", data=b"a" * 800)
+        self.settings.update(
+            {"FILE_STORE_MAX_TOTAL_BYTES": "400"},
+            actor="admin", expected_revision=0
+        )
+        self.assertEqual(store.status()["effective_max_file_bytes"], 0)
+        with self.assertRaisesRegex(FileStoreError, "total-size limit"):
+            store.save_bytes(owner_id="alice", filename="new.bin", data=b"b")
+        self.assertEqual(store.raw_bytes(entry["id"])[1], b"a" * 800)
+        self.assertEqual(store.status()["files"], 1)
+
+    def test_multi_worker_reservation_prevents_double_spending(self):
+        self.settings.update({
+            "FILE_STORE_MAX_BYTES": "900",
+            "FILE_STORE_MAX_TOTAL_BYTES": "1000",
+        }, actor="admin", expected_revision=0)
+        stores = [self.store(), self.store()]
+        barrier = threading.Barrier(2)
+        def upload(idx):
+            barrier.wait(timeout=5)
+            try:
+                stores[idx].save_bytes(
+                    owner_id="alice", filename=f"concurrent-{idx}.bin",
+                    data=bytes([idx + 1]) * 700,
+                )
+                return "saved"
+            except FileStoreError:
+                return "rejected"
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(upload, (0, 1)))
+        self.assertEqual(sorted(outcomes), ["rejected", "saved"])
+        self.assertEqual(stores[0].status()["logical_bytes"], 700)
+        self.assertEqual(stores[1].status()["reserved_bytes"], 0)
+
+    def test_failed_blob_write_frees_reservation_and_temp(self):
+        store = self.store()
+        with patch("postmaster.file_store.os.link", side_effect=OSError("disk unavailable")):
+            with self.assertRaisesRegex(OSError, "disk unavailable"):
+                store.save_bytes(owner_id="alice", filename="failed.bin", data=b"abc")
+        self.assertEqual(store.status()["reserved_bytes"], 0)
+        self.assertEqual(store.status()["files"], 0)
+        self.assertFalse(list((self.path / "files" / "blobs").rglob("*.tmp-*")))
+
+    def test_dedup_consumes_logical_not_physical_capacity(self):
+        store = self.store(max_total_bytes=12, max_bytes=12)
+        a = store.save_bytes(owner_id="alice", filename="one.bin", data=b"abcdef")
+        b = store.save_bytes(owner_id="alice", filename="two.bin", data=b"abcdef")
+        self.assertEqual(a["sha256"], b["sha256"])
+        status = store.status()
+        self.assertEqual(status["unique_blobs"], 1)
+        self.assertEqual(status["logical_bytes"], 12)
+        self.assertEqual(status["effective_max_file_bytes"], 0)
+        with self.assertRaisesRegex(FileStoreError, "total-size limit"):
+            store.save_bytes(owner_id="alice", filename="three.bin", data=b"x")
+
+    def test_stale_reservation_reclaims_capacity(self):
+        store = self.store(max_total_bytes=10, max_bytes=10)
+        with sqlite3.connect(store.db_path) as db:
+            db.execute(
+                "INSERT INTO file_store_reservations(token,file_id,size_bytes,created_epoch) VALUES (?,?,?,?)",
+                ("expired", "expired-file", 10, 0)
+            )
+        store.save_bytes(owner_id="alice", filename="valid.bin", data=b"foo")
+        self.assertEqual(store.status()["reserved_bytes"], 0)
+
+
+class SettingsWSGIHelpersTests(unittest.TestCase):
+    def test_exact_unit_calculation_and_no_fractional_bytes(self):
+        f = CoreSystemSettingsWSGI._normalize_value
+        self.assertEqual(f({
+            "key": "FILE_STORE_MAX_BYTES", "value": "50", "unit": "MiB"
+        }), "52428800")
+        self.assertEqual(f({
+            "key": "FILE_STORE_MAX_TOTAL_BYTES", "value": "0.5", "unit": "GiB"
+        }), "536870912")
+        with self.assertRaises(SettingsError):
+            f({"key": "FILE_STORE_MAX_BYTES", "value": "0.1", "unit": "B"})
+        with self.assertRaises(SettingsError):
+            f({"key": "FILE_STORE_MAX_BYTES", "value": "NaN", "unit": "MiB"})
+
+    def test_form_csrf_and_origin(self):
+        instance = object.__new__(CoreSystemSettingsWSGI)
+        instance._origin = "https://postmaster.example.org"
+        instance._key = b"c" * 32
+        class Caller:
+            tenant_id = "default"
+            principal_id = "admin"
+        class Auth:
+            caller = Caller()
+            session_id = "sample-session-id-long"
+        csrf = instance._csrf(Auth())
+        body = urlencode({
+            "csrf": csrf, "action": "save", "key": "FILE_STORE_MAX_BYTES",
+            "value": "50", "unit": "MiB", "revision": "0",
+        }).encode()
+        def env(origin, wire):
+            return {
+                "HTTP_ORIGIN": origin,
+                "CONTENT_TYPE": "application/x-www-form-urlencoded",
+                "CONTENT_LENGTH": str(len(wire)),
+                "wsgi.input": io.BytesIO(wire),
+            }
+        self.assertEqual(instance._read_post(env(instance._origin, body), Auth())["key"],
+                         "FILE_STORE_MAX_BYTES")
+        with self.assertRaises(Exception):
+            instance._read_post(env("https://evil.example", body), Auth())
+        tampered = body.replace(b"revision=0", b"revision=1&revision=0")
+        with self.assertRaises(Exception):
+            instance._read_post(env(instance._origin, tampered), Auth())
+
+
+if __name__ == "__main__":
+    unittest.main()
