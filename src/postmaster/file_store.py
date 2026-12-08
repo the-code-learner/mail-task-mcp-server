@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import codecs
 import hashlib
 import io
 import json
 import mimetypes
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -592,6 +594,8 @@ class FileStore:
         """Resolve one canonical content-addressed blob without loading its bytes into memory."""
         info = self.get_info(file_id)
         path = self._blob_path(str(info["sha256"]))
+        if path.parent.is_symlink() or path.is_symlink():
+            raise FileStoreError("stored blob path is not a trusted regular file")
         try:
             actual_size = path.stat().st_size
         except FileNotFoundError as exc:
@@ -623,20 +627,49 @@ class FileStore:
         return {"ok": True, "file": info, "content_base64": base64.b64encode(data).decode("ascii")}
 
     def read_text(self, file_id: str, *, max_chars: int | None = None) -> dict[str, Any]:
-        info, data = self._read_bytes(file_id)
+        """Validate all UTF-8 and SHA-256 without loading large blobs in RAM."""
+        info, path = self.resolve_blob(file_id)
+        limit = self.text_max_chars if max_chars is None else max(
+            1, min(int(max_chars), self.text_max_chars)
+        )
+        decoder = codecs.getincrementaldecoder("utf-8")("strict")
+        digest = hashlib.sha256()
+        length = 0
+        total_chars = 0
+        prefix: list[str] = []
+        prefix_chars = 0
         try:
-            text = data.decode("utf-8")
+            with path.open("rb") as handle:
+                while data := handle.read(self.IO_CHUNK_BYTES):
+                    digest.update(data)
+                    length += len(data)
+                    decoded = decoder.decode(data, final=False)
+                    total_chars += len(decoded)
+                    if prefix_chars < limit:
+                        keep = decoded[:limit - prefix_chars]
+                        prefix.append(keep)
+                        prefix_chars += len(keep)
+            decoded = decoder.decode(b"", final=True)
+            total_chars += len(decoded)
+            if prefix_chars < limit:
+                keep = decoded[:limit - prefix_chars]
+                prefix.append(keep)
+                prefix_chars += len(keep)
         except UnicodeDecodeError as exc:
-            raise FileStoreError("file is not valid UTF-8 text; use get_file_base64 instead") from exc
-        limit = self.text_max_chars if max_chars is None else max(1, min(int(max_chars), self.text_max_chars))
-        truncated = len(text) > limit
+            raise FileStoreError(
+                "file is not valid UTF-8 text; use get_file_base64 instead"
+            ) from exc
+        except FileNotFoundError as exc:
+            raise FileStoreError("stored blob is missing from disk") from exc
+        if length != int(info["size_bytes"]) or digest.hexdigest() != info["sha256"]:
+            raise FileStoreError("stored blob failed integrity verification")
         return {
             "ok": True,
             "file": info,
-            "text": text[:limit],
-            "truncated": truncated,
-            "returned_chars": min(len(text), limit),
-            "total_chars": len(text),
+            "text": "".join(prefix),
+            "truncated": total_chars > limit,
+            "returned_chars": prefix_chars,
+            "total_chars": total_chars,
         }
 
     def update_metadata(
@@ -706,6 +739,13 @@ class FileStore:
         available = max(0, self.max_total_bytes - int(total) - int(reserved_bytes))
         slots = max(0, self.max_files - int(count) - int(reserved_count))
         configured = self.max_bytes
+        try:
+            physical_free: int | None = shutil.disk_usage(self.root).free
+        except OSError:
+            physical_free = None
+        effective = min(configured, available)
+        if physical_free is not None:
+            effective = min(effective, physical_free)
         config_source = (
             self._settings.resolve("FILE_STORE_MAX_BYTES")["source"]
             if self._settings is not None
@@ -721,8 +761,9 @@ class FileStore:
             "logical_bytes": int(total),
             "unique_blobs": int(unique_blobs),
             "max_bytes_per_file": configured,
-            "effective_max_file_bytes": min(configured, available) if slots else 0,
+            "effective_max_file_bytes": effective if slots else 0,
             "available_file_slots": slots,
+            "filesystem_free_bytes": physical_free,
             "max_total_bytes": self.max_total_bytes,
             "max_files": self.max_files,
             "text_max_chars": self.text_max_chars,
