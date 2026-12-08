@@ -64,7 +64,6 @@ jobs:
               '!src/postmaster/__init__.py',
               '!src/postmaster/plugin_*_v10.py',
               '!tests/test_v10_signed_external_wasm_installer.py',
-              '!tests/test_v10_kernel_host_preflight.py',
               '!plugin-runner/target/debug/postmaster-plugin-runner',
           ]
           assert next(x for x in ignore.splitlines() if x.strip() and not x.startswith('#'))=='**'
@@ -75,9 +74,8 @@ jobs:
           signed=Path('tests/test_v10_signed_external_wasm_installer.py').read_text()
           docker=Path('docker/Dockerfile.v10.core-runner-parent.dev').read_text()
           assert 'POSTMASTER_V10_TEST_COMPOSE_STRICT_DENY=1' in docker
-          assert 'COPY tests/test_v10_kernel_host_preflight.py /app/tests/' in docker
           assert 'COPY src/postmaster/plugin_*_v10.py /app/src/postmaster/' in docker
-          assert 'test_v10_kernel_host_preflight.py' in ignore
+          assert '!tests/test_v10_kernel_host_preflight.py' not in ignore
           for mandatory in (
               'test_real_compose_private_cgroup_without_delegation_fails_before_bytes',
               'test_owned_tmpfs_directory_cannot_spoof_linux_cgroup_v2',
@@ -90,6 +88,11 @@ jobs:
           assert 'host.get("CgroupnsMode")=="private"' in script
           print('The synthetic Compose has a real PID1 and no production connection.')
           PY
+      - name: Independently exercise strict host preflight negative policies (no Docker mounts or guest execution)
+        run: |
+          python -m pip install 'cryptography>=45,<51'
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_kernel_host_preflight.py' -v
+
       - name: Compile signed Rust Wasmtime Runner (no external ZIP input)
         run: |
           cargo build --manifest-path plugin-runner/Cargo.toml
@@ -148,12 +151,10 @@ jobs:
           print("REAL Docker kernel physical preflight denies unsupported per-plugin cgroup v2 delegation.")
           PY
           rm -f "$PROBE_JSON"
-          # The actual original nonroot Core kernel preflight tests
-          # run in the same disposable OCI, no host v9 or ports.
-          docker compose -f "$FILE" --project-name "$P" run \
-            --rm --no-deps --entrypoint python signed-runner-kernel-probe \
-            -m unittest discover -s /app/tests \
-            -p test_v10_kernel_host_preflight.py -v
+          # The new adversarial policy tests run in the independent
+          # host-only CI step above; the real kernel Rust probe runs
+          # inside this exact disposable Docker image via its bounded
+          # pinned executable CLI and no guest bytes.
 
           # The original Core process must ACTUALLY start the Rust process
           # from the signed Ed25519 ZIP, complete two guarded WIT imports,
