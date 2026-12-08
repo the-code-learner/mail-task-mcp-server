@@ -41,6 +41,9 @@ from .file_store import FileStore
 from .core_v10_live_knowledge_readiness import (
     CoreV10LiveKnowledgeReadiness,CoreV10KnowledgeReadinessDenied,
 )
+from .core_v10_live_operational_readiness import (
+    CoreV10LiveOperationalReadiness,CoreV10OperationalReadinessDenied,
+)
 from .core_v10_live_broker_readiness import (
     CoreV10LiveBrokerReadiness,CoreV10BrokerReadinessDenied,
 )
@@ -76,6 +79,12 @@ class CoreV10LiveReadinessReceipt:
     original_knowledge_sha256: str | None = None
     original_knowledge_items: int = 0
     original_knowledge_embedded_chunks: int = 0
+    real_scheduler_mail_tracking_verified: bool = False
+    original_scheduler_jobs: int = 0
+    original_tracking_deliveries: int = 0
+    original_mail_accounts: int = 0
+    original_pending_smtp_send_bindings: int = 0
+    original_operational_evidence_sha256: str | None = None
     synthetic_disposable_only: bool = True
     production_ready: bool = False
     smtp_or_plugin_execution_verified: bool = False
@@ -100,6 +109,7 @@ class CoreV10LiveFileMcpReadiness:
         expected_original_file_count:int,
         verified_broker_by_host:CoreV10LiveBrokerReadiness|None=None,
         verified_knowledge_by_host:CoreV10LiveKnowledgeReadiness|None=None,
+        verified_operational_by_host:CoreV10LiveOperationalReadiness|None=None,
         explicit_development_opt_in:bool=False,
     ) -> None:
         if (
@@ -126,6 +136,12 @@ class CoreV10LiveFileMcpReadiness:
                 verified_knowledge_by_host is not None
                 and not isinstance(
                     verified_knowledge_by_host,CoreV10LiveKnowledgeReadiness
+                )
+            )
+            or (
+                verified_operational_by_host is not None
+                and not isinstance(
+                    verified_operational_by_host,CoreV10LiveOperationalReadiness
                 )
             )
             or type(expected_original_file_count) is not int
@@ -161,6 +177,7 @@ class CoreV10LiveFileMcpReadiness:
         self._count=expected_original_file_count
         self._broker=verified_broker_by_host
         self._knowledge=verified_knowledge_by_host
+        self._operational=verified_operational_by_host
         self._active=False
         self._app=None
         self._lock=threading.RLock()
@@ -306,18 +323,29 @@ class CoreV10LiveFileMcpReadiness:
             self._knowledge.verify_by_host()
             if self._knowledge is not None else None
         )
+        operational_evidence=(
+            self._operational.verify_by_host()
+            if self._operational is not None else None
+        )
         binding=hashlib.sha256((
-            "postmaster.v10.real-access-mcp-files.v3|"
+            "postmaster.v10.real-access-mcp-files.v4|"
             +identity.caller.principal_id+"|"
             +identity.host_session_id+"|"
             +self._host+"|"+CORE_FILE_TOOL_NAME+"|"+files_digest+"|"
             +(broker_evidence.verified_access_binding_sha256
               if broker_evidence is not None else "unverified-broker")+"|"
             +(knowledge_evidence.original_logical_sha256
-              if knowledge_evidence is not None else "unverified-knowledge")
+              if knowledge_evidence is not None else "unverified-knowledge")+"|"
+            +(operational_evidence.trusted_evidence_sha256
+              if operational_evidence is not None else "unverified-operational")
         ).encode("utf-8")).hexdigest()
         return CoreV10LiveReadinessReceipt(
-            service_count=3+int(broker_evidence is not None)+int(knowledge_evidence is not None),
+            service_count=(
+                3+int(broker_evidence is not None)
+                +int(knowledge_evidence is not None)
+                +(operational_evidence.verified_services
+                  if operational_evidence is not None else 0)
+            ),
             original_file_count=self._count,
             original_file_evidence_sha256=files_digest,
             trust_binding_sha256=binding,actual_sdk_tool_count=1,
@@ -343,6 +371,27 @@ class CoreV10LiveFileMcpReadiness:
             original_knowledge_embedded_chunks=(
                 knowledge_evidence.original_embedded_chunks
                 if knowledge_evidence is not None else 0
+            ),
+            real_scheduler_mail_tracking_verified=operational_evidence is not None,
+            original_scheduler_jobs=(
+                operational_evidence.original_scheduler_jobs
+                if operational_evidence is not None else 0
+            ),
+            original_tracking_deliveries=(
+                operational_evidence.original_tracking_deliveries
+                if operational_evidence is not None else 0
+            ),
+            original_mail_accounts=(
+                operational_evidence.original_mail_accounts
+                if operational_evidence is not None else 0
+            ),
+            original_pending_smtp_send_bindings=(
+                operational_evidence.original_pending_smtp_send_bindings
+                if operational_evidence is not None else 0
+            ),
+            original_operational_evidence_sha256=(
+                operational_evidence.trusted_evidence_sha256
+                if operational_evidence is not None else None
             ),
         )
 

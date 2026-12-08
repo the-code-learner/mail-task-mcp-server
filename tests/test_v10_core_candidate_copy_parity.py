@@ -99,8 +99,17 @@ class FullOriginalToTargetParity(unittest.TestCase):
                      "body":"Original SMTP never used","track_opens":True},
             idempotency_key="never-retry-a-scheduled-mail",
         )
+        # The original v9 runtime generates raw 32-byte HMAC keys but
+        # strips boundary whitespace on a subsequent load. Random bytes
+        # can therefore create a rare non-restartable key by chance.
+        # Pin a SAFE SYNTHETIC key for this isolated fixture to make the
+        # source/restart test deterministic; the real migration verifier
+        # still rejects transformed original user key bytes.
+        synthetic_tracking_key=src/"analytics.key"
+        synthetic_tracking_key.write_bytes(b"K"*32)
+        synthetic_tracking_key.chmod(0o600)
         self.analytics=EmailAnalyticsStore(
-            db_path=str(src/"analytics.db"),key_path=str(src/"analytics.key"),
+            db_path=str(src/"analytics.db"),key_path=str(synthetic_tracking_key),
         )
         links=LinkTrackingStore(self.analytics)
         generic=GenericTrackedLinkStoreV983(
