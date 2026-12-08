@@ -138,16 +138,21 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         self.assertFalse(discover.is_error,[
             x.text for x in discover.content if getattr(x,"type","")=="text"
         ])
-        self.assertIsNotNone(discover.structured_content,[
+        # MCP SDK 2.x can represent plain-dict tool output as JSON text
+        # rather than structured_content, depending on registration shape.
+        page=discover.structured_content or json.loads(next(
             x.text for x in discover.content if getattr(x,"type","")=="text"
-        ])
-        page=discover.structured_content
+        ))
         self.assertIn("postmaster_files_list",[
             x["name"] for x in page["results"]
         ])
-        described=asyncio.run(app.call_tool(
+        result=asyncio.run(app.call_tool(
             "postmaster_compact_describe",{"name":"postmaster_files_list"},
-        )).structured_content
+        ))
+        self.assertFalse(result.is_error)
+        described=result.structured_content or json.loads(next(
+            x.text for x in result.content if getattr(x,"type","")=="text"
+        ))
         self.assertIn("input_schema",described)
         self.assertIn("schema_digest",described)
 
