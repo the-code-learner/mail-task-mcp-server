@@ -113,7 +113,7 @@ class V10SettingsPreflightTests(unittest.TestCase):
             db.execute("UPDATE system_setting_overrides SET value='2048'")
             db.execute("DELETE FROM system_setting_audit")
         with self.assertRaises(V10SettingsAuditDenied):
-            audit_settings_database(self.data)
+            audit_settings_database(self._offline_copy())
 
     def test_even_canonical_tampering_fails_revision_value_digest(self):
         settings = self._settings()
@@ -130,7 +130,7 @@ class V10SettingsPreflightTests(unittest.TestCase):
         # Both values are valid and within range; the immutable historical
         # value digest must still refuse this unreviewed mutation.
         with self.assertRaisesRegex(V10SettingsAuditDenied, "digest"):
-            audit_settings_database(self.data)
+            audit_settings_database(self._offline_copy())
 
     def test_unreviewed_protected_secret_and_unknown_plugin_overrides_denied(self):
         settings = self._settings()
@@ -143,7 +143,7 @@ class V10SettingsPreflightTests(unittest.TestCase):
                         "VALUES (?,?,?)", (key, "1234", "test"),
                     )
                 with self.assertRaises(V10SettingsAuditDenied):
-                    audit_settings_database(self.data)
+                    audit_settings_database(self._offline_copy())
                 with sqlite3.connect(path) as db:
                     db.execute("DELETE FROM system_setting_overrides WHERE key=?", (key,))
 
@@ -164,14 +164,14 @@ class V10SettingsPreflightTests(unittest.TestCase):
                 ("a" * 64, 10),
             )
         with self.assertRaises(V10SettingsAuditDenied):
-            audit_file_store_resumability(self.data)
+            audit_file_store_resumability(self._offline_copy())
         with sqlite3.connect(files.db_path) as db:
             db.execute("DELETE FROM file_store_pending_gc")
         files.incoming_root.joinpath("a" * 32).write_bytes(b"partial bytes")
         with self.assertRaises(V10SettingsAuditDenied):
-            audit_file_store_resumability(self.data)
+            audit_file_store_resumability(self._offline_copy())
         files.incoming_root.joinpath("a" * 32).unlink()
-        self.assertTrue(audit_file_store_resumability(self.data)["file_store_uploads_quiescent"])
+        self.assertTrue(audit_file_store_resumability(self._offline_copy())["file_store_uploads_quiescent"])
 
     def test_symlink_stage_database_refused(self):
         real = self.root / "real.db"
@@ -193,7 +193,7 @@ class V10SettingsPreflightTests(unittest.TestCase):
     def test_old_v9_file_store_without_new_tables_still_passes(self):
         with sqlite3.connect(self.data / "files.db") as db:
             db.execute("CREATE TABLE stored_files(id TEXT PRIMARY KEY, sha256 TEXT)")
-        self.assertTrue(audit_v10_settings_stage(self.data)["file_store_uploads_quiescent"])
+        self.assertTrue(audit_v10_settings_stage(self._offline_copy())["file_store_uploads_quiescent"])
 
 
 if __name__ == "__main__":
