@@ -12,6 +12,7 @@ on:
       - 'src/postmaster/core_mcp_file_dispatch_v10.py'
       - 'src/postmaster/core_mcp_attachment_scope_v10.py'
       - 'src/postmaster/core_v10_asgi_assembly.py'
+      - 'src/postmaster/core_v10_file_app_factory.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/file_handoff.py'
       - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
@@ -22,6 +23,7 @@ on:
       - 'tests/test_v10_core_mcp_file_dispatch.py'
       - 'tests/test_v10_core_mcp_attachment_scope.py'
       - 'tests/test_v10_core_asgi_assembly.py'
+      - 'tests/test_v10_core_mcp_asgi_real_sdk.py'
       - 'tests/test_v10_file_stream_tls.py'
       - 'tests/test_v10_settings_preflight.py'
       - 'scripts/v10_settings_preflight.py'
@@ -66,6 +68,7 @@ jobs:
             src/postmaster/core_mcp_file_dispatch_v10.py \
             src/postmaster/core_mcp_attachment_scope_v10.py \
             src/postmaster/core_v10_asgi_assembly.py \
+            src/postmaster/core_v10_file_app_factory.py \
             src/postmaster/file_store.py \
             src/postmaster/file_handoff.py \
             src/postmaster/plugin_signed_wit_access_gateway_v10.py \
@@ -76,6 +79,7 @@ jobs:
             tests/test_v10_core_mcp_file_dispatch.py \
             tests/test_v10_core_mcp_attachment_scope.py \
             tests/test_v10_core_asgi_assembly.py \
+            tests/test_v10_core_mcp_asgi_real_sdk.py \
             tests/test_v10_file_stream_tls.py \
             tests/test_v10_settings_preflight.py \
             scripts/v10_settings_preflight.py \
@@ -93,6 +97,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_core_mcp_file_dispatch.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_mcp_attachment_scope.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_asgi_assembly.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_mcp_asgi_real_sdk.py' -v
           python -m unittest discover -s tests -p 'test_v10_system_settings_file_store.py' -v
           python -m unittest discover -s tests -p 'test_v10_settings_preflight.py' -v
           python -m unittest discover -s tests -p 'test_v10_cutover_audit.py' -v
@@ -112,6 +117,7 @@ jobs:
           assert "core_mcp_file_dispatch_v10" not in code
           assert "core_mcp_attachment_scope_v10" not in code
           assert "core_v10_asgi_assembly" not in code
+          assert "core_v10_file_app_factory" not in code
           assert "HARD_MAX_BYTES = 10 * 1024 * 1024" not in Path("src/postmaster/file_store.py").read_text()
           PY
       - name: Run signed Access gateway regression
