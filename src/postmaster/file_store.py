@@ -518,10 +518,13 @@ class FileStore:
             ).fetchone()
         available = max(0, self.max_total_bytes - int(total) - int(reserved_bytes))
         configured = self.max_bytes
-        config_source = ("webgui" if self._settings is not None and
-                         self._settings.resolve("FILE_STORE_MAX_BYTES")["source"] == "webgui"
-                         else "environment" if "FILE_STORE_MAX_BYTES" in os.environ
-                         else "default")
+        config_source = (
+            self._settings.resolve("FILE_STORE_MAX_BYTES")["source"]
+            if self._settings is not None
+            else "explicit" if self._explicit_limits["FILE_STORE_MAX_BYTES"] is not None
+            else "environment" if "FILE_STORE_MAX_BYTES" in os.environ
+            else "default"
+        )
         return {
             "ok": True,
             "db_path": self.db_path,
