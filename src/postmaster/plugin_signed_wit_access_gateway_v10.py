@@ -193,6 +193,7 @@ class CoreSignedWitAccessGateway:
             csrf_host_key=admin_csrf_host_key,
             selected_inventory=selected_inventory,
             owner_assignment_flow=owner_assignment_flow,
+            show_system_settings=system_settings is not None,
         )
         self._owner=CoreSignedWitOwnerConsentWSGI(
             flow=owner_flow,
