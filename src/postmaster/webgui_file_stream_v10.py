@@ -11,7 +11,10 @@ import hashlib
 import hmac
 from html import escape
 import json
+import os
+import re
 import secrets
+import stat
 from typing import Callable, Mapping
 from urllib.parse import quote, unquote_to_bytes
 
@@ -23,6 +26,7 @@ from .system_settings_v10 import SystemSettingsV10
 
 _PATH = "/admin/v10/files"
 _UPLOAD = "/admin/v10/files/upload"
+_DOWNLOAD_PREFIX = "/admin/v10/files/download/"
 _READ_CHUNK = 1024 * 1024
 
 
@@ -47,6 +51,31 @@ class _ExactLengthReader:
             raise CoreFileStoreUploadDenied("truncated HTTP entity body")
         self.remaining -= len(chunk)
         return chunk
+
+
+class _VerifiedBlobReader:
+    """Open verified original inode; stream one bounded chunk per WSGI yield."""
+    def __init__(self, handle, length: int):
+        self._handle = handle
+        self._remaining = length
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> bytes:
+        if self._remaining == 0:
+            self.close()
+            raise StopIteration
+        data = self._handle.read(min(_READ_CHUNK, self._remaining))
+        if not data:
+            self.close()
+            raise FileStoreError("original verified blob ended unexpectedly")
+        self._remaining -= len(data)
+        return data
+
+    def close(self):
+        if not self._handle.closed:
+            self._handle.close()
 
 
 def _response(start_response: Callable, status: str, data: bytes,
@@ -124,6 +153,18 @@ class CoreFileStoreUploadWSGI:
         max_file = int(status["max_bytes_per_file"])
         available = int(status["available_bytes"])
         slots = int(status["available_file_slots"])
+        private_files = self._store.list_files(
+            owner_id=identity.caller.principal_id,
+            project_id=identity.caller.tenant_id,
+            include_global=False, limit=25,
+        )
+        links = "".join(
+            '<li><a href="' + _DOWNLOAD_PREFIX
+            + quote(str(row["id"]), safe="") + '">'
+            + escape(str(row["filename"])) + '</a>'
+            + ' · ' + str(int(row["size_bytes"])) + ' bytes</li>'
+            for row in private_files
+        )
         # JSON serialization is safe to embed in an inert constant for a
         # fixed route; all user-derived strings are HTML-escaped separately.
         js = r"""
@@ -176,6 +217,7 @@ form.addEventListener("submit", async event => {
             '<input id="blob" type="file" required>'
             '<button type="submit">Upload original bytes</button></form>'
             '<p id="result" role="status" aria-live="polite"></p>'
+            '<h2>Recent private files</h2><ul>' + (links or '<li>No files yet</li>') + '</ul>'
             '<script nonce="' + nonce + '">' + js + '</script>'
             '</main></body></html>'
         ).encode("utf-8")
@@ -271,15 +313,76 @@ form.addEventListener("submit", async event => {
             "application/json; charset=utf-8",
         )
 
+    def _download(self, env: Mapping, identity: AuthenticatedCoreAdmin,
+                  start_response: Callable):
+        name = str(env.get("PATH_INFO", ""))[len(_DOWNLOAD_PREFIX):]
+        if (not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", name)
+                or env.get("QUERY_STRING") not in (None, "")
+                or env.get("HTTP_RANGE") is not None):
+            raise CoreFileStoreUploadDenied("unsupported private file download request")
+        # No path or project identity is taken from client query/headers.
+        # The original signed Core admin principal and group must match
+        # BOTH scopes before even opening the blob. Fail with one generic 404.
+        try:
+            info = self._store.get_info(name)
+            if (info["owner_id"] != identity.caller.principal_id
+                    or info["project_id"] != identity.caller.tenant_id):
+                raise FileStoreError("not accessible")
+            info, path = self._store.resolve_blob(name)
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            handle = os.fdopen(fd, "rb")
+            try:
+                meta = os.fstat(handle.fileno())
+                if (not stat.S_ISREG(meta.st_mode)
+                        or meta.st_size != int(info["size_bytes"])):
+                    raise FileStoreError("stored private file changed")
+                digest = hashlib.sha256()
+                while chunk := handle.read(_READ_CHUNK):
+                    digest.update(chunk)
+                if digest.hexdigest() != info["sha256"]:
+                    raise FileStoreError("stored private file integrity denied")
+                handle.seek(0)
+            except BaseException:
+                handle.close()
+                raise
+        except (FileStoreError, OSError):
+            return _response(
+                start_response,"404 Not Found",b"Not found",
+                "text/plain; charset=utf-8",
+            )
+        # The original verified descriptor is owned by this iterable. The
+        # surrounding Core JWT gateway revalidates the session before EVERY
+        # chunk. Never buffer the whole file in the gateway.
+        start_response("200 OK", [
+            ("Content-Type", "application/octet-stream"),
+            ("Content-Disposition", "attachment; filename*=UTF-8''"
+             + quote(str(info["filename"]), safe="")),
+            ("Content-Length", str(int(info["size_bytes"]))),
+            ("Cache-Control", "no-store, private, max-age=0"),
+            ("X-Frame-Options", "DENY"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Referrer-Policy", "no-referrer"),
+            ("Content-Security-Policy",
+             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
+        ])
+        if env.get("REQUEST_METHOD") == "HEAD":
+            handle.close()
+            return [b""]
+        return _VerifiedBlobReader(handle, int(info["size_bytes"]))
+
     def __call__(self, env: Mapping, start_response: Callable) -> list[bytes]:
         identity = self._identity(env)
         if not isinstance(identity, AuthenticatedCoreAdmin):
             raise CoreFileStoreUploadDenied("untrusted Core admin principal")
         path = env.get("PATH_INFO")
         method = env.get("REQUEST_METHOD")
+        is_download = (
+            type(path) is str and path.startswith(_DOWNLOAD_PREFIX)
+            and method in ("GET", "HEAD")
+        )
         if (path, method) not in {
             (_PATH, "GET"), (_UPLOAD, "POST"),
-        }:
+        } and not is_download:
             raise CoreFileStoreUploadDenied("unsupported method/path")
         # Never hold the Core authority DB writer transaction or publisher
         # trust lock while ingesting tens of MiB over a slow client network.
@@ -289,6 +392,8 @@ form.addEventListener("submit", async event => {
             pass
         if path == _PATH:
             return self._page(identity, start_response)
+        if is_download:
+            return self._download(env, identity, start_response)
         return self._upload(env, identity, start_response)
 
 
