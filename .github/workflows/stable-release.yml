@@ -27,6 +27,13 @@ jobs:
         shell: bash
         run: |
           version="$(cat VERSION)"
+          # Old v9 latest/stable clients cannot enforce a major ceiling.
+          # NEVER release a v10 tag in this legacy GitHub Releases feed.
+          # v10 OCI and release metadata require a separate v10 distribution feed.
+          if [[ "$version" != 9.* ]]; then
+            echo "Refusing v10 publication in legacy v9 feed: use separate v10 distribution feed." >&2
+            exit 1
+          fi
           if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo 'is_stable=true' >> "$GITHUB_OUTPUT"
           elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
@@ -54,8 +61,8 @@ jobs:
           from pathlib import Path
 
           version = Path('VERSION').read_text(encoding='utf-8').strip()
-          if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
-              raise SystemExit(f'Invalid VERSION: {version!r}')
+          if not re.fullmatch(r'9\.[0-9]+\.[0-9]+', version):
+              raise SystemExit('Refusing v10 in legacy feed: separate v10 distribution feed required')
           changelog = Path('CHANGELOG.md').read_text(encoding='utf-8')
           match = re.search(
               rf'^## {re.escape(version)} - .*?\n(?P<body>.*?)(?=^## |\Z)',

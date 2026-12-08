@@ -1,0 +1,39 @@
+name: 'v10 safety: v9 GitHub release feed major isolation (no publication)'
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/stable-release.yml'
+      - '.github/workflows/beta-release.yml'
+      - 'tests/test_v10_legacy_release_feed_quarantine.py'
+      - '.github/workflows/v10-legacy-release-feed-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  no-major-10-in-v9-latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prove genuine legacy latest selector risk and v9-only publish fences
+        env:
+          PYTHONPATH: src
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_legacy_release_feed_quarantine.py' -v
+      - name: Verify that this job cannot release artifacts
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('.github/workflows/v10-legacy-release-feed-ci.yml').read_text()
+          assert 'contents: read' in code
+          assert ('gh '+'release create') not in code
+          assert ('git '+'push origin') not in code
+          print('Read-only feed safety checks, not a publisher.')
+          PY

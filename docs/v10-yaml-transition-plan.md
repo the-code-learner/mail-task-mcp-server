@@ -56,3 +56,15 @@ Do not drop named volumes, clear existing Docker data, mount raw live v9 SQLite 
 The original v9 `postmaster-mcp.yml` is preserved under `postmaster-mcp-v9-legacy.yml` without altering its Compose payload: the only difference is a deprecation comment banner. Existing v9 behavior is intentionally unchanged. The new primary YAML is **not yet installed, published, or merge-ready**. WhatsApp v9.9 RC is separately tracked for plugin extraction in issue #132 and source PR #48.
 
 Implementation issue: #130. Plugin architecture: #128. Safety draft PR: #131.
+
+
+## Enforced legacy GitHub Release publisher quarantine (development branch)
+
+The existing v9 stable and manual beta publisher workflows now **fail closed**
+when `VERSION` or the explicit beta input starts with a non-v9 major. This
+protects deployed old v9 containers whose `latest` resolver lacks a
+major-version ceiling and could otherwise select a future v10 release.
+The current v9 tags, bootstrap, Portainer YAML and update semantics remain
+untouched. This gate alone cannot create a valid v10 image or independent
+release feed: use a verified separate v10 release channel with immutable OCI
+digests and safe cutover; do not turn off this v9 gate for convenience.
