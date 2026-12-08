@@ -95,6 +95,23 @@ class V10SettingsPreflightTests(unittest.TestCase):
         with self.assertRaises(V10SettingsAuditDenied):
             audit_settings_database(self.data)
 
+    def test_even_canonical_tampering_fails_revision_value_digest(self):
+        settings = self._settings()
+        settings.update(
+            {"FILE_STORE_MAX_BYTES": "2048"},
+            actor="admin", expected_revision=0,
+        )
+        self.assertEqual(audit_settings_database(self.data)["system_settings_revision"], 1)
+        with sqlite3.connect(self.data / "postmaster-system-settings-v10.db") as db:
+            db.execute(
+                "UPDATE system_setting_overrides SET value='4096' "
+                "WHERE key='FILE_STORE_MAX_BYTES'"
+            )
+        # Both values are valid and within range; the immutable historical
+        # value digest must still refuse this unreviewed mutation.
+        with self.assertRaisesRegex(V10SettingsAuditDenied, "digest"):
+            audit_settings_database(self.data)
+
     def test_unreviewed_protected_secret_and_unknown_plugin_overrides_denied(self):
         settings = self._settings()
         path = self.data / "postmaster-system-settings-v10.db"
