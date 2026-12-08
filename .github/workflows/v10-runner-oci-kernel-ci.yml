@@ -86,9 +86,9 @@ jobs:
           from pathlib import Path
           text=Path('.github/workflows/v10-runner-oci-kernel-ci.yml').read_text()
           assert 'contents: read' in text
-          assert 'docker push' not in text
-          assert 'gh release create' not in text
-          assert 'kubectl apply' not in text
+          assert ('docker '+'push') not in text
+          assert ('gh '+'release create') not in text
+          assert ('kubectl '+'apply') not in text
           assert 'postmaster-mcp.yml' not in Path('scripts/v10_runner_oci_kernel_smoke.py').read_text()
           print('OCI admission is development-only; never published or deployed.')
           PY
