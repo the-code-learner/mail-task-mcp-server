@@ -39,6 +39,9 @@ from v10_migration_safety import (
 from v10_signed_archive_offline_proof import (
     OfflineSignedArchiveDenied,verify_signed_archive_offline,
 )
+from v10_publisher_external_rollback_head import (
+    OriginalPublisherHeadDenied,verify_publisher_head,
+)
 
 _MANIFEST="postmaster-v10-private-core-snapshot.json"
 _FORMAT=1
@@ -1680,16 +1683,53 @@ def _verify_independent_provider_head(
         ) from exc
 
 
+def _verify_independent_publisher_head(
+    root:Path, *,external_file:Path|None,pinned_sha256:str|None,
+    forbidden_roots:tuple[Path,...]=(),
+)->bool:
+    """Optional original stopped-Core external publisher anti-rollback floor.
+
+    This explicit owner independently retained witness is never fetched
+    from the backed-up volume. The original Core and separate publisher
+    public trust SQLite are first independently integrity checked by
+    _complete_native_state. No plugin grants or mail dispatch.
+    """
+    if (external_file is None)!=(pinned_sha256 is None):
+        raise NativeV10PrivateBackupDenied(
+            "independent original publisher witness requires BOTH file and SHA"
+        )
+    if external_file is None:
+        return False
+    try:
+        verify_publisher_head(
+            source_core=root,head_file=external_file,
+            pinned_sha256=pinned_sha256,
+            forbidden_roots=forbidden_roots,
+        )
+    except (OriginalPublisherHeadDenied,sqlite3.Error,OSError,ValueError) as exc:
+        raise NativeV10PrivateBackupDenied(
+            "original publisher trust rolled behind external owner pin"
+        ) from exc
+    return True
+
+
 def create_private_snapshot(
     *,source_core:Path,destination:Path,stopped_confirmed:bool,
     provider_head_file:Path|None=None,
     provider_head_sha256:str|None=None,
+    publisher_head_file:Path|None=None,
+    publisher_head_sha256:str|None=None,
 )->dict:
     if stopped_confirmed is not True:
         raise NativeV10PrivateBackupDenied(
             "stop ALL native Core writers before private snapshot"
         )
     source_proof=_complete_native_state(source_core)
+    _verify_independent_publisher_head(
+        source_core,external_file=publisher_head_file,
+        pinned_sha256=publisher_head_sha256,
+        forbidden_roots=(destination,),
+    )
     if (provider_head_file is None)!=(provider_head_sha256 is None):
         raise NativeV10PrivateBackupDenied(
             "independent source witness file and pinned SHA must be supplied together"
@@ -1718,6 +1758,11 @@ def create_private_snapshot(
                 "native private Core mode/xattr/directory data lost"
             )
         copied_proof=_complete_native_state(copied)
+        _verify_independent_publisher_head(
+            copied,external_file=publisher_head_file,
+            pinned_sha256=publisher_head_sha256,
+            forbidden_roots=(source_core,destination),
+        )
         if provider_head_file is not None:
             _verify_independent_provider_head(
                 copied,external_file=provider_head_file,
@@ -1731,6 +1776,11 @@ def create_private_snapshot(
         # detect any concurrent writer. A CLI bool does not freeze
         # other processes; source change means NO successful receipt.
         after,after_dirs,after_attrs=_exact_fingerprint(source_core)
+        _verify_independent_publisher_head(
+            source_core,external_file=publisher_head_file,
+            pinned_sha256=publisher_head_sha256,
+            forbidden_roots=(destination,),
+        )
         _logical_source_invariant(source_records,after)
         if after_dirs!=source_dirs or after_attrs!=source_attrs:
             raise NativeV10PrivateBackupDenied(
@@ -1760,6 +1810,8 @@ def create_private_snapshot(
             dest,pinned_manifest_sha256=digest,
             provider_head_file=provider_head_file,
             provider_head_sha256=provider_head_sha256,
+            publisher_head_file=publisher_head_file,
+            publisher_head_sha256=publisher_head_sha256,
         )
         return {
             "ok":True,"offline_writers_stopped_asserted":True,
@@ -1769,6 +1821,8 @@ def create_private_snapshot(
             "separate_external_manifest_pin_required":True,
             "external_signed_provider_head_verified":
                 provider_head_file is not None,
+            "external_publisher_rollback_head_verified":
+                publisher_head_file is not None,
             "original_core_untouched":True,
             "live_cutover_authorized":False,
         }
@@ -1783,6 +1837,8 @@ def verify_private_snapshot(
     snapshot:Path,*,pinned_manifest_sha256:str,
     provider_head_file:Path|None=None,
     provider_head_sha256:str|None=None,
+    publisher_head_file:Path|None=None,
+    publisher_head_sha256:str|None=None,
 )->dict:
     _owned_private_dir(snapshot)
     if (
@@ -1846,6 +1902,11 @@ def verify_private_snapshot(
         )
     _logical_source_invariant(manifest["source_inventory"],current)
     proof=_complete_native_state(data)
+    _verify_independent_publisher_head(
+        data,external_file=publisher_head_file,
+        pinned_sha256=publisher_head_sha256,
+        forbidden_roots=(snapshot,),
+    )
     if (provider_head_file is None)!=(provider_head_sha256 is None):
         raise NativeV10PrivateBackupDenied(
             "external signed provider witness requires file AND SHA pin"
@@ -1866,6 +1927,8 @@ def verify_private_snapshot(
         "external_signed_provider_head_verified":
             provider_head_file is not None,
         "manifest_sha256":pinned_manifest_sha256,
+        "external_publisher_rollback_head_verified":
+            publisher_head_file is not None,
         "live_cutover_authorized":False,
     }
 
@@ -1875,11 +1938,15 @@ def restore_private_core_copy(
     destination:Path,
     provider_head_file:Path|None=None,
     provider_head_sha256:str|None=None,
+    publisher_head_file:Path|None=None,
+    publisher_head_sha256:str|None=None,
 )->dict:
     verified=verify_private_snapshot(
         snapshot,pinned_manifest_sha256=pinned_manifest_sha256,
         provider_head_file=provider_head_file,
         provider_head_sha256=provider_head_sha256,
+        publisher_head_file=publisher_head_file,
+        publisher_head_sha256=publisher_head_sha256,
     )
     dest=_new_root(destination,protected=(snapshot,))
     try:
@@ -1896,6 +1963,11 @@ def restore_private_core_copy(
             raise NativeV10PrivateBackupDenied(
                 "restored native draft/key/SMTP state not equivalent"
             )
+        _verify_independent_publisher_head(
+            dest,external_file=publisher_head_file,
+            pinned_sha256=publisher_head_sha256,
+            forbidden_roots=(snapshot,),
+        )
         if provider_head_file is not None:
             _verify_independent_provider_head(
                 dest,external_file=provider_head_file,
@@ -1907,6 +1979,8 @@ def restore_private_core_copy(
             snapshot,pinned_manifest_sha256=pinned_manifest_sha256,
             provider_head_file=provider_head_file,
             provider_head_sha256=provider_head_sha256,
+            publisher_head_file=publisher_head_file,
+            publisher_head_sha256=publisher_head_sha256,
         )
         return {
             "ok":True,"restored_to_new_separate_core_directory":True,
@@ -1915,6 +1989,8 @@ def restore_private_core_copy(
             "snapshot_unchanged":True,
             "external_signed_provider_head_verified":
                 provider_head_file is not None,
+            "external_publisher_rollback_head_verified":
+                publisher_head_file is not None,
             "new_owner_identity_preserved":True,
             "live_cutover_authorized":False,
         }
@@ -1937,6 +2013,8 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--stopped-confirmed",action="store_true")
     parser.add_argument("--provider-head-file",type=Path)
     parser.add_argument("--provider-head-sha256")
+    parser.add_argument("--publisher-head-file",type=Path)
+    parser.add_argument("--pinned-publisher-head-sha256")
     args=parser.parse_args(argv)
     try:
         if args.offline_snapshot:
@@ -1945,12 +2023,16 @@ def main(argv:list[str]|None=None)->int:
                 stopped_confirmed=args.stopped_confirmed,
                 provider_head_file=args.provider_head_file,
                 provider_head_sha256=args.provider_head_sha256,
+                publisher_head_file=args.publisher_head_file,
+                publisher_head_sha256=args.pinned_publisher_head_sha256,
             )
         elif args.verify_snapshot:
             result=verify_private_snapshot(
                 args.snapshot,pinned_manifest_sha256=args.manifest_sha256,
                 provider_head_file=args.provider_head_file,
                 provider_head_sha256=args.provider_head_sha256,
+                publisher_head_file=args.publisher_head_file,
+                publisher_head_sha256=args.pinned_publisher_head_sha256,
             )
         else:
             result=restore_private_core_copy(
@@ -1959,6 +2041,8 @@ def main(argv:list[str]|None=None)->int:
                 destination=args.destination,
                 provider_head_file=args.provider_head_file,
                 provider_head_sha256=args.provider_head_sha256,
+                publisher_head_file=args.publisher_head_file,
+                publisher_head_sha256=args.pinned_publisher_head_sha256,
             )
         print(json.dumps(result,sort_keys=True))
         return 0
