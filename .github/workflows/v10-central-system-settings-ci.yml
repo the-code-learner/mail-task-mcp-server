@@ -13,6 +13,7 @@ on:
       - 'tests/test_v10_system_settings_file_store.py'
       - 'tests/test_v10_signed_wit_access_gateway.py'
       - 'tests/test_v10_remote_file_stream.py'
+      - 'tests/test_v10_file_stream_tls.py'
       - 'tests/test_v10_settings_preflight.py'
       - 'scripts/v10_settings_preflight.py'
       - 'scripts/v10_cutover_audit.py'
@@ -57,6 +58,7 @@ jobs:
             tests/test_v10_system_settings_file_store.py \
             tests/test_v10_signed_wit_access_gateway.py \
             tests/test_v10_remote_file_stream.py \
+            tests/test_v10_file_stream_tls.py \
             tests/test_v10_settings_preflight.py \
             scripts/v10_settings_preflight.py \
             scripts/v10_cutover_audit.py
@@ -84,3 +86,5 @@ jobs:
           PY
       - name: Run signed Access gateway regression
         run: python -m unittest discover -s tests -p 'test_v10_signed_wit_access_gateway.py' -v
+      - name: Real private loopback TLS end-to-end file transfer
+        run: python -m unittest discover -s tests -p 'test_v10_file_stream_tls.py' -v
