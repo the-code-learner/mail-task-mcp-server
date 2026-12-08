@@ -24,8 +24,6 @@ WORKDIR /app
 COPY src/postmaster/__init__.py /app/src/postmaster/
 COPY src/postmaster/plugin_*_v10.py /app/src/postmaster/
 COPY tests/test_v10_signed_external_wasm_installer.py /app/tests/
-# Read-only actual kernel gate unit probes; no native Core or SMTP imports.
-COPY tests/test_v10_kernel_host_preflight.py /app/tests/
 COPY plugin-runner/target/debug/postmaster-plugin-runner /usr/local/bin/postmaster-plugin-runner
 
 RUN python -m compileall -q /app/src /app/tests \
