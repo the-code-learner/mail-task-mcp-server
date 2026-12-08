@@ -165,6 +165,20 @@ class ActualTLSv10FileUploadTests(unittest.TestCase):
             ))
         self.assertEqual(self.store.status()["files"],1)
         self.assertEqual(self.store.status()["reserved_uploads"],0)
+        # Full original bytes travel BACK over the same authenticated,
+        # encrypted socket. This also proves no 512 KiB WSGI body buffer.
+        downloaded=self.client.get(
+            self.base+"/admin/v10/files/download/"+saved["id"],
+            headers=self.headers,
+        )
+        self.assertEqual(downloaded.status_code,200)
+        self.assertEqual(downloaded.headers["content-type"],"application/octet-stream")
+        self.assertEqual(
+            downloaded.headers["content-disposition"].startswith("attachment;"),True
+        )
+        self.assertEqual(downloaded.content,payload)
+        self.assertEqual(hashlib.sha256(downloaded.content).hexdigest(),
+                         saved["sha256"])
 
     def test_real_tls_unsigned_and_bad_origin_cannot_modify_core(self):
         csrf=self._csrf()
