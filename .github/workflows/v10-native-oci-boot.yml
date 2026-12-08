@@ -26,6 +26,8 @@ on:
       - 'tests/test_v10_native_signed_provider_feed.py'
       - 'tests/test_v10_native_provider_optout_import.py'
       - 'src/postmaster/v10_core_provider_https_sync.py'
+      - 'src/postmaster/v10_core_https_source_journal.py'
+      - 'src/postmaster/v10_core_https_source_witness.py'
       - 'tests/test_v10_core_provider_https_sync.py'
       - 'src/postmaster/v10_core_legacy_suppression_import.py'
       - 'src/postmaster/v10_core_legacy_contacts_archive.py'
