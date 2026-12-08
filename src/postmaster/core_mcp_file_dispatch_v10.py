@@ -17,6 +17,7 @@ Portainer routes are neither imported nor altered by this module.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from mcp.server.mcpserver import Context
 import re
 import time
 from typing import Any, Callable, Mapping, Literal
@@ -330,6 +331,7 @@ class CoreMcpFileStoreV10:
 def attach_core_file_tool_to_mcp_v10(
     mcp: Any, *, router: CoreMcpFileStoreV10,
     original_request_headers_by_host: Callable[[], Mapping[str, str]],
+    sdk_transport_context_required: bool = False,
 ) -> None:
     """Register ONE Core-owned tool on a newly assembled v10 MCP server.
 
@@ -344,6 +346,7 @@ def attach_core_file_tool_to_mcp_v10(
         not isinstance(router, CoreMcpFileStoreV10)
         or not callable(original_request_headers_by_host)
         or not callable(getattr(mcp, "add_tool", None))
+        or type(sdk_transport_context_required) is not bool
     ):
         raise TypeError("paired v10 authenticated MCP host and Core file tools required")
 
@@ -387,7 +390,57 @@ def attach_core_file_tool_to_mcp_v10(
         headers = original_request_headers_by_host()
         return router.invoke(headers=headers, arguments=args)
 
-    mcp.add_tool(v10_core_files, name=CORE_FILE_TOOL_NAME)
+    if sdk_transport_context_required:
+        # Official MCP v2 SDK injects Context from the CURRENT tool request.
+        # It may schedule the handler on a separate task/thread from the
+        # ASGI scope. A ContextVar from outer ASGI middleware CANNOT safely
+        # be assumed to survive that hop. Read the actual SDK's per-call
+        # HTTP headers and independently verify RS256 + Core session anew.
+        # The ctx parameter is excluded from agent-visible tool JSON schema.
+        def v10_core_files_sdk(
+            action: Literal["list", "inspect", "import_attached", "delete"],
+            ctx: Context,
+            file_id: str | None = None,
+            native_file_id: str | None = None,
+            filename: str | None = None,
+            description: str | None = None,
+            tag: str | None = None,
+            limit: int | None = None,
+            offset: int | None = None,
+            expected_sha256: str | None = None,
+            confirm: bool | None = None,
+        ) -> dict[str, Any]:
+            """Built-in v10 File Store on the current signed MCP HTTP session."""
+            headers = ctx.headers
+            if not isinstance(headers, Mapping):
+                raise CoreMcpFileDispatchDenied(
+                    "original SDK per-request HTTP headers unavailable"
+                )
+            supplied = {
+                "action": action,
+                "file_id": file_id,
+                "native_file_id": native_file_id,
+                "filename": filename,
+                "description": description,
+                "tag": tag,
+                "limit": limit,
+                "offset": offset,
+                "expected_sha256": expected_sha256,
+                "confirm": confirm,
+            }
+            return router.invoke(
+                headers=headers,
+                arguments={
+                    key:value for key,value in supplied.items()
+                    if value is not None
+                },
+            )
+        mcp.add_tool(v10_core_files_sdk, name=CORE_FILE_TOOL_NAME)
+    else:
+        # Host-only direct API retained for isolated unit tests and trusted
+        # Core invocations; NEVER mount this variant on an external HTTP
+        # transport because ContextVar may not survive SDK scheduling.
+        mcp.add_tool(v10_core_files, name=CORE_FILE_TOOL_NAME)
 
 
 __all__ = [
