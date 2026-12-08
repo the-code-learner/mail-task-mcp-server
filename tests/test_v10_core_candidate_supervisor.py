@@ -55,7 +55,11 @@ class CandidateSupervisorTests(unittest.TestCase):
             explicit_development_opt_in=True,
         )
         self.env={"PATH":"/usr/bin", "LANG":"C"}
-        self.exe=Path(sys.executable).resolve()
+        # setup-python's hosted toolcache launcher may be group-writable.
+        # The independent OS Python is normally immutable 0755, and the
+        # integration tests need only stdlib os/time (not project modules).
+        system_python=Path("/usr/bin/python3")
+        self.exe=(system_python if system_python.exists() else Path(sys.executable)).resolve()
         self.sha=hashlib.sha256(self.exe.read_bytes()).hexdigest()
 
     def candidate(self,script=_READY_SCRIPT):
