@@ -340,12 +340,12 @@ class ActualEightStoreMailAndContactUpgradeTests(unittest.TestCase):
 
     def test_unsubscribe_raw_key_normalization_denied_even_if_effective_key_equal(self):
         key=self.stage/"data"/"unsubscribe.key"
-        original=self.backup/"data"/"unsubscribe.key"
         # Underlying original v9 runtime strips newline, but migration
         # MUST preserve literal secret bytes even when same effective key.
-        original.write_bytes(b"U"*48+b"\n")
-        key.write_bytes(b"U"*48)
-        self.pin=self.pin  # original manifest remains independently pinned
+        # Leave original immutable and correctly pinned by the manifest,
+        # modify only the disposable proposed TARGET.
+        key.write_bytes(b"U"*48+b"\n")
+        key.chmod(0o600)
         with self.assertRaises(V10StrictEightStoreDenied):
             self.audit()
 
