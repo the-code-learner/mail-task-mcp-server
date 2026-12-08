@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import io
 import os
@@ -284,6 +285,56 @@ e = os.getenv("not_a_system_key", "")
         self.assertEqual(status["files"], 0)
         self.assertEqual(list(store.incoming_root.iterdir()), [])
         self.assertEqual(list((store.blob_root).glob("[0-9a-f][0-9a-f]/*")), [])
+
+    def test_original_core_commit_guard_stays_held_until_file_metadata_is_durable(self):
+        store = self.store(max_bytes=4096, max_total_bytes=8192)
+        events = []
+        @contextmanager
+        def exact_core_authorization():
+            events.append("authority-enter")
+            self.assertEqual(store.status()["files"],0)
+            try:
+                yield
+            finally:
+                # A session revoker cannot acquire the original authority
+                # lock until this guard exits. FileStore metadata MUST
+                # already be committed and readable at that moment.
+                self.assertEqual(store.status()["files"],1)
+                self.assertEqual(store.status()["reserved_uploads"],0)
+                events.append("authority-exit")
+        saved = store.save_stream(
+            owner_id="core-owner", project_id="tenant-a",
+            filename="fenced.bin", stream=io.BytesIO(b"private-original"),
+            before_commit=lambda: exact_core_authorization(),
+        )
+        self.assertEqual(saved["sha256"],
+                         hashlib.sha256(b"private-original").hexdigest())
+        self.assertEqual(events,["authority-enter","authority-exit"])
+
+    def test_rejected_core_commit_authority_leaves_no_blob_or_file(self):
+        store = self.store(max_bytes=4096, max_total_bytes=8192)
+        @contextmanager
+        def revoked_original_core_session():
+            raise PermissionError("original verified Core session revoked")
+            yield
+        with self.assertRaises(PermissionError):
+            store.save_stream(
+                owner_id="core-owner",filename="denied.bin",
+                stream=io.BytesIO(b"must-not-be-published"),
+                before_commit=lambda: revoked_original_core_session(),
+            )
+        with self.assertRaisesRegex(FileStoreError,"authority"):
+            store.save_stream(
+                owner_id="core-owner",filename="invalid-fence.bin",
+                stream=io.BytesIO(b"must-not-be-published"),
+                before_commit=lambda: object(),
+            )
+        self.assertEqual(store.status()["files"],0)
+        self.assertEqual(store.status()["reserved_uploads"],0)
+        self.assertEqual(list(store.incoming_root.iterdir()),[])
+        self.assertEqual(
+            len(list(store.blob_root.glob("[0-9a-f][0-9a-f]/*"))),0,
+        )
 
     def test_stream_reads_are_bounded_and_never_request_entire_payload(self):
         store = self.store(max_bytes=6 * 1024 * 1024,
