@@ -790,11 +790,38 @@ class FileStore:
             )
         return self.get_info(file_id)
 
-    def delete(self, file_id: str) -> dict[str, Any]:
-        # Publish last-ref GC as a durable tombstone under the same writer
-        # transaction as the metadata deletion. Concurrent uploads reserve a
-        # digest first and consequently prevent that digest from being unlinked.
-        with self._lock, self._conn() as conn:
+    def delete(
+        self, file_id: str, *,
+        expected_sha256: str | None = None,
+        before_commit: Callable[[], Any] | None = None,
+    ) -> dict[str, Any]:
+        """Delete one record under optional v10 authenticated commit guard.
+
+        The exact digest precondition is always verified INSIDE the FileStore
+        writer transaction. The original Core authenticated session guard
+        spans this same transaction, serializing with concurrent revocations.
+        Unqualified historical v9 calls retain their original semantics.
+        """
+        guard = nullcontext()
+        if before_commit is not None:
+            if not callable(before_commit):
+                raise FileStoreError("trusted delete authority unavailable")
+            supplied = before_commit()
+            if supplied is not None:
+                if (not callable(getattr(supplied, "__enter__", None))
+                        or not callable(getattr(supplied, "__exit__", None))):
+                    raise FileStoreError("invalid Core delete authority fence")
+                guard = supplied
+        if expected_sha256 is not None and (
+            type(expected_sha256) is not str
+            or len(expected_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in expected_sha256)
+        ):
+            raise FileStoreError("exact original SHA-256 delete precondition required")
+        # Publish last-ref GC as durable tombstone under the SAME writer
+        # transaction as metadata deletion. Concurrent uploads reserve a
+        # digest first and prevent its orphan blob from being unlinked.
+        with guard, self._lock, self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT * FROM stored_files WHERE id=?", (str(file_id),)
@@ -802,6 +829,8 @@ class FileStore:
             if row is None:
                 raise FileStoreError("stored file not found")
             digest = str(row["sha256"])
+            if expected_sha256 is not None and digest != expected_sha256:
+                raise FileStoreError("stored file digest changed before authorized delete")
             conn.execute("DELETE FROM stored_files WHERE id=?", (str(file_id),))
             refs = int(conn.execute(
                 "SELECT COUNT(*) FROM stored_files WHERE sha256=?", (digest,)
