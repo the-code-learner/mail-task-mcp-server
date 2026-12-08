@@ -464,8 +464,13 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 # between final grant checks and the SQLite atomic CAS.
                 # Volatile credential lock blocks token rotation during
                 # final source admission. No network while locks held.
-                guard.enter_context(self._planner._broker._lock)
+                # Existing outbound send takes vault -> planner ->
+                # broker locks at its last header-write boundary.
+                # Preserve that order for the final commit fence to
+                # avoid a concurrent session-revocation/rotation deadlock.
                 guard.enter_context(self._vault._lock)
+                guard.enter_context(self._planner._lock)
+                guard.enter_context(self._planner._broker._lock)
                 for original,rev in zip(
                     staged._read_pendings,staged._credential_revisions,
                 ):
