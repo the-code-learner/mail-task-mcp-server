@@ -14,7 +14,7 @@ import re
 import sqlite3
 
 from v10_cutover_audit import V10DataAuditDenied, _db_readonly
-from v10_state_transition import CODE_ARCHIVE
+from v10_state_transition import CODE_ARCHIVE, V10StageDenied
 from v10_state_path_audit import _parse_legacy_path, expected_migrated_setting
 from v10_migration_safety import _fingerprint, _inside
 from v10_settings_preflight import (
@@ -232,7 +232,12 @@ def audit_configured_application_stores(
     if raw_settings is not None:
         if type(raw_settings) is not bytes:
             raise V10DataAuditDenied("v10 settings path must be literal bytes")
-        scope,relative=_parse_legacy_path(raw_settings)
+        try:
+            scope,relative=_parse_legacy_path(raw_settings)
+        except V10StageDenied as exc:
+            raise V10DataAuditDenied(
+                "v10 settings path outside original persistent volumes"
+            ) from exc
         if scope!="data":
             raise V10DataAuditDenied("v10 settings must reside in the persistent data volume")
         settings_path=data_root/relative
