@@ -11,7 +11,8 @@ ENV PYTHONPATH=/app/src \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     POSTMASTER_V10_RUNNER_BIN=/usr/local/bin/postmaster-plugin-runner \
-    POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK=1
+    POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK=1 \
+    POSTMASTER_V10_TEST_COMPOSE_STRICT_DENY=1
 
 # Only the explicit original v10 signature dependency. No v9 requirements,
 # old v9 mail runtime, Docker daemon, plugin installer or dynamic guest pip.
