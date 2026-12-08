@@ -269,7 +269,7 @@ export async function pollCortexSourceBundleProofs(
     '(j.state IN (\'SUBMITTED\',\'RUNNING\') AND j.profile=\'t4\' AND j.attempt_ms < ?)) '+
     'AND (p.job_id IS NULL OR (p.state=\'WAITING_OUTPUT\' AND '+
     'p.attempt_count < CASE WHEN j.profile=\'t4\' THEN 60 ELSE 5 END)) '+
-    'ORDER BY j.created_ms ASC LIMIT ?'
+    'ORDER BY COALESCE(p.last_checked_ms,0) ASC,j.created_ms ASC LIMIT ?'
   ).bind(...JOB_IDS,now-300000,maxJobs).all();
   if (!q.success) return {state:'D1_READ_ERROR',checked:0};
   const results = [];
