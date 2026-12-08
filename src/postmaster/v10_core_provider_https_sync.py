@@ -27,7 +27,8 @@ import threading
 import time
 from typing import Any
 
-from .plugin_authority_ledger_v10 import CoreAuthorityLedger
+from .plugin_authority_ledger_v10 import verify_authority_under_broker_fence
+from .plugin_permissions_v10 import PermissionRequest
 from .plugin_core_egress_credentials_v10 import CoreBearerCredentialVault
 from .plugin_core_egress_policy_v10 import (
     CoreEgressPolicyPlanner,CoreHttpsDestination,_Pending,
@@ -36,7 +37,6 @@ from .plugin_core_egress_policy_v10 import (
 from .plugin_core_egress_quota_v10 import CoreEgressQuotaGate
 from .plugin_core_shared_egress_quota_v10 import CoreSqliteSharedEgressQuotaGate
 from .plugin_core_pinned_https_v10 import CorePinnedHttpsTransport
-from .plugin_core_sealed_credentials_v10 import CoreAeadSealedCredentialStore
 from .plugin_scoped_permissions_v10 import ScopedInstallation
 from .plugin_tool_catalog_v10 import TrustedCaller,VerifiedArtifact
 from .v10_core_mail_drafts import _bytes,_ADDRESS
@@ -146,7 +146,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
         self,*,registry:NativeV10SuppressionRegistry,
         planner:CoreEgressPolicyPlanner,transport:CorePinnedHttpsTransport,
         quota_gate:CoreEgressQuotaGate|CoreSqliteSharedEgressQuotaGate,
-        credential_vault:CoreBearerCredentialVault|CoreAeadSealedCredentialStore,
+        credential_vault:CoreBearerCredentialVault,
         caller:TrustedCaller,artifact:VerifiedArtifact,
         runner_generation:int,host_session_id:str,
     )->None:
@@ -166,11 +166,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
             or not isinstance(
                 quota_gate,(CoreEgressQuotaGate,CoreSqliteSharedEgressQuotaGate),
             )
-            or not isinstance(
-                credential_vault,(
-                    CoreBearerCredentialVault,CoreAeadSealedCredentialStore,
-                ),
-            )
+            or not isinstance(credential_vault,CoreBearerCredentialVault)
             or credential_vault._authority is not planner._authority
         ):
             raise NativeV10ProviderHttpsSyncDenied(
@@ -476,6 +472,24 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 ):
                     self._planner._verify_live_transport_by_host(original)
                     self._vault._assert_current_by_host(original,rev)
+                # The final permission check must use the SAME
+                # SQLite BEGIN IMMEDIATE that writes original deny
+                # proofs: in another process a grant can be revoked
+                # between two independent broker DB connections.
+                def original_grants_in_tx(db):
+                    for original in staged._read_pendings:
+                        verify_authority_under_broker_fence(
+                            db,original.ticket,caller=original.caller,
+                            artifact=original.artifact,
+                            resource_id=original.endpoint.resource_id,
+                            capability="network.http.request",
+                        )
+                        self._planner._scoped.verify_decision_under_broker_fence(
+                            db,original.decision,PermissionRequest(
+                                "network.http","request",
+                                original.endpoint.resource_id,
+                            ),
+                        )
                 output=self._registry.append_provider_export_by_host(
                     account_id=staged.original_account_id,
                     evidence=list(staged._evidence),
@@ -483,6 +497,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
                     expected_generation=expected_suppression_generation,
                     authorized_operator=self._caller.principal_id,
                     operator_confirmed=True,
+                    verify_original_grants_in_tx=original_grants_in_tx,
                 )
             # Original provider-v1 proofs are explicitly an adapter
             # claim, NOT a signed complete SaaS provider log.
