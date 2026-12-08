@@ -178,7 +178,7 @@ jobs:
         run: |
           python -m py_compile src/postmaster/v10_core_signed_candidate_review.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_signed_candidate_review.py' -v
-      - name: Native durable signed ZIP archived and audited in original Core broker, NEVER activates after reboot
+      - name: Native signed ZIP, private backup/restore and original public publisher root preserved, NEVER executes
         run: |
           python -m py_compile src/postmaster/v10_core_signed_package_staging.py src/postmaster/v10_core_signed_plugin_recovery.py
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_native_signed_package_staging.py' -v
