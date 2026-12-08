@@ -289,3 +289,16 @@ if an owner supplies an obsolete independent pin (or permanently loses the
 latest external pin), the Core cannot infer that a newer pin exists. The
 operator must independently retain the newest pin and verify it during
 recovery; no Core-only checkpoint can prove its own latest version.
+
+## Native Core first-boot/restart admission
+
+The standalone v10 Core now opens and cryptographically checks the entire
+original HTTPS adapter source journal, its receipt chain and independently
+retained encrypted recipient blocks **before** exposing any MCP tool. A
+corrupted, missing-proofs or noncanonical prior source fails the Core boot
+instead of bypassing audit by never constructing the HTTPS bridge. This
+adds two no-PII status flags: original journal checked at boot, and external
+unsigned head **NOT independently verified at boot**. The latter remains
+false until an explicit, externally pinned, original owner-supplied trusted
+verification is integrated. Neither this startup check nor any source
+journal authorizes provider completeness or SMTP sending.
