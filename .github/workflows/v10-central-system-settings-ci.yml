@@ -9,6 +9,7 @@ on:
       - 'src/postmaster/webgui_file_stream_v10.py'
       - 'src/postmaster/remote_file_stream_v10.py'
       - 'src/postmaster/native_file_https_pinned_v10.py'
+      - 'src/postmaster/core_mcp_file_dispatch_v10.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/file_handoff.py'
       - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
@@ -16,6 +17,7 @@ on:
       - 'tests/test_v10_signed_wit_access_gateway.py'
       - 'tests/test_v10_remote_file_stream.py'
       - 'tests/test_v10_pinned_native_file_https.py'
+      - 'tests/test_v10_core_mcp_file_dispatch.py'
       - 'tests/test_v10_file_stream_tls.py'
       - 'tests/test_v10_settings_preflight.py'
       - 'scripts/v10_settings_preflight.py'
@@ -57,6 +59,7 @@ jobs:
             src/postmaster/webgui_file_stream_v10.py \
             src/postmaster/remote_file_stream_v10.py \
             src/postmaster/native_file_https_pinned_v10.py \
+            src/postmaster/core_mcp_file_dispatch_v10.py \
             src/postmaster/file_store.py \
             src/postmaster/file_handoff.py \
             src/postmaster/plugin_signed_wit_access_gateway_v10.py \
@@ -64,6 +67,7 @@ jobs:
             tests/test_v10_signed_wit_access_gateway.py \
             tests/test_v10_remote_file_stream.py \
             tests/test_v10_pinned_native_file_https.py \
+            tests/test_v10_core_mcp_file_dispatch.py \
             tests/test_v10_file_stream_tls.py \
             tests/test_v10_settings_preflight.py \
             scripts/v10_settings_preflight.py \
@@ -78,6 +82,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_v9_3_file_handoff.py' -v
           python -m unittest discover -s tests -p 'test_v10_remote_file_stream.py' -v
           python -m unittest discover -s tests -p 'test_v10_pinned_native_file_https.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_mcp_file_dispatch.py' -v
           python -m unittest discover -s tests -p 'test_v10_system_settings_file_store.py' -v
           python -m unittest discover -s tests -p 'test_v10_settings_preflight.py' -v
           python -m unittest discover -s tests -p 'test_v10_cutover_audit.py' -v
@@ -94,6 +99,7 @@ jobs:
           assert "/admin/v10/settings" not in code
           assert "/admin/v10/files" not in code
           assert "webgui_file_stream_v10" not in code
+          assert "core_mcp_file_dispatch_v10" not in code
           assert "HARD_MAX_BYTES = 10 * 1024 * 1024" not in Path("src/postmaster/file_store.py").read_text()
           PY
       - name: Run signed Access gateway regression
