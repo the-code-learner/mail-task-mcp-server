@@ -473,3 +473,29 @@ job has completed and the independent canonical
 Do not enqueue another job for an uncertain submitted provider run.
 No GitHub Actions were used or dispatched. The previous eight source
 proofs are recorded in the source Git CI ledger.
+
+## Native 2D exact source original disjoint DCP submitted; future trained MTP draft gate
+
+The ninth exact source, SHA `9af3d933ad784f4d9985761130d80228334572e2`,
+job `cortex-fi-ci-9af3d933ad78`, reached **SUBMITTED** on Kaggle CPU;
+[actual provider receipt](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-9af3d933ad78).
+This is not `CPU_PROOF_VERIFIED` until the full 50 original tests
+and canonical evidence SHA are independently checked. The CPU job
+performs additional actual four/eight OS-rank source-SHA nonoverlapping
+training, native shared FSDP2/EP AdamW owner cold DCP continuation,
+wrong-sampler fingerprint rejection, bounded full 24B Git source
+pre-GPU reading, and source-matched FIM split RNG. No physical GPUs
+or GitHub Actions were used.
+
+A following CORTEX research branch
+`research/native-mtp-verified-speculative-real-fim-20261208` now adds
+actual trained parallel MTP **future-token speculative drafts** on
+heldout authentic Git-source FIM prompts. It verifies all generated
+output tokens against the original independent causal KDA/TopK/mHC
+cache and records real accepted/proposed draft counts, full-prefix
+verifier forward calls, and output SHA. It deliberately does NOT
+claim runtime acceleration or a sequential DeepSeek MTP variant.
+The existing 50-case Kaggle source recipe will require exact new-source
+acceptance, after a fresh Git SHA review and successful prior ninth
+provider proof. Do not register an unsupported mutable branch name,
+re-use the ninth provider receipt or trigger GitHub Actions.
