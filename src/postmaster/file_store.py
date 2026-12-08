@@ -143,12 +143,70 @@ class FileStore:
                     token TEXT PRIMARY KEY,
                     file_id TEXT NOT NULL UNIQUE,
                     size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
-                    created_epoch INTEGER NOT NULL
+                    created_epoch INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_file_store_reservations_created
                     ON file_store_reservations(created_epoch);
+                CREATE TABLE IF NOT EXISTS file_store_pending_gc (
+                    sha256 TEXT PRIMARY KEY, created_epoch INTEGER NOT NULL
+                );
                 """
             )
+            # WIP v10 databases created before digest-aware reservations remain
+            # readable. This additive migration does not touch any stored file.
+            columns = {row[1] for row in conn.execute(
+                "PRAGMA table_info(file_store_reservations)"
+            )}
+            if "sha256" not in columns:
+                conn.execute(
+                    "ALTER TABLE file_store_reservations ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''"
+                )
+        self._recover_pending_gc()
+
+    def _finalize_pending_gc(self, digest: str) -> bool:
+        """Unlink only behind a durable digest tombstone and SQLite writer fence.
+
+        A crash after deleting a last file but before blob reclamation leaves
+        a recoverable pending_gc entry, never a dangling committed reference.
+        """
+        deleted = False
+        with self._lock, self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            pending = conn.execute(
+                "SELECT 1 FROM file_store_pending_gc WHERE sha256=?", (digest,)
+            ).fetchone()
+            if pending is None:
+                return False
+            refs = conn.execute(
+                "SELECT COUNT(*) FROM stored_files WHERE sha256=?", (digest,)
+            ).fetchone()[0]
+            reserved = conn.execute(
+                "SELECT COUNT(*) FROM file_store_reservations WHERE sha256=?", (digest,)
+            ).fetchone()[0]
+            if refs or reserved:
+                # A partially migrated old reservation must not cause deletion.
+                return False
+            path = self._blob_path(digest)
+            try:
+                path.unlink()
+                deleted = True
+            except FileNotFoundError:
+                pass
+            try:
+                path.parent.rmdir()
+            except OSError:
+                pass
+            conn.execute("DELETE FROM file_store_pending_gc WHERE sha256=?", (digest,))
+        return deleted
+
+    def _recover_pending_gc(self) -> None:
+        with self._conn() as conn:
+            pending = [row[0] for row in conn.execute(
+                "SELECT sha256 FROM file_store_pending_gc LIMIT 10000"
+            )]
+        for digest in pending:
+            self._finalize_pending_gc(digest)
 
     def _snapshot(self, row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         d = dict(row)
@@ -222,11 +280,17 @@ class FileStore:
                 (int(time.time()) - self.RESERVATION_TTL_SECONDS,)
             )
             self._enforce_capacity(conn, len(payload))
+            # A last-reference delete may be cleaning this exact digest.
+            # Do not publish a new file against a blob about to be unlinked.
+            if conn.execute(
+                "SELECT 1 FROM file_store_pending_gc WHERE sha256=?", (digest,)
+            ).fetchone():
+                raise FileStoreError("file blob maintenance pending; retry upload")
             if conn.execute("SELECT 1 FROM stored_files WHERE id=?", (fid,)).fetchone():
                 raise FileStoreError(f"file id already exists: {fid}")
             conn.execute(
-                "INSERT INTO file_store_reservations(token,file_id,size_bytes,created_epoch) VALUES (?,?,?,?)",
-                (token, fid, len(payload), int(time.time()))
+                "INSERT INTO file_store_reservations(token,file_id,size_bytes,created_epoch,sha256) VALUES (?,?,?,?,?)",
+                (token, fid, len(payload), int(time.time()), digest)
             )
 
         tmp = None
@@ -414,23 +478,30 @@ class FileStore:
         return self.get_info(file_id)
 
     def delete(self, file_id: str) -> dict[str, Any]:
-        info = self.get_info(file_id)
-        digest = str(info["sha256"])
+        # Publish last-ref GC as a durable tombstone under the same writer
+        # transaction as the metadata deletion. Concurrent uploads reserve a
+        # digest first and consequently prevent that digest from being unlinked.
         with self._lock, self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT * FROM stored_files WHERE id=?", (str(file_id),)
+            ).fetchone()
+            if row is None:
+                raise FileStoreError("stored file not found")
+            digest = str(row["sha256"])
             conn.execute("DELETE FROM stored_files WHERE id=?", (str(file_id),))
-            refs = int(conn.execute("SELECT COUNT(*) FROM stored_files WHERE sha256=?", (digest,)).fetchone()[0])
-        blob_deleted = False
-        if refs == 0:
-            path = self._blob_path(digest)
-            try:
-                path.unlink()
-                blob_deleted = True
-            except FileNotFoundError:
-                pass
-            try:
-                path.parent.rmdir()
-            except OSError:
-                pass
+            refs = int(conn.execute(
+                "SELECT COUNT(*) FROM stored_files WHERE sha256=?", (digest,)
+            ).fetchone()[0])
+            reserved = int(conn.execute(
+                "SELECT COUNT(*) FROM file_store_reservations WHERE sha256=?", (digest,)
+            ).fetchone()[0])
+            if not refs and not reserved:
+                conn.execute(
+                    "INSERT OR IGNORE INTO file_store_pending_gc(sha256,created_epoch) VALUES (?,?)",
+                    (digest, int(time.time()))
+                )
+        blob_deleted = self._finalize_pending_gc(digest) if not refs and not reserved else False
         return {"ok": True, "deleted": str(file_id), "blob_deleted": blob_deleted}
 
     def raw_bytes(self, file_id: str) -> tuple[dict[str, Any], bytes]:
