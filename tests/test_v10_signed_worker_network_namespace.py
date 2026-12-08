@@ -34,7 +34,13 @@ class NamespaceOptInTests(unittest.TestCase):
         result=self.run_probe()
         self.assertEqual(result.returncode,0,result.stderr.decode(errors="replace"))
         self.assertEqual(json.loads(result.stdout),{
-            "requested":False,"network_isolated":False,"seccomp_mode":2,
+            "requested":False,
+            "user_namespace_isolated":False,
+            "network_isolated":False,
+            "ipc_namespace_isolated":False,
+            "uts_namespace_isolated":False,
+            "uid_gid_mapping_checked":False,
+            "seccomp_mode":2,
         })
 
     def test_namespace_policy_rejects_noncanonical_values(self):
@@ -51,7 +57,13 @@ class NamespaceOptInTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,
                          result.stderr.decode(errors="replace"))
         self.assertEqual(json.loads(result.stdout),{
-            "requested":True,"network_isolated":True,"seccomp_mode":2,
+            "requested":True,
+            "user_namespace_isolated":True,
+            "network_isolated":True,
+            "ipc_namespace_isolated":True,
+            "uts_namespace_isolated":True,
+            "uid_gid_mapping_checked":True,
+            "seccomp_mode":2,
         })
 
     def test_core_launcher_verifies_namespace_independently(self):

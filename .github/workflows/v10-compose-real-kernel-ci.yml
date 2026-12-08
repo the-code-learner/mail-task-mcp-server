@@ -12,9 +12,12 @@ on:
       - 'tests/test_v10_signed_external_wasm_installer.py'
       - 'src/postmaster/plugin_linux_cgroup_v10.py'
       - 'src/postmaster/plugin_signed_runner_isolation_v10.py'
+      - 'src/postmaster/plugin_kernel_host_preflight_v10.py'
+      - 'tests/test_v10_kernel_host_preflight.py'
       - '.github/workflows/v10-compose-real-kernel-ci.yml'
       - 'docs/v10-compose-real-kernel-acceptance.md'
       - 'docs/v10-strict-compose-prebyte-failclosed.md'
+      - 'docs/v10-real-kernel-readiness-preflight.md'
   workflow_dispatch:
 
 permissions:
@@ -41,7 +44,7 @@ jobs:
           workspaces: plugin-runner
       - name: Confirm CI-only single synthetic Compose and original identity requirements
         run: |
-          python -m py_compile scripts/v10_compose_runner_kernel_proof.py tests/test_v10_compose_kernel_admission.py
+          python -m py_compile scripts/v10_compose_runner_kernel_proof.py tests/test_v10_compose_kernel_admission.py tests/test_v10_kernel_host_preflight.py src/postmaster/plugin_kernel_host_preflight_v10.py
           python -m unittest discover -s tests -p 'test_v10_compose_kernel_admission.py' -v
           python - <<'PY'
           from pathlib import Path
@@ -71,6 +74,8 @@ jobs:
           signed=Path('tests/test_v10_signed_external_wasm_installer.py').read_text()
           docker=Path('docker/Dockerfile.v10.core-runner-parent.dev').read_text()
           assert 'POSTMASTER_V10_TEST_COMPOSE_STRICT_DENY=1' in docker
+          assert 'COPY src/postmaster/plugin_*_v10.py /app/src/postmaster/' in docker
+          assert '!tests/test_v10_kernel_host_preflight.py' not in ignore
           for mandatory in (
               'test_real_compose_private_cgroup_without_delegation_fails_before_bytes',
               'test_owned_tmpfs_directory_cannot_spoof_linux_cgroup_v2',
@@ -83,6 +88,11 @@ jobs:
           assert 'host.get("CgroupnsMode")=="private"' in script
           print('The synthetic Compose has a real PID1 and no production connection.')
           PY
+      - name: Independently exercise strict host preflight negative policies (no Docker mounts or guest execution)
+        run: |
+          python -m pip install 'cryptography>=45,<51'
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_v10_kernel_host_preflight.py' -v
+
       - name: Compile signed Rust Wasmtime Runner (no external ZIP input)
         run: |
           cargo build --manifest-path plugin-runner/Cargo.toml
@@ -103,6 +113,49 @@ jobs:
           test -n "$CID"
           python scripts/v10_compose_runner_kernel_proof.py \
             --compose-file "$FILE" --container-id "$CID" --project-name "$P"
+          # Dev-only measured *original* Core + Rust Runner actual-kernel
+          # prerequisites. This is a separate disposable no-network
+          # container with no host volumes or even a guest package.
+          # The original full Docker container quotas do NOT establish
+          # per-plugin cgroup v2 delegation; fail BEFORE signing guest
+          # bytes, NEVER reinterpret the Compose cgroupns setting as
+          # real delegated nonroot cgroup controllers.
+          DIGEST="$(sha256sum plugin-runner/target/debug/postmaster-plugin-runner | awk '{print $1}')"
+          PROBE_JSON="$(mktemp)"
+          set +e
+          docker compose -f "$FILE" --project-name "$P" run \
+            --rm --no-deps --entrypoint python signed-runner-kernel-probe \
+            -m postmaster.plugin_kernel_host_preflight_v10 \
+            --development-only-strict-preflight \
+            --runner-binary /usr/local/bin/postmaster-plugin-runner \
+            --expected-runner-sha256 "$DIGEST" \
+            --delegated-cgroup-root /sys/fs/cgroup \
+            > "$PROBE_JSON"
+          PROBE_RC="$?"
+          set -e
+          test "$PROBE_RC" -eq 2
+          python - "$PROBE_JSON" <<'PY'
+          import json,sys
+          from pathlib import Path
+          payload=json.loads(Path(sys.argv[1]).read_text())
+          assert payload["kernel_prerequisites_measured"] is True
+          assert payload["checks"]["actual_original_nonroot_core_seccomp_nnp_zero_caps"] is True
+          assert payload["checks"]["original_rust_runner_exact_binary_sha_pinned"] is True
+          assert payload["checks"]["actual_original_core_cgroup2_memory_cpu_pids_delegated"] is False
+          assert payload["all_strict_prebyte_prerequisites"] is False
+          assert payload["actual_independent_plugin_cgroup_and_landlock_worker_attested"] is False
+          assert payload["native_untrusted_plugin_execution_admitted"] is False
+          assert payload["portainer_deployment_ready"] is False
+          assert payload["wasm_guest_executed"] is False
+          assert payload["signed_zip_bytes_sent_to_rust"] is False
+          print("REAL Docker kernel physical preflight denies unsupported per-plugin cgroup v2 delegation.")
+          PY
+          rm -f "$PROBE_JSON"
+          # The new adversarial policy tests run in the independent
+          # host-only CI step above; the real kernel Rust probe runs
+          # inside this exact disposable Docker image via its bounded
+          # pinned executable CLI and no guest bytes.
+
           # The original Core process must ACTUALLY start the Rust process
           # from the signed Ed25519 ZIP, complete two guarded WIT imports,
           # deny a same-UID socket intruder and survive required Landlock.

@@ -34,7 +34,13 @@ pub fn enter_if_requested() -> Result<bool> {
         if uid == 0 || unsafe {libc::geteuid()} == 0 {
             return Err(Error::msg("rootless signed namespace mode requires nonroot Core"));
         }
-        let original_net = std::fs::metadata("/proc/self/ns/net")?.ino();
+        let original_namespace_ids = ["user", "net", "ipc", "uts"]
+            .map(|namespace| -> std::io::Result<u64> {
+                Ok(std::fs::metadata(format!("/proc/self/ns/{namespace}"))?.ino())
+            })
+            .map(|result| result)
+            .into_iter()
+            .collect::<std::io::Result<Vec<_>>>()?;
         let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNET
                   | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
         let result = unsafe { libc::unshare(flags) };
@@ -60,9 +66,27 @@ pub fn enter_if_requested() -> Result<bool> {
            || unsafe {libc::getgid()} != gid || unsafe {libc::getegid()} != gid {
             return Err(Error::msg("unprivileged namespaced identity changed"));
         }
-        let current_net = std::fs::metadata("/proc/self/ns/net")?.ino();
-        if current_net == original_net {
-            return Err(Error::msg("kernel did not isolate signed Runner network"));
+        for (index, namespace) in ["user", "net", "ipc", "uts"].iter().enumerate() {
+            let current = std::fs::metadata(format!("/proc/self/ns/{namespace}"))?.ino();
+            if current == original_namespace_ids[index] {
+                return Err(Error::msg(format!(
+                    "kernel did not isolate signed Runner {namespace} namespace"
+                )));
+            }
+        }
+        let expected_uid_map = format!("{0} {0} 1", uid);
+        let expected_gid_map = format!("{0} {0} 1", gid);
+        let actual_uid_map = std::fs::read_to_string("/proc/self/uid_map")?;
+        let actual_gid_map = std::fs::read_to_string("/proc/self/gid_map")?;
+        if actual_uid_map.split_whitespace().collect::<Vec<_>>()
+            != expected_uid_map.split_whitespace().collect::<Vec<_>>()
+            || actual_gid_map.split_whitespace().collect::<Vec<_>>()
+            != expected_gid_map.split_whitespace().collect::<Vec<_>>()
+        {
+            return Err(Error::msg("signed Runner original Core UID/GID mapping changed"));
+        }
+        if std::fs::read_to_string("/proc/self/setgroups")?.trim() != "deny" {
+            return Err(Error::msg("signed Runner original host setgroups denial missing"));
         }
         Ok(true)
     }
