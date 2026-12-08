@@ -121,7 +121,25 @@ def main(argv:list[str]|None=None)->int:
         (ctx/"docker").mkdir()
         for item in [source/"src/postmaster/__init__.py",
                      *(source/"src/postmaster").glob("plugin_*_v10.py")]:
-            shutil.copyfile(item,ctx/"src/postmaster"/item.name)
+            dest=ctx/"src/postmaster"/item.name
+            shutil.copyfile(item,dest)
+            # Failure-only diagnostics in the isolated synthetic test
+            # context. The source branch's actual signed installer remains
+            # byte-identical and never emits real host/Core secrets. No
+            # positive or denied execution path is changed.
+            if item.name=="plugin_signed_wasm_installer_v10.py":
+                text=dest.read_text()
+                needle='''                    raise SignedWasmPackageDenied(
+                        "external component was rejected by Wasmtime load or WIT ABI validation"
+                    )'''
+                _check(needle in text,"original signed Runner denied-path fixture changed")
+                text=text.replace(needle,'''                    reason=(proc.stderr.read(2048).decode(
+                        "utf-8",errors="replace",
+                    ) if proc.stderr is not None else "")
+                    raise SignedWasmPackageDenied(
+                        "synthetic OCI original signed worker denied: "+reason[-1300:]
+                    )''',1)
+                dest.write_text(text)
         shutil.copyfile(
             source/"tests/test_v10_signed_external_wasm_installer.py",
             ctx/"tests/test_v10_signed_external_wasm_installer.py",
