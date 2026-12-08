@@ -194,6 +194,31 @@ test('NCCL two physical T4 synchronized real gradient receipt accepts only exact
   assert.equal(checked.test_output_tail,undefined);
 });
 
+test('source-bound CPU adversarial T4 validator is NOT hardware evidence',async()=>{
+  const id='cortex-csa-t4-proof-validator-cpu-dec08a';
+  const spec=sourceBundleSpec(id);
+  assert.equal(spec.profile,'cpu');
+  assert.equal(spec.count,3);
+  assert.equal(spec.expected_uncompressed_bytes,106664);
+  const proof=receipt(id);
+  proof.source_uncompressed_bytes=106664;
+  const accepted=await verifyCortexBundleReceipt(job(id),proof);
+  assert.equal(accepted.profile,'cpu');
+  assert.equal(accepted.pytest_returncode,0);
+  assert.equal(accepted.physical_gpu_count,0);
+  assert.equal(accepted.source_files,3);
+  for(const field of ['source_sha','source_blob_manifest_sha256','source_uncompressed_bytes']){
+    const bad=JSON.parse(JSON.stringify(proof));
+    bad[field]=field==='source_uncompressed_bytes'?106665:'0'.repeat(field==='source_sha'?40:64);
+    await assert.rejects(verifyCortexBundleReceipt(job(id),bad),
+      /kaggle-source-bundle:/);
+  }
+  const forgery=JSON.parse(JSON.stringify(proof));
+  forgery.pytest_returncode=1;
+  await assert.rejects(verifyCortexBundleReceipt(job(id),forgery),
+    /actual-neural-test-failed/);
+});
+
 test('new physical T4x2 source-locked streamed TopK selected-score autograd proof',async()=>{
   const id='cortex-csa-grad-t4x2-nccl-dec08a';
   const spec=sourceBundleSpec(id);
