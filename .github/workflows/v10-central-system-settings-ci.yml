@@ -7,10 +7,12 @@ on:
       - 'src/postmaster/system_environment_inventory_v10.py'
       - 'src/postmaster/webgui_system_settings_v10.py'
       - 'src/postmaster/webgui_file_stream_v10.py'
+      - 'src/postmaster/remote_file_stream_v10.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
       - 'tests/test_v10_system_settings_file_store.py'
       - 'tests/test_v10_signed_wit_access_gateway.py'
+      - 'tests/test_v10_remote_file_stream.py'
       - 'tests/test_v10_settings_preflight.py'
       - 'scripts/v10_settings_preflight.py'
       - 'scripts/v10_cutover_audit.py'
@@ -49,16 +51,19 @@ jobs:
             src/postmaster/system_environment_inventory_v10.py \
             src/postmaster/webgui_system_settings_v10.py \
             src/postmaster/webgui_file_stream_v10.py \
+            src/postmaster/remote_file_stream_v10.py \
             src/postmaster/file_store.py \
             src/postmaster/plugin_signed_wit_access_gateway_v10.py \
             tests/test_v10_system_settings_file_store.py \
             tests/test_v10_signed_wit_access_gateway.py \
+            tests/test_v10_remote_file_stream.py \
             tests/test_v10_settings_preflight.py \
             scripts/v10_settings_preflight.py \
             scripts/v10_cutover_audit.py
       - name: Run existing and new File Store and System Settings regressions
         run: |
           python -m unittest discover -s tests -p 'test_file_store.py' -v
+          python -m unittest discover -s tests -p 'test_v10_remote_file_stream.py' -v
           python -m unittest discover -s tests -p 'test_v10_system_settings_file_store.py' -v
           python -m unittest discover -s tests -p 'test_v10_settings_preflight.py' -v
           python -m unittest discover -s tests -p 'test_v10_cutover_audit.py' -v
