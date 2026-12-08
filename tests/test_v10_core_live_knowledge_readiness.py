@@ -88,6 +88,14 @@ class RealKnowledgeAndCoreAccessTests(unittest.TestCase):
             content="Disabled history is still user data and must persist.",
             enabled=False,actor="original-host",
         )
+        # Legacy runtime_v960_knowledge normally synchronizes primary
+        # scopes AFTER KnowledgeStore.create_item. Reproduce that genuine
+        # two-store orchestration here, not just the bare store constructor.
+        for item in (self.memory,self.skill,self.disabled):
+            self.scopes.sync_primary(
+                item["id"],owner_id=item["owner_id"],
+                project_id=item["project_id"],
+            )
         self.store.update_item(
             self.memory["id"],content=self.memory["content"]+
             " Subsequent edited history matters.",
