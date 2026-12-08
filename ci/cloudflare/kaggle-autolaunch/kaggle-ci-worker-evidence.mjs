@@ -523,6 +523,14 @@ async function readFailureTrace(j,env,fetchFn){
 /** Rechecks completed kernels until verified or bounded terminal unverified.
  * This never launches Kaggle, Modal or GitHub Actions and never releases quota.
  */
+/** The current Kaggle GetKernelSessionStatus API may emit JSON null
+ * before or after a T4 kernel has finished; NO state can be inferred from
+ * a missing status string. A source-bound real GPU proof is stronger than
+ * that ephemeral status endpoint: poll read-only provider file metadata
+ * after five minutes, and accept only the two independent SHA256 proofs
+ * with exact physical CUDA ranks/NCCL AdamW/FIM MTP source receipts.
+ * No notebook submission, GPU reservation or retry happens here.
+ */
 export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now()}={}){
  if(!env.JOBS_DB||!env.KAGGLE_API_TOKEN||!env.KAGGLE_USERNAME)
    return {state:'NO_PROVIDER_OR_DB',checked:0};
@@ -533,7 +541,8 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "LEFT JOIN compute_kaggle_ci_proofs p ON p.job_id=j.job_id "+
   "WHERE j.provider='kaggle' AND (j.state IN ('COMPLETE','FAILED') OR "+ 
   " (j.state IN ('SUBMITTED','RUNNING') AND j.profile='t4' AND " +
-  "j.source_path='ci/kaggle/cortex_native_ep2_worker_snapshot.py' AND " +
+  "j.source_path IN ('ci/kaggle/cortex_native_ep2_worker_snapshot.py'," +
+  "'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py') AND " +
   "j.attempt_ms < ?)) "+
   "AND j.source_path IN ('ci/kaggle/cortex_native_ep2_worker_snapshot.py',"+
   "'ci/kaggle/cortex_native_mtp_ci_worker_snapshot.py',"+
