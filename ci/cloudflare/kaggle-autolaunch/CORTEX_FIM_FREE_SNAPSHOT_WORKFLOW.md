@@ -584,3 +584,44 @@ This policy replaces the old doc's assumption that the account's
 legacy Postmaster autorun is still enabled. No other Worker secrets,
 Modal spending configuration, GPU hardware source or CPU proof
 admission contract was changed by this operational update.
+
+## 2026-12-08 — live Worker v73 source-pinned original dual-T4 neural admission
+
+**Deployed at 100%**, version `0b2cfe17-5500-4aa7-bca3-55a17d2d78c1`
+(version number **73**), deployment `395b09db-0ee5-4272-8146-f0dddbb27739`.
+Cloudflare API verified that all **10 original source modules compile**,
+all **22 version bindings** are present, the existing
+`KaggleAlarmClock` SQLite Durable Object export is preserved,
+`KAGGLE_AUTORUN_ENABLED=0`, and the account D1 shared budget retains
+`max_kaggle_gpu_seconds=108000`, `legacy_reserved_gpu_seconds=0`.
+**No GitHub Actions** or Modal were used to deploy v73. The old v72 can
+be restored by a new 100% Cloudflare deployment if necessary.
+
+The original GitHub-App-reviewed full CORTEX 2D bundle now admits
+`profile='t4'` only for
+`ci/kaggle/cortex_native_public_code_cpu_worker_runner.py` with an
+approved exact commit and a project GPU allowance, strict
+`planned_gpu_seconds=timeout_seconds`, and a maximum **1800 seconds**.
+The generic 2D original runner remains **CPU-only**, external network
+remains disabled and D1's shared 30-hour atomic quota is still enforced.
+The read-only Kaggle artifact verifier now checks an **independent**
+root-level `source-physical-T4x2-evidence.json` in addition to the
+historical 50-case original upstream-source CPU receipt; it verifies
+both SHA256 canonical hashes, physical pair of SM75 Tesla T4, true NCCL
+allreduce of MTP neural gradients, original code-source rank separation,
+4-step vs 2+2 **new process** exact AdamW/model checkpoint recovery with
+disk SHA256, cached FIM greedy parity and learned MTP future draft token
+parity. Only D1 `GPU_PROOF_VERIFIED` warrants hardware PASS; Kaggle
+`SUBMITTED`/`RUNNING`/`COMPLETE` alone does not.
+
+- Independently **CPU_PROOF_VERIFIED** lazy-import source snapshot
+  `2faee0714feb4ed84ba19c25d56ca07b9aaccdba`, job
+  `cortex-t4x2-cpu-2faee0714feb`, 0 GPU seconds.
+- Final original dual-T4 neural source snapshot
+  `4e3b95795a5cc01cd68a38d6ded33a84d05bc2da`, job
+  `cortex-t4x2-nccl-4e3b95795a5c`, registered with 1800s GPU bound.
+  The original GPU job had been **QUEUED** under old v72 due to a strict
+  CPU-only hardware admission gate, **0 GPU seconds reserved**. v73
+  removes this one source-specific obstruction; provider submission and
+  actual PyTorch CUDA proof must be checked separately.
+- [CORTEX physical CUDA Tiny source/experiment dossier](https://github.com/the-code-learner/CORTEX/blob/research/t4x2-original-cuda-preflight-lazy-20261208/docs/CORTEX_TWO_REAL_T4_NEURAL_MTP_SOURCE_GATE_20261208.md)
