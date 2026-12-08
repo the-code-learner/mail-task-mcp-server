@@ -123,8 +123,8 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         app=compact.build_mcp()
         names={tool.name for tool in asyncio.run(app.list_tools())}
         self.assertEqual(names,{
-            "postmaster_core_status","postmaster_tool_find",
-            "postmaster_tool_describe","postmaster_tool_run",
+            "postmaster_core_status","postmaster_compact_find",
+            "postmaster_compact_describe","postmaster_compact_invoke",
         })
         self.assertEqual(compact.status()["mcp_tool_exposure"],"compact")
         self.assertFalse(compact.status()["live_cutover_authorized"])
@@ -133,14 +133,14 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         old=asyncio.run(app.call_tool("postmaster_core_status",{}))
         self.assertFalse(old.structured_content["mail_send_enabled"])
         discover=asyncio.run(app.call_tool(
-            "postmaster_tool_find",{"query":"files", "limit":8},
+            "postmaster_compact_find",{"query":"files", "limit":8},
         ))
         page=discover.structured_content
         self.assertIn("postmaster_files_list",[
             x["name"] for x in page["results"]
         ])
         described=asyncio.run(app.call_tool(
-            "postmaster_tool_describe",{"name":"postmaster_files_list"},
+            "postmaster_compact_describe",{"name":"postmaster_files_list"},
         )).structured_content
         self.assertIn("input_schema",described)
         self.assertIn("schema_digest",described)
@@ -262,7 +262,7 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
                         "postmaster_knowledge_list",
                         "postmaster_knowledge_get",
                         "postmaster_tool_search",
-                        "postmaster_tool_describe",
+                        "postmaster_compact_describe",
                         "postmaster_tool_invoke",
                     })
                     result=await session.call_tool(
