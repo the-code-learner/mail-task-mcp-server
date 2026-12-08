@@ -114,3 +114,35 @@ still unresolved. Host-private journaling is a building block toward
 an operator-reviewed installer that will require fresh signature,
 per-plugin OS isolation, service review and resource-owner consent
 before executing any untrusted guest.
+
+## Full private Core copy-first disaster recovery for signed archives
+
+The existing native Core independent private snapshot utility now validates
+**every project group**, not just the current actor, before it accepts a
+signed backup. It independently checks the exact original Core signed ZIP
+blob SHA256 and length, global installation-ID uniqueness, matching original
+last lifecycle audit and that no staged/failed archive has an active Core
+installation. A missing journal table or orphan audit **rejects the entire
+snapshot**; no partial ZIP archive can be declared recoverable. The count
+scan uses a hard `LIMIT 4097` before materializing rows; 4096 global and
+64 per-project archives are the current bounded developmental profile.
+
+The full copy-first backup serializes all private Core files using SQLite's
+safe logical backup, independently pinned manifest SHA-256, modes and xattrs.
+The original **public** durable publisher trust store must be provisioned
+under that same owner-private Core snapshot root to survive loss of a host
+volume; merely restoring the signed ZIP without its original public key
+revision is insufficient for safe reinspection. The added real Core test
+stores `publisher-trust.sqlite` inside the private root, snapshots both
+SQLite files, verifies the separately pinned manifest, restores to a NEW
+Core directory, restarts the actual original Core, reopens the restored
+public trust and Ed25519-verifies the original signed ZIP. All records,
+archive bytes and audits remain unchanged and no WIT/Runner starts.
+
+The backup refuses intentionally corrupted signed ZIP bytes and missing
+audits **before creating any accepted snapshot destination**. It does not
+trust a package signature as a grant, enable SMTP or bypass issue #136.
+The standalone snapshot reader performs SHA and SQL consistency checks only;
+a current Ed25519 trust decision still requires the separate original host
+reinspection after restore, and an external operator-retained pin remains
+necessary to prevent full-snapshot rollback.
