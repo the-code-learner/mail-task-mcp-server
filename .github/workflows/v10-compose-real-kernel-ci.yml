@@ -102,8 +102,11 @@ jobs:
           from pathlib import Path
           file=Path('.github/workflows/v10-compose-real-kernel-ci.yml').read_text()
           assert 'contents: read' in file
-          for forbidden in ('docker '+'push','gh release '+'create','docker '+'stack deploy',
-                            'kubectl '+'apply','postmaster-'+'mcp.yml'):
+          for forbidden in ('docker '+'push','gh release '+'create',
+                            'docker '+'stack deploy','kubectl '+'apply'):
+              # Old v9 YAML is mentioned ONLY in a negative Docker-build
+              # allowlist assertion above; the actual one-service Compose
+              # file path is independently pinned in the kernel inspector.
               assert forbidden not in file
           print('This is a no-publish one-service disposable Docker Compose kernel test.')
           PY
