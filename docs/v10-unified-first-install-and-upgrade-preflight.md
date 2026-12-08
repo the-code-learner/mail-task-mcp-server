@@ -41,3 +41,47 @@ YAML and all source volumes unchanged until separate acceptance.
 An offline pass is NOT a guarantee that every external provider, email
 account, secret-manager field, scheduled job or live Portainer installation
 will behave correctly. The explicit test-only status prevents such claims.
+
+## Opt-in strict ORIGINAL four-store / two-key gate
+
+For v9.8-era sources with the complete original FileStore, SchedulerEngine,
+EmailAnalyticsStore+LinkTrackingStore+GenericTrackedLinkStoreV983 and
+MailAccountStore schemas present, add the flag --strict-four-store to the
+offline upgrade command above. The stricter mode verifies more than
+the legacy v3 staging inventory:
+
+- The source DB and crypto-key SHA-256 pins are derived **only** from the
+  backup_manifest records in the existing **externally pinned v3 backup
+  manifest**. They are never inferred from the proposed target or a
+  rehashed target snapshot.
+- All original SQLite tables, original column values and row storage classes
+  are compared against the proposed stage. Account IDs, disabled historical
+  entries, default account, encrypted IMAP/SMTP ciphertext, mail job
+  idempotency, exact tracked-file incarnation links and all stored binary
+  blobs must survive.
+- Both original and staged account Fernet keys decrypt the original and
+  target account records correctly. Both raw binary tracking HMAC keys
+  remain literally equal, including boundary whitespace.
+- Every retry-eligible pending mail job still binds to the same **enabled**
+  original sender account. An in-doubt SMTP handoff cannot be retried.
+- The verifier still checks data/code backup inventories, POSIX ownership,
+  the private external environment and requires a separate old-v9 rollback
+  rehearsal. It does NOT run the candidate or start mail/worker threads.
+
+The command's result reports strict_four_store_source_pinned=true and
+the number of verified accounts/records, but never a credential, customer
+email address, customer filename, raw key or private source path. When the
+flag is omitted the result explicitly reports
+requires_strict_four_store_or_versioned_legacy_adapter=true, **not** an
+unqualified full-original-state guarantee. Older archives, missing legacy
+tables, or account/analytics stores configured beneath the original code
+volume require separately reviewed migration adapters. The strict mode is
+intentionally fail-closed rather than synthesizing blank stores.
+
+The fresh-install command MUST NOT accept the strict old-v9 migration flag;
+a new user has no v9 secrets to migrate. **Even a successful strict upgrade
+report always sets live_cutover_authorized=false**. Before installing v10 on
+the actual machine, full signed-OCI Core/Runner health and every other legacy
+state class must be proven, including external Portainer secret mounts,
+knowledge/memory/skills/projects, plugin storage, preserved code artifacts,
+rollback trust anchors and service side-effect isolation.
