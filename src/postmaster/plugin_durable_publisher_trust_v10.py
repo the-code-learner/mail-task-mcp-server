@@ -54,6 +54,14 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
             ):
                 raise SignedWasmPackageDenied("unsafe existing publisher trust DB file")
         with self._lock, self._db() as db:
+            # One-time upgrade only: backfill from an original approved
+            # active root WHEN the historical schema is introduced. If
+            # an already-existing archive row is later deleted/tampered,
+            # reopening this trust store must NEVER silently repair it.
+            had_historical_table=db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='v10_publisher_historical_keys'"
+            ).fetchone() is not None
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS v10_publisher_trust (
                     publisher_id TEXT NOT NULL,
@@ -83,25 +91,25 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
                     allowed_plugins TEXT NOT NULL,
                     PRIMARY KEY (publisher_id,key_id,revision)
                 );
-                -- Upgrade old v10 development stores, without altering
-                -- current authorization. Backfill ONLY an active root
-                -- whose original trust audit event still matches its
-                -- exact public key and revision. Already revoked older
-                -- roots have no public key and cannot be fabricated.
-                INSERT OR IGNORE INTO v10_publisher_historical_keys
-                    (publisher_id,key_id,revision,public_key,allowed_plugins)
-                SELECT t.publisher_id,t.key_id,t.revision,
-                       t.public_key,t.allowed_plugins
-                  FROM v10_publisher_trust t
-                 WHERE EXISTS (
-                    SELECT 1 FROM v10_publisher_trust_audit a
-                     WHERE a.id=t.revision
-                       AND a.publisher_id=t.publisher_id
-                       AND a.key_id=t.key_id
-                       AND a.event='trust'
-                       AND a.allowed_plugins=t.allowed_plugins
-                 );
             """)
+            if not had_historical_table:
+                # Only first schema upgrade backfills audited, active old
+                # public keys. Future missing historical rows fail closed.
+                db.execute(
+                    """INSERT OR IGNORE INTO v10_publisher_historical_keys
+                       (publisher_id,key_id,revision,public_key,allowed_plugins)
+                       SELECT t.publisher_id,t.key_id,t.revision,
+                              t.public_key,t.allowed_plugins
+                         FROM v10_publisher_trust t
+                        WHERE EXISTS (
+                           SELECT 1 FROM v10_publisher_trust_audit a
+                            WHERE a.id=t.revision
+                              AND a.publisher_id=t.publisher_id
+                              AND a.key_id=t.key_id
+                              AND a.event='trust'
+                              AND a.allowed_plugins=t.allowed_plugins
+                        )"""
+                )
         os.chmod(self._dbpath, 0o600)
 
     def _db(self) -> sqlite3.Connection:
