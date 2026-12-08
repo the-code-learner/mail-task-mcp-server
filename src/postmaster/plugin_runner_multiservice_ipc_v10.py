@@ -168,6 +168,11 @@ class RunnerMultiServiceClient:
                         maximum = 5 if slot == 0 else 3
                         if type(scalar) is not int or not 0 <= scalar <= maximum:
                             raise SurfaceDenied("Core service returned out-of-contract scalar")
+                        # A real host stop/revocation may race the SQLite
+                        # service read. Before releasing even this scalar
+                        # to a signed Wasmtime guest, revalidate the exact
+                        # original Core lease after the callback returns.
+                        self._assert_live_core_boundary()
                     except Exception as exc:
                         rejected = exc
                         answer = {
@@ -220,6 +225,7 @@ class RunnerMultiServiceClient:
                     or not 100 <= response["proposed_scalar"] <= 143
                 ):
                     raise RunnerIPCError("invalid or incomplete typed WIT service exchange")
+                self._assert_live_core_boundary()
                 return response["proposed_scalar"]
             except (RunnerIPCError, RunnerIPCRejected, SurfaceDenied):
                 raise
