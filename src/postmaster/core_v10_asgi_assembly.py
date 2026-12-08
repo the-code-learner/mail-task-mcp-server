@@ -196,6 +196,33 @@ class _BoundedAsgiInput:
             future.cancel()
             raise CoreV10AsgiDenied("bounded Core upload stalled") from exc
 
+    async def _next_or_end(self):
+        # Wait for either one queued chunk or terminal producer state.
+        # This cannot lose its EOF wakeup even if the bounded queue fills
+        # while an attacker disconnects. No unbounded sentinel feeder tasks.
+        while True:
+            try:
+                return self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                if self._done.is_set():
+                    return _END
+            chunk_waiter=asyncio.create_task(self._queue.get())
+            done_waiter=asyncio.create_task(self._done.wait())
+            try:
+                ready,pending=await asyncio.wait(
+                    {chunk_waiter,done_waiter},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if chunk_waiter in ready:
+                    return chunk_waiter.result()
+            finally:
+                for waiter in (chunk_waiter,done_waiter):
+                    if not waiter.done():
+                        waiter.cancel()
+                await asyncio.gather(
+                    chunk_waiter,done_waiter,return_exceptions=True,
+                )
+
     async def pump(self,receive:Callable,length:int) -> None:
         count=0
         stop=time.monotonic()+_TOTAL_UPLOAD_SECONDS
@@ -217,14 +244,15 @@ class _BoundedAsgiInput:
                     if count!=length:
                         raise CoreV10AsgiDenied("original Core upload truncated")
                     return
-        except BaseException as exc:
+        except BaseException:
             self._error=CoreV10AsgiDenied("bounded Core upload incomplete")
             raise
         finally:
+            # Notify the WSGI thread EVEN WHEN 2MiB of chunks remain in
+            # the full queue. The reader watches _done concurrently with
+            # queue.get; no EOF can be dropped, and failed uploads stay
+            # bounded without a dangling pump/reader task.
             self._done.set()
-            # Wake a reader blocked while waiting for the next chunk.
-            with suppress(asyncio.QueueFull):
-                self._queue.put_nowait(_END)
 
     def read(self,n:int=-1) -> bytes:
         if type(n) is not int or not 1<=n<=_MAX_UPLOAD_FRAME:
@@ -232,7 +260,7 @@ class _BoundedAsgiInput:
         if self.remaining==0:
             return b""
         if not self._rest:
-            chunk=self._block(self._queue.get())
+            chunk=self._block(self._next_or_end())
             if chunk is _END:
                 raise CoreV10AsgiDenied("original Core upload ended early")
             self._rest=chunk
