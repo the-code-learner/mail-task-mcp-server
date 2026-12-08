@@ -339,8 +339,11 @@ export class KaggleAlarmClock extends DurableObject {
       // fast polling loop. A failed D1 lookup falls back to five minutes.
       let nextDelay = 5 * 60 * 1000;
       try {
-        if ((this.env.COMPUTE_MODAL_GPU_ENABLED === '1' ||
-             this.env.COMPUTE_MODAL_WORKBENCH_ENABLED === '1') && this.env.JOBS_DB) {
+        // Kaggle original PyTorch CPU/T4 proof polling must not depend
+        // on Modal being enabled (the Modal free tier may be exhausted).
+        // The atomic D1 queue itself decides whether 60s or 5min is
+        // needed; no extra GPU/CI notebook is launched by this read.
+        if (this.env.JOBS_DB) {
           const pending = await this.env.JOBS_DB.prepare(
             "SELECT " +
             "(SELECT COUNT(*) FROM compute_modal_gpu_jobs WHERE " +
