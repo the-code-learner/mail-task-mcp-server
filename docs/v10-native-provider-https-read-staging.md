@@ -252,3 +252,40 @@ required to detect a rollback of the complete private v10 database and key;
 existing signed-provider Ed25519 witnesses are a separate trust chain.
 Consequently all production source-completeness, provider-reconciliation,
 consent, sending and cutover flags remain FALSE.
+
+
+## Independently SHA-pinned unsigned HTTPS source witness
+
+Unlike a single internal encrypted/HMAC chain (which cannot itself detect a
+rollback of the entire private database and original key), the trusted host
+can create a unique O_EXCL 0600 external immutable-head file in an explicitly
+owned 0700 directory **outside** the original Core data. The file contains
+ONLY keyed opaque actor/scope tags, source SHA, receipt HMAC and sequence,
+plus an original Core-key HMAC. The exact file SHA-256 must be separately
+retained by the owner (not merely copied into the same Core backup).
+
+Before the FIRST HTTPS source append (including a genuine first-time
+v10 installation), the original Core requires a separately pinned, HMAC-sealed
+**ZERO-source genesis checkpoint**. This prevents a recovered empty old Core
+from silently being accepted as an unverified new installation. Every later
+append needs the latest independently pinned current head and its exact SHA.
+The host reads/checks inode, ownership and canonical data safely; the actual
+source head is revalidated **inside the same SQLite transaction** as the
+recipient CAS. Pinned historic sequence+SHA+receipt must exist, not just a
+claimed higher sequence. Stale checkpoint, missing independent pin, mismatched
+head, old full Core rollback or source fork denies with ZERO new blocks.
+A new unique checkpoint must be exported and independently retained after
+each successful append before the next one.
+
+This mechanism detects older rollback only if the owner truly retains a
+**trusted immutable independent SHA-256** and supplies it to the host. It is
+not a network service, real SaaS provider attestation, key management system,
+complete provider export, consent or SMTP authorization. No automatic
+provider API or production install was activated. All approval/send flags
+remain FALSE.
+
+This is a defensive *operator-supplied* floor, not a remote immutable store:
+if an owner supplies an obsolete independent pin (or permanently loses the
+latest external pin), the Core cannot infer that a newer pin exists. The
+operator must independently retain the newest pin and verify it during
+recovery; no Core-only checkpoint can prove its own latest version.

@@ -173,9 +173,15 @@ class NativeV10HttpsSourceJournal:
         return proofs
 
     def _verify_all_in_tx(self,db:sqlite3.Connection)->dict:
+        # Scope the independently encrypted source audit to the original
+        # Core actor/project. Another project in the same private SQLite
+        # cannot inject records into, or deny availability of, this view.
+        # Each project's rows are authenticated when its Core is opened.
         rows=db.execute(
             "SELECT * FROM v10_core_https_adapter_sources "
-            "ORDER BY owner_id,tenant_id,account_id,provider_id,feed_id,sequence"
+            "WHERE owner_id=? AND tenant_id=? "
+            "ORDER BY account_id,provider_id,feed_id,sequence",
+            (self._caller.principal_id,self._caller.tenant_id),
         ).fetchall()
         if len(rows)>_MAX_ROWS:
             raise NativeV10HttpsSourceJournalDenied("too many original source receipts")
@@ -249,9 +255,21 @@ class NativeV10HttpsSourceJournal:
                 "live_cutover_authorized":False}
 
     def append_in_tx(self,db:sqlite3.Connection,*,source:dict,
-                     expected_source_sha256:str)->None:
+                     expected_source_sha256:str,
+                     external_witness_doc:dict|None=None)->None:
         """CALL ONLY after recipient proof CAS, inside the SAME BEGIN IMMEDIATE."""
         existing=self._verify_all_in_tx(db)
+        # Even the FIRST source must be preceded by an independently
+        # pinned EMPTY original state. Otherwise a complete valid rollback
+        # to zero sources can silently masquerade as a first install.
+        # Subsequent appends require the exact newer, externally retained
+        # head. All checks share the recipient CAS transaction.
+        if external_witness_doc is None:
+            raise NativeV10HttpsSourceJournalDenied(
+                "independently pinned complete original HTTPS source head required, including genesis"
+            )
+        from .v10_core_https_source_witness import _verify_in_tx
+        _verify_in_tx(self,db,external_witness_doc,exact=True)
         if existing["sources_verified"]>=_MAX_ROWS:
             raise NativeV10HttpsSourceJournalDenied("original source journal full")
         owner=self._caller.principal_id

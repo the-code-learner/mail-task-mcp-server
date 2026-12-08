@@ -43,6 +43,11 @@ from postmaster.v10_core_suppression_registry import NativeV10SuppressionDenied
 from postmaster.v10_core_https_source_journal import (
     NativeV10HttpsSourceJournal,NativeV10HttpsSourceJournalDenied,
 )
+from postmaster.v10_core_https_source_witness import (
+    NativeV10HttpsSourceHeadDenied,
+    export_by_host as export_https_source_head,
+    verify_by_host as verify_https_source_head,
+)
 from postmaster.v10_core_mail_send_review import NativeV10MailReviewDenied
 from test_v10_native_host_optout_import import NativeV10HostOptOutCLIImportTests
 from test_v10_core_pinned_https import FakeConnection,FakeResponse,dns
@@ -223,12 +228,44 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
             operator_confirmed=True,**kwargs,
         )
 
-    def commit(self,staged,generation=0):
+    def commit(self,staged,generation=0,**host_kwargs):
+        # Fixture explicitly creates the independently pinned ZERO-source
+        # witness required by the real production admission contract.
+        # Subsequent original sources never acquire a fabricated pin.
+        if (
+            "external_head_file" not in host_kwargs
+            and self.bridge._source_journal.verify_by_host()["sources_verified"]==0
+        ):
+            if not hasattr(self,"_genesis_source_pin"):
+                self._genesis_source_pin=self.save_independent_source_head(
+                    "genesis-original-zero-source.json"
+                )
+            host_kwargs=self.current_external_head(*self._genesis_source_pin)
         return self.bridge.commit_by_host(
             staged,expected_suppression_generation=generation,
             authorized_operator="original-owner",
             operator_confirmed=True,
+            **host_kwargs,
         )
+
+    def save_independent_source_head(self,name="https-head-v1.json"):
+        folder=self.old.f.original.root/"outside-core-source-head"
+        folder.mkdir(mode=0o700,exist_ok=True)
+        os.chmod(folder,0o700)
+        path=folder/name
+        receipt=export_https_source_head(
+            self.bridge._source_journal,destination=path,
+            expected_uid=os.geteuid(),
+            authorized_operator="original-owner",operator_confirmed=True,
+        )
+        return path,receipt["external_head_sha256"]
+
+    def current_external_head(self,path,sha):
+        return {
+            "external_head_file":path,
+            "external_head_sha256":sha,
+            "external_head_uid":os.geteuid(),
+        }
 
     def assert_no_evidence(self):
         with sqlite3.connect(self.old.private/"authority.sqlite") as db:
@@ -568,7 +605,7 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
         self.assertTrue(receipt[
             "encrypted_original_https_source_pages_committed_atomically"
         ])
-        self.assertFalse(receipt["external_source_head_pinned"])
+        self.assertTrue(receipt["external_source_head_pinned"])
         self.assertEqual(self.bridge._source_journal.verify_by_host()[
             "sources_verified"
         ],1)
@@ -678,8 +715,12 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
                           "provider-deny-event-00004")],
             cursor_before="cursor002",cursor_after="cursor003",
             has_more=False,complete=True)])
+        path,pin=self.save_independent_source_head()
         second_stage=self.stage(second_plan)
-        second=self.commit(second_stage,generation=1)
+        second=self.commit(
+            second_stage,generation=1,
+            **self.current_external_head(path,pin),
+        )
         self.assertEqual(second["added_evidence_count"],1)
         self.assertEqual(second["suppression_generation"],2)
         self.assertEqual(self.bridge._source_journal.verify_by_host()[
@@ -731,6 +772,156 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
         )
         self.assertEqual(journal.verify_by_host()["sources_verified"],1)
         self.assertTrue(verify_backup(self.old.f.original.backup)["ok"])
+
+
+    def test_external_sha_pinned_source_head_detects_complete_valid_tail_rollback(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        path,pin=self.save_independent_source_head("first-immutable-head.json")
+        self.assertTrue(verify_https_source_head(
+            self.bridge._source_journal,file=path,
+            expected_uid=os.geteuid(),pinned_sha256=pin
+        )["external_sha_pin_verified"])
+        self.assert_private(repr(path.name))
+        next_plan=NativeV10ProviderHttpsPagePlan(
+            original_account_id="migration-mail-account",
+            provider_id="synthetic-provider",feed_id="synthetic-adapter-read-001",
+            destinations=("provider_page_a",),
+            cursor_before="cursor002",expected_final_cursor="cursor003",
+        )
+        self.serve([page(idx=0,
+            events=[event("hard_bounce","head-fenced@safe.example",
+                          "provider-deny-event-00005")],
+            cursor_before="cursor002",cursor_after="cursor003",
+            has_more=False,complete=True)])
+        self.assertTrue(self.commit(
+            self.stage(next_plan),generation=1,
+            **self.current_external_head(path,pin),
+        )["external_source_head_pinned"])
+        path2,pin2=self.save_independent_source_head("second-immutable-head.json")
+        self.assertTrue(verify_https_source_head(
+            self.bridge._source_journal,file=path2,
+            expected_uid=os.geteuid(),pinned_sha256=pin2
+        )["checkpoint_equals_current_head"])
+        # Replay older internally valid sources, with all original Core HMAC
+        # material still intact. Only the INDEPENDENT newer SHA pin finds it.
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            db.execute("DELETE FROM v10_core_https_adapter_sources WHERE sequence=2")
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+        with self.assertRaises(NativeV10HttpsSourceHeadDenied):
+            verify_https_source_head(
+                self.bridge._source_journal,file=path2,
+                expected_uid=os.geteuid(),pinned_sha256=pin2,
+            )
+
+    def test_external_https_source_head_sha_mismatch_denies_without_writes(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        path,pin=self.save_independent_source_head("independent-sha.json")
+        with self.assertRaises(NativeV10HttpsSourceHeadDenied):
+            verify_https_source_head(
+                self.bridge._source_journal,file=path,
+                expected_uid=os.geteuid(),pinned_sha256="0"*64,
+            )
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+
+    def test_second_source_denied_when_no_independent_pin(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        second_plan=NativeV10ProviderHttpsPagePlan(
+            original_account_id="migration-mail-account",
+            provider_id="synthetic-provider",feed_id="synthetic-adapter-read-001",
+            destinations=("provider_page_a",),
+            cursor_before="cursor002",expected_final_cursor="cursor003",
+        )
+        self.serve([page(idx=0,
+            events=[event("unsubscribe","no-pin@safe.example",
+                          "provider-deny-event-00006")],
+            cursor_before="cursor002",cursor_after="cursor003",
+            has_more=False,complete=True)])
+        with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+            self.commit(self.stage(second_plan),generation=1)
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+        with self.core.broker._lock,self.core.broker._connect() as db:
+            row=self.core.suppression_registry._get_in_tx(
+                db,account_id="migration-mail-account"
+            )
+            self.assertEqual(len(self.core.suppression_registry._validated_row(
+                row
+            )["items"]),3)
+    def test_https_source_audit_is_project_scoped_even_if_other_rows_exist(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        # A foreign project has a distinct Core authority boundary. Its
+        # records must neither be reported nor allowed to make this
+        # original project's source ledger inaccessible.
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            db.execute(
+                "INSERT INTO v10_core_https_adapter_sources ("
+                "owner_id,tenant_id,account_id,provider_id,feed_id,sequence,"
+                "source_sha256,previous_receipt_hmac,entries_ciphertext,"
+                "entries_hmac,receipt_hmac,created_unix) "
+                "SELECT ?,?,account_id,provider_id,feed_id,sequence,"
+                "source_sha256,previous_receipt_hmac,entries_ciphertext,"
+                "entries_hmac,receipt_hmac,created_unix "
+                "FROM v10_core_https_adapter_sources WHERE sequence=1",
+                ("separate-actor","separate-project"),
+            )
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+        path,pin=self.save_independent_source_head("scoped-head.json")
+        self.assertEqual(verify_https_source_head(
+            self.bridge._source_journal,file=path,
+            expected_uid=os.geteuid(),pinned_sha256=pin
+        )["current_heads"],1)
+
+    def test_external_zero_source_genesis_is_mandatory_even_on_first_sync(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        staged=self.stage()
+        # A true first acquisition cannot simply trust local 'empty':
+        # a fully rolled-back older installation would look identical.
+        with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+            self.bridge.commit_by_host(
+                staged,expected_suppression_generation=0,
+                authorized_operator="original-owner",operator_confirmed=True,
+            )
+        self.assert_no_evidence()
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],0)
+        genesis,genesis_sha=self.save_independent_source_head(
+            "explicit-empty-genesis.json"
+        )
+        self.assertEqual(verify_https_source_head(
+            self.bridge._source_journal,file=genesis,
+            expected_uid=os.geteuid(),pinned_sha256=genesis_sha
+        )["current_heads"],0)
+        self.serve()
+        allowed=self.commit(
+            self.stage(),**self.current_external_head(genesis,genesis_sha),
+        )
+        self.assertEqual(allowed["added_evidence_count"],3)
+        self.assertTrue(allowed["external_source_head_pinned"])
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
 
 
 if __name__=="__main__":

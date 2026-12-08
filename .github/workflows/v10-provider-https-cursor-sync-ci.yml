@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/postmaster/v10_core_provider_https_sync.py'
       - 'src/postmaster/v10_core_https_source_journal.py'
+      - 'src/postmaster/v10_core_https_source_witness.py'
       - 'tests/test_v10_core_provider_https_sync.py'
       - 'src/postmaster/v10_core_suppression_registry.py'
       - 'src/postmaster/plugin_core_egress_policy_v10.py'
@@ -35,7 +36,7 @@ jobs:
           python -m pip install 'cryptography>=45,<51' 'mcp>=2,<3' 'croniter>=6,<8'
       - name: Strict Python syntax and test no installed v9/production runtime import
         run: |
-          python -m py_compile src/postmaster/v10_core_provider_https_sync.py src/postmaster/v10_core_https_source_journal.py tests/test_v10_core_provider_https_sync.py
+          python -m py_compile src/postmaster/v10_core_provider_https_sync.py src/postmaster/v10_core_https_source_journal.py src/postmaster/v10_core_https_source_witness.py tests/test_v10_core_provider_https_sync.py
           python - <<'PY'
           from pathlib import Path
           code=Path('src/postmaster/v10_core_provider_https_sync.py').read_text()
@@ -43,6 +44,7 @@ jobs:
               'stage_by_host','commit_by_host','_verify_live_transport_by_host',
               'append_provider_export_by_host','_assert_current_by_host',
               'persist_original_source_in_tx','NativeV10HttpsSourceJournal',
+              'external_witness_doc','external_head_file',
               'CorePinnedHttpsTransport','_MAX_PAGES=8',
               'external_provider_optouts_reconciled',
               'authoritative_optout_ingestion_complete',
