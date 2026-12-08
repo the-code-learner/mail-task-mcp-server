@@ -551,20 +551,20 @@ class RealSignedWasmInstallerTests(PublisherFixture, unittest.IsolatedAsyncioTes
             "artifact_sha256":installed.artifact.artifact_sha256,
             "generation":installed.generation,
         }
-        sibling_code=(
-            "import json,socket,sys\\n"
-            "s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)\\n"
-            "s.settimeout(3)\\n"
-            "s.connect(sys.argv[1])\\n"
-            "s.sendall(sys.argv[2].encode('ascii')+b'\\n')\\n"
-            "try:\\n"
-            " data=s.recv(512)\\n"
-            "except (ConnectionResetError,BrokenPipeError,TimeoutError):\\n"
-            " data=b''\\n"
-            "if b'\"ok\":true' in data.replace(b' ',b''):\\n"
-            " sys.exit(91)\\n"
-            "sys.exit(0)\\n"
-        )
+        sibling_code = """
+import socket,sys
+s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+s.settimeout(3)
+s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode('ascii')+bytes((10,)))
+try:
+    data=s.recv(512)
+except (ConnectionResetError,BrokenPipeError,TimeoutError):
+    data=b''
+if b'"ok":true' in data.replace(b' ',b''):
+    sys.exit(91)
+sys.exit(0)
+"""
         attack=subprocess.run(
             [sys.executable,"-c",sibling_code,
              str(installed.runner.socket_path),
