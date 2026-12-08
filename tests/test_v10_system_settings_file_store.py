@@ -20,6 +20,9 @@ from postmaster.file_store import FileStore, FileStoreError
 from postmaster.system_settings_v10 import (
     CORE_SETTINGS, SettingSpec, SettingsConflict, SettingsError, SystemSettingsV10,
 )
+from postmaster.system_environment_inventory_v10 import (
+    environment_names_from_python, discover_runtime_environment_names,
+)
 from postmaster.webgui_system_settings_v10 import CoreSystemSettingsWSGI
 
 
@@ -62,6 +65,44 @@ class SystemSettingsV10Tests(unittest.TestCase):
             settings=self.settings,
             **kw,
         )
+
+    def test_additional_source_variables_are_inventory_only_and_redacted(self):
+        sample = '''
+import os
+from os import getenv as env
+a = os.getenv("V10_UNKNOWN_SECRET", "")
+b = os.environ.get("V10_UNKNOWN_SECRET")
+c = os.environ["V10_SOURCE_ONLY"]
+d = env("V10_FROM_ALIAS", "")
+e = os.getenv("not_a_system_key", "")
+'''
+        self.assertEqual(
+            environment_names_from_python(sample),
+            frozenset({"V10_UNKNOWN_SECRET", "V10_SOURCE_ONLY", "V10_FROM_ALIAS"})
+        )
+        self.assertIn("FILE_STORE_MAX_BYTES", discover_runtime_environment_names(
+            Path(__file__).resolve().parents[1] / "src" / "postmaster"))
+        dynamic_spec = self.settings.resolve("V10_UNKNOWN_SECRET") if "V10_UNKNOWN_SECRET" in self.settings.specs else None
+        if dynamic_spec is not None:
+            self.assertFalse(dynamic_spec["editable"])
+            self.assertIsNone(dynamic_spec["value"])
+        # A new source variable is protected even when the host accidentally
+        # adds a value in the process environment.
+        specs = dict(CORE_SETTINGS)
+        specs["UNCLASSIFIED_SECRET"] = SettingSpec(
+            "UNCLASSIFIED_SECRET", "", mode="bootstrap", secret=True,
+        )
+        registry = SystemSettingsV10(
+            self.settings_path, environment={"UNCLASSIFIED_SECRET": "top-secret"},
+            specs=specs,
+        )
+        row = registry.resolve("UNCLASSIFIED_SECRET")
+        self.assertEqual(row["source"], "environment")
+        self.assertIsNone(row["value"])
+        self.assertFalse(row["editable"])
+        self.assertNotIn("top-secret", str(registry.catalog()))
+        with self.assertRaises(SettingsError):
+            registry.update({"UNCLASSIFIED_SECRET": "overridden"}, actor="admin", expected_revision=0)
 
     def test_all_legacy_compose_system_variables_classified(self):
         compose = (Path(__file__).resolve().parents[1] / "postmaster-mcp.yml").read_text()
