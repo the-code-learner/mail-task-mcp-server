@@ -62,6 +62,7 @@ def audit_settings_database(
             "system_settings_revision": 0,
             "system_settings_overrides_verified": 0,
             "system_settings_audit_events_verified": 0,
+            "system_settings_restart_admissions_verified": 0,
         }
     before = _hash_file(path)
     try:
@@ -144,6 +145,42 @@ def audit_settings_database(
                     raise V10SettingsAuditDenied(
                         "saved override disagrees with its revision audit digest"
                     )
+            # v10 restart admissions are host-only, single-use state.
+            # Verify their physical schema and every row on an immutable
+            # offline snapshot. Older settings DBs legitimately lack them.
+            admitted = 0
+            if "system_setting_restart_admissions" in actual:
+                columns = list(db.execute(
+                    "PRAGMA table_info(system_setting_restart_admissions)"
+                ))
+                expected = [
+                    ("nonce_sha256", "TEXT", 1),
+                    ("instance_id", "TEXT", 0),
+                    ("settings_revision", "INTEGER", 0),
+                    ("admitted_at", "INTEGER", 0),
+                ]
+                if [
+                    (row[1], str(row[2]).upper(), row[5]) for row in columns
+                ] != expected or any(
+                    row[3] != 1 for row in columns[1:]
+                ):
+                    raise V10SettingsAuditDenied("invalid restart admission table schema")
+                admissions = db.execute(
+                    """SELECT nonce_sha256,instance_id,settings_revision,admitted_at
+                       FROM system_setting_restart_admissions ORDER BY nonce_sha256"""
+                ).fetchall()
+                for nonce_digest, instance, admitted_revision, admitted_at in admissions:
+                    if (
+                        type(nonce_digest) is not str
+                        or not re.fullmatch(r"[a-f0-9]{64}", nonce_digest)
+                        or type(instance) is not str
+                        or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", instance)
+                        or type(admitted_revision) is not int
+                        or not 0 <= admitted_revision <= revision
+                        or type(admitted_at) is not int or admitted_at <= 0
+                    ):
+                        raise V10SettingsAuditDenied("invalid durable restart admission")
+                admitted = len(admissions)
         if _hash_file(path) != before:
             raise V10SettingsAuditDenied("settings snapshot drifted during read")
         return {
@@ -151,6 +188,7 @@ def audit_settings_database(
             "system_settings_revision": revision,
             "system_settings_overrides_verified": len(found),
             "system_settings_audit_events_verified": len(history),
+            "system_settings_restart_admissions_verified": admitted,
         }
     except (sqlite3.Error, OSError, ValueError, UnicodeError, TypeError) as exc:
         raise V10SettingsAuditDenied("settings database read-only verification failed") from exc

@@ -1,0 +1,37 @@
+name: v10 settings restart admission offline tests (draft)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/system_settings_restart_v10.py'
+      - 'src/postmaster/system_settings_v10.py'
+      - 'tests/test_v10_settings_restart_gate.py'
+      - 'scripts/v10_settings_preflight.py'
+      - 'docs/v10-restart-admission.md'
+      - '.github/workflows/v10-settings-restart-admission-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restart-admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile isolated restart admission and tests
+        run: |
+          python -m py_compile src/postmaster/system_settings_restart_v10.py tests/test_v10_settings_restart_gate.py
+      - name: Exercise audit, replay, rollback, and concurrency denial
+        run: python -m unittest discover -s tests -p 'test_v10_settings_restart_gate.py' -v
+      - name: Assert historical v9 paths are not wired to restart admission
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          for p in ("src/postmaster/runtime.py","src/postmaster/server.py","postmaster-mcp.yml"):
+              assert "system_settings_restart_v10" not in Path(p).read_text(), p
+          PY
