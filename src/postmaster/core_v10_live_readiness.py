@@ -38,6 +38,9 @@ from .core_v10_asgi_assembly import (
     CoreV10ASGIAssembly,CoreV10SignedBrowserASGI,
 )
 from .file_store import FileStore
+from .core_v10_live_knowledge_readiness import (
+    CoreV10LiveKnowledgeReadiness,CoreV10KnowledgeReadinessDenied,
+)
 from .core_v10_live_broker_readiness import (
     CoreV10LiveBrokerReadiness,CoreV10BrokerReadinessDenied,
 )
@@ -69,6 +72,10 @@ class CoreV10LiveReadinessReceipt:
     real_core_broker_verified: bool = False
     original_broker_policy_sha256: str | None = None
     original_broker_session_binding_sha256: str | None = None
+    real_knowledge_verified: bool = False
+    original_knowledge_sha256: str | None = None
+    original_knowledge_items: int = 0
+    original_knowledge_embedded_chunks: int = 0
     synthetic_disposable_only: bool = True
     production_ready: bool = False
     smtp_or_plugin_execution_verified: bool = False
@@ -92,6 +99,7 @@ class CoreV10LiveFileMcpReadiness:
         expected_file_owner_id:str|None,
         expected_original_file_count:int,
         verified_broker_by_host:CoreV10LiveBrokerReadiness|None=None,
+        verified_knowledge_by_host:CoreV10LiveKnowledgeReadiness|None=None,
         explicit_development_opt_in:bool=False,
     ) -> None:
         if (
@@ -112,6 +120,12 @@ class CoreV10LiveFileMcpReadiness:
                     )
                     or verified_broker_by_host._bridge is not access_bridge
                     or verified_broker_by_host._assertion!=signed_access_assertion_by_host
+                )
+            )
+            or (
+                verified_knowledge_by_host is not None
+                and not isinstance(
+                    verified_knowledge_by_host,CoreV10LiveKnowledgeReadiness
                 )
             )
             or type(expected_original_file_count) is not int
@@ -146,6 +160,7 @@ class CoreV10LiveFileMcpReadiness:
         self._owner=expected_file_owner_id
         self._count=expected_original_file_count
         self._broker=verified_broker_by_host
+        self._knowledge=verified_knowledge_by_host
         self._active=False
         self._app=None
         self._lock=threading.RLock()
@@ -287,16 +302,22 @@ class CoreV10LiveFileMcpReadiness:
             self._broker.verify_by_host(identity)
             if self._broker is not None else None
         )
+        knowledge_evidence=(
+            self._knowledge.verify_by_host()
+            if self._knowledge is not None else None
+        )
         binding=hashlib.sha256((
-            "postmaster.v10.real-access-mcp-files.v2|"
+            "postmaster.v10.real-access-mcp-files.v3|"
             +identity.caller.principal_id+"|"
             +identity.host_session_id+"|"
             +self._host+"|"+CORE_FILE_TOOL_NAME+"|"+files_digest+"|"
             +(broker_evidence.verified_access_binding_sha256
-              if broker_evidence is not None else "unverified-broker")
+              if broker_evidence is not None else "unverified-broker")+"|"
+            +(knowledge_evidence.original_logical_sha256
+              if knowledge_evidence is not None else "unverified-knowledge")
         ).encode("utf-8")).hexdigest()
         return CoreV10LiveReadinessReceipt(
-            service_count=4 if broker_evidence is not None else 3,
+            service_count=3+int(broker_evidence is not None)+int(knowledge_evidence is not None),
             original_file_count=self._count,
             original_file_evidence_sha256=files_digest,
             trust_binding_sha256=binding,actual_sdk_tool_count=1,
@@ -309,6 +330,19 @@ class CoreV10LiveFileMcpReadiness:
             original_broker_session_binding_sha256=(
                 broker_evidence.verified_access_binding_sha256
                 if broker_evidence is not None else None
+            ),
+            real_knowledge_verified=knowledge_evidence is not None,
+            original_knowledge_sha256=(
+                knowledge_evidence.original_logical_sha256
+                if knowledge_evidence is not None else None
+            ),
+            original_knowledge_items=(
+                knowledge_evidence.original_items
+                if knowledge_evidence is not None else 0
+            ),
+            original_knowledge_embedded_chunks=(
+                knowledge_evidence.original_embedded_chunks
+                if knowledge_evidence is not None else 0
             ),
         )
 
