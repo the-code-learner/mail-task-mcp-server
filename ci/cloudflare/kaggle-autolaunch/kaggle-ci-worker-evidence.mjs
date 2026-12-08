@@ -381,6 +381,35 @@ function verifyOriginalDualT4Evidence(g,outer,approvedSha){
     !ranks.every((r,i)=>r.source_train_batch_sha256.every((sha,step)=>
       sha!==ranks[1-i].source_train_batch_sha256[step])))
    fail('original-real-two-T4-source-not-disjoint-or-model-not-synchronized');
+ const speculation=g.rank0_actual_learned_MTP_GPU_speculation;
+ const previous=ranks[0].verified_mtp_future_inference;
+ const coldSpec=g.new_process_resume_rank_receipts[0].verified_mtp_future_inference;
+ if(!speculation||!previous||!coldSpec||
+   JSON.stringify(speculation)!==JSON.stringify(previous)||
+   speculation.exact_full_prefix_greedy_token_parity!==true||
+   speculation.learned_future_heads_exercised!==true||
+   speculation.teacher_middle_not_in_prompt!==true||
+   speculation.mtpspeedup_not_assumed!==true||
+   !Number.isSafeInteger(speculation.generated_tokens)||
+   speculation.generated_tokens<2||speculation.generated_tokens>4||
+   !Number.isSafeInteger(speculation.drafted_tokens)||
+   speculation.drafted_tokens<speculation.generated_tokens||
+   !Number.isSafeInteger(speculation.verified_accepted_tokens)||
+   speculation.verified_accepted_tokens<0||
+   speculation.verified_accepted_tokens>speculation.drafted_tokens||
+   !Number.isSafeInteger(speculation.draft_forward_calls)||
+   speculation.draft_forward_calls<1||
+   !Number.isFinite(speculation.gpu_draft_wall_seconds)||
+   speculation.gpu_draft_wall_seconds<=0||
+   !Number.isFinite(speculation.gpu_full_prefix_greedy_wall_seconds)||
+   speculation.gpu_full_prefix_greedy_wall_seconds<=0||
+   speculation.generated_tokens!==coldSpec.generated_tokens||
+   speculation.drafted_tokens!==coldSpec.drafted_tokens||
+   speculation.verified_accepted_tokens!==coldSpec.verified_accepted_tokens||
+   coldSpec.exact_full_prefix_greedy_token_parity!==true||
+   coldSpec.learned_future_heads_exercised!==true||
+   ranks[1].verified_mtp_future_inference!==null)
+   fail('original-real-two-T4-MTP-learned-future-GPU-draft-not-verified');
  const dec=ranks[0].free_generation;
  if(!dec||dec.evaluated_holes!==2||
     dec.incremental_cache_used!==true||
