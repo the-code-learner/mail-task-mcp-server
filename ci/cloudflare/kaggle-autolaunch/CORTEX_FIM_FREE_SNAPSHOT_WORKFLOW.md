@@ -536,3 +536,51 @@ Never re-submit the FAILED ninth job or change its pinned Git SHA.
 Register the corrected Git HEAD as a NEW D1 project/CPU-only job after
 review; only its own successful 50-test independent source receipt
 would establish the correction. No GitHub Actions, Modal or GPU billing.
+
+## 2026-12-08 — Kaggle GPU quota: first come, first served, no 6h legacy auto-budget
+
+Confirmed in the **deployed Cloudflare Worker** settings and two D1 databases
+(after explicit owner request):
+
+- `postmaster-compute-mcp.compute_global_budget`:
+  `max_kaggle_gpu_seconds=108000` (30 hours),
+  `legacy_reserved_gpu_seconds=0` (**was 21600**). Atomic single-row
+  compare-and-set succeeded; only the 6h **fixed legacy buffer** was removed.
+- Active `postmaster-v10-kaggle-autolaunch` Worker binding
+  `KAGGLE_AUTORUN_ENABLED=0` (**was 1**): the old 120h-window automated
+  Kaggle security CPU / **6h T4 soak** source loop is disabled. The
+  generic source-locked Kaggle/Modal compute queue and Durable Object
+  alarm remain enabled. The Worker has **all original 22 binding names and
+  binding types intact**, and a 100% rollout was independently read.
+  The configuration update explicitly preserved the existing SQLite
+  `KaggleAlarmClock` Durable Object export and inherited all 21 other
+  bindings; no GitHub Actions were triggered.
+- New compute jobs are selected in `created_ms ASC` order from the
+  shared account-authenticated D1 queue, **first come, first served**;
+  per-project quota admission is still strict and source-SHA-immutable.
+  GPU reservations happen **only when a job with `profile='t4'`
+  actually enters dispatch**. There is no permanent six-hour buffer
+  for the Postmaster scheduler or a special CORTEX priority class.
+- `profile='cpu'` must set `planned_gpu_seconds=0`; it does not
+  draw from the Kaggle 30h GPU allowance. The observed 26 Cloudflare
+  `cpu` jobs together reserved **0 GPU seconds**.
+- **Preserve historical external submissions**: the separate shared
+  `postmaster-v10-kaggle-launches.kaggle_launches` ledger records one
+  earlier original v10 6h T4 `SUBMITTED` slot and a different 6h T4
+  `UNCERTAIN` slot, in addition to two actual previously submitted
+  900s CORTEX T4 jobs. These are NOT 6h future capacity set-asides;
+  their source and uncertainty must remain auditable and the provider
+  must be reconciled before any irreversible release. Do not equate
+  `planned_gpu_seconds` with Kaggle's billed **actual use** or delete
+  uncertain GPU submissions without proof they did not run.
+- Future GPU work can use short, bounded dual-T4 `profile='t4'`
+  submissions after review. A new approved project must have an explicit
+  `max_kaggle_gpu_seconds>0`, and for each job
+  `planned_gpu_seconds=timeout_seconds`. Shared RUN_DB atomic
+  reservations enforce the 108000s ceiling across both schedulers;
+  no automatic duplicate/retry is permitted on provider uncertainty.
+
+This policy replaces the old doc's assumption that the account's
+legacy Postmaster autorun is still enabled. No other Worker secrets,
+Modal spending configuration, GPU hardware source or CPU proof
+admission contract was changed by this operational update.
