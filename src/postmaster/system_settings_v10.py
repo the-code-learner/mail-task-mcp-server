@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from .system_environment_inventory_v10 import discover_runtime_environment_names
+
 
 class SettingsError(ValueError):
     """Invalid or unauthorized setting mutation."""
@@ -162,6 +164,16 @@ class SystemSettingsV10:
         ))
         self.environment = dict(os.environ if environment is None else environment)
         self.specs = dict(CORE_SETTINGS if specs is None else specs)
+        # Discover additional v10 Core literals without importing guest code,
+        # enumerating live process variables or revealing their values. Until
+        # reviewed by a maintainer each discovered key is immutable + redacted.
+        for key in discover_runtime_environment_names(Path(__file__).parent):
+            if key not in self.specs:
+                self.specs[key] = SettingSpec(
+                    key, "", mode="bootstrap",
+                    group="Additional runtime variables (protected)",
+                    secret=True,
+                )
         self._lock = threading.RLock()
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
