@@ -203,6 +203,64 @@ fn serve_external_signed_wasm(
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, socket_parent, secret_file] if cmd == "--oci-kernel-wit-probe" => {
+            development_opt_in()?;
+            // This fixed, local CI-only probe deliberately compiles and
+            // EXECUTES a typed Component Model function AFTER the real
+            // process seccomp and Landlock filters are in force. It must not
+            // silently fall back to a pre-sandboxed mock/proposal.
+            #[cfg(target_os = "linux")]
+            {
+                if std::env::var("POSTMASTER_V10_REQUIRE_LANDLOCK").as_deref()
+                    != Ok("1")
+                {
+                    return Err(Error::msg("actual OCI WIT requires explicit Landlock"));
+                }
+                let socket_path=Path::new(socket_parent).join("oci-wit-probe.sock");
+                // Enforce before guest bytes, Wasmtime JIT or any host IPC.
+                external_worker_os_limits()?;
+                if !landlock_v10::enforce_if_requested(&socket_path)? {
+                    return Err(Error::msg("actual OCI WIT Landlock not installed"));
+                }
+                let denied=matches!(
+                    std::fs::read(secret_file),
+                    Err(ref e) if e.kind()==std::io::ErrorKind::PermissionDenied
+                );
+                if !denied {
+                    return Err(Error::msg("actual OCI WIT can read Core-only canary"));
+                }
+                let listener=std::os::unix::net::UnixListener::bind(&socket_path)?;
+                let (mut runner,_)=loaded_runner()?;
+                let crm=load_crm_fixture(&mut runner)?;
+                let evaluated=runner.invoke_proposal(
+                    &crm.installation_id,&crm.artifact_sha256,
+                    crm.generation,2,
+                )?;
+                if evaluated!=3 {
+                    return Err(Error::msg("actual OCI WIT did not execute guarded guest"));
+                }
+                drop(listener);
+                std::fs::remove_file(&socket_path)?;
+                let nnp=unsafe {libc::prctl(libc::PR_GET_NO_NEW_PRIVS,0,0,0,0)};
+                let seccomp=unsafe {libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)};
+                if nnp!=1 || seccomp!=2 {
+                    return Err(Error::msg("actual OCI WIT lost kernel constraints"));
+                }
+                println!("{}",serde_json::json!({
+                    "core_file_denied":true,
+                    "landlock_enforced":true,
+                    "no_new_privileges":true,
+                    "seccomp_mode":seccomp,
+                    "typed_wasmtime_guest_result":evaluated,
+                    "private_unix_ipc_allowed":true,
+                    "guest_wasi_imports":"none",
+                    "live_untrusted_zip_enabled":false,
+                }));
+                Ok(())
+            }
+            #[cfg(not(target_os = "linux"))]
+            { Err(Error::msg("actual OCI Runner kernel WIT requires Linux")) }
+        }
         [cmd, socket_parent, secret_file] if cmd == "--landlock-filesystem-probe" => {
             development_opt_in()?;
             let parent = Path::new(socket_parent);
