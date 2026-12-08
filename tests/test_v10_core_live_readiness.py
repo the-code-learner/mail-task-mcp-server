@@ -318,7 +318,7 @@ class RealCoreReadOnlyAdmissionTests(unittest.TestCase):
             identity=self.fixture.bridge.authenticate_headers({
                 "Cf-Access-Jwt-Assertion":self.fixture.token,
             })
-            self.fixture.authority.revoke_session_by_host(
+            self.fixture.fixture.auth.revoke_session_by_host(
                 identity.host_session_id,
                 authorized_actor="host-admin",user_confirmed=True,
             )
