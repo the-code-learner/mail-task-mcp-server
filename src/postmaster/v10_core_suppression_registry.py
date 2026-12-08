@@ -474,6 +474,7 @@ class NativeV10SuppressionRegistry:
         provider_export_sha256:str,expected_generation:int,
         authorized_operator:str,operator_confirmed:bool,
         verify_original_grants_in_tx:Callable[[sqlite3.Connection],None]|None=None,
+        persist_original_source_in_tx:Callable[[sqlite3.Connection],None]|None=None,
     )->dict:
         """Atomic, bounded, PRIVATE owner-confirmed external export events.
 
@@ -493,6 +494,10 @@ class NativeV10SuppressionRegistry:
             or (
                 verify_original_grants_in_tx is not None
                 and not callable(verify_original_grants_in_tx)
+            )
+            or (
+                persist_original_source_in_tx is not None
+                and not callable(persist_original_source_in_tx)
             )
         ):
             raise NativeV10SuppressionDenied(
@@ -584,6 +589,12 @@ class NativeV10SuppressionRegistry:
                 )
             else:
                 generation=old_generation
+            # Trusted native HTTPS path: full encrypted original adapter
+            # source AND derived independent recipient proofs are one
+            # transaction, never a post-commit best-effort audit write.
+            # Offline owner-attested provider file imports keep the old API.
+            if persist_original_source_in_tx is not None:
+                persist_original_source_in_tx(db)
         return {
             "ok":True,
             "provider_export_sha256":provider_export_sha256,
