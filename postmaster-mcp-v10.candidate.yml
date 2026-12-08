@@ -1,0 +1,35 @@
+# NOT DEPLOYABLE — Postmaster OSS v10 architecture staging only.
+# Do NOT paste this file into Portainer or deploy it with docker compose.
+# This is intentionally missing a services section and has unresolved
+# immutable image, identity, migration, isolation and actual volume values.
+# Actual production v10 single-file Compose will ONLY replace the primary
+# postmaster-mcp.yml in an independently tested, explicitly approved cutover.
+x-postmaster-deployment:
+  schema: 2
+  status: architecture-draft-not-for-production
+  major_version: 10
+  original_v9_release_feed_unchanged: true
+  publish_to_legacy_github_releases: false
+  image:
+    immutable_oci_reference: REPLACE_WITH_VERIFIED_IMAGE_DIGEST
+    signing_attestation_required: true
+  migration:
+    original_v9_mcp_data_volume: REPLACE_WITH_INSPECTED_ACTUAL_MCP_DATA_VOLUME_NAME
+    original_v9_mcp_code_volume: REPLACE_WITH_INSPECTED_ACTUAL_MCP_CODE_VOLUME_NAME
+    source_must_be_offline_and_read_only: true
+    copy_only_migration_and_rollback_proof_required: true
+    original_keys_and_databases_preserved: true
+    no_scheduled_mail_replay: true
+  plugin_runner:
+    host_authenticated_original_identity: true
+    separate_nonroot_kernel_boundary_required: true
+    seccomp_landlock_namespaces_cgroups_required: true
+    default_network_denied: true
+    arbitrary_unsigned_zip_execution: false
+  metadata:
+    channel: separate-v10-oci-feed-only
+    automatic_cutover: false
+    public_release_ready: false
+    smtp_cutover_allowed: false
+# NO services section on purpose. Final release must supply a real audited
+# v10 Core + isolated Runner single-file deployment, not placeholder values.
