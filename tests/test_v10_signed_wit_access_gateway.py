@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import hashlib
 from io import BytesIO
+import io
+import os
+import zipfile
+from unittest.mock import patch
+from urllib.parse import quote
 import json
 import re
 import time
@@ -119,7 +124,8 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
 
     def new_gateway(self,*,enabled=True,admin_key=b"C"*32,
                     owner_key=b"O"*32,settings=None,settings_key=b"S"*32,
-                    file_store_status=None):
+                    file_store_status=None,
+                    file_upload=None,file_upload_key=b"U"*32):
         return CoreSignedWitAccessGateway(
             bridge=self.bridge,admin_flow=self.admin_flow,
             reviewed_policy=self.fixture.base.policy,
@@ -141,6 +147,10 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
             system_settings=settings,
             settings_csrf_host_key=settings_key if settings is not None else None,
             file_store_status=file_store_status,
+            file_store_upload=file_upload,
+            file_upload_csrf_host_key=(
+                file_upload_key if file_upload is not None else None
+            ),
             explicit_development_opt_in=enabled,
         )
 
@@ -545,6 +555,187 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
         ):
             with self.subTest(kwargs=str(kwargs)[:80]),self.assertRaises(TypeError):
                 self.new_gateway(**kwargs)
+
+    def _file_upload_gateway(self, *, max_bytes=64*1024*1024,
+                             total_bytes=128*1024*1024):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        data=Path(temp.name)
+        settings=SystemSettingsV10(
+            str(data/"settings.db"),
+            environment={
+                "FILE_STORE_MAX_BYTES":str(max_bytes),
+                "FILE_STORE_MAX_TOTAL_BYTES":str(total_bytes),
+            },
+        )
+        store=FileStore(
+            db_path=str(data/"files.db"),
+            root=str(data/"files"),
+            settings=settings,
+        )
+        self.gateway=self.new_gateway(
+            settings=settings,file_store_status=store.status,
+            file_upload=store,
+        )
+        return settings,store
+
+    def _send_binary(self,payload,*,filename="source.zip",token=None,
+                     origin=ORIGIN,headers=None,declared=None,source=None,
+                     method="POST",scheme="https"):
+        status,body,_=self.request("/admin/v10/files")
+        self.assertEqual(status,"200 OK")
+        match=re.search(r'data-csrf="([a-f0-9]{64})"',body)
+        self.assertIsNotNone(match)
+        self.assertIn("Upload original bytes",body)
+        reader=source if source is not None else BytesIO(payload)
+        env={
+            "REQUEST_METHOD":method,
+            "PATH_INFO":"/admin/v10/files/upload",
+            "QUERY_STRING":"",
+            "wsgi.url_scheme":scheme,
+            "HTTP_HOST":HOST,
+            "HTTP_ORIGIN":origin,
+            "HTTP_CF_ACCESS_JWT_ASSERTION":self.token if token is None else token,
+            "CONTENT_TYPE":"application/octet-stream",
+            "CONTENT_LENGTH":str(len(payload) if declared is None else declared),
+            "HTTP_X_POSTMASTER_CSRF":match.group(1),
+            "HTTP_X_POSTMASTER_FILENAME":quote(filename,safe="-_.!~*'()"),
+            "wsgi.input":reader,
+        }
+        env.update(headers or {})
+        response=[]
+        def start_response(status,headers):
+            response.append((status,dict(headers)))
+        chunks=self.gateway(env,start_response)
+        content=b"".join(chunks)
+        self.assertEqual(len(response),1)
+        status,hdr=response[0]
+        self.assertEqual(hdr["Content-Length"],str(len(content)))
+        self.assertEqual(hdr["Cache-Control"],"no-store, private, max-age=0")
+        self.assertEqual(hdr["X-Frame-Options"],"DENY")
+        self.assertNotIn(self.token,content.decode("utf-8"))
+        return status,content,hdr
+
+    def test_v10_signed_core_stream_upload_36_mib_zip_preserves_crc_digest_and_group(self):
+        registry,store=self._file_upload_gateway()
+        source=BytesIO()
+        with zipfile.ZipFile(source,"w",compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr(
+                "archive/content.bin",
+                b"1234567890ABCDEF"*(36*1024*1024//16),
+            )
+        payload=source.getvalue()
+        self.assertGreater(len(payload),36*1024*1024)
+        class GuardedSource:
+            def __init__(self,data):
+                self.stream=BytesIO(data)
+                self.largest_read=0
+            def read(self,n):
+                self.largest_read=max(self.largest_read,n)
+                if n>1024*1024 or n<1:
+                    raise AssertionError("unbounded HTTP entity read")
+                return self.stream.read(n)
+        reader=GuardedSource(payload)
+        status,body,headers=self._send_binary(
+            payload,filename="Backup Àrchive 2026.zip",source=reader,
+        )
+        self.assertEqual(status,"201 Created")
+        self.assertEqual(headers["Content-Type"],"application/json; charset=utf-8")
+        answer=json.loads(body)
+        self.assertTrue(answer["ok"])
+        self.assertEqual(answer["file"]["sha256"],hashlib.sha256(payload).hexdigest())
+        self.assertEqual(reader.largest_read,1024*1024)
+        original=store.get_info(answer["file"]["id"])
+        self.assertEqual(original["owner_id"],self.admin_principal)
+        self.assertEqual(original["project_id"],"tenant-a")
+        self.assertEqual(original["filename"],"Backup Àrchive 2026.zip")
+        self.assertEqual(original["size_bytes"],len(payload))
+        self.assertEqual(original["sha256"],answer["file"]["sha256"])
+        with zipfile.ZipFile(store.resolve_blob(original["id"])[1]) as archive:
+            member=archive.getinfo("archive/content.bin")
+            self.assertEqual(member.file_size,36*1024*1024)
+            self.assertEqual(member.CRC,zipfile.crc32(
+                b"1234567890ABCDEF"*(36*1024*1024//16)
+            ))
+        self.assertEqual(store.status()["reserved_uploads"],0)
+        self.assertEqual(store.status()["files"],1)
+        self.assertEqual(list(store.incoming_root.iterdir()),[])
+
+    def test_v10_stream_upload_rejects_wrong_role_origin_csrf_and_malformed_body(self):
+        _,store=self._file_upload_gateway(max_bytes=200,total_bytes=500)
+        for label,options in (
+            ("other tenant",{"token":self.sign(subject="person-2")}),
+            ("forged token",{"token":"not-a-jwt"}),
+            ("bad origin",{"origin":"https://evil.example.test"}),
+            ("no csrf",{"headers":{"HTTP_X_POSTMASTER_CSRF":"0"*64}}),
+            ("bad method",{"method":"PUT"}),
+            ("bad tls",{"scheme":"http"}),
+            ("fake field",{"headers":{"HTTP_X_POSTMASTER_OWNER":"another"}}),
+            ("multipart",{"headers":{"CONTENT_TYPE":"multipart/form-data"}}),
+            ("chunked",{"headers":{"HTTP_TRANSFER_ENCODING":"chunked"}}),
+            ("encoded body",{"headers":{"HTTP_CONTENT_ENCODING":"gzip"}}),
+            ("filename traversal",{"filename":"../../secret.txt"}),
+            ("missing body",{"declared":8}),
+        ):
+            with self.subTest(label=label):
+                status,body,_=self._send_binary(b"abcd",**options)
+                self.assertNotEqual(status,"201 Created")
+                self.assertNotIn(b'"ok":true',body)
+                self.assertEqual(store.status()["files"],0)
+                self.assertEqual(store.status()["reserved_uploads"],0)
+                self.assertEqual(list(store.incoming_root.iterdir()),[])
+        status,_,_=self._send_binary(b"g"*201,filename="too-big.bin")
+        self.assertEqual(status,"413 Content Too Large")
+        self.assertEqual(store.status()["files"],0)
+
+    def test_v10_stream_upload_revoked_original_session_never_publishes_file(self):
+        _,store=self._file_upload_gateway(
+            max_bytes=2*1024*1024,total_bytes=5*1024*1024,
+        )
+        self.request("/admin/v10/files")
+        with self.fixture.broker._connect() as db:
+            session=db.execute(
+                "SELECT session_id FROM v10_external_access_sessions "
+                "WHERE principal_id=?",(self.admin_principal,),
+            ).fetchone()[0]
+        original_verify=store._verify_blob
+        calls=[]
+        def revoke_just_before_original_metadata(*args):
+            original_verify(*args)
+            calls.append(1)
+            self.fixture.auth.revoke_session_by_host(
+                session,authorized_actor=self.admin_principal,
+                user_confirmed=True,
+            )
+        with patch.object(store,"_verify_blob",side_effect=revoke_just_before_original_metadata):
+            status,body,_=self._send_binary(b"x"*(1024*1024+23),filename="rejected.bin")
+        self.assertEqual(len(calls),1)
+        self.assertEqual(status,"403 Forbidden")
+        self.assertNotIn(b"rejected.bin",body)
+        self.assertEqual(store.status()["files"],0)
+        self.assertEqual(store.status()["reserved_uploads"],0)
+        self.assertEqual(list(store.incoming_root.iterdir()),[])
+        self.assertEqual(
+            len(list(store.blob_root.glob("[0-9a-f][0-9a-f]/*"))),0
+        )
+
+    def test_file_stream_gateway_requires_unique_csrf_and_exact_settings_instance(self):
+        settings,store=self._file_upload_gateway()
+        for key in (b"C"*32,b"O"*32,b"S"*32,b"short"):
+            with self.subTest(key=key),self.assertRaises(TypeError):
+                self.new_gateway(
+                    settings=settings,file_upload=store,file_upload_key=key,
+                )
+        separate=SystemSettingsV10(
+            str(Path(store.db_path).parent/"other-settings.db")
+        )
+        wrong_store=FileStore(
+            db_path=str(Path(store.db_path).parent/"other-files.db"),
+            root=str(Path(store.db_path).parent/"other-files"),
+            settings=separate,
+        )
+        with self.assertRaises(TypeError):
+            self.new_gateway(settings=settings,file_upload=wrong_store)
 
     def test_requires_explicit_opt_in_and_separate_host_csrf_secrets(self):
         for kw in (
