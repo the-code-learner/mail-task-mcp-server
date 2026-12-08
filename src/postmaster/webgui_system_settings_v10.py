@@ -158,15 +158,27 @@ class CoreSystemSettingsWSGI:
             total = int(status.get("max_total_bytes", 0))
             available = int(status.get("available_bytes", 0))
             eff = int(status.get("effective_max_file_bytes", 0))
+            max_per_file = int(status.get("max_bytes_per_file", 0))
+            slots = int(status.get("available_file_slots", 0))
+            physical = status.get("filesystem_free_bytes")
+            physical_note = (
+                ' · Physical free: ' + _e(_format_bytes(int(physical)))
+                if isinstance(physical, int) and physical >= 0
+                else ' · Physical free: unavailable'
+            )
             pct = min(100, max(0, round((used + reserved) * 100 / max(1, total))))
             return (
                 '<section><h2>File Store capacity</h2>'
                 '<p>Configured total: <strong>' + _e(_format_bytes(total)) + '</strong> · '
                 'Logical used: ' + _e(_format_bytes(used)) + ' · '
                 'Reserved uploads: ' + _e(_format_bytes(reserved)) + ' · '
-                'Available: ' + _e(_format_bytes(available)) + '</p>'
+                'Available (logical): ' + _e(_format_bytes(available))
+                + physical_note + '</p>'
                 '<progress max="100" value="' + str(pct) + '"></progress>'
-                '<p>Effective next-file limit: <strong>' + _e(_format_bytes(eff)) + '</strong></p>'
+                '<p>Configured per-file maximum: <strong>' + _e(_format_bytes(max_per_file))
+                + '</strong> · Available file slots: <strong>' + str(slots) + '</strong></p>'
+                '<p>Effective next-file limit: <strong>' + _e(_format_bytes(eff))
+                + '</strong> (minimum of configured, logical, physical and file-count limits)</p>'
                 '</section>'
             )
         except Exception:
