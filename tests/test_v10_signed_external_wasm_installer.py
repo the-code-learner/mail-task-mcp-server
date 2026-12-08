@@ -529,7 +529,7 @@ class RealSignedWasmInstallerTests(PublisherFixture, unittest.IsolatedAsyncioTes
                          [os.getuid()]*4)
         self.assertEqual(parsed["NoNewPrivs"],"1")
         self.assertEqual(parsed["Seccomp"],"2")
-        self.assertTrue(installed.runner.socket_path.exists())
+        self.assertTrue(installed.runner.path.exists())
         self.assertTrue(self.launcher._require_landlock
                         if os.environ.get(
                             "POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK"
@@ -567,7 +567,7 @@ sys.exit(0)
 """
         attack=subprocess.run(
             [sys.executable,"-c",sibling_code,
-             str(installed.runner.socket_path),
+             str(installed.runner.path),
              json.dumps(request,sort_keys=True,separators=(",",":"))],
             capture_output=True,timeout=10,
             env={"PYTHONDONTWRITEBYTECODE":"1","LANG":"C.UTF-8"},
