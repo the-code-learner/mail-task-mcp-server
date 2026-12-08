@@ -12,7 +12,6 @@
 !src/postmaster/plugin_*_v10.py
 !tests/
 !tests/test_v10_signed_external_wasm_installer.py
-!tests/test_v10_kernel_host_preflight.py
 !plugin-runner/
 !plugin-runner/target/
 !plugin-runner/target/debug/
