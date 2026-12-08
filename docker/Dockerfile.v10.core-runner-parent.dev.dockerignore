@@ -1,0 +1,20 @@
+# Only audited development signed Core-parent WIT image inputs can enter
+# the *Docker build context*. Dockerfile-specific precedence over any root
+# .dockerignore prevents local accounts, .env, Portainer YAML, MailStore
+# blobs, .git, previous v9 runtime and accidental secret files being sent
+# to a Docker builder (including remote builders).
+#
+# Development-only, not a production OCI signing or SBOM guarantee.
+**
+!src/
+!src/postmaster/
+!src/postmaster/__init__.py
+!src/postmaster/plugin_*_v10.py
+!tests/
+!tests/test_v10_signed_external_wasm_installer.py
+!plugin-runner/
+!plugin-runner/target/
+!plugin-runner/target/debug/
+!plugin-runner/target/debug/postmaster-plugin-runner
+!docker/
+!docker/Dockerfile.v10.core-runner-parent.dev
