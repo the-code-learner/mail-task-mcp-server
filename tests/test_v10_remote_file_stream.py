@@ -55,7 +55,9 @@ class V10ChatGPTStreamingIngest(unittest.TestCase):
             headers={"content-type":"application/zip"}
             if declare is not None:
                 headers["content-length"]=str(declare)
-            return httpx.Response(200,headers=headers,content=data)
+            return httpx.Response(
+                200,headers=headers,stream=httpx.ByteStream(data),
+            )
         client=httpx.Client(
             transport=httpx.MockTransport(respond),
             follow_redirects=False,
@@ -122,7 +124,7 @@ class V10ChatGPTStreamingIngest(unittest.TestCase):
                 lambda _: httpx.Response(
                     200,
                     headers={"Content-Encoding":"gzip"},
-                    content=b"fake-gzip-entity",
+                    stream=httpx.ByteStream(b"fake-gzip-entity"),
                 )
             ),
             follow_redirects=False,trust_env=False,
