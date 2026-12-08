@@ -59,7 +59,7 @@ jobs:
           assert 'return False' in native.split('def _can_invoke(',1)[1].split('def _deny_execution(',1)[0]
           for disallowed in ('subprocess.Popen','CoreSignedExternalRunnerLauncher',
                              'start_new_session','activate_installation_by_host',
-                             'grant_by_host','smtp'):
+                             'grant_by_host','smtplib','SMTP_SSL'):
               assert disallowed not in stage,disallowed
           for package in ('v10_core_signed_package_staging.py',
                           'plugin_signed_package_journal_v10.py'):
