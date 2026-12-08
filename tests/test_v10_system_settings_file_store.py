@@ -424,6 +424,93 @@ e = os.getenv("not_a_system_key", "")
                     process.terminate()
                     process.join(timeout=5)
 
+    def test_old_v9_file_metadata_and_blob_survive_additive_v10_upgrade(self):
+        db_path = self.path / "legacy-files.db"
+        blob_root = self.path / "original-files"
+        blob = b"original v9 Stored File content; do not overwrite"
+        sha256 = hashlib.sha256(blob).hexdigest()
+        canonical = blob_root / "blobs" / sha256[:2] / sha256[2:]
+        canonical.parent.mkdir(parents=True)
+        canonical.write_bytes(blob)
+        with sqlite3.connect(db_path) as db:
+            db.executescript("""
+                CREATE TABLE stored_files(
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL, project_id TEXT,
+                    filename TEXT NOT NULL, media_type TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+            """)
+            db.execute("""
+                INSERT INTO stored_files VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """, (
+                "v9-real-file-id", "original-owner", "original-project",
+                "v9-archive.txt", "text/plain", len(blob), sha256,
+                "original-record", '["legacy"]', "2026-01-01", "2026-01-01",
+            ))
+        store = FileStore(db_path=str(db_path), root=str(blob_root),
+                          settings=self.settings)
+        self.assertEqual(store.status()["files"], 1)
+        self.assertEqual(store.raw_bytes("v9-real-file-id")[1], blob)
+        self.assertEqual(store.get_info("v9-real-file-id")["tags"], ["legacy"])
+        self.settings.update({
+            "FILE_STORE_MAX_BYTES": str(50 * 1024 * 1024),
+            "FILE_STORE_MAX_TOTAL_BYTES": str(500 * 1024 * 1024),
+        }, actor="admin", expected_revision=0)
+        new_file = store.save_stream(
+            owner_id="original-owner", filename="new-v10.bin",
+            stream=io.BytesIO(b"new-value"),
+        )
+        self.assertEqual(store.raw_bytes("v9-real-file-id")[1], blob)
+        self.assertEqual(store.status()["files"], 2)
+        with sqlite3.connect(db_path) as db:
+            old = db.execute(
+                "SELECT filename,sha256,description,tags_json "
+                "FROM stored_files WHERE id='v9-real-file-id'"
+            ).fetchone()
+            self.assertEqual(old, (
+                "v9-archive.txt", sha256, "original-record", '["legacy"]',
+            ))
+        self.assertEqual(store.raw_bytes(new_file["id"])[1], b"new-value")
+
+    def test_last_reference_delete_does_not_unlink_pinned_inflight_digest(self):
+        source = self.store(max_bytes=4096, max_total_bytes=4096)
+        payload = b"content that is deduplicated and raced"
+        old = source.save_bytes(owner_id="alice", filename="old.bin", data=payload)
+        writer = self.store(max_bytes=4096, max_total_bytes=4096)
+        pinned = threading.Event()
+        release = threading.Event()
+        actual_pin = writer._pin_reservation_digest
+
+        def pause_after_pinning(*args):
+            actual_pin(*args)
+            pinned.set()
+            if not release.wait(timeout=10):
+                raise AssertionError("digest-fence concurrent test did not resume")
+
+        writer._pin_reservation_digest = pause_after_pinning
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(
+                writer.save_stream,
+                owner_id="alice", filename="replaced.bin",
+                stream=io.BytesIO(payload),
+            )
+            try:
+                self.assertTrue(pinned.wait(timeout=10))
+                removed = source.delete(old["id"])
+                self.assertFalse(removed["blob_deleted"])
+                release.set()
+                replacement = future.result(timeout=10)
+            finally:
+                release.set()
+        self.assertEqual(source.status()["files"], 1)
+        self.assertEqual(source.status()["reserved_uploads"], 0)
+        self.assertEqual(source.raw_bytes(replacement["id"])[1], payload)
+        self.assertEqual(source.status()["unique_blobs"], 1)
+
     def test_failed_blob_write_frees_reservation_and_temp(self):
         store = self.store()
         with patch("postmaster.file_store.os.link", side_effect=OSError("disk unavailable")):
