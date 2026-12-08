@@ -13,6 +13,9 @@ on:
       - 'src/postmaster/v10_core_standalone.py'
       - 'src/postmaster/v10_core_signed_plugin_recovery.py'
       - 'src/postmaster/v10_core_signed_candidate_review.py'
+      - 'src/postmaster/v10_core_signed_package_staging.py'
+      - 'src/postmaster/plugin_signed_package_journal_v10.py'
+      - 'tests/test_v10_native_signed_package_staging.py'
       - 'tests/test_v10_native_signed_candidate_review.py'
       - 'src/postmaster/plugin_signed_wasm_package_v10.py'
       - 'src/postmaster/plugin_durable_publisher_trust_v10.py'
@@ -78,7 +81,7 @@ jobs:
           docker run --rm --network none --read-only --entrypoint python postmaster-v10-native:ci -c             "import os,importlib.util; from pathlib import Path;              assert os.geteuid()==10001;              assert importlib.util.find_spec('postmaster.server') is None;              assert importlib.util.find_spec('postmaster.runtime') is None;              assert importlib.util.find_spec('postmaster.mail_bridge') is None;              assert Path('/app/scripts/v10_install_preflight.py').is_file();              print('actual native OSS v10 Core only, no old mail engine')"
       - name: Native no-network OCI contains host-only signed verifier, not Rust Runner or v9 code
         run: |
-          docker run --rm --network none --read-only --entrypoint python postmaster-v10-native:ci -c "from postmaster.v10_core_signed_candidate_review import NativeV10SignedCandidateReview; from postmaster.plugin_durable_publisher_trust_v10 import DurablePublisherTrustStore; from postmaster.plugin_signed_wasm_package_v10 import CoreSignedWasmPackageVerifier; from pathlib import Path; import importlib.util; assert NativeV10SignedCandidateReview and DurablePublisherTrustStore and CoreSignedWasmPackageVerifier; assert not Path('/usr/local/bin/postmaster-plugin-runner').exists(); assert importlib.util.find_spec('postmaster.runtime') is None; print('original Core signed inspection available; real Runner and v9 runtime absent')"
+          docker run --rm --network none --read-only --entrypoint python postmaster-v10-native:ci -c "from postmaster.v10_core_signed_candidate_review import NativeV10SignedCandidateReview; from postmaster.v10_core_signed_package_staging import NativeV10SignedPackageStaging; from postmaster.plugin_signed_package_journal_v10 import CoreSignedPackageJournal; from postmaster.plugin_durable_publisher_trust_v10 import DurablePublisherTrustStore; from postmaster.plugin_signed_wasm_package_v10 import CoreSignedWasmPackageVerifier; from pathlib import Path; import importlib.util; assert NativeV10SignedCandidateReview and NativeV10SignedPackageStaging and CoreSignedPackageJournal and DurablePublisherTrustStore and CoreSignedWasmPackageVerifier; assert not Path('/usr/local/bin/postmaster-plugin-runner').exists(); assert importlib.util.find_spec('postmaster.runtime') is None; print('original Core signed inspection available; real Runner and v9 runtime absent')"
       - name: Real original v9 stores + fresh startup through no-network Docker and MCP SDK
         run: |
           set -eu
