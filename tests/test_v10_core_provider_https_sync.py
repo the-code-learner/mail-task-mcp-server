@@ -229,6 +229,18 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
         )
 
     def commit(self,staged,generation=0,**host_kwargs):
+        # Fixture explicitly creates the independently pinned ZERO-source
+        # witness required by the real production admission contract.
+        # Subsequent original sources never acquire a fabricated pin.
+        if (
+            "external_head_file" not in host_kwargs
+            and self.bridge._source_journal.verify_by_host()["sources_verified"]==0
+        ):
+            if not hasattr(self,"_genesis_source_pin"):
+                self._genesis_source_pin=self.save_independent_source_head(
+                    "genesis-original-zero-source.json"
+                )
+            host_kwargs=self.current_external_head(*self._genesis_source_pin)
         return self.bridge.commit_by_host(
             staged,expected_suppression_generation=generation,
             authorized_operator="original-owner",
@@ -877,6 +889,39 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
             self.bridge._source_journal,file=path,
             expected_uid=os.geteuid(),pinned_sha256=pin
         )["current_heads"],1)
+
+    def test_external_zero_source_genesis_is_mandatory_even_on_first_sync(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        staged=self.stage()
+        # A true first acquisition cannot simply trust local 'empty':
+        # a fully rolled-back older installation would look identical.
+        with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+            self.bridge.commit_by_host(
+                staged,expected_suppression_generation=0,
+                authorized_operator="original-owner",operator_confirmed=True,
+            )
+        self.assert_no_evidence()
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],0)
+        genesis,genesis_sha=self.save_independent_source_head(
+            "explicit-empty-genesis.json"
+        )
+        self.assertEqual(verify_https_source_head(
+            self.bridge._source_journal,file=genesis,
+            expected_uid=os.geteuid(),pinned_sha256=genesis_sha
+        )["current_heads"],0)
+        self.serve()
+        allowed=self.commit(
+            self.stage(),**self.current_external_head(genesis,genesis_sha),
+        )
+        self.assertEqual(allowed["added_evidence_count"],3)
+        self.assertTrue(allowed["external_source_head_pinned"])
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
 
 
 if __name__=="__main__":
