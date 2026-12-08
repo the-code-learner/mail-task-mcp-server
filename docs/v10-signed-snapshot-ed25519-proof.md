@@ -75,7 +75,21 @@ and their original trust audit is intact. Already revoked older keys
 cannot be reconstructed from their SHA-256 ID alone; they require
 operator recovery of the original public key and original approval
 proof before a *new provenance-complete* signed snapshot can be
-declared. Existing earlier snapshots are not automatically deleted,
+declared. A previous native v10 private snapshot may predate the historical
+publisher-key table while still containing the original **currently
+approved** public key and its exact original trust event/revision.
+For this specific legacy format, the offline verifier reads the same
+CURRENT root **read-only**, verifies its exact original audit and full
+Ed25519 ZIP/WIT source, and preserves every byte. It does NOT create
+the historical schema in the original snapshot. A separate restored
+Core can safely backfill that old approved public key when first
+opening its own copy. Once the historical table already exists,
+**missing rows are never auto-repaired**; this is a tamper/error, not
+a license to remove the table to reactivate a revoked publisher.
+Previously revoked public keys whose bytes are genuinely no longer
+available still cannot be reconstructed from key IDs alone.
+
+Existing earlier snapshots are not automatically deleted,
 rewritten or used as runtime permission.
 
 ## Acceptance boundaries
