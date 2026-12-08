@@ -1,0 +1,294 @@
+"""Development-only v10 Core candidate supervisor with REAL subprocess acceptance.
+
+This is a stage/probe/stop boundary, NOT a deployment or ingress cutover
+controller. It never mutates v9, Portainer, a Docker volume, an existing Core
+process, a live endpoint or SMTP state. The trusted v10 host (never an MCP
+caller or plugin) must supply an independently authorized, digest-pinned
+executable and a private, disposable working directory.
+
+Every admitted child is STOPPED before this context manager returns, even
+after passing health. A production supervisor must separately prove signed
+OCI provenance, actual Core health, service fencing, candidate promotion and
+atomic rollback before any release or live migration can occur.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager, closing
+from dataclasses import dataclass
+import hashlib
+import os
+from pathlib import Path
+import re
+import select
+import secrets
+import signal
+import stat
+import subprocess
+import time
+from typing import Iterator, Mapping
+
+from .system_settings_restart_v10 import (
+    RestartAdmissionDenied, RestartTicketV10, SystemSettingsRestartGateV10,
+)
+
+_READY_FD="POSTMASTER_V10_CANDIDATE_READY_FD"
+_READY_NONCE="POSTMASTER_V10_CANDIDATE_READY_NONCE"
+_CANDIDATE_MARKER="POSTMASTER_V10_SYNTHETIC_CANDIDATE_ONLY"
+_RESERVED=frozenset({_READY_FD,_READY_NONCE,_CANDIDATE_MARKER})
+_DIGEST=re.compile(r"[a-f0-9]{64}\Z")
+_MAX_EXE_BYTES=512*1024*1024
+_MAX_READY_BYTES=256
+
+
+class CandidateLaunchDenied(RuntimeError):
+    """The candidate was not admitted, attested, or proved ready."""
+
+
+@dataclass(frozen=True)
+class CoreCandidateCommandV10:
+    """Trusted-host input; cannot be populated from model/HTTP/guest values."""
+    executable: Path
+    sha256: str
+    argv: tuple[str, ...]
+
+    def __post_init__(self):
+        if (
+            not isinstance(self.executable, Path)
+            or not self.executable.is_absolute()
+            or type(self.sha256) is not str
+            or not _DIGEST.fullmatch(self.sha256)
+            or type(self.argv) is not tuple
+            or len(self.argv) > 24
+            or any(
+                type(arg) is not str or len(arg.encode("utf-8")) > 8192
+                or "\x00" in arg or "\r" in arg or "\n" in arg
+                for arg in self.argv
+            )
+            or sum(len(s.encode("utf-8")) for s in self.argv) > 32768
+        ):
+            raise CandidateLaunchDenied("invalid pinned candidate command")
+
+
+@dataclass(frozen=True)
+class StagedCoreCandidateV10:
+    """In-process evidence only: no promise of deployment or service routing."""
+    pid: int
+    executable_sha256: str
+    settings_revision: int
+    ready: bool
+    synthetic_only: bool = True
+
+
+def _open_verified_executable(candidate: CoreCandidateCommandV10) -> int:
+    path=candidate.executable
+    try:
+        # A symlinked path or a symlinked ancestor is not a trusted file.
+        if path.is_symlink() or path.resolve(strict=True) != path:
+            raise CandidateLaunchDenied("candidate executable path is not pinned")
+        flags=os.O_RDONLY | getattr(os,"O_CLOEXEC",0) | getattr(os,"O_NOFOLLOW",0)
+        fd=os.open(str(path), flags)
+        try:
+            before=os.fstat(fd)
+            if (
+                not stat.S_ISREG(before.st_mode)
+                or before.st_size <= 0 or before.st_size > _MAX_EXE_BYTES
+                or not before.st_mode & stat.S_IXUSR
+                or before.st_mode & (stat.S_IWGRP|stat.S_IWOTH)
+            ):
+                raise CandidateLaunchDenied("candidate executable is not immutable")
+            dig=hashlib.sha256()
+            while chunk:=os.read(fd,1024*1024):
+                dig.update(chunk)
+            after=os.fstat(fd)
+            if (
+                (before.st_dev,before.st_ino,before.st_size,
+                 before.st_mtime_ns,before.st_ctime_ns)
+                != (after.st_dev,after.st_ino,after.st_size,
+                    after.st_mtime_ns,after.st_ctime_ns)
+                or not secrets.compare_digest(dig.hexdigest(),candidate.sha256)
+            ):
+                raise CandidateLaunchDenied("candidate executable digest mismatch")
+            os.lseek(fd,0,os.SEEK_SET)
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+    except (OSError,ValueError) as exc:
+        raise CandidateLaunchDenied("candidate executable could not be verified") from exc
+
+
+def _private_workdir(root: Path) -> str:
+    if not isinstance(root,Path) or not root.is_absolute():
+        raise CandidateLaunchDenied("private candidate directory required")
+    try:
+        if root.resolve(strict=True)!=root or root.is_symlink():
+            raise CandidateLaunchDenied("candidate workdir must be nonlinked")
+        info=root.stat()
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & (stat.S_IWGRP|stat.S_IWOTH)
+        ):
+            raise CandidateLaunchDenied("candidate workdir must be private")
+        # Strong no-accidental-live-deployment guard; actual container health
+        # and volume checks belong to the separate production acceptance.
+        normalized=root.as_posix()
+        if normalized in {"/","/data","/tmp","/var","/home","/srv"}:
+            raise CandidateLaunchDenied("candidate workdir not isolated")
+        return normalized
+    except OSError as exc:
+        raise CandidateLaunchDenied("candidate directory unavailable") from exc
+
+
+def _stop_process_group(process: subprocess.Popen) -> None:
+    """Stop only a child-created process session; never signal an existing Core."""
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid,signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid,signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired as exc:
+            raise CandidateLaunchDenied("candidate group did not terminate") from exc
+
+
+def _await_private_ready(
+    process: subprocess.Popen, ready_read_fd: int, nonce: str, *, timeout: float,
+) -> None:
+    # Private inherited pipe capability. The original signed Core must report
+    # READY in its own child process; stdout, HTTP and model arguments do not
+    # qualify. No remote health endpoint can be redirected or spoofed.
+    expected=("POSTMASTER_V10_READY:"+nonce+"\n").encode("ascii")
+    deadline=time.monotonic()+timeout
+    buffer=bytearray()
+    while True:
+        if process.poll() is not None:
+            raise CandidateLaunchDenied("candidate exited before ready")
+        remaining=deadline-time.monotonic()
+        if remaining <= 0:
+            raise CandidateLaunchDenied("candidate did not prove ready")
+        try:
+            readable,_,_=select.select([ready_read_fd],[],[],min(remaining,0.2))
+            if not readable:
+                continue
+            piece=os.read(ready_read_fd,_MAX_READY_BYTES+1-len(buffer))
+        except (OSError,ValueError) as exc:
+            raise CandidateLaunchDenied("candidate readiness pipe unavailable") from exc
+        if not piece:
+            raise CandidateLaunchDenied("candidate closed readiness pipe")
+        buffer.extend(piece)
+        if len(buffer)>_MAX_READY_BYTES:
+            raise CandidateLaunchDenied("candidate readiness message oversized")
+        if b"\n" in buffer:
+            if bytes(buffer)!=expected:
+                raise CandidateLaunchDenied("candidate readiness proof invalid")
+            if process.poll() is not None:
+                raise CandidateLaunchDenied("candidate exited after readiness")
+            return
+
+
+class LocalCoreCandidateSupervisorV10:
+    """Real side-by-side synthetic candidate spawn with rollback-by-stop only.
+
+    Hard-gated to an explicit development-only Core host. There is NO method
+    here to promote or connect the candidate to production traffic.
+    """
+
+    def __init__(
+        self, *, restart_gate: SystemSettingsRestartGateV10,
+        private_synthetic_workdir: Path,
+        explicit_development_opt_in: bool = False,
+    ) -> None:
+        if (
+            not isinstance(restart_gate,SystemSettingsRestartGateV10)
+            or explicit_development_opt_in is not True
+        ):
+            raise CandidateLaunchDenied("isolated v10 candidate opt-in required")
+        self._gate=restart_gate
+        self._workdir=_private_workdir(private_synthetic_workdir)
+
+    @contextmanager
+    def stage_and_probe(
+        self, *, ticket: RestartTicketV10,
+        trusted_base_environment: Mapping[str,str],
+        candidate: CoreCandidateCommandV10,
+        authorized_by_host: bool=False,
+        ready_timeout_seconds: float=4.0,
+    ) -> Iterator[StagedCoreCandidateV10]:
+        if (
+            authorized_by_host is not True
+            or not isinstance(candidate,CoreCandidateCommandV10)
+            or type(ready_timeout_seconds) not in {float,int}
+            or not 0.1 <= ready_timeout_seconds <= 30.0
+        ):
+            raise CandidateLaunchDenied("trusted Core staging authorization required")
+        executable_fd=None
+        ready_read_fd=None
+        ready_write_fd=None
+        process=None
+        try:
+            # Executable verification occurs before admission. Re-check the
+            # actual fd immediately before spawn rather than a path lookup.
+            executable_fd=_open_verified_executable(candidate)
+            ready_read_fd,ready_write_fd=os.pipe()
+            nonce=secrets.token_hex(24)
+            with self._gate.admit(
+                ticket,trusted_base_environment,authorized_by_host=True,
+            ) as child:
+                if any(key in child for key in _RESERVED):
+                    raise CandidateLaunchDenied("candidate private readiness keys preoccupied")
+                env=dict(child)
+                env[_READY_FD]=str(ready_write_fd)
+                env[_READY_NONCE]=nonce
+                env[_CANDIDATE_MARKER]="1"
+                try:
+                    process=subprocess.Popen(
+                        [str(candidate.executable),*candidate.argv],
+                        executable=f"/proc/self/fd/{executable_fd}",
+                        cwd=self._workdir,env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        pass_fds=(executable_fd,ready_write_fd),
+                        close_fds=True,start_new_session=True,
+                    )
+                except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                    raise CandidateLaunchDenied("candidate spawn failed") from exc
+                # Only a successfully spawned candidate consumes the settings
+                # nonce; original settings writes stay locked only until here.
+            os.close(ready_write_fd)
+            ready_write_fd=None
+            _await_private_ready(
+                process,ready_read_fd,nonce,timeout=float(ready_timeout_seconds),
+            )
+            if process.poll() is not None:
+                raise CandidateLaunchDenied("candidate did not remain alive")
+            yield StagedCoreCandidateV10(
+                process.pid,candidate.sha256,ticket.revision,True,
+            )
+        finally:
+            # No promotion path: successful and failed candidates both stop.
+            # No v9 process, external group, volume or ingress is touched.
+            try:
+                if process is not None:
+                    _stop_process_group(process)
+            finally:
+                for fd in (ready_read_fd,ready_write_fd,executable_fd):
+                    if fd is not None:
+                        with closing(os.fdopen(fd,"rb",closefd=True)):
+                            pass
+
+
+__all__=[
+    "CandidateLaunchDenied","CoreCandidateCommandV10",
+    "StagedCoreCandidateV10","LocalCoreCandidateSupervisorV10",
+]
