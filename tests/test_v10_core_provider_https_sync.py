@@ -20,7 +20,7 @@ from unittest import mock
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"src"),str(ROOT/"scripts"),str(ROOT/"tests")]
 
-from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
+from postmaster.plugin_authority_ledger_v10 import AuthorityDenied
 from postmaster.plugin_core_egress_credentials_v10 import CoreBearerCredentialVault
 from postmaster.plugin_core_egress_policy_v10 import (
     CoreHttpsDestination,CoreEgressPolicyPlanner,EgressDenied,
@@ -395,6 +395,31 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
         with self.assertRaises(NativeV10ProviderHttpsSyncDenied):
             self.commit(stage)
         self.assertEqual(self.bridge._staged,{})
+        self.assertFalse(self.old.core().status()["mail_send_enabled"])
+
+    def test_revoke_after_host_precheck_but_before_sql_begin_is_fenced_inside_transaction(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        staged=self.stage()
+        original=self.core.suppression_registry.append_provider_export_by_host
+        def interleaved_revocation(*args,**kwargs):
+            # Simulate another local trusted host revoking the ORIGINAL
+            # actor session immediately after the bridge's outer grant
+            # checks but before its private opt-out BEGIN IMMEDIATE.
+            self.core.authority.revoke_session_by_host(
+                self.session,authorized_actor="original-owner",
+                user_confirmed=True,
+            )
+            return original(*args,**kwargs)
+        with mock.patch.object(
+            self.core.suppression_registry,
+            "append_provider_export_by_host",
+            side_effect=interleaved_revocation,
+        ):
+            with self.assertRaises(AuthorityDenied):
+                self.commit(staged)
+        self.assert_no_evidence()
         self.assertFalse(self.old.core().status()["mail_send_enabled"])
 
     def test_credentials_cannot_rotate_between_stage_and_commit(self):
