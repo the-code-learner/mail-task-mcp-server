@@ -251,6 +251,39 @@ class SystemSettingsV10:
             ))
         ]}
 
+    def restart_overrides(self) -> dict[str, str]:
+        """Safe source for the future native v10 Core restart orchestrator.
+
+        Never mutates os.environ, never includes secrets, bootstrap identity,
+        plugin namespace, or hot settings. The trusted v10 supervisor may pass
+        this immutable snapshot to the new Core subprocess when restarting.
+        """
+        with self._conn() as db:
+            rows = db.execute(
+                "SELECT key,value FROM system_setting_overrides ORDER BY key"
+            ).fetchall()
+        staged: dict[str, str] = {}
+        for row in rows:
+            key = str(row["key"])
+            spec = CORE_SETTINGS.get(key)
+            if (spec is None or spec.mode != "restart" or spec.secret
+                    or self.specs.get(key) != spec):
+                continue
+            staged[key] = _normalize(spec, row["value"])
+        return staged
+
+    def startup_environment(self, environment: Mapping[str, str]) -> dict[str, str]:
+        """Return a NEW copy for an explicitly authorized v10 Core child.
+
+        No in-process mutation; caller must use it during controlled startup
+        before consumer imports. Hot File Store settings use direct registry
+        reads instead. A bad persisted override aborts startup rather than
+        silently applying a partial or unsafe environment.
+        """
+        candidate = dict(environment)
+        candidate.update(self.restart_overrides())
+        return candidate
+
     def update(self, changes: Mapping[str, Any], *, actor: str,
                expected_revision: int, reviewed: bool = False) -> int:
         actor = str(actor or "").strip()
