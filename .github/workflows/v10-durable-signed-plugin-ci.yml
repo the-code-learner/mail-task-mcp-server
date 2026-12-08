@@ -6,6 +6,10 @@ on:
       - 'src/postmaster/plugin_durable_publisher_trust_v10.py'
       - 'src/postmaster/plugin_signed_package_journal_v10.py'
       - 'src/postmaster/plugin_durable_signed_installer_v10.py'
+      - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
+      - 'src/postmaster/plugin_runner_multiservice_ipc_v10.py'
+      - 'src/postmaster/plugin_runner_flex_ipc_v10.py'
+      - 'tests/test_v10_signed_runner_live_lease.py'
       - 'tests/test_v10_durable_signed_plugin_lifecycle.py'
       - '.github/workflows/v10-durable-signed-plugin-ci.yml'
   workflow_dispatch:
@@ -56,6 +60,8 @@ jobs:
               assert "plugin_durable_signed_installer_v10" not in live
           print("Persistent host-only SQLite trust and signed package journal, no v9 activation")
           PY
+      - name: Revoked original Core Rust WIT session cannot leak after service callback
+        run: python -m unittest discover -s tests -p 'test_v10_signed_runner_live_lease.py' -v
       - name: Verify SQLite trust, crash/restart gates, actor approval and cross-process revoke
         run: python -m unittest discover -s tests -p 'test_v10_durable_signed_plugin_lifecycle.py' -v
       - name: Compile signed-component Wasmtime Runner
