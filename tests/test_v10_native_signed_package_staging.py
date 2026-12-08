@@ -65,9 +65,10 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
             principal_id=self.caller.principal_id,
         )
         self.core=NativeV10Core(settings=self.settings)
-        trusted=self.root/"separate-private-publisher-roots"
-        trusted.mkdir(mode=0o700)
-        self.trust_file=trusted/"public-trust.sqlite"
+        # Original durable public signer approval must travel in the SAME
+        # Core-private copy-first snapshot as original signed ZIP bytes.
+        trusted=security
+        self.trust_file=trusted/"publisher-trust.sqlite"
         self.trust=DurablePublisherTrustStore(self.trust_file)
         self.private=Ed25519PrivateKey.generate()
         self.pub=self.private.public_key().public_bytes(
@@ -330,16 +331,9 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
         # The durable public publisher root must live inside the original
         # Core's private snapshot scope to avoid losing the trust revision
         # when moving from one nonroot v10 host volume to another.
-        bundled_trust=DurablePublisherTrustStore(
-            self.db.parent/"publisher-trust.sqlite",
+        verifier=CoreSignedWasmPackageVerifier(
+            trust=DurablePublisherTrustStore(self.trust_file),
         )
-        bundled_trust.trust_by_host(
-            publisher_id=PUBLISHER,public_key=self.pub,
-            allowed_plugins=(PLUGIN,),
-            authorized_actor=self.caller.principal_id,
-            user_confirmed=True,
-        )
-        verifier=CoreSignedWasmPackageVerifier(trust=bundled_trust)
         self.stage(verifier=verifier)
         source_rows=self.db_rows()
         backup=self.root/"private-original-core-signed-backup"
