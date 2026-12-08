@@ -480,3 +480,38 @@ parity. Only D1 `GPU_PROOF_VERIFIED` warrants hardware PASS; Kaggle
   removes this one source-specific obstruction; provider submission and
   actual PyTorch CUDA proof must be checked separately.
 - [CORTEX physical CUDA Tiny source/experiment dossier](https://github.com/the-code-learner/CORTEX/blob/research/t4x2-original-cuda-preflight-lazy-20261208/docs/CORTEX_TWO_REAL_T4_NEURAL_MTP_SOURCE_GATE_20261208.md)
+
+## 2026-12-08 — live Worker v75: read-only Kaggle T4 proof under null provider status
+
+Deployed Cloudflare Worker **v75** at **100%**: version
+`5ad20a4a-94c5-4567-bdc3-e0ada090549d`, deployment
+`8932057e-d0ba-420d-bc22-eb69bb3525d4`. Its complete **10
+original JavaScript modules** were uploaded via Cloudflare API, not
+GitHub Actions. Cloudflare independently confirmed **22/22 preserved
+bindings**, existing `KaggleAlarmClock` SQLite DO, the full original
+GitHub App / Modal / Kaggle connections, and **legacy 6-hour
+`KAGGLE_AUTORUN_ENABLED=0`**. Global GPU budget remains 108000s,
+legacy reserved buffer 0.
+
+The Kaggle session-status endpoint has returned **JSON null**, recorded
+as `MISSING_STATUS_KEYS_` with provider phase `UNKNOWN`, for source
+job `cortex-t4x2-nccl-4e3b95795a5c`. Do **not** call this error,
+provider running, provider complete, or CUDA pass; it is an
+*unresolved provider status* while the notebook source submission has
+a durable Kaggle receipt. Worker v74 introduced a **read-only proof
+fallback** for the approved original public-code `t4` runner: if
+status remains unknown after five minutes, the collector can inspect
+only the two specific Kaggle result filenames and accepts proof solely
+when both SHA256 digests, exact 40hex CORTEX source, genuine two T4
+NCCL ranks, original MTP/free FIM and strict native optimizer cold
+resume pass. A validated GPU receipt can atomically mark the job
+complete even when provider status is absent. Worker v75 additionally
+polls active original T4 source jobs once per minute with a
+**45-minute source-age cap**, rather than waiting five minutes each
+iteration; this does not launch a new notebook or reserve more GPU.
+
+Never bypass GPU evidence checks by assuming `SUBMITTED` or
+a missing session status means completion, and never retry or
+reissue the same possibly-submitted source job. The historical CPU
+`2faee0714feb` 50-case source is independently `CPU_PROOF_VERIFIED`
+but is not the final physical GPU proof.
