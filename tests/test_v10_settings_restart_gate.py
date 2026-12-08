@@ -1,5 +1,7 @@
 """Disposable SQLite restart acceptance. No server, network or process launch."""
 from dataclasses import replace
+from contextlib import closing
+import sys
 import os
 from pathlib import Path
 import sqlite3
@@ -8,6 +10,9 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from v10_settings_preflight import V10SettingsAuditDenied, audit_settings_database
 
 from postmaster.system_settings_restart_v10 import (
     RestartAdmissionDenied, SystemSettingsRestartGateV10,
@@ -187,6 +192,53 @@ class RestartGateTests(unittest.TestCase):
         self.assertTrue(finished.is_set())
         self.assertFalse(errors)
         self.assertEqual(self.registry.revision(), 1)
+
+
+    def _frozen_admission_copy(self):
+        target = Path(self.path).parent / "frozen"
+        target.mkdir(exist_ok=True)
+        copy = target / "settings.db"
+        with closing(sqlite3.connect(self.path)) as src:
+            with closing(sqlite3.connect(copy)) as dst:
+                src.backup(dst)
+        return target, copy
+
+    def test_offline_migration_verifies_original_restart_admissions(self):
+        self.registry.update(
+            {"SCHEDULER_POLL_SECONDS": "26"}, actor="admin", expected_revision=0
+        )
+        ticket = self.gate.prepare(self.base)
+        with self.gate.admit(ticket, self.base, authorized_by_host=True):
+            pass
+        frozen, db_path = self._frozen_admission_copy()
+        verified = audit_settings_database(frozen, settings_db_path=db_path)
+        self.assertEqual(verified["system_settings_restart_admissions_verified"], 1)
+        self.assertEqual(verified["system_settings_revision"], 1)
+        with sqlite3.connect(db_path) as db:
+            db.execute("UPDATE system_setting_restart_admissions SET settings_revision=99")
+        with self.assertRaises(V10SettingsAuditDenied):
+            audit_settings_database(frozen, settings_db_path=db_path)
+
+    def test_offline_migration_rejects_bad_nonce_and_downgraded_schema(self):
+        ticket = self.gate.prepare(self.base)
+        with self.gate.admit(ticket, self.base, authorized_by_host=True):
+            pass
+        frozen, db_path = self._frozen_admission_copy()
+        with sqlite3.connect(db_path) as db:
+            db.execute(
+                "UPDATE system_setting_restart_admissions SET nonce_sha256='bad'"
+            )
+        with self.assertRaises(V10SettingsAuditDenied):
+            audit_settings_database(frozen, settings_db_path=db_path)
+        with sqlite3.connect(db_path) as db:
+            db.execute("DROP TABLE system_setting_restart_admissions")
+            db.execute(
+                "CREATE TABLE system_setting_restart_admissions ("
+                "nonce_sha256 TEXT, instance_id TEXT NOT NULL,"
+                "settings_revision INTEGER NOT NULL, admitted_at INTEGER NOT NULL)"
+            )
+        with self.assertRaises(V10SettingsAuditDenied):
+            audit_settings_database(frozen, settings_db_path=db_path)
 
 
 if __name__ == "__main__":
