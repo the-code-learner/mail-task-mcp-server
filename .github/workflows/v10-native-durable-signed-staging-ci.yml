@@ -1,0 +1,100 @@
+name: v10 native original Core durable signed ZIP staging and restart quarantine (no Runner)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/v10_core_signed_package_staging.py'
+      - 'src/postmaster/v10_core_standalone.py'
+      - 'src/postmaster/v10_core_signed_plugin_recovery.py'
+      - 'src/postmaster/plugin_signed_package_journal_v10.py'
+      - 'scripts/v10_native_core_private_recovery.py'
+      - 'src/postmaster/plugin_durable_publisher_trust_v10.py'
+      - 'tests/test_v10_native_signed_package_staging.py'
+      - 'tests/test_v10_durable_signed_plugin_lifecycle.py'
+      - 'docker/Dockerfile.v10.native.dev'
+      - '.github/workflows/v10-native-durable-signed-staging-ci.yml'
+      - 'docs/v10-native-durable-signed-staging.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-native-durable-staging-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  original-core-durable-inert-signed-stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Native Core SDK, original Ed25519 verification, no real mail deps
+        run: python -m pip install 'mcp>=2,<3' 'cryptography>=45,<51' 'croniter>=6,<8'
+
+      - name: Verify native staging is host-only, without Runner imports or exposed MCP handlers
+        run: |
+          python -m py_compile src/postmaster/v10_core_signed_package_staging.py src/postmaster/v10_core_signed_plugin_recovery.py src/postmaster/v10_core_standalone.py tests/test_v10_native_signed_package_staging.py
+          python - <<'PY'
+          from pathlib import Path
+          native=Path('src/postmaster/v10_core_standalone.py').read_text()
+          stage=Path('src/postmaster/v10_core_signed_package_staging.py').read_text()
+          boot=Path('src/postmaster/v10_core_signed_plugin_recovery.py').read_text()
+          image=Path('docker/Dockerfile.v10.native.dev').read_text()
+          assert 'self.signed_package_staging.stage_by_host(' in native
+          assert 'self.signed_package_staging.reinspect_staged_by_host(' in native
+          assert 'self.signed_package_staging.abandon_staged_by_host(' in native
+          assert 'CoreSignedPackageJournal' in stage
+          assert 'journal.stage_by_host(' in stage
+          assert 'journal.fail_stage_by_host(' in stage
+          assert 'hashlib.sha256(raw).hexdigest()!=candidate["package_sha256"]' in boot
+          assert 'audit["event"]' in boot
+          snapshot=Path('scripts/v10_native_core_private_recovery.py').read_text()
+          assert 'def _verify_original_signed_package_backup(' in snapshot
+          assert '_verify_original_signed_package_backup(db,tables)' in snapshot
+          assert 'hashlib.sha256(packed[0]).hexdigest()!=package_sha' in snapshot
+          assert 'orphan signed package event' in snapshot
+          assert '_can_invoke(caller:TrustedCaller,entry:ToolEntry)' in native
+          assert 'return False' in native.split('def _can_invoke(',1)[1].split('def _deny_execution(',1)[0]
+          for disallowed in ('subprocess.Popen','CoreSignedExternalRunnerLauncher',
+                             'start_new_session','activate_installation_by_host',
+                             'grant_by_host','smtplib','SMTP_SSL'):
+              assert disallowed not in stage,disallowed
+          for package in ('v10_core_signed_package_staging.py',
+                          'plugin_signed_package_journal_v10.py'):
+              assert 'COPY src/postmaster/'+package in image,package
+          assert 'COPY plugin-runner/' not in image
+          assert 'COPY src/postmaster/runtime.py' not in image
+          print('The original Core native signed journal cannot execute, activate or grant.')
+          PY
+      - name: Real private native Core signed stage, reboot, copy-restore, pinned trust, tamper, revoke/retrust, CAS and tenant collision
+        run: python -m unittest discover -s tests -p 'test_v10_native_signed_package_staging.py' -v
+
+      - name: Original host signed preview and published native Core MCP remain unchanged
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_native_signed_candidate_review.py' -v
+          python -m unittest discover -s tests -p 'test_v10_native_signed_plugin_recovery.py' -v
+          python -m unittest discover -s tests -p 'test_v10_native_core_stdio_boot.py' -v
+
+      - name: Original durable signer and signed package journal stages still require activation
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_durable_signed_plugin_lifecycle.py' -v
+
+      - name: Read-only CI cannot publish, deploy, edit v9 or install signed ZIP by MCP
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          workflow=Path('.github/workflows/v10-native-durable-signed-staging-ci.yml').read_text()
+          assert 'contents: read' in workflow
+          for command in ('gh release '+'create','docker '+'push',
+                          'kubectl '+'apply','git '+'push origin'):
+              assert command not in workflow
+          print('Only inert signed candidate staging under the test Core private broker.')
+          PY

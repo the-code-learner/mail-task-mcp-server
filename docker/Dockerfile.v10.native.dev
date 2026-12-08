@@ -32,6 +32,8 @@ COPY src/postmaster/plugin_v9_compact_tools_v10.py /app/src/postmaster/
 COPY src/postmaster/v10_core_migrated_read.py /app/src/postmaster/
 COPY src/postmaster/v10_core_signed_plugin_recovery.py /app/src/postmaster/
 COPY src/postmaster/v10_core_signed_candidate_review.py /app/src/postmaster/
+COPY src/postmaster/v10_core_signed_package_staging.py /app/src/postmaster/
+COPY src/postmaster/plugin_signed_package_journal_v10.py /app/src/postmaster/
 COPY src/postmaster/plugin_signed_wasm_package_v10.py /app/src/postmaster/
 COPY src/postmaster/plugin_durable_publisher_trust_v10.py /app/src/postmaster/
 COPY src/postmaster/plugin_core_wit_import_catalog_v10.py /app/src/postmaster/

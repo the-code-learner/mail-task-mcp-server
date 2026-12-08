@@ -153,8 +153,11 @@ class CoreSignedPackageJournal:
             try:
                 db.execute("BEGIN IMMEDIATE")
                 occupied = db.execute(
-                    "SELECT 1 FROM v10_signed_packages WHERE tenant_id=? AND installation_id=?",
-                    (tenant_id,installation_id),
+                    # Authority installation IDs are Core-global, NOT tenant-local.
+                    # Prevent a pending signed archive in another project from
+                    # reserving the same future original installation identity.
+                    "SELECT 1 FROM v10_signed_packages WHERE installation_id=?",
+                    (installation_id,),
                 ).fetchone()
                 authority_existing = db.execute(
                     "SELECT 1 FROM v10_plugin_installations WHERE installation_id=?",

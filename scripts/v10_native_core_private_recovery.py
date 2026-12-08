@@ -852,6 +852,145 @@ def _exact_fingerprint(root:Path)->tuple:
     )
 
 
+def _verify_original_signed_package_backup(
+    db:sqlite3.Connection,tables:set[str],
+)->int:
+    """Independent stopped-Core archive SHA/audit proof across ALL projects.
+
+    The native Core can read one current tenant; a full private Core backup
+    must preserve and verify EVERY tenant. This offline reader deliberately
+    imports neither the signed installer nor any private publisher key,
+    WIT/Runner/SMTP code. It proves stored SHA+SQL lifecycle consistency,
+    NOT that a publisher is currently trusted or kernel admitted.
+    """
+    required={"v10_signed_packages","v10_signed_package_audit"}
+    found=required & tables
+    if not found:
+        return 0
+    if found!=required:
+        raise NativeV10PrivateBackupDenied(
+            "original Core signed package archive schema incomplete"
+        )
+    rows=db.execute(
+        """SELECT tenant_id,installation_id,plugin_id,artifact_sha256,
+                  package_sha256,LENGTH(package_bytes),
+                  generation,revision,status
+           FROM v10_signed_packages ORDER BY tenant_id,installation_id
+           LIMIT 4097"""
+    ).fetchall()
+    # The original native boot enforces 64 per tenant and an 8 MiB limit
+    # per ZIP. Unlike native MCP this offline snapshot covers EVERY project.
+    if len(rows)>4096:
+        raise NativeV10PrivateBackupDenied(
+            "signed package archive exceeds bounded offline backup scope"
+        )
+    per_tenant={}
+    globally_reserved=set()
+    for (
+        tenant,installation,plugin,artifact_sha,package_sha,package_length,
+        generation,revision,status,
+    ) in rows:
+        per_tenant[tenant]=per_tenant.get(tenant,0)+1
+        if (
+            not isinstance(tenant,str) or not tenant
+            or per_tenant[tenant]>64
+            or not isinstance(installation,str) or not installation
+            or installation in globally_reserved
+            or not isinstance(plugin,str) or not plugin
+            or not isinstance(artifact_sha,str) or len(artifact_sha)!=64
+            or not isinstance(package_sha,str) or len(package_sha)!=64
+            or type(package_length) is not int
+            or not 1<=package_length<=8*1024*1024
+            or type(generation) is not int or generation<=0
+            or type(revision) is not int or revision<=0
+            or status not in ("staged","failed","active","disabled")
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "original signed package state cannot be losslessly preserved"
+            )
+        globally_reserved.add(installation)
+        packed=db.execute(
+            """SELECT package_bytes FROM v10_signed_packages
+               WHERE tenant_id=? AND installation_id=?""",
+            (tenant,installation),
+        ).fetchone()
+        if (
+            packed is None or type(packed[0]) is not bytes
+            or len(packed[0])!=package_length
+            or hashlib.sha256(packed[0]).hexdigest()!=package_sha
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "signed Core private package archive SHA proof unavailable"
+            )
+        audit=db.execute(
+            """SELECT tenant_id,installation_id,plugin_id,
+                      artifact_sha256,package_sha256,generation,event
+               FROM v10_signed_package_audit
+               WHERE tenant_id=? AND installation_id=?
+               ORDER BY id DESC LIMIT 1""",
+            (tenant,installation),
+        ).fetchone()
+        if (
+            audit is None or audit[:6] != (
+                tenant,installation,plugin,artifact_sha,package_sha,generation,
+            )
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "signed Core private package original audit missing or mismatched"
+            )
+        event=audit[6]
+        identity=db.execute(
+            """SELECT tenant_id,plugin_id,artifact_sha256,generation,enabled
+               FROM v10_plugin_installations
+               WHERE installation_id=?""",
+            (installation,),
+        ).fetchone()
+        if status=="staged":
+            if (
+                event!="stage" or generation!=1 or revision!=1
+                or identity is not None
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "staged signed Core package cannot be preactivated"
+                )
+        elif status=="failed":
+            if event!="failed" or (identity is not None and identity[4]==1):
+                raise NativeV10PrivateBackupDenied(
+                    "failed signed Core package retains active installation"
+                )
+        elif status=="active":
+            if (
+                event!="promote" or identity!=(
+                    tenant,plugin,artifact_sha,generation,1,
+                )
+            ):
+                raise NativeV10PrivateBackupDenied(
+                    "active package missing exact original Core installation"
+                )
+        elif (
+            event!="worker_failed"
+            or identity is not None and identity[4]==1
+        ):
+            raise NativeV10PrivateBackupDenied(
+                "disabled package cannot retain enabled Core installation"
+            )
+    # If the package row vanished while its original audit remained,
+    # neither a restored file nor a new manifest may falsely attest
+    # that the signed history is complete.
+    orphan=db.execute(
+        """SELECT 1 FROM v10_signed_package_audit a
+           LEFT JOIN v10_signed_packages p
+             ON p.tenant_id=a.tenant_id
+            AND p.installation_id=a.installation_id
+           WHERE p.installation_id IS NULL LIMIT 1"""
+    ).fetchone()
+    if orphan is not None:
+        raise NativeV10PrivateBackupDenied(
+            "orphan signed package event cannot be omitted from private recovery"
+        )
+    return len(rows)
+
+
 def _complete_native_state(root:Path)->dict:
     _owned_private_dir(root)
     try:
@@ -899,6 +1038,10 @@ def _complete_native_state(root:Path)->dict:
                 raise NativeV10PrivateBackupDenied(
                     "native Core Broker security schema missing"
                 )
+            # Verify the *entire* original signed package journal in the
+            # private copy before declaring an offline snapshot usable.
+            # A staged plugin is never approval or execution authority.
+            _verify_original_signed_package_backup(db,tables)
             records=[]
             if "v10_core_mail_drafts" in tables:
                 records=db.execute(
