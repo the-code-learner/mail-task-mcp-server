@@ -139,6 +139,14 @@ class CoreDurableSignedWasmInstaller:
                     self.journal.load_active_verified_by_host(
                         tenant_id=tenant_id,installation_id=installation_id,
                     )
+                    # Explicit reboot does NOT restore old process leases.
+                    # Only this newly created original-Core Rust child may
+                    # receive WIT data after exact fresh Ed25519+SQL+catalog
+                    # revalidation; never inherit a dead session's client.
+                    runner.bind_original_core_authority_by_host(
+                        catalog=self.installer._catalog,contract=snap,
+                        verifier=self.installer._verifier,verified=verified,
+                    )
                 except BaseException:
                     self.installer._catalog.retire_by_host(
                         tenant_id=tenant_id,artifact=verified.artifact,

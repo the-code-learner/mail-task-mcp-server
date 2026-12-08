@@ -8,6 +8,10 @@ on:
       - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
       - 'src/postmaster/plugin_core_wit_import_catalog_v10.py'
       - 'tests/test_v10_signed_external_wasm_installer.py'
+      - 'src/postmaster/plugin_runner_multiservice_ipc_v10.py'
+      - 'src/postmaster/plugin_runner_flex_ipc_v10.py'
+      - 'src/postmaster/plugin_durable_signed_installer_v10.py'
+      - 'tests/test_v10_signed_runner_live_lease.py'
       - '.github/workflows/v10-signed-external-wasm-ci.yml'
   workflow_dispatch:
 
@@ -59,6 +63,10 @@ jobs:
               assert "plugin_signed_wasm_installer_v10" not in runtime
           print("Signed WASM verifier isolated, no live MCP activation or private keys")
           PY
+      - name: Original host signed-WIT live process lease and mid-read revoke cannot leak scalar
+        run: |
+          python -m py_compile src/postmaster/plugin_runner_multiservice_ipc_v10.py src/postmaster/plugin_runner_flex_ipc_v10.py src/postmaster/plugin_durable_signed_installer_v10.py tests/test_v10_signed_runner_live_lease.py
+          python -m unittest discover -s tests -p 'test_v10_signed_runner_live_lease.py' -v
       - name: Security test generated ephemeral Ed25519 signatures without Rust
         run: python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
       - name: Rust test Wasmtime load and explicit WIT ABI validation of external bytes

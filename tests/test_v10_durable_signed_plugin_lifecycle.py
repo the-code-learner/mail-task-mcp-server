@@ -361,8 +361,25 @@ class RealDurableSignedInstallerTests(PublisherFixture, unittest.IsolatedAsyncio
         self.install()
         self.approve("list_full")
         self.approve("priority_view")
+        # Keep the original IPC handle while its real Rust worker is
+        # alive. This fixture has a deliberately bounded 1-request
+        # Runner, so the worker may exit right AFTER evaluate().
+        stale=self.installed.runner.client()
+        old_session=self.installed.runner
         self.assertEqual((await self.evaluate()).proposed_scalar,134)
-        self.installed.runner.stop()
+        old_session.stop()
+        self.assertTrue(self.installed.runner._revoked.is_set())
+        with self.assertRaises(SurfaceDenied):
+            stale.invoke_versioned(
+                self.installed.artifact,
+                runner_generation=self.installed.generation,
+                invocation_id="c"*32,
+                abi=self.installed.contract.manifest.abi,
+                manifest_sha256=self.installed.contract.digest,
+                read_slot=lambda slot:self.fail(
+                    "pre-reboot signed Core IPC lease leaked scalar",
+                ),
+            )
         # Emulate fresh Core process objects: new SQLite-derived authority,
         # trust, service catalog and host-only WIT implementation. No grants
         # are renewed, reissued or implicitly invented on restart.
@@ -405,6 +422,18 @@ class RealDurableSignedInstallerTests(PublisherFixture, unittest.IsolatedAsyncio
             actor="alice",user_confirmed=True,
         )
         self.installed=restarted
+        self.assertIs(
+            restarted.runner._authorization_catalog,self.adapter.catalog,
+        )
+        self.assertIs(
+            restarted.runner._authorization_contract,restarted.contract,
+        )
+        self.assertIsNot(restarted.runner,old_session)
+        self.assertTrue(old_session._revoked.is_set())
+        self.assertFalse(restarted.runner._revoked.is_set())
+        # PID numeric reuse is legal on Linux. Exact current Core
+        # generation/catalog and a fresh per-process lease, not an
+        # assumption of never-recycled PID values, is the security proof.
         self.adapter._runner=restarted.runner.client()
         self.assertEqual((await self.evaluate()).proposed_scalar,134)
         self.assertEqual(services2._leases,{})

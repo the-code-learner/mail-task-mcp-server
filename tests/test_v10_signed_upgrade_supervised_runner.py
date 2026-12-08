@@ -115,7 +115,28 @@ class RealSignedUpgradeAndRollbackTests(PublisherFixture, unittest.IsolatedAsync
         self.grant("priority_view")
         self.assertEqual((await self.evaluate()).proposed_scalar,134)
         old=self.installed
+        old_previously_approved_client=old.runner.client()
         upgraded=self.upgrade()
+        self.assertTrue(old.runner._revoked.is_set())
+        self.assertIs(
+            upgraded.runner._authorization_contract,upgraded.contract,
+        )
+        self.assertEqual(
+            upgraded.runner.original_core_pid,os.getpid(),
+        )
+        # Original generation-1 IPC handle must not disclose ANY Core
+        # data after the atomic generation-2 transition, even if the
+        # same signed WIT contract and owner ID remain valid.
+        with self.assertRaises(SurfaceDenied):
+            old_previously_approved_client.invoke_versioned(
+                old.artifact,runner_generation=old.generation,
+                invocation_id="e"*32,
+                abi=old.contract.manifest.abi,
+                manifest_sha256=old.contract.digest,
+                read_slot=lambda slot: self.fail(
+                    "old signed generation IPC leaked original Core data",
+                ),
+            )
         self.assertNotEqual(upgraded.artifact.artifact_sha256,
                             old.artifact.artifact_sha256)
         self.assertEqual(upgraded.generation,2)

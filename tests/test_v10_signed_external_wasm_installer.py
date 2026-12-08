@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import secrets
 from pathlib import Path
 import socket
 import stat
@@ -698,6 +699,93 @@ sys.exit(0)
             self.install(approved=False)
         self.assertEqual(self.adapter.catalog.pinned_count_by_host(),0)
         self.assertEqual(self.services._leases,{})
+
+    async def test_original_core_binds_live_lease_to_exact_signed_wit_and_process_once(self):
+        installation=self.install(connections=2)
+        session=installation.runner
+        self.assertEqual(session.original_core_pid,os.getpid())
+        self.assertFalse(session.strict_isolation)
+        self.assertFalse(session._revoked.is_set())
+        self.assertIs(session._authorization_catalog,self.adapter.catalog)
+        self.assertIs(session._authorization_contract,installation.contract)
+        current=session.client()
+        self.assertIsNotNone(current._trusted_core_preflight)
+        self.assertEqual(current.expected_runner_pid,session.process.pid)
+        # Rebinding even the SAME verified artifact is not a permission
+        # refresh or a way to silently resurrect a stale process lease.
+        with self.assertRaises(SignedWasmPackageDenied):
+            session.bind_original_core_authority_by_host(
+                catalog=self.adapter.catalog,contract=installation.contract,
+                verifier=self.verifier,
+                verified=self.verifier.verify(
+                    self.package,installation_id=INSTALL,
+                ),
+            )
+
+    async def test_stale_ipc_client_after_original_core_stop_fails_before_connect(self):
+        installation=self.install(connections=2)
+        old_client=installation.runner.client()
+        self.approve("list_full")
+        self.approve("priority_view")
+        installation.runner.stop()
+        self.assertTrue(installation.runner._revoked.is_set())
+        self.assertFalse(installation.runner.path.exists())
+        with self.assertRaises(SurfaceDenied):
+            old_client.invoke_versioned(
+                self.artifact,runner_generation=installation.generation,
+                invocation_id=secrets.token_hex(16),
+                abi=installation.contract.manifest.abi,
+                manifest_sha256=installation.contract.digest,
+                read_slot=lambda slot: self.fail(
+                    "stopped original Core leaked WIT callback",
+                ),
+            )
+        with self.assertRaises(SurfaceDenied):
+            installation.runner.client()
+        with self.assertRaises(SurfaceDenied):
+            installation.runner.flex_client()
+        # Host retries cleanup remain safely idempotent.
+        installation.runner.stop()
+
+    async def test_stale_client_rejects_original_pub_revocation_and_retrust(self):
+        installation=self.install(connections=2)
+        old=installation.runner.client()
+        self.approve("list_full")
+        self.approve("priority_view")
+        self.assertTrue(self.trust.revoke_by_host(
+            publisher_id=PUBLISHER,key_id=self.key_id,
+            authorized_actor="alice",user_confirmed=True,
+        ))
+        with self.assertRaises(SurfaceDenied):
+            old.invoke_versioned(
+                self.artifact,runner_generation=installation.generation,
+                invocation_id=secrets.token_hex(16),
+                abi=installation.contract.manifest.abi,
+                manifest_sha256=installation.contract.digest,
+                read_slot=lambda slot: self.fail(
+                    "revoked original publisher leaked WIT service",
+                ),
+            )
+        with self.assertRaises(SurfaceDenied):
+            installation.runner.client()
+
+    async def test_retired_original_wit_contract_denies_existing_client(self):
+        installation=self.install(connections=2)
+        old=installation.runner.client()
+        self.assertTrue(self.adapter.catalog.retire_by_host(
+            tenant_id=installation.tenant_id,artifact=installation.artifact,
+            generation=installation.generation,
+        ))
+        with self.assertRaises(SurfaceDenied):
+            old.invoke_versioned(
+                self.artifact,runner_generation=installation.generation,
+                invocation_id=secrets.token_hex(16),
+                abi=installation.contract.manifest.abi,
+                manifest_sha256=installation.contract.digest,
+                read_slot=lambda slot: self.fail(
+                    "retired exact original WIT contract leaked data",
+                ),
+            )
 
     async def test_signed_dev_runner_rejects_direct_production_start(self):
         env=dict(os.environ)

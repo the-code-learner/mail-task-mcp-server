@@ -62,7 +62,103 @@ class SignedExternalRunnerSession:
     strict_isolation: bool = False
     original_core_pid: int | None = None
     _stop_lock: threading.RLock = field(default_factory=threading.RLock,repr=False)
+    # This event is raised AT THE START of host stop(), not after process
+    # termination/cgroup cleanup. A retained IPC client must never turn a
+    # revoked installation into a fresh Core data disclosure.
+    _revoked: threading.Event = field(
+        default_factory=threading.Event,repr=False,
+    )
+    _authorization_catalog: CoreWitImportCatalog | None = field(
+        default=None,repr=False,
+    )
+    _authorization_contract: PinnedWitImportContract | None = field(
+        default=None,repr=False,
+    )
     _closed: bool = field(default=False,repr=False)
+
+    def bind_original_core_authority_by_host(
+        self, *, catalog: CoreWitImportCatalog,
+        contract: PinnedWitImportContract,
+        verifier: CoreSignedWasmPackageVerifier,
+        verified: VerifiedSignedWasm,
+    ) -> None:
+        """One-time original Core authority binding AFTER exact activation.
+
+        A signature verifies code origin, not user grants or the right to
+        keep receiving data. Every future IPC client and every WIT callback
+        is therefore fenced by THIS identical live original Core catalog,
+        which independently checks installation, publisher trust revision,
+        signed WIT contract, reviewed host policy and Core services.
+
+        This is a trusted host-only Python method, never guest/agent RPC.
+        """
+        if (
+            not isinstance(catalog,CoreWitImportCatalog)
+            or not isinstance(contract,PinnedWitImportContract)
+            or not isinstance(verifier,CoreSignedWasmPackageVerifier)
+            or not isinstance(verified,VerifiedSignedWasm)
+            or contract.artifact != self.artifact
+            or contract.artifact != verified.artifact
+            or contract.generation != self.generation
+            or contract.manifest != verified.wit_contract
+        ):
+            raise SignedWasmPackageDenied(
+                "exact signed Runner/Core installation authority required"
+            )
+        with self._stop_lock:
+            if (
+                self._revoked.is_set() or self._closed
+                or self.original_core_pid != os.getpid()
+                or self.process.poll() is not None
+                or self._authorization_catalog is not None
+            ):
+                raise SignedWasmPackageDenied(
+                    "Runner original Core authorization already bound or invalid"
+                )
+            catalog.assert_current(contract)
+            # Merely pinning a WIT interface is not provenance. Only an
+            # original already-bound Ed25519 archive with its exact
+            # verified source object may create this live session lease.
+            key=(contract.tenant_id,contract.artifact.installation_id)
+            with catalog._lock:
+                if (
+                    catalog._pinned.get(key) is not contract
+                    or key not in catalog._signed_origins
+                    or catalog._signed_origins[key][0] is not verifier
+                    or catalog._signed_origins[key][1] is not verified
+                ):
+                    raise SignedWasmPackageDenied(
+                        "original Core signed publisher provenance not bound"
+                    )
+            self._authorization_catalog=catalog
+            self._authorization_contract=contract
+
+    def assert_live_original_core_session_by_host(self) -> None:
+        """Deny even a previously created client after stop/revoke/upgrade.
+
+        This intentionally applies to development signed sessions WITHOUT
+        strict kernel isolation too; the latter adds OS attestation but
+        cannot replace the original Core's revocable tenant authority.
+        """
+        if (
+            self._revoked.is_set() or self._closed
+            or self.original_core_pid != os.getpid()
+            or self.process.poll() is not None
+            or self._authorization_catalog is None
+            or self._authorization_contract is None
+        ):
+            raise SurfaceDenied(
+                "original Core revoked signed Runner session or authorization"
+            )
+        self._authorization_catalog.assert_current(
+            self._authorization_contract,
+        )
+        self.assert_strict_kernel_isolation_by_host()
+        # A concurrent host stop may have set this event while consulting
+        # Core SQLite grants, disk trust roots or kernel. Never allow its
+        # previously issued callback to continue on a stale session.
+        if self._revoked.is_set() or self._closed:
+            raise SurfaceDenied("signed Runner revoked during original Core preflight")
 
     def assert_strict_kernel_isolation_by_host(self) -> None:
         """Recheck strict OS confinement before each host-issued WIT call.
@@ -74,7 +170,8 @@ class SignedExternalRunnerSession:
         if not self.strict_isolation:
             return
         if (
-            self._closed or self.process.poll() is not None
+            self._revoked.is_set() or self._closed
+            or self.process.poll() is not None
             or self.original_core_pid != os.getpid()
             or self.cgroup_admission is None
             or self.cgroup_directory is None
@@ -95,34 +192,29 @@ class SignedExternalRunnerSession:
             )
 
     def client(self) -> RunnerMultiServiceClient:
-        if self.process.poll() is not None:
-            raise SurfaceDenied("external Wasmtime process terminated")
-        self.assert_strict_kernel_isolation_by_host()
+        self.assert_live_original_core_session_by_host()
         return RunnerMultiServiceClient(
             self.path, expected_runner_uid=self.uid,
             expected_runner_pid=self.process.pid,
-            trusted_core_preflight=(
-                self.assert_strict_kernel_isolation_by_host
-                if self.strict_isolation else None
-            ),
+            trusted_core_preflight=self.assert_live_original_core_session_by_host,
         )
 
     def flex_client(self):
         """Core-only exact signed bounded-v2 WIT IPC; no guest authority."""
         from .plugin_runner_flex_ipc_v10 import RunnerFlexibleServiceClient
-        if self.process.poll() is not None:
-            raise SurfaceDenied("external Wasmtime process terminated")
-        self.assert_strict_kernel_isolation_by_host()
+        self.assert_live_original_core_session_by_host()
         return RunnerFlexibleServiceClient(
             self.path,expected_runner_uid=self.uid,
             expected_runner_pid=self.process.pid,
-            trusted_core_preflight=(
-                self.assert_strict_kernel_isolation_by_host
-                if self.strict_isolation else None
-            ),
+            trusted_core_preflight=self.assert_live_original_core_session_by_host,
         )
 
     def stop(self) -> None:
+        # Revoke the original Core data lease BEFORE any host cleanup
+        # (which can wait on child process, cgroup.kill or OS scheduler).
+        # Event.set() is thread-safe and invalidates clients held by an
+        # in-flight invocation even when stop() later encounters an error.
+        self._revoked.set()
         # Host lifecycle callbacks may race or retry cleanup. Never repeat a
         # completed cgroup.kill after its cgroup has been retired/reallocated.
         with self._stop_lock:
@@ -415,7 +507,7 @@ class CoreSignedExternalRunnerLauncher:
                 verified.artifact, generation, socket_path, uid, proc,
                 self._cgroup_admission, cgroup_directory,
                 strict_isolation=self._strict_isolation,
-                original_core_pid=(os.getpid() if self._strict_isolation else None),
+                original_core_pid=os.getpid(),
             )
         except Exception as exc:
             if proc.poll() is None:
@@ -574,6 +666,10 @@ class CoreSignedWasmInstaller:
                             snapshot=snapshot,policy=self._reviewed_policy,
                             review=review,verified=verified,
                         )
+                    runner.bind_original_core_authority_by_host(
+                        catalog=self._catalog,contract=snapshot,
+                        verifier=self._verifier,verified=verified,
+                    )
                 return CoreSignedInstallation(
                     verified.artifact, tenant_id, runner.generation,
                     verified.manifest.publisher_id, snapshot, runner,
