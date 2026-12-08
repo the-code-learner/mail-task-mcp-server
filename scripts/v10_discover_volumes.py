@@ -29,7 +29,7 @@ EXPECTED = {
 # Docker named volume names, not operator filesystem paths. A source
 # extracted from an untrusted full inspect/CLI document cannot be turned
 # into a path, an empty Docker volume or an ambiguous reusable selector.
-_VOLUME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}\\Z")
+_VOLUME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}\Z")
 
 
 class VolumeDiscoveryError(RuntimeError):
