@@ -85,6 +85,7 @@ def create_v10_core_files_app(
     attach_core_file_tool_to_mcp_v10(
         mcp,router=core_files,
         original_request_headers_by_host=native.original_headers_from_current_request,
+        sdk_transport_context_required=True,
     )
     transport_security=TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
