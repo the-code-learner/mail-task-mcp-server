@@ -11,6 +11,8 @@ on:
       - 'scripts/v10_uid_reowner.py'
       - 'scripts/v10_uid_proof_bundle.py'
       - 'src/postmaster/v10_core_standalone.py'
+      - 'src/postmaster/v10_core_signed_plugin_recovery.py'
+      - 'tests/test_v10_native_signed_plugin_recovery.py'
       - 'src/postmaster/v10_core_migrated_read.py'
       - 'src/postmaster/v10_core_mail_drafts.py'
       - 'src/postmaster/smtp_charset_compat.py'
