@@ -485,18 +485,20 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 raise NativeV10ProviderHttpsSyncDenied(
                     "provider staged source expired or previously consumed"
                 )
+            # Consume the exact stage BEFORE inspecting any mutable fields.
+            # Even a malformed mutation that makes canonical serialization
+            # impossible must not leave a reusable staged authority object.
             seal=self._stage_seals.pop(staged._nonce,None)
+            del self._staged[staged._nonce]
             if seal is None or not hmac.compare_digest(
                 seal,self._seal_stage(staged),
             ):
-                del self._staged[staged._nonce]
                 raise NativeV10ProviderHttpsSyncDenied(
                     "original HTTPS staged evidence was modified before commit"
                 )
             # Never grant a second attempt after a failed append or
             # altered original permission. A fresh complete HTTPS
             # read with a fresh quota/authority ticket is required.
-            del self._staged[staged._nonce]
             with ExitStack() as guard:
                 # The original Broker lock fences revocation / ACL
                 # between final grant checks and the SQLite atomic CAS.
