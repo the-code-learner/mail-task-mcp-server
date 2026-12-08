@@ -7,6 +7,7 @@ No v9 runtime imports this module automatically.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -216,9 +217,21 @@ class SystemSettingsV10:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     revision INTEGER NOT NULL, created_at TEXT NOT NULL,
                     actor TEXT NOT NULL, action TEXT NOT NULL, key TEXT NOT NULL,
-                    previous_source TEXT NOT NULL, new_source TEXT NOT NULL
+                    previous_source TEXT NOT NULL, new_source TEXT NOT NULL,
+                    value_sha256 TEXT NOT NULL DEFAULT ''
                 );
             """)
+            columns = {row[1] for row in db.execute(
+                "PRAGMA table_info(system_setting_audit)"
+            )}
+            if "value_sha256" not in columns:
+                # Earlier, unreleased v10 candidate databases are upgraded
+                # additively. Historical rows with no digest remain explicitly
+                # unverifiable at offline cutover until independently reviewed.
+                db.execute(
+                    "ALTER TABLE system_setting_audit "
+                    "ADD COLUMN value_sha256 TEXT NOT NULL DEFAULT ''"
+                )
 
     def revision(self) -> int:
         with self._conn() as db:
@@ -336,11 +349,12 @@ class SystemSettingsV10:
                     value=excluded.value,updated_at=excluded.updated_at""",
                     (key, value, now))
                 db.execute("""INSERT INTO system_setting_audit
-                    (revision,created_at,actor,action,key,previous_source,new_source)
-                    VALUES(?,?,?,?,?,?,?)""",
+                    (revision,created_at,actor,action,key,previous_source,new_source,value_sha256)
+                    VALUES(?,?,?,?,?,?,?,?)""",
                     (revision, now, actor, "set", key,
                      "webgui" if previous[key] is not None else
-                     ("environment" if key in self.environment else "default"), "webgui"))
+                     ("environment" if key in self.environment else "default"), "webgui",
+                     hashlib.sha256(value.encode("utf-8")).hexdigest()))
             db.execute("UPDATE system_setting_meta SET revision=? WHERE id=1", (revision,))
             return revision
 
@@ -366,10 +380,10 @@ class SystemSettingsV10:
             for key in changed:
                 db.execute("DELETE FROM system_setting_overrides WHERE key=?", (key,))
                 db.execute("""INSERT INTO system_setting_audit
-                    (revision,created_at,actor,action,key,previous_source,new_source)
-                    VALUES(?,?,?,?,?,?,?)""",
+                    (revision,created_at,actor,action,key,previous_source,new_source,value_sha256)
+                    VALUES(?,?,?,?,?,?,?,?)""",
                     (revision, now, actor, "reset", key, "webgui",
-                     "environment" if key in self.environment else "default"))
+                     "environment" if key in self.environment else "default", ""))
             db.execute("UPDATE system_setting_meta SET revision=? WHERE id=1", (revision,))
             return revision
 
