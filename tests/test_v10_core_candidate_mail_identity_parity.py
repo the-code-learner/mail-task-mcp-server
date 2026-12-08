@@ -22,9 +22,10 @@ from postmaster.core_candidate_mail_identity_parity_v10 import (
     FrozenMailIdentityParityDenied,
     prove_frozen_four_store_mail_identity_parity_v10,
 )
-from test_v10_core_candidate_copy_parity import (
-    FullOriginalToTargetParity,_snapshot,_edit_frozen,
-)
+# Import the original fixture module as a namespace rather than binding
+# its unittest.TestCase class here: otherwise unittest discover executes the
+# older 23 tests a second time and inflates CI coverage counts.
+import test_v10_core_candidate_copy_parity as legacy_parity_fixtures
 
 
 class FourStoreOriginalAccountAndKeys(unittest.TestCase):
@@ -32,7 +33,7 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
         # Original FileStore, actual SchedulerEngine autonomous mail queue,
         # EmailAnalyticsStore and generic tracked-file fixtures already have
         # exact original SOURCE and staged copies via this canonical fixture.
-        self.three=FullOriginalToTargetParity(
+        self.three=legacy_parity_fixtures.FullOriginalToTargetParity(
             "test_real_original_three_store_exact_preservation_and_dedup"
         )
         self.three.setUp()
@@ -85,7 +86,7 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
         self.staged={**self.three.staged}
         self.original["mail_accounts"]=self.three.original_dir/"mail_accounts.db"
         self.staged["mail_accounts"]=self.three.staged_dir/"mail_accounts.db"
-        _snapshot(source_db,self.original["mail_accounts"])
+        legacy_parity_fixtures._snapshot(source_db,self.original["mail_accounts"])
         shutil.copyfile(self.original["mail_accounts"],self.staged["mail_accounts"])
         self.original_keys={
             "mail_accounts":self.three.original_dir/"mail_accounts.key",
@@ -217,20 +218,20 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
             self.check()
 
     def test_original_mail_database_sha_pin_blocks_source_modification(self):
-        with _edit_frozen(self.original["mail_accounts"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.original["mail_accounts"]) as db:
             db.execute("UPDATE mail_accounts SET label='source rewritten'")
         shutil.copyfile(self.original["mail_accounts"],self.staged["mail_accounts"])
         with self.assertRaises(FrozenMailIdentityParityDenied):
             self.check()
 
     def test_migrated_account_deleted_but_other_accounts_usable_denied(self):
-        with _edit_frozen(self.staged["mail_accounts"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.staged["mail_accounts"]) as db:
             db.execute("DELETE FROM mail_accounts WHERE id='archived'")
         with self.assertRaises(FrozenMailIdentityParityDenied):
             self.check()
 
     def test_default_account_preference_changes_are_not_lossless(self):
-        with _edit_frozen(self.staged["mail_accounts"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.staged["mail_accounts"]) as db:
             db.execute("UPDATE mail_accounts SET is_default=0 WHERE id='fixture'")
         with self.assertRaises(FrozenMailIdentityParityDenied):
             self.check()
@@ -240,14 +241,14 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
         # original secret; original per-column typed row parity catches it.
         old=self.original_keys["mail_accounts"].read_bytes().strip()
         injected=Fernet(old).encrypt(b"changed-other-password").decode("ascii")
-        with _edit_frozen(self.staged["mail_accounts"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.staged["mail_accounts"]) as db:
             db.execute("UPDATE mail_accounts SET smtp_password_enc=? WHERE id='fixture'",
                        (injected,))
         with self.assertRaises(FrozenMailIdentityParityDenied):
             self.check()
 
     def test_corrupted_encrypted_imap_secret_fails_closed(self):
-        with _edit_frozen(self.staged["mail_accounts"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.staged["mail_accounts"]) as db:
             db.execute("UPDATE mail_accounts SET imap_password_enc='not-a-token'")
         with self.assertRaisesRegex(FrozenMailIdentityParityDenied,"ciphertext"):
             self.check()
@@ -260,7 +261,7 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
             "UPDATE mail_accounts SET email_address='different@example.test' WHERE id='fixture'",
         ):
             with self.subTest(patch_sql=patch_sql):
-                with _edit_frozen(self.original["mail_accounts"]) as db:
+                with legacy_parity_fixtures._edit_frozen(self.original["mail_accounts"]) as db:
                     db.execute(patch_sql)
                 shutil.copyfile(self.original["mail_accounts"],self.staged["mail_accounts"])
                 self.refresh_pin("mail_accounts")
@@ -268,7 +269,7 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
                     self.check()
                 # Reset only the disposable source/target account snapshots
                 # from the real original fixture before another variant.
-                _snapshot(Path(self.live.db_path),self.original["mail_accounts"])
+                legacy_parity_fixtures._snapshot(Path(self.live.db_path),self.original["mail_accounts"])
                 shutil.copyfile(self.original["mail_accounts"],self.staged["mail_accounts"])
                 self.refresh_pin("mail_accounts")
 
@@ -277,7 +278,7 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
         # This is not a byte-parity failure: both halves are pinned after
         # constructing a synthetic historical mistake.
         import json
-        with _edit_frozen(self.original["scheduler"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.original["scheduler"]) as db:
             obj=json.loads(db.execute("SELECT payload_json FROM jobs").fetchone()[0])
             obj["sender_address"]="wrong@example.test"
             db.execute("UPDATE jobs SET payload_json=?",(json.dumps(obj),))
@@ -287,26 +288,26 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
             self.check()
 
     def test_historical_completed_mail_does_not_require_recreating_deleted_account(self):
-        with _edit_frozen(self.original["scheduler"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.original["scheduler"]) as db:
             db.execute("UPDATE jobs SET status='completed',next_run_utc=NULL")
         shutil.copyfile(self.original["scheduler"],self.staged["scheduler"])
         self.refresh_pin("scheduler")
         # A disabled historical account and its ciphertext must still be
         # copied, but completed mail never needs an active outgoing sender.
-        with _edit_frozen(self.original["mail_accounts"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.original["mail_accounts"]) as db:
             db.execute("UPDATE mail_accounts SET enabled=0 WHERE id='fixture'")
         shutil.copyfile(self.original["mail_accounts"],self.staged["mail_accounts"])
         self.refresh_pin("mail_accounts")
         self.assertEqual(self.check().pending_scheduled_mail_accounts_reconciled,0)
 
     def test_original_mail_metadata_table_and_values_not_dropped(self):
-        with _edit_frozen(self.staged["mail_accounts"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.staged["mail_accounts"]) as db:
             db.execute("DROP TABLE mail_accounts_meta")
         with self.assertRaises(FrozenMailIdentityParityDenied):
             self.check()
 
     def test_v10_can_add_optional_account_column_without_dropping_originals(self):
-        with _edit_frozen(self.staged["mail_accounts"]) as db:
+        with legacy_parity_fixtures._edit_frozen(self.staged["mail_accounts"]) as db:
             db.execute("ALTER TABLE mail_accounts ADD COLUMN v10_optional_profile TEXT")
         self.assertTrue(self.check().four_store_only)
 
@@ -315,7 +316,7 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
         with self.assertRaises(FrozenMailIdentityParityDenied):
             self.check()
 
-    def test_symlinked_private_key_cannot_reference_outside_of_snapshot(self):
+    def test_symlinked_private_key_cannot_reference_outside_oflegacy_parity_fixtures._snapshot(self):
         original=self.staged_keys["mail_accounts"]
         outside=self.root/"unsafe-external-fernet.key"
         outside.write_bytes(original.read_bytes())
