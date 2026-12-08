@@ -18,6 +18,10 @@ SQLite stores administrative overrides in /data/postmaster-system-settings-v10.d
 
 Restore removes an override so the inherited environment/default takes effect again. YAML, process environment, encryption keys, existing file rows and volumes are never rewritten.
 
+All **71** environment keys in the preserved v9 Compose YAML are represented in the v10 catalog (verified against source). A static AST inventory also discovers literal os.getenv/os.environ keys referenced by additional v10 Core Python modules without importing or executing them. Newly discovered/unclassified names appear only as **read-only, redacted** records until the maintainer explicitly approves typed metadata; unregistered dynamically constructed variables remain inaccessible through the settings editor. This prevents configuration drift from silently exposing secrets or unsafe toggles.
+
+Restart-staged settings are exported only as a **new process-environment dictionary** by the dedicated startup_environment method for the eventual trusted v10 Core supervisor. The registry does not mutate os.environ or change live v9 processes; no generic plugin-provided setting is allowed in this restart environment.
+
 Admin updates are bounded and strictly typed; SQLite WAL + BEGIN IMMEDIATE and revision compare-and-swap prevent concurrent lost updates. Each change records an append-only audit row with authenticated actor, key, revision, action and previous/next configuration source. Secrets are not included in the audit.
 
 ## Secured v10 browser endpoint
@@ -78,6 +82,8 @@ MCP save_file, native ChatGPT uploads, WebGUI upload and base64 ingestion share 
 ## Implementation and remaining release gates
 
 Implemented in this v10 candidate branch: typed durable settings with provenance/audit, admin-only CSRF-bound WSGI editor behind the original Core identity gateway, live File Store limit resolution, removed 10 MiB clamp, atomic cross-process reservations, dynamic capacity diagnostics, large-blob SHA-256 tests and concurrency regression tests.
+
+The development tests include a real ZIP_STORED archive containing 36 MiB of random bytes, with byte-for-byte recovery, ZIP CRC validation and SHA-256 integrity. A separate POSIX **OS-process**, rather than only thread, concurrency regression now verifies atomic quota admission.
 
 **Not yet proven:** actual production HTTP/proxy 50 MiB upload, a real 36 MiB ZIP end-to-end over HTTPS in the upgraded container, final v10 OCI deployment integration, all restart-staged settings consumers, full migration rehearsals, abrupt-crash reservation recovery, cross-process delete/upload race and complete CI. These must be checked before v10 can be called finished.
 
