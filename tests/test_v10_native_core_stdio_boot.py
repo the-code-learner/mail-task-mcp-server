@@ -111,6 +111,46 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         self.assertTrue(self.db.is_file())
         self.assertFalse(core.status()["mcp_network_listener"])
 
+    def test_native_untouched_full_and_explicit_compact_sdk_tool_exposure(self):
+        full=NativeV10Core(settings=self.fresh_settings())
+        full_tools=asyncio.run(full.build_mcp().list_tools())
+        self.assertGreater(len(full_tools),10)
+        self.assertEqual(full.status()["mcp_tool_exposure"],"full")
+        compact=NativeV10Core(settings=self.fresh_settings(
+            mcp_tool_exposure="compact"
+        ))
+        app=compact.build_mcp()
+        names={tool.name for tool in asyncio.run(app.list_tools())}
+        self.assertEqual(names,{
+            "postmaster_core_status","postmaster_tool_find",
+            "postmaster_tool_describe","postmaster_tool_run",
+        })
+        self.assertEqual(compact.status()["mcp_tool_exposure"],"compact")
+        self.assertFalse(compact.status()["live_cutover_authorized"])
+        from mcp.server.mcpserver import Context
+        # The original native Core commands are STILL callable by name,
+        # but their normal original permissions are NOT changed.
+        old=asyncio.run(app.call_tool("postmaster_core_status",{}))
+        self.assertFalse(old.structured_content["mail_send_enabled"])
+        discover=asyncio.run(app.call_tool(
+            "postmaster_tool_find",{"query":"files", "limit":8},
+        ))
+        page=discover.structured_content
+        self.assertIn("postmaster_files_list",[
+            x["name"] for x in page["results"]
+        ])
+        described=asyncio.run(app.call_tool(
+            "postmaster_tool_describe",{"name":"postmaster_files_list"},
+        )).structured_content
+        self.assertIn("input_schema",described)
+        self.assertIn("schema_digest",described)
+
+    def test_unknown_native_tool_mode_fails_before_creating_core_database(self):
+        settings=self.fresh_settings(mcp_tool_exposure="unsupported")
+        with self.assertRaises(NativeV10CoreDenied):
+            NativeV10Core(settings=settings)
+        self.assertFalse(self.db.exists())
+
     def test_incorrect_runtime_uid_fails_before_creating_broker(self):
         settings=self.fresh_settings(runtime_uid=os.geteuid()+20)
         with self.assertRaises(NativeV10CoreDenied):
