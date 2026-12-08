@@ -64,6 +64,10 @@ jobs:
             tests/test_v10_settings_preflight.py \
             scripts/v10_settings_preflight.py \
             scripts/v10_cutover_audit.py
+      - name: Prepare disposable legacy /data for historical v9 import tests
+        run: |
+          # GitHub-hosted CI runner ONLY. Never executed on a user deployment.
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /data
       - name: Run existing and new File Store and System Settings regressions
         run: |
           python -m unittest discover -s tests -p 'test_file_store.py' -v
