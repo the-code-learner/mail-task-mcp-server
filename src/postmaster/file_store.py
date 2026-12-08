@@ -294,6 +294,10 @@ class FileStore:
     def _increase_reservation(self, token: str, fid: str, size: int, delta: int) -> None:
         with self._lock, self._conn() as db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM file_store_reservations WHERE created_epoch < ?",
+                (int(time.time()) - self.RESERVATION_TTL_SECONDS,),
+            )
             row = db.execute(
                 "SELECT size_bytes FROM file_store_reservations "
                 "WHERE token=? AND file_id=?",
@@ -416,6 +420,12 @@ class FileStore:
             raise FileStoreError("unsafe upload staging path")
         with self._lock, self._conn() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Safe on long-lived workers: clean crashed reservation rows
+            # during admission, not only when the FileStore was constructed.
+            db.execute(
+                "DELETE FROM file_store_reservations WHERE created_epoch < ?",
+                (int(time.time()) - self.RESERVATION_TTL_SECONDS,),
+            )
             # A single transaction fences all independent OS processes.
             self._enforce_capacity(db, 0)
             if db.execute(
