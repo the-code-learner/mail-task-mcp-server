@@ -23,7 +23,7 @@ from postmaster.core_candidate_mail_identity_parity_v10 import (
     FrozenMailIdentityParityDenied,
 )
 from v10_migration_safety import create_offline_backup,verify_backup
-from v10_state_transition import stage_verified_upgrade,verify_upgrade_stage
+from v10_state_transition import stage_verified_upgrade,verify_upgrade_stage,V10StageDenied
 from v10_install_preflight import preflight_upgrade,preflight_fresh,main
 from v10_strict_four_store_preflight import (
     V10StrictFourStoreDenied,audit_strict_four_store_v10_backup,
@@ -178,7 +178,9 @@ class ExternallyPinnedManifestParityTests(unittest.TestCase):
         self.pin=wrong
         with self.assertRaises(V10StrictFourStoreDenied):
             self.verify()
-        with self.assertRaises(V10DataAuditDenied):
+        # The unified preflight first invokes the existing full v3 stage
+        # validator, which correctly fails even before the stricter adapter.
+        with self.assertRaises(V10StageDenied):
             self.main_gate(strict=True)
 
     def test_tampered_backup_manifest_cannot_self_revalidate_from_target(self):
