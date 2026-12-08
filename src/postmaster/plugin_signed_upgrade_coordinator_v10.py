@@ -568,6 +568,14 @@ class CoreSignedUpgradeCoordinator:
                 self.journal.load_active_verified_by_host(
                     tenant_id=old.tenant_id,installation_id=old.installation_id,
                 )
+                # Atomic SQL generation cutover is not sufficient to hand
+                # a NEW child an old Rust process lease. A new exact signed
+                # Core WIT catalog + Ed25519 provenance must be bound to
+                # this candidate generation before any host IPC client.
+                candidate.bind_original_core_authority_by_host(
+                    catalog=self.installer._catalog,contract=snapshot,
+                    verifier=self.installer._verifier,verified=new,
+                )
                 # There is no implicit grant carryover or auto-rollback.
                 current.runner.stop()
                 return CoreSignedInstallation(
