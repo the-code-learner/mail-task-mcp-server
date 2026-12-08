@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -105,11 +106,27 @@ class NativeV10SignedPluginRestartRecoveryTests(unittest.TestCase):
         self.assertEqual(len(before[0]),1)
         self.assertEqual(len(before[1]),1)
         self.assertEqual(core.status()["signed_plugin_unattested_installations"],1)
-        # Native v10 restart may not spawn ANY subprocess or resurrect
-        # an old Unix socket merely because plugin table says enabled.
-        with patch("subprocess.Popen",side_effect=AssertionError("resurrected worker")):
+        # The real native Core MUST still run its separate trusted,
+        # isolated-mode origin/migration auditor on EVERY boot. Refuse
+        # *any other* Popen, including an old signed Rust Runner restart.
+        # A global Popen=raise patch would incorrectly block that required
+        # security preflight and produce a meaningless false red.
+        actual_popen=subprocess.Popen
+        preflight_invocations=[]
+        def checked_origin_auditor_only(argv,*args,**kwargs):
+            if (
+                type(argv) is not list
+                or len(argv)<5
+                or argv[:3]!=[sys.executable,"-I","-c"]
+                or "from v10_install_preflight import main" not in argv[3]
+            ):
+                raise AssertionError("unapproved signed Runner subprocess reboot")
+            preflight_invocations.append(1)
+            return actual_popen(argv,*args,**kwargs)
+        with patch("subprocess.Popen",side_effect=checked_origin_auditor_only):
             again=self.core()
             status=again.status()
+        self.assertEqual(preflight_invocations,[1])
         self.assertEqual(status["signed_plugin_installation_count"],1)
         self.assertEqual(status["signed_plugin_unattested_installations"],1)
         self.assertEqual(status["signed_plugin_running_kernel_workers"],0)
