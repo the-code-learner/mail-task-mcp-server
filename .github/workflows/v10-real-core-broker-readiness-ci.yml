@@ -1,0 +1,56 @@
+name: v10 real Core PermissionBroker + Access authority readiness (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_v10_live_broker_readiness.py'
+      - 'src/postmaster/core_v10_live_readiness.py'
+      - 'tests/test_v10_core_live_broker_readiness.py'
+      - 'docs/v10-real-core-broker-readiness.md'
+      - '.github/workflows/v10-real-core-broker-readiness-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-real-broker-readiness-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  broker-and-access:
+    name: Actual host Core PermissionBroker, AuthorityLedger and signed FastMCP API admission
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install existing actual v10 MCP, JWT, SQLite and ASGI dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify static syntax and unchanged legacy v9 runtime routes
+        run: |
+          python -m py_compile src/postmaster/core_v10_live_broker_readiness.py src/postmaster/core_v10_live_readiness.py tests/test_v10_core_live_broker_readiness.py
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('src/postmaster/core_v10_live_broker_readiness.py').read_text()
+          for p in ('PRAGMA foreign_key_check','PRAGMA integrity_check','mode=ro','CoreV10LiveBrokerReadiness','v10_external_access_sessions','v10_scoped_owner_consent','plugin_permission_audit','_snapshot_under_read_transaction','expected_policy_sha256','expected_policy_rows'):
+              assert p in s,p
+          for forbidden in ('socket.create_connection(', 'smtplib.SMTP(', 'imaplib.IMAP4(', 'subprocess.Popen(', 'urllib.request.urlopen(', 'os.system(', 'eval('):
+              assert forbidden not in s,forbidden
+          for production in ('src/postmaster/server.py','src/postmaster/runtime.py'):
+              code=Path(production).read_text()
+              assert 'core_v10_live_broker_readiness' not in code
+              assert 'core_v10_live_readiness' not in code
+          PY
+      - name: Actual signed Access Core broker + grants + JWT revocations + ASGI deny-only tests
+        run: python -m unittest discover -s tests -p 'test_v10_core_live_broker_readiness.py' -v
+      - name: Original three-service signed SDK Core and authority transaction fences regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_live_readiness.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+          python -m unittest discover -s tests -p 'test_v10_access_jwt_auth.py' -v
