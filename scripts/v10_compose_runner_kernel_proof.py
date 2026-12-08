@@ -70,7 +70,10 @@ def _one_compose_service(doc:object,*,repo_root:Path)->dict:
            "reviewed original signed Core/Runner Dockerfile required")
     _check(service.get("init") is True,"signed Core requires separate PID1 init")
     _check(service.get("user")=="10001:10001","nonroot Core identity required")
-    _check(service.get("privileged") is False,"privileged container forbidden")
+    # Compose normalizes the explicit YAML 'privileged: false' away as
+    # a default. Only True is dangerous here; the actual Docker
+    # HostConfig MUST still report Privileged == False.
+    _check(service.get("privileged") in (False,None),"privileged container forbidden")
     _check(service.get("read_only") is True,"immutable original Core rootfs required")
     _check(service.get("network_mode")=="none","test must not attach any network")
     _check(service.get("cgroup")=="private","private cgroup namespace mandatory")
