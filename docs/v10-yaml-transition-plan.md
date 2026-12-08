@@ -82,3 +82,36 @@ An original v9 volume may have been remounted read-only for inspection, but
 this cannot produce approval for migration or live cutover. No private bind
 source paths are printed. This is still only offline candidate comparison,
 not authority to invoke Portainer or to recreate an existing Docker volume.
+
+
+## Candidate artefacts added without changing existing v9 YAML
+
+The development chain now contains a byte-for-byte identical copy of the
+original main `postmaster-mcp.yml` at `postmaster-mcp-v9-legacy.yml`, with
+only two leading deprecation comments, plus an intentionally **non-deployable**
+`postmaster-mcp-v10.candidate.yml` containing schema 2 migration/security
+requirements and literal unresolved placeholders. The candidate contains **no
+services**. It cannot replace Portainer's current v9 installation, and it
+MUST NOT be used as an image version/digest or installed in production.
+
+A read-only CI test exercises the existing version-gated v9-to-v10 Compose
+transition contract, validates that the v9 YAML copy has not changed one
+byte and verifies no v10 candidate deployment services are present. Only
+a subsequent independently audited and approved v10 release with a truly
+immutable OCI image, complete original volumes and signed runner isolation
+may publish a new primary Compose. The original v9 YAML and its volumes stay
+untouched during development.
+
+## Stacked branch ancestry must preserve both releases and Compose gates
+
+GitHub PR base retargeting is NOT equivalent to a Git merge: it can leave a
+later feature branch missing the legacy v9 YAML snapshot, the inert v10
+candidate and their corresponding CI. The integrated acceptance branch
+restores the original transition artefacts byte-for-byte, preserves later
+hardening of writable new v10 mounts, and explicitly verifies the original
+v9 publication guard before declaring any development CI green. A merge
+commit with the genuine preserved-Compose parent records the actual history
+instead of merely changing a PR's displayed base branch.
+
+**No tag, image, old YAML, Portainer stack or live volume is changed.**
+This is a repository-chain source integration, not a cutover approval.
