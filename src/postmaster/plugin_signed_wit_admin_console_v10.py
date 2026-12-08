@@ -140,6 +140,7 @@ class CoreWitAdminConsoleWSGI:
         ]|None=None,
         selected_inventory:object|None=None,
         owner_assignment_flow:object|None=None,
+        show_system_settings:bool=False,
     )->None:
         if owner_assignment_flow is not None:
             from .plugin_signed_wit_owner_assignment_v10 import (
@@ -198,6 +199,7 @@ class CoreWitAdminConsoleWSGI:
         self._trusted_resources=trusted_resource_selection
         self._selected_inventory=selected_inventory
         self._owner_assignment=owner_assignment_flow
+        self._show_system_settings=bool(show_system_settings)
 
     def _auth(self,environ:Mapping)->AuthenticatedCoreAdmin:
         try:
@@ -305,7 +307,9 @@ class CoreWitAdminConsoleWSGI:
             '<p class="lead">Tenant: '
             +_e(identity.caller.tenant_id)
             +' · Administrator: '+_e(identity.caller.principal_id)
-            +'</p></header><nav class="actions"><a href="'+_PATH+'">Plugin reviews</a></nav>'
+            +'</p></header><nav class="actions"><a href="'+_PATH+'">Plugin reviews</a>'
+            +('<a href="/admin/v10/settings">System Settings</a>' if self._show_system_settings else '')
+            +'</nav>'
             +body+'<footer>Development-only administrator console. Approval never installs a plugin or grants data access.</footer>'
             '</main></body></html>'
         )

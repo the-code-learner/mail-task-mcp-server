@@ -4,6 +4,8 @@ from __future__ import annotations
 from cryptography.fernet import Fernet
 import hashlib
 import os
+import shutil
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
@@ -19,6 +21,7 @@ from v10_configured_storage_audit import (
 from v10_cutover_audit import V10DataAuditDenied
 from v10_migration_safety import create_offline_backup
 from v10_state_transition import stage_verified_upgrade
+from postmaster.system_settings_v10 import SystemSettingsV10
 
 
 class RealCustomStorePreservation(unittest.TestCase):
@@ -87,10 +90,34 @@ class RealCustomStorePreservation(unittest.TestCase):
             "EMAIL_ANALYTICS_KEY_PATH":b"/data/tracking/hmac.key",
         }
         self.candidate=dict(self.old)
+        self.snapshot_index=0
+
+    def _offline_copy(self):
+        """Freeze changes in the staging fixture into a WAL-aware second copy."""
+        self.snapshot_index+=1
+        newroot=self.root/("offline-configured-"+str(self.snapshot_index))
+        original=self.stage/"data"
+        shutil.copytree(
+            original,newroot,
+            symlinks=True,
+            ignore=shutil.ignore_patterns(
+                "*.db", "*.sqlite", "*.sqlite3", "*-wal", "*-shm",
+            ),
+        )
+        for path in original.rglob("*"):
+            if path.suffix not in (".db",".sqlite",".sqlite3") or not path.is_file():
+                continue
+            relative=path.relative_to(original)
+            target=newroot/relative
+            target.parent.mkdir(parents=True,exist_ok=True)
+            with closing(sqlite3.connect(path)) as source:
+                with closing(sqlite3.connect(target)) as target_db:
+                    source.backup(target_db)
+        return newroot
 
     def verify(self):
         return audit_configured_application_stores(
-            self.old,self.candidate,self.stage/"data",
+            self.old,self.candidate,self._offline_copy(),
         )
 
     def test_all_custom_stores_are_decodable_and_blobs_match(self):
@@ -100,6 +127,71 @@ class RealCustomStorePreservation(unittest.TestCase):
         self.assertEqual(r["configured_stored_file_references_verified"],1)
         self.assertTrue(r["configured_analytics_key_verified"])
         self.assertFalse(r["live_cutover_authorized"])
+
+    def test_custom_v10_settings_db_path_is_verified_from_private_config(self):
+        custom=self.stage/"data"/"operator-settings"/"registry.db"
+        settings=SystemSettingsV10(
+            str(custom),environment={"FILE_STORE_MAX_BYTES":"1048576"},
+        )
+        settings.update({
+            "FILE_STORE_MAX_BYTES":"52428800",
+        },actor="host-admin",expected_revision=0)
+        self.candidate["POSTMASTER_SETTINGS_DB_PATH"]=(
+            b"/data/operator-settings/registry.db"
+        )
+        result=self.verify()
+        self.assertTrue(result["configured_system_settings_present"])
+        self.assertEqual(result["configured_system_settings_revision"],1)
+        with sqlite3.connect(custom) as db:
+            db.execute(
+                "UPDATE system_setting_overrides SET value='1048576'"
+            )
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+
+    def test_custom_settings_path_cannot_skip_default_registry(self):
+        settings=SystemSettingsV10(
+            str(self.stage/"data"/"postmaster-system-settings-v10.db"),
+        )
+        settings.update({
+            "FILE_STORE_MAX_BYTES":"2048",
+        },actor="host-admin",expected_revision=0)
+        self.candidate["POSTMASTER_SETTINGS_DB_PATH"]=(
+            b"/data/not-present/settings.db"
+        )
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+        self.candidate["POSTMASTER_SETTINGS_DB_PATH"]=(
+            b"/tmp/outside-the-staged-volume.db"
+        )
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+
+    def test_custom_file_store_inflight_reservation_rejects_migration(self):
+        path=self.stage/"data"/"custom-state"/"documents.sqlite"
+        with sqlite3.connect(path) as db:
+            db.execute(
+                "CREATE TABLE file_store_reservations"
+                "(token TEXT PRIMARY KEY, size_bytes INTEGER)"
+            )
+            db.execute("INSERT INTO file_store_reservations VALUES ('old',32)")
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+        with sqlite3.connect(path) as db:
+            db.execute("DELETE FROM file_store_reservations")
+            db.execute(
+                "CREATE TABLE file_store_pending_gc(sha256 TEXT PRIMARY KEY)"
+            )
+            db.execute("INSERT INTO file_store_pending_gc VALUES ('unresolved')")
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
+        with sqlite3.connect(path) as db:
+            db.execute("DELETE FROM file_store_pending_gc")
+        staged=self.stage/"data"/"user-uploads"/"blobs"/".incoming"
+        staged.mkdir()
+        (staged/"partial-upload").write_bytes(b"unfinished private file")
+        with self.assertRaises(V10DataAuditDenied):
+            self.verify()
 
     def test_real_v9_underscore_defaults_work_with_key_path_only_override(self):
         # The real v9 MailAccountStore defaults to mail_accounts.db, NOT

@@ -23,6 +23,7 @@ from v10_state_transition import (
     V10StageDenied, MARKER, CODE_ARCHIVE, verify_upgrade_stage, verify_fresh,
 )
 from v10_migration_safety import DB_SUFFIXES, _fingerprint, _walk
+from v10_settings_preflight import audit_v10_settings_stage, V10SettingsAuditDenied
 
 class V10DataAuditDenied(V10StageDenied):
     pass
@@ -222,6 +223,7 @@ def audit_upgrade(
         **compare_all_databases(backup,root),
         **audit_encrypted_accounts(root),
         **audit_stored_files(root),
+        **audit_v10_settings_stage(root),
         **audit_runtime_identity(root,runtime_uid=runtime_uid),
         "requires_external_stack_environment_reconciliation":True,
         "requires_real_v10_application_restore_test":True,
@@ -234,8 +236,9 @@ def audit_upgrade(
 def audit_fresh(stage: Path, *, runtime_uid: int) -> dict:
     verify_fresh(stage)
     result=audit_runtime_identity(stage/"data",runtime_uid=runtime_uid)
+    config=audit_v10_settings_stage(stage/"data")
     return {
-        "ok":True,"install_mode":"fresh",**result,
+        "ok":True,"install_mode":"fresh",**result,**config,
         "requires_v10_oci_runtime_activation":True,
         "authorized_for_live_cutover":False,
     }
@@ -265,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         print(json.dumps(result,sort_keys=True))
         return 0
-    except (V10StageDenied,OSError,ValueError,TypeError,sqlite3.Error) as exc:
+    except (V10StageDenied,V10SettingsAuditDenied,OSError,ValueError,TypeError,sqlite3.Error) as exc:
         print(json.dumps({
             "ok":False,"error_type":type(exc).__name__,
             "message":"v10 data compatibility/ownership not proven; live cutover denied",

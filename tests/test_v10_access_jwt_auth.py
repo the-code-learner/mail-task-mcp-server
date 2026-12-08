@@ -106,7 +106,13 @@ class CloudflareAccessJWTTests(unittest.TestCase):
     def test_rs256_signature_cannot_be_forged(self):
         token = self.sign()
         a, b, signature = token.split(".")
-        forged = a + "." + b + "." + signature[:-2] + "AA"
+        # Flip a high-order Base64 sextet, never the trailing padding bits.
+        # The previous suffix replacement could accidentally equal the
+        # original random signature (or modify only unused bits), making
+        # this security regression flaky despite correct RS256 verification.
+        invalid_char = "A" if signature[0] != "A" else "B"
+        forged = a + "." + b + "." + invalid_char + signature[1:]
+        self.assertNotEqual(forged,token)
         with self.assertRaises(AccessAuthenticationDenied):
             self.verifier.verify(forged)
         evil_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
