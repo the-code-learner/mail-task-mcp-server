@@ -56,7 +56,7 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
         env.chmod(0o600)
         security=self.root/"private-original-core"
         security.mkdir(mode=0o700)
-        self.db=security/"broker.sqlite"
+        self.db=security/"authority.sqlite"
         self.caller=TrustedCaller("original-owner","original-project")
         self.settings=NativeV10CoreSettings(
             mode="fresh",staged=stage,candidate_environment=env,
@@ -358,7 +358,7 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
         self.assertEqual((recovered/"publisher-trust.sqlite").stat().st_mode & 0o777,0o600)
         # Reboot the actual Core against the restored COPY, never the
         # original current broker file or a live v9 account volume.
-        settings=replace(self.settings,broker_db=recovered/"broker.sqlite")
+        settings=replace(self.settings,broker_db=recovered/"authority.sqlite")
         restored=NativeV10Core(settings=settings)
         self.assertEqual(
             restored.status()["signed_candidate_staged_unactivated_count"],1,
@@ -379,7 +379,7 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
         self.assertFalse(proof["plugin_execution_admitted"])
         self.assertFalse(restored.status()["untrusted_plugin_execution_enabled"])
         self.assertEqual(self.db_rows(),source_rows)
-        with sqlite3.connect(recovered/"broker.sqlite") as db:
+        with sqlite3.connect(recovered/"authority.sqlite") as db:
             self.assertEqual(db.execute(
                 "SELECT package_bytes FROM v10_signed_packages WHERE installation_id=?",
                 (INSTALL,),
