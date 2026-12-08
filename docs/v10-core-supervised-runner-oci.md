@@ -96,3 +96,13 @@ probes and demands kernel `EPERM` before argument validation. Normal
 Linux signal handlers needed by Wasmtime are retained. The final deployed
 per-plugin namespace/cgroup controls remain mandatory; this does not
 establish full production-grade isolation alone.
+
+## Required Docker PID1 init (no weaker Core identity)
+
+The first real OCI signed WIT test exposed a PID1-specific admission refusal:
+without Docker `--init` (Compose `init: true`) the Python Core itself is
+PID 1, which Rust correctly rejects as a noncanonical/orphan-prone trusted
+parent. A tiny independent container reaper makes the Core PID >1 while
+retaining its exact original-child `getppid`, `PR_SET_PDEATHSIG(SIGKILL)`
+and `SO_PEERCRED` authentication. The OCI test inspects
+`HostConfig.Init == true`; do not loosen Rust's PID1 denial for Docker.
