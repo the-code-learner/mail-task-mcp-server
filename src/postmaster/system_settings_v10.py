@@ -105,8 +105,17 @@ def _specs() -> dict[str, SettingSpec]:
         "JUNK_MAILBOX", "POSTMASTER_SETTINGS_DB_PATH",
     )
     secrets = {"MAIL_PASSWORD", "IMAP_PASSWORD", "SMTP_PASSWORD"}
+    # A model URL, allowlist, host, account name or path can encode private
+    # credentials or infrastructure details. Default-deny display for ALL
+    # bootstrap values except these explicitly reviewed harmless scalars.
+    safe_bootstrap_display = {
+        "TZ", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "MCP_PORT",
+        "IMAP_PORT", "SMTP_PORT", "SMTP_STARTTLS",
+        "POSTMASTER_CHECK_UPDATES_ON_START", "POSTMASTER_FORCE_REFRESH",
+    }
     entries.extend(SettingSpec(k, "", mode="bootstrap", group="Deployment",
-                               secret=k in secrets) for k in (*bootstrap, *sorted(secrets)))
+                               secret=k not in safe_bootstrap_display)
+                   for k in (*bootstrap, *sorted(secrets)))
     return {entry.key: entry for entry in entries}
 
 
