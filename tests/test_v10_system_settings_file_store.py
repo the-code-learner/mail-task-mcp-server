@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
@@ -92,6 +93,24 @@ class SystemSettingsV10Tests(unittest.TestCase):
             "FILE_STORE_MAX_FILES", "FILE_STORE_TEXT_MAX_CHARS",
         )))
 
+    def test_restart_staging_is_safe_and_does_not_mutate_process(self):
+        self.settings.update({
+            "MAX_MESSAGE_BYTES": "7340032",
+            "FILE_STORE_MAX_BYTES": "52428800",
+        }, actor="admin", expected_revision=0)
+        self.assertEqual(self.settings.restart_overrides(), {"MAX_MESSAGE_BYTES": "7340032"})
+        original = {"MAX_MESSAGE_BYTES": "4096", "MCP_PORT": "8000", "UNRELATED_TOKEN": "secret"}
+        child_env = self.settings.startup_environment(original)
+        self.assertEqual(child_env["MAX_MESSAGE_BYTES"], "7340032")
+        self.assertEqual(child_env["MCP_PORT"], "8000")
+        self.assertEqual(child_env["UNRELATED_TOKEN"], "secret")
+        self.assertEqual(original["MAX_MESSAGE_BYTES"], "4096")
+        self.assertNotIn("FILE_STORE_MAX_BYTES", child_env)
+        self.settings.register(SettingSpec("PLUGIN_CRM_DEBUG", "false", "bool", mode="restart"))
+        self.settings.update({"PLUGIN_CRM_DEBUG": "true"}, actor="admin", expected_revision=1)
+        self.assertEqual(self.settings.restart_overrides(), {"MAX_MESSAGE_BYTES": "7340032"})
+        self.assertNotIn("PLUGIN_CRM_DEBUG", self.settings.startup_environment(original))
+
     def test_plugin_settings_must_be_registered(self):
         with self.assertRaises(SettingsError):
             self.settings.register(SettingSpec("MCP_PRIVILEGED", "false", "bool"))
@@ -108,11 +127,20 @@ class SystemSettingsV10Tests(unittest.TestCase):
             "FILE_STORE_MAX_BYTES": str(50 * 1024 * 1024),
             "FILE_STORE_MAX_TOTAL_BYTES": str(500 * 1024 * 1024),
         }, actor="admin", expected_revision=0)
-        payload = os.urandom(36 * 1024 * 1024)
+        raw_data = os.urandom(36 * 1024 * 1024)
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, mode="w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("build-asset.bin", raw_data)
+        payload = stream.getvalue()
+        self.assertGreater(len(payload), 36 * 1024 * 1024)
         sha256 = hashlib.sha256(payload).hexdigest()
         info = store.save_bytes(owner_id="alice", filename="private-archive.zip", data=payload)
         self.assertEqual(info["sha256"], sha256)
-        self.assertEqual(store.resolve_blob(info["id"])[1].read_bytes(), payload)
+        restored = store.resolve_blob(info["id"])[1].read_bytes()
+        self.assertEqual(hashlib.sha256(restored).hexdigest(), sha256)
+        with zipfile.ZipFile(io.BytesIO(restored)) as archive:
+            self.assertEqual(archive.testzip(), None)
+            self.assertEqual(archive.read("build-asset.bin"), raw_data)
         status = store.status()
         self.assertEqual(status["logical_bytes"], len(payload))
         self.assertEqual(status["reserved_bytes"], 0)
@@ -120,6 +148,30 @@ class SystemSettingsV10Tests(unittest.TestCase):
         self.assertEqual(status["available_bytes"], 500 * 1024 * 1024 - len(payload))
         self.assertEqual(status["effective_max_file_bytes"], 50 * 1024 * 1024)
         self.assertEqual(status["configuration_source"], "webgui")
+
+    def test_config_source_uses_injected_deployment_not_global_os_environ(self):
+        store = self.store()
+        self.assertEqual(store.status()["configuration_source"], "environment")
+        self.settings.update({"FILE_STORE_MAX_BYTES": "20000000"}, actor="admin", expected_revision=0)
+        self.assertEqual(store.status()["configuration_source"], "webgui")
+
+    def test_pending_blob_gc_is_recovered_without_data_loss(self):
+        store = self.store(max_total_bytes=200, max_bytes=200)
+        a = store.save_bytes(owner_id="alice", filename="first.bin", data=b"content")
+        digest = a["sha256"]
+        self.assertTrue(store.resolve_blob(a["id"])[1].exists())
+        store.delete(a["id"])
+        with sqlite3.connect(store.db_path) as db:
+            db.execute(
+                "INSERT INTO file_store_pending_gc(sha256,created_epoch) VALUES (?,?)",
+                (digest, 0)
+            )
+        reopened = self.store(max_total_bytes=200, max_bytes=200)
+        self.assertEqual(reopened.status()["files"], 0)
+        with sqlite3.connect(reopened.db_path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM file_store_pending_gc").fetchone()[0], 0)
+        entry = reopened.save_bytes(owner_id="alice", filename="second.bin", data=b"content")
+        self.assertEqual(reopened.raw_bytes(entry["id"])[1], b"content")
 
     def test_capacity_reduction_preserves_existing_files(self):
         store = self.store()
