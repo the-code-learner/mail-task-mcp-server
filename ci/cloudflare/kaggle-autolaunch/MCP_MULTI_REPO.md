@@ -556,3 +556,57 @@ CPU wall bound and **0 GPU seconds**; that job must obtain an actual
 D1 `CPU_PROOF_VERIFIED` original 50case + 2rank DP2 native DCP cold
 receipt before claiming success. No physical 2-T4 DP2 FSDP2 hardware
 run has yet passed this corrected source.
+
+## 2026-12-08 — Worker v83 MTP cache source proof priority and FSDP2 log recovery
+
+**Current production Cloudflare Worker: v83, 100%**, version ID
+`985ccb74-1f79-4a50-ae94-48c7f923e8da`, deployment
+`4f798959-d4ed-41eb-8a6c-510d7dfbe7f2`. Uploaded 10 full
+modules and checked all **22 inherited bindings**, existing
+`KaggleAlarmClock` SQLite DO and disabled legacy 6-hour autorun.
+No GitHub Actions, Modal or new T4 kernel was launched.
+
+**Why v83**: the prior original source CI proof query read up to two
+eligible rows **oldest first**, so old `FAILED` notebooks with absent
+log files and a fixed one-time recovery date could starve new genuine
+50-PyTorch-test Kaggle `COMPLETE` notebooks. The corrected SQL was
+actually executed as a read-only D1 query before deployment and returned
+the newest real completed MTP job first and the most recent eligible
+failed source diagnostic second. It prioritizes `COMPLETE` with no
+proof, then `COMPLETE/WAITING_OUTPUT`, then source-bound active T4,
+then older provider-failed log diagnostics; acceptance and SHA checks
+are unchanged. A source `COMPLETE` remains **not** a PASS until D1
+`CPU_PROOF_VERIFIED` with accepted canonical SHA256.
+
+The Kaggle notebook failure fallback now checks only
+`ListKernelSessionOutput.log` (the same authenticated property used
+by the official Kaggle SDK) when expected output files are absent.
+Diagnostics are bounded and redacted. Four historical failed source
+jobs were registered for a one-time bounded diagnostic repair without
+submitting any replacement; if Kaggle returns neither a log nor files,
+there can still be **no defensible Python exception attribution**.
+
+**Newest immutable CORTEX MTP research source snapshots:**
+
+- `f7ced5ff65c59a3e3e83ab141113365489feae9b`: branch
+  `research/native-mtp-cached-verified-block-fim-20261208`; new
+  original mHC/KDA/TopK causal **cached multi-token speculation** with
+  strict rollback on rejected learned future MTP proposals, full-prefix
+  audit, original 50 real-source PyTorch tests. Job
+  `cortex-mtp-cache-ci-f7ced5ff65c5`, Kaggle CPU, 0 GPU.
+  The provider returned `COMPLETE` at 1796740744513; at documentation
+  time independent proof had not yet been accepted.
+- `44ed449f76311ec2f61cf3138f84b1f07a9ac90f`: branch
+  `research/native-mtp-cached-real-code-heldout-latency-20261208`;
+  extends existing two-seed eight-step real Git-upstream Python FIM
+  MTP training to **actual trained MTP future-head** acceptance/rejection,
+  original KDA/TopK incremental versus cached/full-prefix exact output
+  and observed CPU latency; all in the source-verified 50case regression.
+  CPU-only Kaggle job `cortex-mtp-real-ci-44ed449f7631`, 0 GPU,
+  submitted to the private D1 queue and initially `QUEUED`, not PASS.
+
+Physical 2xT4 job `cortex-t4x2-nccl-4e3b95795a5c` still has a
+provider unknown/submitted state after 60 bounded read attempts and
+proof `PROOF_UNVERIFIED`; do not launch a duplicate GPU snapshot
+under ambiguous provider status. Global GPU budget remains 108000s
+and fixed legacy 6h buffer remains zero.
