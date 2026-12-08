@@ -272,6 +272,15 @@ _webgui_v963.v951.render_inbox = _render_inbox_compat
 # One explicitly authorized autonomous task type. Other scheduler tasks remain passive.
 _scheduled_email = install_scheduled_email_runtime_v98919(app, _base)
 
+# Optional host-selected MCP presentation only. The currently installed v9
+# defaults to its original complete tool list and every old tool handler is
+# still present. No YAML/Portainer or automatic version switch is involved.
+# Must run after ALL v9 runtime modules have registered their tools.
+_mcp_tool_exposure = os.environ.get("POSTMASTER_MCP_TOOL_EXPOSURE","full").strip().lower()
+if _mcp_tool_exposure != "full":
+    from .plugin_v9_compact_tools_v10 import install_v9_compact_tool_mode
+    install_v9_compact_tool_mode(mcp,mode=_mcp_tool_exposure)
+
 link_store = _core.link_store
 
 

@@ -1,0 +1,51 @@
+name: v10 optional compact v9 MCP tool discovery (no runtime switch)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_v9_compact_tools_v10.py'
+      - 'src/postmaster/runtime.py'
+      - 'src/postmaster/v10_core_standalone.py'
+      - 'docker/Dockerfile.v10.native.dev'
+      - 'tests/test_v10_native_core_stdio_boot.py'
+      - 'tests/test_v10_v9_compact_tool_exposure.py'
+      - '.github/workflows/v10-v9-compact-tool-ci.yml'
+      - 'docs/v10-compact-original-mcp-tools.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  original-mcp-compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original MCP SDK only
+        run: python -m pip install 'mcp>=2,<3'
+      - name: Compile opt-in gateway and unchanged existing runtime
+        run: |
+          python -m py_compile src/postmaster/plugin_v9_compact_tools_v10.py src/postmaster/runtime.py tests/test_v10_v9_compact_tool_exposure.py
+      - name: Same original SDK handlers, original Context and per-action policy; 134 to 3 in synthetic catalog
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_v9_compact_tool_exposure.py' -v
+      - name: Keep deployed default FULL mode and no automatic v9 switching
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('src/postmaster/runtime.py').read_text()
+          assert 'POSTMASTER_MCP_TOOL_EXPOSURE","full"' in code
+          assert '_mcp_tool_exposure != "full"' in code
+          assert 'install_v9_compact_tool_mode' in code
+          config=Path('postmaster-mcp.yml').read_text()
+          assert 'POSTMASTER_MCP_TOOL_EXPOSURE' not in config
+          assert 'v10_core_standalone' not in code
+          print('Compact opt-in only, original v9 deployment full by default.')
+          PY

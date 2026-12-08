@@ -111,6 +111,57 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         self.assertTrue(self.db.is_file())
         self.assertFalse(core.status()["mcp_network_listener"])
 
+    def test_native_untouched_full_and_explicit_compact_sdk_tool_exposure(self):
+        settings=self.fresh_settings()
+        full=NativeV10Core(settings=settings)
+        full_tools=asyncio.run(full.build_mcp().list_tools())
+        self.assertGreaterEqual(len(full_tools),10)
+        self.assertEqual(full.status()["mcp_tool_exposure"],"full")
+        compact=NativeV10Core(settings=NativeV10CoreSettings(
+            **{**settings.__dict__,"mcp_tool_exposure":"compact"}
+        ))
+        app=compact.build_mcp()
+        names={tool.name for tool in asyncio.run(app.list_tools())}
+        self.assertEqual(names,{
+            "postmaster_core_status","postmaster_compact_find",
+            "postmaster_compact_describe","postmaster_compact_invoke",
+        })
+        self.assertEqual(compact.status()["mcp_tool_exposure"],"compact")
+        self.assertFalse(compact.status()["live_cutover_authorized"])
+        # The original native Core commands are STILL callable by name,
+        # but their normal original permissions are NOT changed.
+        old=asyncio.run(app.call_tool("postmaster_core_status",{}))
+        self.assertFalse(old.structured_content["mail_send_enabled"])
+        discover=asyncio.run(app.call_tool(
+            "postmaster_compact_find",{"query":"files", "limit":8},
+        ))
+        self.assertFalse(discover.is_error,[
+            x.text for x in discover.content if getattr(x,"type","")=="text"
+        ])
+        # MCP SDK 2.x can represent plain-dict tool output as JSON text
+        # rather than structured_content, depending on registration shape.
+        page=discover.structured_content or json.loads(next(
+            x.text for x in discover.content if getattr(x,"type","")=="text"
+        ))
+        self.assertIn("postmaster_files_list",[
+            x["name"] for x in page["results"]
+        ])
+        result=asyncio.run(app.call_tool(
+            "postmaster_compact_describe",{"name":"postmaster_files_list"},
+        ))
+        self.assertFalse(result.is_error)
+        described=result.structured_content or json.loads(next(
+            x.text for x in result.content if getattr(x,"type","")=="text"
+        ))
+        self.assertIn("input_schema",described)
+        self.assertIn("schema_digest",described)
+
+    def test_unknown_native_tool_mode_fails_before_creating_core_database(self):
+        settings=self.fresh_settings(mcp_tool_exposure="unsupported")
+        with self.assertRaises(NativeV10CoreDenied):
+            NativeV10Core(settings=settings)
+        self.assertFalse(self.db.exists())
+
     def test_incorrect_runtime_uid_fails_before_creating_broker(self):
         settings=self.fresh_settings(runtime_uid=os.geteuid()+20)
         with self.assertRaises(NativeV10CoreDenied):
@@ -186,6 +237,94 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
                 self.caller,visible[0]["tool_id"],{},
                 description["schema_digest"],
             ))
+
+    def test_real_native_stdio_compact_discovery_schema_and_original_handler(self):
+        from mcp import ClientSession,StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        settings=self.fresh_settings()
+        params=StdioServerParameters(
+            command=sys.executable,
+            args=[
+                "-m","postmaster.v10_core_standalone",
+                "--fresh","--stage",str(settings.staged),
+                "--candidate-env",str(settings.candidate_environment),
+                "--broker-db",str(settings.broker_db),
+                "--runtime-uid",str(settings.runtime_uid),
+                "--tenant",settings.tenant_id,
+                "--principal",settings.principal_id,
+                "--compact-tools","--stdio",
+            ],
+            env={
+                "PATH":os.environ.get("PATH","/usr/bin:/bin"),
+                "PYTHONPATH":str(ROOT/"src"),
+                "PYTHONDONTWRITEBYTECODE":"1",
+            },
+        )
+
+        def decode(result):
+            self.assertFalse(result.is_error,[
+                x.text for x in result.content if getattr(x,"type","")=="text"
+            ])
+            if result.structured_content is not None:
+                return result.structured_content
+            return json.loads(next(
+                x.text for x in result.content if getattr(x,"type","")=="text"
+            ))
+
+        async def exercise():
+            async with stdio_client(params) as (read,write):
+                async with ClientSession(read,write) as session:
+                    await session.initialize()
+                    tools=await session.list_tools()
+                    self.assertEqual({x.name for x in tools.tools},{
+                        "postmaster_core_status",
+                        "postmaster_compact_find",
+                        "postmaster_compact_describe",
+                        "postmaster_compact_invoke",
+                    })
+                    found=decode(await session.call_tool(
+                        "postmaster_compact_find",
+                        arguments={"query":"files","limit":8},
+                    ))
+                    self.assertIn("postmaster_files_list",[
+                        x["name"] for x in found["results"]
+                    ])
+                    schema=decode(await session.call_tool(
+                        "postmaster_compact_describe",
+                        arguments={"name":"postmaster_files_list"},
+                    ))
+                    self.assertEqual(schema["name"],"postmaster_files_list")
+                    got=decode(await session.call_tool(
+                        "postmaster_compact_invoke",
+                        arguments={
+                            "name":"postmaster_files_list",
+                            "arguments":{"limit":5,"offset":0},
+                            "expected_schema_digest":schema["schema_digest"],
+                        },
+                    ))
+                    self.assertIsInstance(got,dict)
+                    self.assertFalse(got.get("smtp_send_possible",False))
+                    # Original Core service is still callable by its old
+                    # exact ID, even though no longer in tools/list.
+                    direct=decode(await session.call_tool(
+                        "postmaster_files_list",
+                        arguments={"limit":5,"offset":0},
+                    ))
+                    self.assertEqual(got,direct)
+                    # Disabled mail mutation cannot be inferred merely
+                    # because a compact gateway is exposed.
+                    denied=await session.call_tool(
+                        "postmaster_compact_describe",
+                        arguments={"name":"postmaster_mail_draft_create"},
+                    )
+                    self.assertTrue(denied.is_error)
+                    status=decode(await session.call_tool(
+                        "postmaster_core_status",arguments={},
+                    ))
+                    self.assertEqual(status["mcp_tool_exposure"],"compact")
+                    self.assertFalse(status["mail_send_enabled"])
+                    self.assertFalse(status["live_cutover_authorized"])
+        asyncio.run(exercise())
 
     def test_actual_mcp_sdk_stdio_initializes_lists_and_calls_safe_core_tools(self):
         from mcp import ClientSession,StdioServerParameters
