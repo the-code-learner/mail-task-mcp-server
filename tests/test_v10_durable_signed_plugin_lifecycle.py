@@ -362,7 +362,21 @@ class RealDurableSignedInstallerTests(PublisherFixture, unittest.IsolatedAsyncio
         self.approve("list_full")
         self.approve("priority_view")
         self.assertEqual((await self.evaluate()).proposed_scalar,134)
+        stale=self.installed.runner.client()
+        old_pid=self.installed.runner.process.pid
         self.installed.runner.stop()
+        self.assertTrue(self.installed.runner._revoked.is_set())
+        with self.assertRaises(SurfaceDenied):
+            stale.invoke_versioned(
+                self.installed.artifact,
+                runner_generation=self.installed.generation,
+                invocation_id="c"*32,
+                abi=self.installed.contract.manifest.abi,
+                manifest_sha256=self.installed.contract.digest,
+                read_slot=lambda slot:self.fail(
+                    "pre-reboot signed Core IPC lease leaked scalar",
+                ),
+            )
         # Emulate fresh Core process objects: new SQLite-derived authority,
         # trust, service catalog and host-only WIT implementation. No grants
         # are renewed, reissued or implicitly invented on restart.
@@ -405,6 +419,13 @@ class RealDurableSignedInstallerTests(PublisherFixture, unittest.IsolatedAsyncio
             actor="alice",user_confirmed=True,
         )
         self.installed=restarted
+        self.assertIs(
+            restarted.runner._authorization_catalog,self.adapter.catalog,
+        )
+        self.assertIs(
+            restarted.runner._authorization_contract,restarted.contract,
+        )
+        self.assertNotEqual(restarted.runner.process.pid,old_pid)
         self.adapter._runner=restarted.runner.client()
         self.assertEqual((await self.evaluate()).proposed_scalar,134)
         self.assertEqual(services2._leases,{})
