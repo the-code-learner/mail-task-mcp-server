@@ -22,6 +22,7 @@ from postmaster.core_v10_live_knowledge_readiness import (
 from v10_cutover_audit import V10DataAuditDenied
 from v10_strict_four_store_preflight import (
     audit_strict_four_store_v10_backup,
+    V10StrictFourStoreDenied,
     _pinned_backup_records,
     _require_record,
     _resolve,
@@ -55,27 +56,37 @@ def audit_strict_five_store_v10_backup(
         )
     # Previous four-store proof is mandatory, including original encrypted
     # credentials and HMAC keys. No knowledge-only shortcut.
-    existing=audit_strict_four_store_v10_backup(
-        backup=backup,stage=stage,
-        expected_manifest_sha256=expected_manifest_sha256,
-        old_environment=old_environment,
-        candidate_environment=candidate_environment,
-        max_rows=max_rows,max_db_bytes=max_db_bytes,
-    )
+    try:
+        existing=audit_strict_four_store_v10_backup(
+            backup=backup,stage=stage,
+            expected_manifest_sha256=expected_manifest_sha256,
+            old_environment=old_environment,
+            candidate_environment=candidate_environment,
+            max_rows=max_rows,max_db_bytes=max_db_bytes,
+        )
+    except V10StrictFourStoreDenied as exc:
+        raise V10StrictFiveStoreDenied(
+            "original encrypted four-store prerequisite missing"
+        ) from exc
     if not existing["strict_four_store_source_pinned"] or existing["live_cutover_authorized"]:
         raise V10StrictFiveStoreDenied("previous four-store source proof incomplete")
     # Source SHA comes exclusively from independently pinned original v3
     # source manifest, never sha256(candidate_db).
-    index=_pinned_backup_records(
-        backup=backup,manifest_sha256=expected_manifest_sha256,
-    )
-    original,staged,relative=_resolve(
-        key="CONTEXT_DB_PATH",old=old_environment,
-        new=candidate_environment,backup=backup,stage=stage,
-    )
-    expected_sha=_require_record(
-        index=index,relative=relative,kind="sqlite",
-    )
+    try:
+        index=_pinned_backup_records(
+            backup=backup,manifest_sha256=expected_manifest_sha256,
+        )
+        original,staged,relative=_resolve(
+            key="CONTEXT_DB_PATH",old=old_environment,
+            new=candidate_environment,backup=backup,stage=stage,
+        )
+        expected_sha=_require_record(
+            index=index,relative=relative,kind="sqlite",
+        )
+    except V10StrictFourStoreDenied as exc:
+        raise V10StrictFiveStoreDenied(
+            "original knowledge source missing or requires a legacy adapter"
+        ) from exc
     try:
         knowledge=prove_frozen_knowledge_migration_v10(
             original=original,staged=staged,
