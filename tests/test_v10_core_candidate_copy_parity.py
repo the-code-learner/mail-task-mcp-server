@@ -121,11 +121,14 @@ class FullOriginalToTargetParity(unittest.TestCase):
         )
         links.record_click(links.get_by_token(link["tracking_token"]),
                            client_ip="127.0.0.1")
-        self.tracked_file=generic.create_file(
-            owner_id="fixture",project_id="a",file_id=self.f1["id"],
-            label="Original downloadable file",
-            idempotency_key="file-original-immutable",
-        )
+        # Original tracked-file authoring needs a synthetic public origin,
+        # but the later offline migration audit does not use HTTP/network.
+        with patch.dict(os.environ,{"PUBLIC_EMAIL_BASE_URL":"https://postmaster.example.test"}):
+            self.tracked_file=generic.create_file(
+                owner_id="fixture",project_id="a",file_id=self.f1["id"],
+                label="Original downloadable file",
+                idempotency_key="file-original-immutable",
+            )
         self.original_dir=self.root/"original-frozen"
         self.original_dir.mkdir()
         self.staged_dir=self.root/"proposed-copy"
