@@ -412,6 +412,9 @@ class RealKnowledgeAndCoreAccessTests(unittest.TestCase):
                 expected_logical_sha256="bad",
             )
         other=Path(self.root)/"different-scopes.db"
+        # The original KnowledgeScopeStore expects the legacy
+        # KnowledgeStore tables to exist before its backfill initializer.
+        KnowledgeStore(db_path=str(other))
         other_store=KnowledgeScopeStore(db_path=str(other))
         with self.assertRaises(CoreV10KnowledgeReadinessDenied):
             self.new_knowledge_policy(original_scope_store=other_store)
