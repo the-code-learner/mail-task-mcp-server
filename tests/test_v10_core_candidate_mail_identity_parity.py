@@ -71,8 +71,16 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
                 smtp_password="private-archived-smtp",
                 sent_mailbox="Sent",draft_mailbox="Drafts",
                 inbox_mailbox="INBOX",junk_mailbox="Junk",
-                enabled=False,make_default=False,tracking_default=False,
+                enabled=True,make_default=False,tracking_default=False,
             )
+            # Original v9 MailAccountStore.save_account calls get_account(),
+            # which refuses disabled identities even after persisting them.
+            # Create with its supported API first, then model a previously
+            # disabled historical account in this disposable fixture DB.
+            with self.live._connect() as legacy_db:
+                legacy_db.execute(
+                    "UPDATE mail_accounts SET enabled=0 WHERE id='archived'"
+                )
         self.original={**self.three.original}
         self.staged={**self.three.staged}
         self.original["mail_accounts"]=self.three.original_dir/"mail_accounts.db"
