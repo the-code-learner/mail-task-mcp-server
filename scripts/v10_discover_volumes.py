@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 from typing import Any
@@ -25,6 +26,10 @@ EXPECTED = {
     "/opt/postmaster": "mcp_code",
     "/opt/venv": "mcp_venv",
 }
+# Docker named volume names, not operator filesystem paths. A source
+# extracted from an untrusted full inspect/CLI document cannot be turned
+# into a path, an empty Docker volume or an ambiguous reusable selector.
+_VOLUME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}\\Z")
 
 
 class VolumeDiscoveryError(RuntimeError):
@@ -68,11 +73,15 @@ def discover(mounts: Any) -> dict[str, Any]:
         kind = mount.get("Type")
         name = mount.get("Name") if kind == "volume" else None
         # A bind source path may be private. Do NOT print it.
-        if kind == "volume" and isinstance(name, str) and name:
+        if (
+            kind == "volume"
+            and type(name) is str and _VOLUME_NAME.fullmatch(name)
+            and type(mount.get("RW")) is bool
+        ):
             result[key] = {"found": True, "type": "volume",
                            "actual_volume_name": name,
                            "destination": dest,
-                           "read_only": not bool(mount.get("RW", True))}
+                           "read_only": mount["RW"] is False}
         else:
             result[key] = {"found": False, "type": str(kind),
                            "destination": dest,
@@ -128,6 +137,15 @@ def compare_v9_v10_mounts(v9_mounts: Any, v10_mounts: Any) -> dict[str, Any]:
         data.get("Name") if isinstance(data, dict) and data.get("Type") == "volume"
         else None
     )
+    if (
+        type(candidate_name) is not str
+        or not _VOLUME_NAME.fullmatch(candidate_name)
+        or type(data.get("RW")) is not bool
+        or data["RW"] is not True
+    ):
+        raise VolumeDiscoveryError(
+            "new original Core /data must be a named writable private volume"
+        )
     extra = [
         dest for dest in candidate
         if dest != "/data" and dest not in DOCKER_RUNTIME_BIND_PATHS
@@ -151,6 +169,7 @@ def compare_v9_v10_mounts(v9_mounts: Any, v10_mounts: Any) -> dict[str, Any]:
         "mode": "first-v10-cutover-mount-preflight",
         "original_v9_data_and_code_mounts_accounted_for": True,
         "separate_new_v10_data_volume_proven": True,
+        "new_v10_data_volume_writable_mount_proven": True,
         "additional_candidate_application_mounts": 0,
         "old_volumes_preserved_without_reuse": True,
         "live_cutover_authorized": False,
