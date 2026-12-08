@@ -19,18 +19,18 @@ cause the agent to choose a similar but incorrect tool.
 - `POSTMASTER_MCP_TOOL_EXPOSURE=full` (default): exact original full list,
   same tool contracts, the optional module is not even imported.
 - `POSTMASTER_MCP_TOOL_EXPOSURE=compact` (opt-in **at process startup**):
-  only `postmaster_tool_find`, `postmaster_tool_describe`,
-  `postmaster_tool_run` plus original `runtime_status` (when present)
+  only `postmaster_compact_find`, `postmaster_compact_describe`,
+  `postmaster_compact_invoke` plus original `runtime_status` (when present)
   appear in `tools/list`. Original handlers are STILL registered and
   callable by their historical exact names, so older pinned clients are
   not broken by a name change. A new client that refreshes its tool list
   can benefit from much smaller up-front tool schemas.
 
-`postmaster_tool_find` accepts a short query, domain filter, bounded limit
+`postmaster_compact_find` accepts a short query, domain filter, bounded limit
 and opaque revision-bound page cursor. It returns names, short summaries,
 category and coarse risk only. It never outputs complete input schemas.
-`postmaster_tool_describe` returns the EXACT current registered original
-JSON input schema and digest. `postmaster_tool_run` demands that unchanged
+`postmaster_compact_describe` returns the EXACT current registered original
+JSON input schema and digest. `postmaster_compact_invoke` demands that unchanged
 schema digest and forwards arguments to the SAME original SDK
 `MCPServer.call_tool` handler with the **original authenticated MCP Context**.
 Original send/DB/delete/permission/confirmation checks remain inside their
