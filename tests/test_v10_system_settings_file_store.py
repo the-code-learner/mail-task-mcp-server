@@ -80,7 +80,7 @@ e = os.getenv("not_a_system_key", "")
             environment_names_from_python(sample),
             frozenset({"V10_UNKNOWN_SECRET", "V10_SOURCE_ONLY", "V10_FROM_ALIAS"})
         )
-        self.assertIn("FILE_STORE_MAX_BYTES", discover_runtime_environment_names(
+        self.assertIn("FILE_STORE_DB_PATH", discover_runtime_environment_names(
             Path(__file__).resolve().parents[1] / "src" / "postmaster"))
         dynamic_spec = self.settings.resolve("V10_UNKNOWN_SECRET") if "V10_UNKNOWN_SECRET" in self.settings.specs else None
         if dynamic_spec is not None:
