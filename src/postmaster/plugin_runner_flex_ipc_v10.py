@@ -142,6 +142,10 @@ class RunnerFlexibleServiceClient:
                             raise SurfaceDenied(
                                 "Core signed WIT scalar outside exact manifest bounds",
                             )
+                        # Revocation/stop may happen WHILE an asynchronous
+                        # native service resolves; no successful scalar may
+                        # escape after the original host lease disappears.
+                        self._assert_live_core_boundary()
                     except Exception as exc:
                         rejected=exc
                         answer={
@@ -194,6 +198,7 @@ class RunnerFlexibleServiceClient:
                     or not 0<=response["proposed_scalar"]<=65535
                 ):
                     raise RunnerIPCError("malformed signed WIT result or missing callbacks")
+                self._assert_live_core_boundary()
                 return response["proposed_scalar"]
             except (RunnerIPCError,RunnerIPCRejected,SurfaceDenied):
                 raise
