@@ -31,6 +31,7 @@ from typing import Iterator, Mapping
 from .system_settings_restart_v10 import (
     RestartAdmissionDenied, RestartTicketV10, SystemSettingsRestartGateV10,
 )
+from .core_candidate_health_v10 import CoreCandidateHostHealthV10
 
 _READY_FD="POSTMASTER_V10_CANDIDATE_READY_FD"
 _READY_NONCE="POSTMASTER_V10_CANDIDATE_READY_NONCE"
@@ -86,6 +87,9 @@ class StagedCoreCandidateV10:
     settings_revision: int
     ready: bool
     synthetic_only: bool = True
+    host_health_verified: bool = False
+    host_health_root_sha256: str | None = None
+    host_services_verified: int = 0
 
 
 def _open_verified_executable(candidate: CoreCandidateCommandV10) -> int:
@@ -233,12 +237,15 @@ class LocalCoreCandidateSupervisorV10:
         candidate: CoreCandidateCommandV10,
         authorized_by_host: bool=False,
         ready_timeout_seconds: float=4.0,
+        host_health: CoreCandidateHostHealthV10 | None = None,
     ) -> Iterator[StagedCoreCandidateV10]:
         if (
             authorized_by_host is not True
             or not isinstance(candidate,CoreCandidateCommandV10)
             or type(ready_timeout_seconds) not in {float,int}
             or not 0.1 <= ready_timeout_seconds <= 30.0
+            or (host_health is not None
+                and not isinstance(host_health,CoreCandidateHostHealthV10))
         ):
             raise CandidateLaunchDenied("trusted Core staging authorization required")
         executable_fd=None
@@ -293,8 +300,23 @@ class LocalCoreCandidateSupervisorV10:
             )
             if process.poll() is not None:
                 raise CandidateLaunchDenied("candidate did not remain alive")
+            # A private nonce READY packet means only that the subprocess is
+            # running. Host service health is a separate, independently
+            # measured and policy-pinned step; absent probes stay unverified.
+            receipt = None
+            if host_health is not None:
+                receipt = host_health.verify(
+                    pid=process.pid, settings_revision=ticket.revision,
+                    executable_sha256=candidate.sha256,
+                    is_alive=lambda: process.poll() is None,
+                )
             yield StagedCoreCandidateV10(
                 process.pid,candidate.sha256,ticket.revision,True,
+                host_health_verified=receipt is not None,
+                host_health_root_sha256=(
+                    receipt.evidence_root_sha256 if receipt else None
+                ),
+                host_services_verified=(receipt.service_count if receipt else 0),
             )
         finally:
             # No promotion path: successful and failed candidates both stop.
