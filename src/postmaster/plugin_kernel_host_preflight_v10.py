@@ -114,7 +114,7 @@ def _verify_runner_file(path:Path,pin:str)->None:
                 or before.st_uid not in (0,os.getuid())
                 or stat.S_IMODE(before.st_mode)&0o022
                 or not before.st_mode&stat.S_IXUSR
-                or not 1<=before.st_size<=128*1024*1024
+                or not 1<=before.st_size<=512*1024*1024
             ):
                 raise OriginalV10KernelPreflightDenied(
                     "original signed Runner binary mode/owner invalid"
