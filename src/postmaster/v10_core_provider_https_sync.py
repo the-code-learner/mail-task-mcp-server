@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from dataclasses import dataclass,field
+from pathlib import Path
 from datetime import datetime
 import hashlib
 import hmac
@@ -471,6 +472,9 @@ class NativeV10ProviderHttpsSuppressionBridge:
         self,staged:NativeV10ProviderHttpsStaged,*,
         expected_suppression_generation:int,authorized_operator:str,
         operator_confirmed:bool,
+        external_head_file:Path|None=None,
+        external_head_sha256:str|None=None,
+        external_head_uid:int|None=None,
     )->dict:
         self._registry._drafts._reader._require_local_instance_mail_operator()
         if (
@@ -482,6 +486,21 @@ class NativeV10ProviderHttpsSuppressionBridge:
         ):
             raise NativeV10ProviderHttpsSyncDenied(
                 "explicit original owner and exact local CAS required to append complete HTTPS provider denials"
+            )
+        if (
+            (external_head_file is None) != (external_head_sha256 is None)
+            or (external_head_file is None) != (external_head_uid is None)
+        ):
+            raise NativeV10ProviderHttpsSyncDenied(
+                "complete independently pinned original HTTPS head tuple required"
+            )
+        external_witness_doc=None
+        if external_head_file is not None:
+            from .v10_core_https_source_witness import _read_pinned
+            external_witness_doc=_read_pinned(
+                self._source_journal,file=external_head_file,
+                pinned_sha256=external_head_sha256,
+                expected_uid=external_head_uid,
             )
         with self._lock:
             if (
@@ -552,6 +571,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
                         self._source_journal.append_in_tx(
                             db,source=staged._original_pages,
                             expected_source_sha256=staged.source_sha256,
+                            external_witness_doc=external_witness_doc,
                         ),
                 )
             # Original provider-v1 proofs are explicitly an adapter
@@ -569,7 +589,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 "all_previous_independent_proofs_retained":True,
                 "encrypted_original_https_source_pages_committed_atomically":True,
                 "https_source_internal_chain_verified":True,
-                "external_source_head_pinned":False,
+                "external_source_head_pinned":external_witness_doc is not None,
                 "adapter_tls_and_bearer_do_not_verify_saas_log_completeness":True,
                 "external_provider_optouts_reconciled":False,
                 "authoritative_optout_ingestion_complete":False,
