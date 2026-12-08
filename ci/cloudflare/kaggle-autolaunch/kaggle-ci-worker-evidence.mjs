@@ -504,10 +504,10 @@ async function readFailureTrace(j,env,fetchFn){
    typeof listing?.log==='string'&&listing.log.length<=125000
    ?listing.log:null);
  const redactedDiagnostic=raw=>{
-   const tail=raw.split('\\n').filter(l=>
-     /(?:Traceback|Exception|Error|FAILED|AssertionError|ModuleNotFoundError|ImportError|RuntimeError|PermissionError|FileNotFoundError|KeyError|TypeError|ValueError|torchrun|Worker failed|[0-9]+ passed|[0-9]+ failed|^E\\s)/.test(l))
-     .slice(-30).join('\\n').slice(-6500).replace(
-       /(?:ghp_|github_pat_|kaggle_api_key|Bearer\\s+)[A-Za-z0-9_+=.\\/-]{8,}/gi,
+   const tail=raw.split('\n').filter(l=>
+     /(?:Traceback|Exception|Error|FAILED|AssertionError|ModuleNotFoundError|ImportError|RuntimeError|PermissionError|FileNotFoundError|KeyError|TypeError|ValueError|torchrun|Worker failed|[0-9]+ passed|[0-9]+ failed|^E\s)/.test(l))
+     .slice(-30).join('\n').slice(-6500).replace(
+       /(?:ghp_|github_pat_|kaggle_api_key|Bearer\s+)[A-Za-z0-9_+=./-]{8,}/gi,
        '[REDACTED_TOKEN]');
    return tail;
  };
