@@ -36,6 +36,8 @@ from .plugin_signed_wit_owner_grant_flow_v10 import CoreSignedWitOwnerGrantFlow
 from .plugin_signed_wasm_package_v10 import VerifiedSignedWasm
 from .plugin_tool_catalog_v10 import TrustedCaller
 from .system_settings_v10 import SystemSettingsV10
+from .file_store import FileStore
+from .webgui_file_stream_v10 import CoreFileStoreUploadWSGI
 from .webgui_system_settings_v10 import CoreSystemSettingsWSGI
 from .plugin_wit_permission_review_v10 import (
     CoreSignedWitPermissionReviewer,SignedWitPermissionReview,
@@ -44,6 +46,8 @@ from .plugin_wit_permission_review_v10 import (
 _ADMIN="/admin/v10/wit"
 _OWNER="/owner/v10/wit"
 _SETTINGS="/admin/v10/settings"
+_FILES="/admin/v10/files"
+_FILES_UPLOAD="/admin/v10/files/upload"
 _IDENTITY_MARKER=object()  # Unforgeable through WSGI HTTP string keys.
 _MAX_RESPONSE=512*1024
 
@@ -57,6 +61,8 @@ class CoreSignedWitGatewayPaths:
     admin_path:str=_ADMIN
     resource_owner_path:str=_OWNER
     system_settings_path:str=_SETTINGS
+    file_store_path:str=_FILES
+    file_store_upload_path:str=_FILES_UPLOAD
 
 
 class CoreSignedWitAccessGateway:
@@ -99,6 +105,8 @@ class CoreSignedWitAccessGateway:
         system_settings:SystemSettingsV10|None=None,
         settings_csrf_host_key:bytes|None=None,
         file_store_status:Callable[[],dict]|None=None,
+        file_store_upload:FileStore|None=None,
+        file_upload_csrf_host_key:bytes|None=None,
     )->None:
         if owner_assignment_flow is not None:
             from .plugin_signed_wit_owner_assignment_v10 import (
@@ -177,6 +185,19 @@ class CoreSignedWitAccessGateway:
             or (file_store_status is not None and (
                 system_settings is None or not callable(file_store_status)
             ))
+            or (file_store_upload is None) != (file_upload_csrf_host_key is None)
+            or (file_store_upload is not None and (
+                system_settings is None
+                or not isinstance(file_store_upload, FileStore)
+                or file_store_upload._settings is not system_settings
+                or type(file_upload_csrf_host_key) is not bytes
+                or len(file_upload_csrf_host_key) != 32
+                or any(hmac.compare_digest(file_upload_csrf_host_key, secret)
+                       for secret in (
+                           admin_csrf_host_key, owner_csrf_host_key,
+                           settings_csrf_host_key,
+                       ) if secret is not None)
+            ))
         ):
             raise TypeError("independent v10 System Settings store and CSRF host key required")
         self._bridge=bridge
@@ -209,8 +230,31 @@ class CoreSignedWitAccessGateway:
                 allowed_origin=allowed_origin,
                 csrf_host_key=settings_csrf_host_key,
                 file_store_status=file_store_status,
+                show_file_upload=file_store_upload is not None,
             ) if system_settings is not None else None
         )
+        self._files=(
+            CoreFileStoreUploadWSGI(
+                store=file_store_upload,
+                settings=system_settings,
+                admin_flow=admin_flow,
+                trusted_identity=self._admin_identity,
+                revalidate_identity=self._revalidate_admin,
+                allowed_origin=allowed_origin,
+                csrf_host_key=file_upload_csrf_host_key,
+            ) if file_store_upload is not None else None
+        )
+
+    def _revalidate_admin(
+        self, environ:Mapping, auth:AuthenticatedCoreAdmin
+    )->None:
+        _, current=self._authenticate(environ)
+        if (current!=self._identity(environ)
+            or current.caller!=auth.caller
+            or current.host_session_id!=auth.session_id):
+            raise CoreSignedWitAccessGatewayDenied(
+                "Core upload login changed during transfer"
+            )
 
     @staticmethod
     def _identity(environ:Mapping)->CoreRequestIdentity:
@@ -285,6 +329,8 @@ class CoreSignedWitAccessGateway:
             return "owner"
         if path==_SETTINGS:
             return "settings"
+        if path in (_FILES, _FILES_UPLOAD):
+            return "files"
         return None
 
     @staticmethod
@@ -314,7 +360,8 @@ class CoreSignedWitAccessGateway:
             return self._simple(
                 start_response,"404 Not Found","Page not found",
             )
-        if route=="settings" and self._settings is None:
+        if (route=="settings" and self._settings is None
+            or route=="files" and self._files is None):
             return self._simple(
                 start_response,"404 Not Found","Page not found",
             )
@@ -331,7 +378,8 @@ class CoreSignedWitAccessGateway:
         protected[_IDENTITY_MARKER]=original
         application=(
             self._admin if route=="admin" else
-            self._owner if route=="owner" else self._settings
+            self._owner if route=="owner" else
+            self._settings if route=="settings" else self._files
         )
         captured=[]
         def hold_response(status,headers,exc_info=None):
