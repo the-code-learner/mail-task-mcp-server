@@ -227,6 +227,10 @@ def main()->int:
                 env={"POSTMASTER_V10_DEV_ONLY":"1"},
             ))
             must_be_true=[
+                "core_parent_signal_denied","thread_signal_denied",
+                "thread_group_signal_denied",
+                "queued_process_signal_denied","queued_thread_signal_denied",
+                "pidfd_signal_denied",
                 "ipv4_socket_denied","unix_socket_allowed","execve_denied",
                 "process_clone_denied","clone3_unavailable",
                 "unix_sendmsg_denied","unix_recvmsg_denied",
