@@ -515,3 +515,44 @@ a missing session status means completion, and never retry or
 reissue the same possibly-submitted source job. The historical CPU
 `2faee0714feb` 50-case source is independently `CPU_PROOF_VERIFIED`
 but is not the final physical GPU proof.
+
+## 2026-12-08 — v78 explicit source roots, original FSDP2 causal forward ABI
+
+**Deployed at 100%**, Worker **v78**, version
+`6826dde7-b624-4a36-b21f-370d62b71c45`, deployment
+`8d309bff-cc41-4c06-95ff-4a2a69748c62`, built with the
+**10 reviewed JavaScript modules** from this source branch; all
+**22 secret/resource bindings**, `KaggleAlarmClock` SQLite DO and
+`KAGGLE_AUTORUN_ENABLED=0` verified by Cloudflare after deployment.
+No Actions, Modal or new T4 kernel was launched as part of this
+in-place Worker update.
+
+Original source graph `github-app-source.mjs` now includes the
+**two corrected source modules** only on individually approved
+40hex CORTEX immutable commits. Specifically the original dual-T4
+program `training/cortex_t4x2_original_source_cuda_gate.py` is rooted
+at `4e3b95795a5cc01cd68a38d6ded33a84d05bc2da`,
+`42ee23bbc149f27eb79b5093203725fe574924d3` and
+`ceda59c26fdb5de6f03fa68748f5e4d5c5f7cad4`;
+the original 2-rank FSDP2 DP2 CPU/GPU experiment module
+`training/native_tiny_gpu_fsdp2_dp2_source_gate.py` is rooted **only**
+for the latter two reviewed commits. Original 50test snapshots and
+plain 2D CPU runner remain unaffected. The GitHub App still verifies
+exact per-file SHA-1 against one immutable original source commit and
+never gives Kaggle credentials or network access.
+
+The immutable source `42ee23bbc149f27eb79b5093203725fe574924d3`
+contained an actual mismatch between the FIM-sample's
+`segment_ids` and the **original**
+`MHCResearchHybridTiny.forward(input_ids, labels, *, cache,
+return_cache, return_hidden)` callable ABI: native mHC Tiny does
+not take `segment_ids`. This was fixed in the separate **new**
+immutable source `ceda59c26fdb5de6f03fa68748f5e4d5c5f7cad4`:
+check segment tensor shape as data provenance, and only pass the
+supported original neural kwargs. The previous provider job is
+preserved unchanged and not re-issued. The corrected SHA has new
+Kaggle **CPU-only** job `cortex-fsdp2-ci-ceda59c26fdb`, 3600s
+CPU wall bound and **0 GPU seconds**; that job must obtain an actual
+D1 `CPU_PROOF_VERIFIED` original 50case + 2rank DP2 native DCP cold
+receipt before claiming success. No physical 2-T4 DP2 FSDP2 hardware
+run has yet passed this corrected source.
