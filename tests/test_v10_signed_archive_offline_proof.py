@@ -133,5 +133,115 @@ class OriginalSignedZipOfflineProofTests(unittest.TestCase):
                     self.verify(**case)
 
 
+
+@unittest.skipIf(not hasattr(__import__("os"),"geteuid") or __import__("os").geteuid()==0,
+                 "owner-private durable public trust migration requires nonroot")
+class DurablePublicPublisherHistoryTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.temp=tempfile.TemporaryDirectory(prefix="v10-historical-pub-root-")
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.db=self.root/"publisher-trust.sqlite"
+        self.key=Ed25519PrivateKey.generate()
+        self.pub=self.key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        self.key_id=hashlib.sha256(self.pub).hexdigest()
+
+    def test_explicit_revoke_then_retrust_retains_all_old_public_provenance(self):
+        from postmaster.plugin_durable_publisher_trust_v10 import DurablePublisherTrustStore
+        trust=DurablePublisherTrustStore(self.db)
+        trust.trust_by_host(
+            publisher_id=PUBLISHER,public_key=self.pub,
+            allowed_plugins=(PLUGIN,),
+            authorized_actor="alice",user_confirmed=True,
+        )
+        from postmaster.plugin_signed_wasm_package_v10 import (
+            CoreSignedWasmPackageVerifier,SignedWasmPackageDenied,
+        )
+        verified=CoreSignedWasmPackageVerifier(trust=trust).verify(
+            signed_bundle(self.key,bytes.fromhex("0061736d0d000100")),
+            installation_id=INSTALL,
+        )
+        old=verified._root.revision
+        self.assertTrue(trust.revoke_by_host(
+            publisher_id=PUBLISHER,key_id=self.key_id,
+            authorized_actor="alice",user_confirmed=True,
+        ))
+        with self.assertRaises(SignedWasmPackageDenied):
+            trust.assert_original_revision(
+                publisher_id=PUBLISHER,key_id=self.key_id,
+                plugin_id=PLUGIN,trust_revision=old,
+            )
+        trust.trust_by_host(
+            publisher_id=PUBLISHER,public_key=self.pub,
+            allowed_plugins=(PLUGIN,),
+            authorized_actor="alice",user_confirmed=True,
+        )
+        with self.assertRaises(SignedWasmPackageDenied):
+            trust.assert_original_revision(
+                publisher_id=PUBLISHER,key_id=self.key_id,
+                plugin_id=PLUGIN,trust_revision=old,
+            )
+        import sqlite3
+        with sqlite3.connect(self.db) as db:
+            rows=db.execute(
+                "SELECT revision,public_key FROM v10_publisher_historical_keys "
+                "ORDER BY revision",
+            ).fetchall()
+            self.assertEqual(len(rows),2)
+            self.assertEqual(rows[0],(old,self.pub))
+            self.assertGreater(rows[1][0],old)
+            self.assertEqual(rows[1][1],self.pub)
+        self.assertEqual(self.db.stat().st_mode & 0o777,0o600)
+
+    def test_old_development_public_trust_with_valid_original_audit_backfills_without_regrant(self):
+        import sqlite3
+        import json
+        with sqlite3.connect(self.db) as db:
+            db.executescript("""
+                CREATE TABLE v10_publisher_trust (
+                    publisher_id TEXT NOT NULL,key_id TEXT NOT NULL,
+                    public_key BLOB NOT NULL,
+                    allowed_plugins TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    PRIMARY KEY(publisher_id,key_id)
+                );
+                CREATE TABLE v10_publisher_trust_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    publisher_id TEXT NOT NULL,key_id TEXT NOT NULL,
+                    event TEXT NOT NULL,actor TEXT NOT NULL,
+                    allowed_plugins TEXT NOT NULL,created_at INTEGER NOT NULL
+                );
+            """)
+            allowed=json.dumps((PLUGIN,),separators=(",",":"),ensure_ascii=True)
+            original=db.execute(
+                "INSERT INTO v10_publisher_trust_audit "
+                "(publisher_id,key_id,event,actor,allowed_plugins,created_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (PUBLISHER,self.key_id,"trust","original-owner",allowed,1),
+            ).lastrowid
+            db.execute(
+                "INSERT INTO v10_publisher_trust "
+                "(publisher_id,key_id,public_key,allowed_plugins,revision) "
+                "VALUES (?,?,?,?,?)",
+                (PUBLISHER,self.key_id,self.pub,allowed,original),
+            )
+        from postmaster.plugin_durable_publisher_trust_v10 import DurablePublisherTrustStore
+        trust=DurablePublisherTrustStore(self.db)
+        trust.assert_original_revision(
+            publisher_id=PUBLISHER,key_id=self.key_id,
+            plugin_id=PLUGIN,trust_revision=original,
+        )
+        with sqlite3.connect(self.db) as db:
+            archive=db.execute(
+                "SELECT revision,public_key FROM v10_publisher_historical_keys",
+            ).fetchone()
+            self.assertEqual(archive,(original,self.pub))
+        self.assertEqual(len(trust.audit_by_host()),1)
+        self.assertEqual(trust.audit_by_host()[0]["event"],"trust")
+
 if __name__=="__main__":
     unittest.main()
