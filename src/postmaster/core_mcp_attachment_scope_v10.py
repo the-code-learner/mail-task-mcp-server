@@ -27,7 +27,7 @@ from .file_store import _safe_filename
 from .plugin_access_jwt_v10 import (
     CoreAccessSessionBridge, CoreRequestIdentity,
 )
-from .remote_file import OpenAIFile
+from .remote_file import OpenAIFile, RemoteFileError
 from .native_file_https_pinned_v10 import _file_https_destination
 
 
@@ -88,12 +88,17 @@ class CoreNativeAttachmentScopeV10:
                 or fid in owned or type(url) is not str
             ):
                 raise CoreMcpFileDispatchDenied("ambiguous original native file ID")
-            _file_https_destination(url)  # parse only; no DNS/TLS yet
-            filename = file.get("file_name")
-            if filename is not None:
-                if type(filename) is not str:
-                    raise CoreMcpFileDispatchDenied("invalid native attachment filename")
-                _safe_filename(filename)
+            try:
+                _file_https_destination(url)  # parse only; no DNS/TLS yet
+                filename = file.get("file_name")
+                if filename is not None:
+                    if type(filename) is not str:
+                        raise CoreMcpFileDispatchDenied("invalid native attachment filename")
+                    _safe_filename(filename)
+            except (RemoteFileError,ValueError) as exc:
+                raise CoreMcpFileDispatchDenied(
+                    "untrusted native HTTPS source or filename"
+                ) from exc
             media = file.get("mime_type")
             if media is not None and (
                 type(media) is not str or len(media) > 200
