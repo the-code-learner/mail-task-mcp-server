@@ -37,6 +37,10 @@ LEGACY_DEFAULTS = {
     "EMAIL_ANALYTICS_DB_PATH": b"/data/email_analytics.db",
     "EMAIL_ANALYTICS_KEY_PATH": b"/data/email_analytics.key",
     "SCHEDULER_DB_PATH": b"/data/scheduler.db",
+    # Original KnowledgeStore / KnowledgeScopeStore share CONTEXT_DB_PATH.
+    # This is explicitly inventoried rather than silently accepting
+    # a missing default knowledge database as an empty replacement.
+    "CONTEXT_DB_PATH": b"/data/knowledge.db",
 }
 
 

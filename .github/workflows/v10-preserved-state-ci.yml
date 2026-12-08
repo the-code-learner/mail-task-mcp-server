@@ -12,7 +12,12 @@ on:
       - 'scripts/v10_external_config_audit.py'
       - 'tests/test_v10_external_config_audit.py'
       - 'scripts/v10_install_preflight.py'
+      - 'scripts/v10_strict_four_store_preflight.py'
+      - 'scripts/v10_strict_five_store_preflight.py'
+      - 'src/postmaster/core_v10_live_knowledge_readiness.py'
       - 'tests/test_v10_install_preflight.py'
+      - 'tests/test_v10_manifest_pinned_four_store_preflight.py'
+      - 'tests/test_v10_manifest_pinned_five_store_preflight.py'
       - 'scripts/v10_discover_volumes.py'
       - 'tests/test_v10_volume_discovery.py'
       - 'scripts/v10_state_path_audit.py'
@@ -43,7 +48,10 @@ concurrency:
 jobs:
   staged-state:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src:scripts
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -103,3 +111,11 @@ jobs:
         run: |
           python -m py_compile scripts/v10_install_preflight.py
           python -m unittest discover -s tests -p 'test_v10_install_preflight.py' -v
+      - name: External manifest pinned original encrypted four-store and raw crypto key proof
+        run: |
+          python -m py_compile scripts/v10_strict_four_store_preflight.py
+          python -m unittest discover -s tests -p 'test_v10_manifest_pinned_four_store_preflight.py' -v
+      - name: Actual original fifth KnowledgeStore FTS5 project scopes and embeddings source-pinned preflight
+        run: |
+          python -m py_compile scripts/v10_strict_five_store_preflight.py src/postmaster/core_v10_live_knowledge_readiness.py
+          python -m unittest discover -s tests -p 'test_v10_manifest_pinned_five_store_preflight.py' -v

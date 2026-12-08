@@ -85,3 +85,15 @@ the actual machine, full signed-OCI Core/Runner health and every other legacy
 state class must be proven, including external Portainer secret mounts,
 knowledge/memory/skills/projects, plugin storage, preserved code artifacts,
 rollback trust anchors and service side-effect isolation.
+
+## Strict FIVE-store original memory/skill migration audit
+
+The opt-in `--strict-five-store` upgrade flag extends all previous V3 manifest-pinned FOUR-store proofs (FileStore, scheduler, analytics/tracking, encrypted mail accounts, original Fernet and binary HMAC keys) with the **original v9 KnowledgeStore and KnowledgeScopeStore database**, identified by `CONTEXT_DB_PATH`. Its actual v9 default is `/data/knowledge.db`; custom locations under `/data` must be explicitly present in the old Portainer environment, copied and pinned by the original V3 backup manifest.
+
+Both the original and the staged knowledge snapshots must exist as separate WAL-consistent, fully checkpointed original files: missing historical knowledge, missing scope/FTS5 schema, source alterations or uncheckpointed WAL **deny** rather than creating a blank store. Legacy knowledge paths in the old code volume, or old v7/v8 versions lacking the required v9.6+ knowledge/secondary scope schema, require separate reviewed version-specific adapters. No blind migration from an empty v10 default is ever certified.
+
+The fifth-store proof preserves every original memory and skill, including disabled records, content, priorities, owner and project assignment, primary and secondary project scopes, tags, full revision and audit history, all FTS5 content and internal index/shadow tables, raw embedding BLOB values and model metadata, and SQLite AUTOINCREMENT sequence floors. An operator-provided externally pinned V3 manifest hash is mandatory. The target never decides its own source fingerprint.
+
+On a real offline isolated archive, the preflight invocation adds `--strict-five-store` to the existing `--upgrade --original-backup ... --backup-manifest-sha256 ... --staged ... --old-private-env ... --candidate-env ... --runtime-uid ...` command. The five-store flag **implies** all four-store crypto and scheduler/tracking proofs; it does not require the separate four-store flag. The report includes only non-sensitive counts and `strict_five_store_source_pinned=true`; if omitted it explicitly sets `requires_strict_five_store_or_versioned_legacy_adapter=true` even when four-store verification was green.
+
+Even when every strict-five-stage probe succeeds, the output continues to set `live_cutover_authorized=false`, `requires_real_v10_runtime_test=true`, `requires_portainer_cutover_and_rollback_proof=true` and `requires_external_secret_mount_audit=true`. No actual v9 machine, encrypted live credentials, SMTP provider or production volume is modified. Required remaining work includes verifying all other persisted v9 state, live mail/scheduler/tracking startup fencing, actual plugin Runner restrictions and an OCI release with independently authenticated rollback/provenance.
