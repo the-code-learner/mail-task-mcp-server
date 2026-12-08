@@ -627,9 +627,14 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
         raw=(self.old.private/"authority.sqlite").read_bytes()
         self.assertNotIn(b"provider-deny-event-00001",raw)
         self.assertNotIn(b"to@safe.example",raw)
-        reopened=NativeV10HttpsSourceJournal(
-            registry=self.old.core().suppression_registry
-        )
+        rebooted=self.old.core()
+        self.assertTrue(rebooted.status()[
+            "original_https_source_journal_verified_at_boot"
+        ])
+        self.assertFalse(rebooted.status()[
+            "original_https_source_external_head_verified_at_boot"
+        ])
+        reopened=rebooted.https_source_journal
         self.assertEqual(reopened.verify_by_host()["sources_verified"],1)
 
     def test_source_journal_error_rolls_back_independent_recipient_cas(self):
@@ -663,10 +668,10 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
             )
         with self.assertRaises(NativeV10HttpsSourceJournalDenied):
             self.bridge._source_journal.verify_by_host()
+        # A fresh native Core start must now FAIL CLOSED without any
+        # separate manual journal construction or invoked HTTPS bridge.
         with self.assertRaises(NativeV10HttpsSourceJournalDenied):
-            NativeV10HttpsSourceJournal(
-                registry=self.old.core().suppression_registry
-            )
+            self.old.core()
 
     def test_repeated_full_https_source_does_not_duplicate_journal_or_proofs(self):
         self.grant()
