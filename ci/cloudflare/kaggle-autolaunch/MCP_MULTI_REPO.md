@@ -362,3 +362,32 @@ job has completed and the independent canonical
 Do not enqueue another job for an uncertain submitted provider run.
 No GitHub Actions were used or dispatched. The previous eight source
 proofs are recorded in the source Git CI ledger.
+
+## 10th corrected native source job registered after terminal ninth failure — 2026-12-08
+
+The ninth source `9af3d933ad784f4d9985761130d80228334572e2` reached Kaggle
+`ERROR`, D1 `FAILED` + `PROVIDER_FAILED` (one provider submission,
+no independent proof). Diagnostic `NO_TEST_LOG_IN_OUTPUT`: an authoritative
+Python traceback could not be collected. The source itself was inspected
+and a concrete malformed placement was found: run-scoped sampler
+`schedule_receipt`/native DCP `fingerprint` logic accidentally appeared
+inside FSDP2 `_build_model` before any such names could exist.
+
+The corrected immutable CORTEX branch
+`research/native-mtp-verified-speculative-real-fim-20261208` at reviewed
+SHA `da7541f65f324df8806076382e58edebee44ed12` moves the
+sampler fingerprint to the exact source-admitted `run()` DCP code path.
+An AST-based assertion now refuses any sampler/fingerprint name leaking
+into FSDP2 build/sharding helpers. The new source also adds authentic
+trained original mHC/KDA/TopK Tiny MTP parallel future-token draft
+acceptance and output-parity evaluation against independent causal cache.
+It strictly distinguishes **learned future-head proposal/acceptance**
+from the mandatory backbone greedy token in each draft round, and
+never claims a GPU speedup.
+
+Distinct D1 project `cortex-fi-da7541f65f32`, job
+`cortex-fi-ci-da7541f65f32`, authorized exact 40hex SHA,
+Kaggle `cpu`, **0 GPU seconds** and no Modal, newly registered and
+initially **QUEUED**. Independent new source PyTorch 50-case proof required;
+old ninth failure cannot be retried under the same ID/SHA and prior
+eight validated source receipts are unaffected. No GitHub Actions.
