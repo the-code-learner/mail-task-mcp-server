@@ -110,6 +110,28 @@ class V10ChatGPTStreamingIngest(unittest.TestCase):
         self.assertEqual(self.store.status()["files"],0)
         self.assertEqual(self.store.status()["reserved_uploads"],0)
 
+    def test_http_length_mismatch_and_encoded_response_never_publish(self):
+        for declared in (1, 100000):
+            with self.subTest(declared=declared):
+                with self.assertRaises(RemoteFileError):
+                    self._save(self._client(b"hello world",declare=declared))
+                self.assertEqual(self.store.status()["files"],0)
+                self.assertEqual(self.store.status()["reserved_uploads"],0)
+        client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    headers={"Content-Encoding":"gzip"},
+                    content=b"fake-gzip-entity",
+                )
+            ),
+            follow_redirects=False,trust_env=False,
+        )
+        self.addCleanup(client.close)
+        with self.assertRaisesRegex(RemoteFileError, "encoded"):
+            self._save(client)
+        self.assertEqual(self.store.status()["files"],0)
+
     def test_stream_over_quota_mid_download_cleans_all_pending_rows(self):
         chunks=b"x"*(51*1024*1024)
         with self.assertRaises(FileStoreError):
