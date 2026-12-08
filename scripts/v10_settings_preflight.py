@@ -47,9 +47,13 @@ def _hash_file(path: Path) -> str:
     return hash_value.hexdigest()
 
 
-def audit_settings_database(data_root: Path) -> dict:
+def audit_settings_database(
+    data_root: Path, *, settings_db_path: Path | None = None,
+) -> dict:
     """Verify typed overrides, monotonic audit and no hidden/unsafe settings."""
-    path = data_root / "postmaster-system-settings-v10.db"
+    path = settings_db_path if settings_db_path is not None else (
+        data_root / "postmaster-system-settings-v10.db"
+    )
     if path.is_symlink():
         raise V10SettingsAuditDenied("settings database symlink not accepted")
     if not path.exists():
@@ -152,10 +156,14 @@ def audit_settings_database(data_root: Path) -> dict:
         raise V10SettingsAuditDenied("settings database read-only verification failed") from exc
 
 
-def audit_file_store_resumability(data_root: Path) -> dict:
-    """Reject unresolved v10 writes/GC; old v9 file schema is valid."""
-    db_path = data_root / "files.db"
-    incoming = data_root / "files" / "blobs" / ".incoming"
+def audit_file_store_resumability(
+    data_root: Path, *, file_db_path: Path | None = None,
+    file_root: Path | None = None,
+) -> dict:
+    """Reject unresolved writes/GC at default OR configured v10 file roots."""
+    db_path = file_db_path if file_db_path is not None else data_root / "files.db"
+    store_root = file_root if file_root is not None else data_root / "files"
+    incoming = store_root / "blobs" / ".incoming"
     if incoming.is_symlink():
         raise V10SettingsAuditDenied("unsafe incoming staging directory")
     if incoming.exists():
