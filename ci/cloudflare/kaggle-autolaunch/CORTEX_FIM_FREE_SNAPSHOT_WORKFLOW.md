@@ -755,3 +755,44 @@ provider unknown/submitted state after 60 bounded read attempts and
 proof `PROOF_UNVERIFIED`; do not launch a duplicate GPU snapshot
 under ambiguous provider status. Global GPU budget remains 108000s
 and fixed legacy 6h buffer remains zero.
+
+## 2026-12-08 — Worker v84: original Kaggle PyTorch proof SQL regression root cause
+
+**Actual root cause of absent new CORTEX MTP proof rows found and
+reproduced**: `kaggle-ci-worker-evidence.mjs` had a missing closing
+parenthesis in its D1 evidence-collector SELECT after the bounded
+failed-notebook diagnostic recovery change. Extracting the **exact
+concatenated SQL from the actual GitHub JavaScript source**, then
+submitting that exact read-only query to the real D1 database, returned
+`HTTP 400 SQLITE_ERROR near ORDER (offset 1261)`. The job-state
+poller remained healthy, so Kaggle CPU notebooks could be marked
+`COMPLETE` while the independent proof collector never created a
+proof row. This is a Worker **SQL/query** defect, not evidence that
+MTP neural tests failed or passed.
+
+Fixed by restoring the fourth parenthesis in the nested
+`EXISTS(...)`/failed-diagnostic predicates, and **executing the newly
+concatenated exact source SQL** against the same Cloudflare D1 database
+before deployment. The corrected query returned the two latest
+completed, previously unattested original MTP CPU Kaggle jobs:
+`cortex-mtp-real-ci-44ed449f7631` and
+`cortex-mtp-cache-ci-f7ced5ff65c5`, with valid source SHA and profile.
+No database updates, GPU reservations or notebook re-submissions were
+performed by this verification.
+
+Current deployed Worker **v84, 100%**, version ID
+`433b201e-e68b-43fc-b7d8-2b68c82d5412`, deployment
+`d2f213fd-0b93-4788-a136-a20fdfdcd169`. Cloudflare independently
+confirmed compilation and all **22 inherited bindings**, existing
+SQLite Durable Object export, Kaggle/GitHub App/Modal secrets and
+`KAGGLE_AUTORUN_ENABLED=0`. Once the normal durable alarm polls the
+corrected code, only a real `CPU_PROOF_VERIFIED` with SHA256 and all
+50 true PyTorch source tests can warrant PASS. A `COMPLETE` status
+alone remains unverified. A third CPU-only source snapshot with
+accepted-branch-only future MTP cache reconstruction was registered:
+`cortex-mtp-repair-ci-f366e8fe5d7e`, exact SHA
+`f366e8fe5d7efcfc39592e87d9b37e8d47706cad`, no GPU quota.
+
+No GitHub Actions used or dispatched. Do NOT duplicate the previously
+ambiguous original physical dual-T4 notebook; it is still independently
+`PROOF_UNVERIFIED` after 60 bounded read-only provider checks.
