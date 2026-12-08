@@ -47,7 +47,7 @@ class FrozenFileStoreReceiptV10:
 
 
 def _path(path: Path, *, directory: bool) -> Path:
-    if type(path) is not Path or not path.is_absolute():
+    if not isinstance(path,Path) or not path.is_absolute():
         raise FrozenFileStoreDenied("absolute trusted offline snapshot path required")
     try:
         # Exact lexical path, not an attacker-selected realpath or symlinked
