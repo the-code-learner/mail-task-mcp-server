@@ -7,7 +7,9 @@ an original Core authorization callback for the final commit.
 from __future__ import annotations
 
 import httpx
+import http.client
 import ipaddress
+import ssl
 from typing import Callable, Iterator
 
 from .file_store import FileStore, FileStoreError
@@ -16,6 +18,9 @@ from .remote_file import (
     remote_max_redirects, remote_timeout_seconds, validate_public_https_url,
 )
 from urllib.parse import urljoin, urlsplit
+from .native_file_https_pinned_v10 import (
+    _file_https_destination, open_pinned_https_file_v10,
+)
 
 
 class _HTTPChunkReader:
@@ -68,9 +73,11 @@ def import_openai_file_v10(
 
     No endpoint grants authorization here: only the trusted original Core host
     can pass a principal-derived owner/project and a precommit authority fence.
-    Redirects are checked individually using the existing HTTPS/public-address
-    policy. Proxy environment inheritance and automatic redirects are disabled
-    for the default network client.
+    Production uses the original Core pinned TLS transport primitives: one
+    isolated DNS resolution, all-record public-IP validation and a numeric
+    TCP dial with original hostname/SNI certificate verification, PER redirect.
+    The optional injected httpx client is for isolated, trusted test fixtures
+    only; it is never built or accepted from an MCP/HTTP request.
     """
     if not isinstance(store, FileStore) or not callable(reauthorize):
         raise TypeError("trusted File Store and Core precommit authorization required")
@@ -83,14 +90,9 @@ def import_openai_file_v10(
     if type(url) is not str or not url.strip():
         raise RemoteFileError("original ChatGPT HTTPS download_url required")
     url = url.strip()
-    own_client = client is None
-    if own_client:
-        client = httpx.Client(
-            timeout=httpx.Timeout(float(remote_timeout_seconds())),
-            follow_redirects=False,
-            trust_env=False,
-        )
-    assert client is not None
+    # No default httpx transport: it would perform a second hostname lookup
+    # after URL validation and could connect to a rebound private IP.
+    # An injected client is used only by the independent mocked legacy tests.
     try:
         remaining_redirects = remote_max_redirects()
         while True:
@@ -102,15 +104,23 @@ def import_openai_file_v10(
                     literal = None
                 if literal is not None and not literal.is_global:
                     raise RemoteFileError("remote literal IP address must be public")
-            validate_public_https_url(url)
-            with client.stream(
-                "GET", url,
-                headers={
-                    "User-Agent": "Postmaster-MCP/v10",
-                    "Accept": "*/*",
-                    "Accept-Encoding": "identity",
-                },
-            ) as response:
+            if client is None:
+                # The production path pins the verified public IP and
+                # independently verifies TLS/SNI for THIS redirect hop.
+                source_stream = open_pinned_https_file_v10(url)
+            else:
+                # Explicit test-only dependency injection; never used by
+                # the trusted production Core factory or public MCP tool.
+                validate_public_https_url(url)
+                source_stream = client.stream(
+                    "GET", url,
+                    headers={
+                        "User-Agent": "Postmaster-MCP/v10",
+                        "Accept": "*/*",
+                        "Accept-Encoding": "identity",
+                    },
+                )
+            with source_stream as response:
                 if response.status_code in (301, 302, 303, 307, 308):
                     if remaining_redirects <= 0:
                         raise RemoteFileError("remote file redirect limit exceeded")
@@ -128,11 +138,14 @@ def import_openai_file_v10(
                             target_literal = None
                         if target_literal is not None and not target_literal.is_global:
                             raise RemoteFileError("remote redirect targets nonpublic literal IP")
-                    validate_public_https_url(next_url)
+                    if client is None:
+                        _file_https_destination(next_url)
+                    else:
+                        validate_public_https_url(next_url)
                     remaining_redirects -= 1
                     url = next_url
                     continue
-                if response.status_code < 200 or response.status_code >= 300:
+                if response.status_code != 200:
                     raise RemoteFileError(
                         f"remote file download rejected with HTTP {response.status_code}"
                     )
@@ -170,14 +183,14 @@ def import_openai_file_v10(
                     before_commit=reauthorize,
                 )
                 return {"ok": True, "file": saved, "source_file_id": file_id}
-    except httpx.HTTPError as exc:
-        # Never echo signed URL/query tokens in exception diagnostics.
+    except (httpx.HTTPError, http.client.HTTPException,
+            ssl.SSLError, ConnectionError, TimeoutError) as exc:
+        # No signed query/authorization information in public diagnostics.
+        # Distinguish original FileStoreError and Core auth exceptions:
+        # revocations must never be treated as a successful partial import.
         raise RemoteFileError(
             f"native ChatGPT file stream transport failed: {type(exc).__name__}"
         ) from exc
-    finally:
-        if own_client:
-            client.close()
 
 
 __all__ = ["import_openai_file_v10"]
