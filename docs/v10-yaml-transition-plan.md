@@ -68,3 +68,22 @@ The current v9 tags, bootstrap, Portainer YAML and update semantics remain
 untouched. This gate alone cannot create a valid v10 image or independent
 release feed: use a verified separate v10 release channel with immutable OCI
 digests and safe cutover; do not turn off this v9 gate for convenience.
+
+
+## Candidate artefacts added without changing existing v9 YAML
+
+The development chain now contains a byte-for-byte identical copy of the
+original main `postmaster-mcp.yml` at `postmaster-mcp-v9-legacy.yml`, with
+only two leading deprecation comments, plus an intentionally **non-deployable**
+`postmaster-mcp-v10.candidate.yml` containing schema 2 migration/security
+requirements and literal unresolved placeholders. The candidate contains **no
+services**. It cannot replace Portainer's current v9 installation, and it
+MUST NOT be used as an image version/digest or installed in production.
+
+A read-only CI test exercises the existing version-gated v9-to-v10 Compose
+transition contract, validates that the v9 YAML copy has not changed one
+byte and verifies no v10 candidate deployment services are present. Only
+a subsequent independently audited and approved v10 release with a truly
+immutable OCI image, complete original volumes and signed runner isolation
+may publish a new primary Compose. The original v9 YAML and its volumes stay
+untouched during development.
