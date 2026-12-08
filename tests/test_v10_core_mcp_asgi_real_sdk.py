@@ -155,7 +155,7 @@ class RealSDKCoreFileASGIAssemblyTests(unittest.TestCase):
                 headers=self.headers,ident=3,
             )
             self.assertEqual(found.status_code,200,found.text[:500])
-            self.assertIn("administrator-file",found.text)
+            self.assertIn("admin-original.bin",found.text)
             self.assertNotIn("other-original.bin",found.text)
             self.assertNotIn(other_token,found.text)
             self.assertNotIn(self.fixture.token,found.text)
