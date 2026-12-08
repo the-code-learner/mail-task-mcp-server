@@ -16,7 +16,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 class FileStoreError(RuntimeError):
@@ -402,6 +402,7 @@ class FileStore:
         description: str = "",
         tags: list[str] | None = None,
         file_id: str | None = None,
+        before_commit: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Accept bounded binary chunks with durable, atomic quota growth.
 
@@ -486,6 +487,14 @@ class FileStore:
             # Do not let a corrupted pre-existing shared digest enter the
             # committed metadata even if the filename and byte count agree.
             self._verify_blob(blob, digest, size)
+            # Authenticated v10 HTTP ingress supplies a trusted Core-only
+            # callback. The original signed session is rechecked AFTER the
+            # potentially long byte transfer and immediately before the
+            # metadata becomes visible. No HTTP-facing caller can replace it.
+            if before_commit is not None:
+                if not callable(before_commit):
+                    raise FileStoreError("trusted upload authorization unavailable")
+                before_commit()
             with self._lock, self._conn() as db:
                 db.execute("BEGIN IMMEDIATE")
                 lease = db.execute(
