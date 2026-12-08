@@ -1,0 +1,37 @@
+# DEVELOPMENT-ONLY / NO PUBLICATION: core-supervised Rust signed WASM
+# execution from ONE host Core process within a real Linux OCI container.
+# This is a separate acceptance artifact, NOT the final v10 Portainer image.
+# No old v9 runtime/server, mail accounts, SMTP, Docker client or host data.
+FROM python:3.12-slim-trixie
+
+LABEL org.opencontainers.image.title="Postmaster v10 authenticated parent Core/Rust Runner OCI proof (development)" \
+      org.opencontainers.image.description="Synthetic signed Ed25519 WIT integration, nonroot same-container parent PID/SO_PEERCRED and Landlock"
+
+ENV PYTHONPATH=/app/src \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    POSTMASTER_V10_RUNNER_BIN=/usr/local/bin/postmaster-plugin-runner \
+    POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK=1
+
+# Only the explicit original v10 signature dependency. No v9 requirements,
+# old v9 mail runtime, Docker daemon, plugin installer or dynamic guest pip.
+RUN python -m pip install --no-cache-dir 'cryptography>=45,<51' \
+ && groupadd --system --gid 10001 postmaster \
+ && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent postmaster
+
+WORKDIR /app
+COPY src/postmaster/__init__.py /app/src/postmaster/
+COPY src/postmaster/plugin_*_v10.py /app/src/postmaster/
+COPY tests/test_v10_signed_external_wasm_installer.py /app/tests/
+COPY plugin-runner/target/debug/postmaster-plugin-runner /usr/local/bin/postmaster-plugin-runner
+
+RUN python -m compileall -q /app/src /app/tests \
+ && test ! -f /app/src/postmaster/runtime.py \
+ && test ! -f /app/src/postmaster/server.py \
+ && test ! -f /app/src/postmaster/mail_bridge.py \
+ && test ! -f /app/src/postmaster/file_store.py \
+ && test ! -f /app/src/postmaster/email_analytics.py \
+ && chmod 0555 /usr/local/bin/postmaster-plugin-runner
+
+USER 10001:10001
+ENTRYPOINT ["python", "-m", "unittest", "discover", "-s", "/app/tests", "-p", "test_v10_signed_external_wasm_installer.py", "-v"]

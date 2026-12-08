@@ -453,8 +453,16 @@ class RealSignedWasmInstallerTests(PublisherFixture, unittest.IsolatedAsyncioTes
             actor_may_dispatch=lambda caller,entry,surface,resource:
                 caller==A and resource=="contact_1",
         )
+        # Host-only CI opt-in to the actual Linux Landlock boundary.
+        # This is NOT a guest or manifest permission nor production
+        # default. The OCI harness deliberately uses the same launcher
+        # that enforces the original Core-parent PID and SO_PEERCRED.
+        landlock_test=os.environ.get("POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK")
+        if landlock_test not in (None,"1"):
+            raise ValueError("invalid test-only signed Runner Landlock marker")
         self.launcher=CoreSignedExternalRunnerLauncher(
             runner_binary=Path(RUNNER_BIN),private_socket_dir=self.folder,
+            require_landlock=landlock_test=="1",
         )
         self.installer=CoreSignedWasmInstaller(
             verifier=self.verifier,launcher=self.launcher,
@@ -503,6 +511,74 @@ class RealSignedWasmInstallerTests(PublisherFixture, unittest.IsolatedAsyncioTes
     async def evaluate(self):
         entry=self.registry.discover(A,"contacts.service.lookup")[0]
         return await self.adapter.evaluate(A,entry,contact_id="contact_1")
+
+    async def test_signed_child_is_original_core_pid_and_kernel_filter_actual(self):
+        installed=self.install(connections=2)
+        pid=installed.runner.process.pid
+        self.assertGreater(pid,1)
+        self.assertIsNone(installed.runner.process.poll())
+        status=Path(f"/proc/{pid}/status").read_text()
+        parsed={}
+        for line in status.splitlines():
+            key,sep,val=line.partition(":")
+            if sep and key in ("PPid","Uid","NoNewPrivs","Seccomp"):
+                self.assertNotIn(key,parsed)
+                parsed[key]=val.strip()
+        self.assertEqual(int(parsed["PPid"]),os.getpid())
+        self.assertEqual([int(x) for x in parsed["Uid"].split()],
+                         [os.getuid()]*4)
+        self.assertEqual(parsed["NoNewPrivs"],"1")
+        self.assertEqual(parsed["Seccomp"],"2")
+        self.assertTrue(installed.runner.path.exists())
+        self.assertTrue(self.launcher._require_landlock
+                        if os.environ.get(
+                            "POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK"
+                        )=="1" else not self.launcher._require_landlock)
+        self.approve("list_full")
+        self.approve("priority_view")
+        self.assertEqual((await self.evaluate()).proposed_scalar,134)
+
+    async def test_same_uid_sibling_process_cannot_impersonate_original_core(self):
+        import sys
+        installed=self.install(connections=4)
+        # Another same-UID process can know the exact socket name and
+        # even reuse a correctly formed request. SO_PEERCRED pins the
+        # original parent PID, not just UID or any JSON identity.
+        request={
+            "v":1,"op":"signed_wasm_loaded",
+            "plugin_id":installed.artifact.plugin_id,
+            "installation_id":installed.artifact.installation_id,
+            "artifact_sha256":installed.artifact.artifact_sha256,
+            "generation":installed.generation,
+        }
+        sibling_code = """
+import socket,sys
+s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+s.settimeout(3)
+s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode('ascii')+bytes((10,)))
+try:
+    data=s.recv(512)
+except (ConnectionResetError,BrokenPipeError,TimeoutError):
+    data=b''
+if b'"ok":true' in data.replace(b' ',b''):
+    sys.exit(91)
+sys.exit(0)
+"""
+        attack=subprocess.run(
+            [sys.executable,"-c",sibling_code,
+             str(installed.runner.path),
+             json.dumps(request,sort_keys=True,separators=(",",":"))],
+            capture_output=True,timeout=10,
+            env={"PYTHONDONTWRITEBYTECODE":"1","LANG":"C.UTF-8"},
+        )
+        self.assertEqual(attack.returncode,0,
+                         attack.stderr.decode(errors="replace")[-200:])
+        # An unauthorized sibling must not poison the authorized Core
+        # session, uninstall any plugin or disable real service policy.
+        self.approve("list_full")
+        self.approve("priority_view")
+        self.assertEqual((await self.evaluate()).proposed_scalar,134)
 
     async def test_real_unsigned_or_tampered_component_never_activates_or_loads(self):
         altered=signed_bundle(
