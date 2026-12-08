@@ -1,0 +1,74 @@
+name: v10 external publisher revoke + signed package independent SHA pinned rollback witness
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_publisher_external_rollback_head.py'
+      - 'scripts/v10_native_core_private_recovery.py'
+      - 'tests/test_v10_publisher_external_rollback_head.py'
+      - 'docs/v10-external-publisher-rollback-head.md'
+      - '.github/workflows/v10-external-publisher-rollback-head-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-publisher-witness-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  owner-independent-source-revocation-witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Native private Core dependencies only; no plugin/WASM Runner
+        run: python -m pip install 'mcp>=2,<3' 'cryptography>=45,<51' 'croniter>=6,<8'
+
+      - name: Verify pure offline external witness cannot import Core runner or mail sender
+        run: |
+          python -m py_compile scripts/v10_publisher_external_rollback_head.py scripts/v10_native_core_private_recovery.py tests/test_v10_publisher_external_rollback_head.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('scripts/v10_publisher_external_rollback_head.py').read_text()
+          private=Path('scripts/v10_native_core_private_recovery.py').read_text()
+          for value in ('import postmaster','from postmaster','smtplib','requests',
+                        'import subprocess','activate_installation_by_host',
+                        'from plugin_runner','CoreSignedExternalRunnerLauncher'):
+              assert value not in code,value
+          assert '_verify_independent_publisher_head(' in private
+          assert 'publisher_head_sha256' in private
+          assert 'publisher_head_file' in private
+          assert 'O_EXCL' in code and 'O_NOFOLLOW' in code
+          assert 'PRAGMA query_only=ON' in code
+          assert '_current_root_consistency' in code
+          assert 'from v10_native_core_private_recovery import' in code
+          assert 'with closing(_readonly_database' in code
+          assert 'True' in code.split('def export_publisher_head(')[1]
+          assert 'contents: read' in Path(
+              '.github/workflows/v10-external-publisher-rollback-head-ci.yml'
+          ).read_text()
+          print('Read-only independent external publisher witness, no guest or SMTP.')
+          PY
+
+      - name: Real private native Core external SHA pin forbids original trust and ZIP audit rollback
+        run: python -m unittest discover -s tests -p 'test_v10_publisher_external_rollback_head.py' -v
+
+      - name: Original nonroot signed ZIP owner backup/restore and independent Ed25519 still work
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_native_signed_package_staging.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_archive_offline_proof.py' -v
+          python -m unittest discover -s tests -p 'test_v10_native_core_private_recovery.py' -v
+
+      - name: Original signed journal is not automatically activated after restart
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_native_signed_plugin_recovery.py' -v
+          python -m unittest discover -s tests -p 'test_v10_native_signed_candidate_review.py' -v
