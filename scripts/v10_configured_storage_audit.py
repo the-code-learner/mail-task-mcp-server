@@ -17,6 +17,10 @@ from v10_cutover_audit import V10DataAuditDenied, _db_readonly
 from v10_state_transition import CODE_ARCHIVE
 from v10_state_path_audit import _parse_legacy_path, expected_migrated_setting
 from v10_migration_safety import _fingerprint, _inside
+from v10_settings_preflight import (
+    V10SettingsAuditDenied, audit_settings_database,
+    audit_file_store_resumability,
+)
 
 ACCOUNT_KEYS = frozenset({"MAIL_ACCOUNTS_DB_PATH","MAIL_ACCOUNTS_KEY_PATH"})
 STORE_KEYS = frozenset({"FILE_STORE_DB_PATH","FILE_STORE_ROOT"})
@@ -199,6 +203,14 @@ def audit_configured_application_stores(
         )
         _refuse_shadowed_default(data_root,files_db,("files.db",))
         files_present,files_count=_stored_file_references(files_db,files_root)
+        try:
+            audit_file_store_resumability(
+                data_root,file_db_path=files_db,file_root=files_root,
+            )
+        except V10SettingsAuditDenied as exc:
+            raise V10DataAuditDenied(
+                "configured File Store has unfinished or untrusted v10 state"
+            ) from exc
     if ANALYTICS_KEYS & old.keys():
         tracking_db=_path_on_staged_data(
             old,proposed,"EMAIL_ANALYTICS_DB_PATH",
@@ -212,8 +224,35 @@ def audit_configured_application_stores(
             data_root,tracking_db,("email_analytics.db","email-analytics.db"),
         )
         tracking_verified=_analytics_key(tracking_db,tracking_key)
+    # New v10 settings registry may have its own DATA-relative path. This
+    # value was not present in legacy v9; never allow it to resolve outside
+    # the frozen staged data copy or hide an existing default registry.
+    settings_path=data_root/"postmaster-system-settings-v10.db"
+    raw_settings=proposed.get("POSTMASTER_SETTINGS_DB_PATH")
+    if raw_settings is not None:
+        if type(raw_settings) is not bytes:
+            raise V10DataAuditDenied("v10 settings path must be literal bytes")
+        scope,relative=_parse_legacy_path(raw_settings)
+        if scope!="data":
+            raise V10DataAuditDenied("v10 settings must reside in the persistent data volume")
+        settings_path=data_root/relative
+        if not _inside(settings_path.resolve(strict=False),data_root.resolve(strict=True)):
+            raise V10DataAuditDenied("v10 settings path escapes staged data")
+        _refuse_shadowed_default(
+            data_root,settings_path,("postmaster-system-settings-v10.db",),
+        )
+    try:
+        settings_report=audit_settings_database(
+            data_root,settings_db_path=settings_path,
+        )
+    except V10SettingsAuditDenied as exc:
+        raise V10DataAuditDenied(
+            "configured v10 Core settings snapshot could not be validated"
+        ) from exc
     return {
         "ok":True,
+        "configured_system_settings_present":settings_report["system_settings_present"],
+        "configured_system_settings_revision":settings_report["system_settings_revision"],
         "configured_account_store_present":accounts_present,
         "configured_account_password_tokens_verified":token_count,
         "configured_stored_file_metadata_present":files_present,
