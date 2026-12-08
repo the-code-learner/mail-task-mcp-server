@@ -99,8 +99,20 @@ async function makeSourcePrelude(bundle,publicCode=false) {
 }
 
 export async function fetchOriginalNative2DKaggleSource(job,project,env,fetchFn=fetch){
+  // This is NOT a generic Kaggle GPU source exception. The original
+  // multi-module 2D code graph is still GitHub-App SHA1 verified and
+  // completely offline. Physical T4 is admitted ONLY for the reviewed
+  // public-original-code runner under a project-approved, bounded GPU
+  // reservation. Original plain 2D runner remains strictly CPU.
+  const sourceBoundDualT4=job?.profile==='t4'&&
+    job?.source_path==='ci/kaggle/cortex_native_public_code_cpu_worker_runner.py'&&
+    Number.isSafeInteger(job?.planned_gpu_seconds)&&
+    job.planned_gpu_seconds>=60&&job.planned_gpu_seconds<=1800&&
+    job.planned_gpu_seconds===job.timeout_seconds&&
+    Number.isSafeInteger(project?.max_kaggle_gpu_seconds)&&
+    project.max_kaggle_gpu_seconds>=job.planned_gpu_seconds;
   if(!job||!project||!APPROVED_RUNNERS.includes(job.source_path)||
-    job.provider!=='kaggle'||job.profile!=='cpu'||
+    job.provider!=='kaggle'||!(job.profile==='cpu'||sourceBoundDualT4)||
     project.github_repo!==EXACT_REPO||project.allow_internet!==0||
     !SHA40.test(project.approved_sha)||
     env.GITHUB_APP_ALLOWED_REPO!==EXACT_REPO)
