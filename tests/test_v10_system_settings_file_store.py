@@ -4,6 +4,8 @@ import base64
 import hashlib
 import io
 import os
+import multiprocessing
+import re
 import sqlite3
 import tempfile
 import threading
@@ -19,6 +21,22 @@ from postmaster.system_settings_v10 import (
     CORE_SETTINGS, SettingSpec, SettingsConflict, SettingsError, SystemSettingsV10,
 )
 from postmaster.webgui_system_settings_v10 import CoreSystemSettingsWSGI
+
+
+def _separate_worker_quota(db_path, blob_root, barrier, result_queue, index):
+    try:
+        # Own SQLite connections and FileStore instance in each OS process.
+        store = FileStore(db_path=db_path, root=blob_root, max_bytes=900, max_total_bytes=1000)
+        barrier.wait(timeout=10)
+        store.save_bytes(
+            owner_id="multiprocess", filename=f"worker-{index}.bin",
+            data=bytes([index + 1]) * 700,
+        )
+        result_queue.put("saved")
+    except FileStoreError:
+        result_queue.put("rejected")
+    except Exception as exc:
+        result_queue.put("unexpected:" + type(exc).__name__ + ":" + str(exc))
 
 
 class SystemSettingsV10Tests(unittest.TestCase):
@@ -44,6 +62,15 @@ class SystemSettingsV10Tests(unittest.TestCase):
             settings=self.settings,
             **kw,
         )
+
+    def test_all_legacy_compose_system_variables_classified(self):
+        compose = (Path(__file__).resolve().parents[1] / "postmaster-mcp.yml").read_text()
+        # Verify exactly the old v9 environment block; do not execute YAML or
+        # import source from the currently installed v9 runtime.
+        raw = compose.split("    environment:", 1)[1].split("    command:", 1)[0]
+        names = set(re.findall(r"^      ([A-Z][A-Z0-9_]*):", raw, flags=re.MULTILINE))
+        self.assertGreaterEqual(len(names), 65)
+        self.assertEqual(names - set(CORE_SETTINGS), set())
 
     def test_precedence_persistence_audit_restore_and_cas(self):
         self.assertEqual(self.settings.get("FILE_STORE_MAX_BYTES"), str(8 * 1024 * 1024))
@@ -208,6 +235,36 @@ class SystemSettingsV10Tests(unittest.TestCase):
         self.assertEqual(sorted(outcomes), ["rejected", "saved"])
         self.assertEqual(stores[0].status()["logical_bytes"], 700)
         self.assertEqual(stores[1].status()["reserved_bytes"], 0)
+
+    @unittest.skipUnless(os.name == "posix", "process test uses POSIX fork")
+    def test_separate_os_processes_share_atomic_logical_capacity(self):
+        ctx = multiprocessing.get_context("fork")
+        barrier = ctx.Barrier(2)
+        results = ctx.Queue()
+        root = str(self.path / "multiprocess-blobs")
+        path = str(self.path / "multiprocess.db")
+        processes = [
+            ctx.Process(
+                target=_separate_worker_quota,
+                args=(path, root, barrier, results, index),
+            ) for index in range(2)
+        ]
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=20)
+        try:
+            self.assertTrue(all(not process.is_alive() and process.exitcode == 0
+                                for process in processes))
+            self.assertEqual(sorted(results.get(timeout=2) for _ in processes),
+                             ["rejected", "saved"])
+            final = FileStore(db_path=path, root=root, max_bytes=900, max_total_bytes=1000)
+            self.assertEqual(final.status()["logical_bytes"], 700)
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
 
     def test_failed_blob_write_frees_reservation_and_temp(self):
         store = self.store()
