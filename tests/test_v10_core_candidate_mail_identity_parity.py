@@ -316,7 +316,7 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
         with self.assertRaises(FrozenMailIdentityParityDenied):
             self.check()
 
-    def test_symlinked_private_key_cannot_reference_outside_oflegacy_parity_fixtures._snapshot(self):
+    def test_symlinked_private_key_cannot_reference_outside_of_snapshot(self):
         original=self.staged_keys["mail_accounts"]
         outside=self.root/"unsafe-external-fernet.key"
         outside.write_bytes(original.read_bytes())
