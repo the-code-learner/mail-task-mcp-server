@@ -16,7 +16,10 @@ from contextlib import contextmanager
 import http.client
 import ipaddress
 import re
+import socket
 import ssl
+import threading
+import time
 from typing import Iterator
 from urllib.parse import urlsplit
 
@@ -87,11 +90,59 @@ def _file_https_destination(url: str) -> tuple[str, str]:
     return hostname, target
 
 
+class _NativeFileDeadline:
+    """Absolute per-hop Core transfer budget even under slow byte trickling.
+
+    An idle socket timeout alone is insufficient: a malicious remote peer
+    sending one byte every few seconds could hold a Core worker for years.
+    A daemon watchdog shuts down the one pinned TLS socket when time expires.
+    """
+    def __init__(self,connection:_PinnedHttpsConnection,seconds:float):
+        if not isinstance(seconds,(int,float)) or not 0.1<=seconds<=3600:
+            raise RemoteFileError("native HTTPS transfer budget invalid")
+        self.connection=connection
+        self.seconds=float(seconds)
+        self.end=None
+        self.expired=False
+        self.timer=None
+        self.lock=threading.Lock()
+
+    def __enter__(self):
+        self.end=time.monotonic()+self.seconds
+        self.timer=threading.Timer(self.seconds,self._expire)
+        self.timer.daemon=True
+        self.timer.start()
+        return self
+
+    def _expire(self):
+        with self.lock:
+            self.expired=True
+            sock=self.connection.sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def check(self):
+        with self.lock:
+            expired=self.expired
+        if expired or self.end is None or time.monotonic()>=self.end:
+            raise RemoteFileError("native HTTPS total transfer deadline exceeded")
+
+    def __exit__(self,*_):
+        if self.timer is not None:
+            self.timer.cancel()
+        return False
+
+
 class _PinnedFileResponse:
     """Streaming facade for http.client; no whole-body or decompression cache."""
     def __init__(self, original: http.client.HTTPResponse,
-                 headers: dict[str, str]) -> None:
+                 headers: dict[str, str],
+                 deadline: _NativeFileDeadline) -> None:
         self._original = original
+        self._deadline = deadline
         self.status_code = original.status
         self.headers = headers
 
@@ -99,7 +150,9 @@ class _PinnedFileResponse:
         if type(amount) is not int or not 1 <= amount <= 64 * 1024:
             raise RemoteFileError("unbounded native source read request")
         while True:
+            self._deadline.check()
             part = self._original.read(amount)
+            self._deadline.check()
             if not part:
                 return
             yield part
@@ -140,7 +193,9 @@ def _validated_headers(response: http.client.HTTPResponse) -> dict[str, str]:
 
 
 @contextmanager
-def open_pinned_https_file_v10(url: str) -> Iterator[_PinnedFileResponse]:
+def open_pinned_https_file_v10(
+    url: str, *, max_transfer_seconds: float | None = None,
+) -> Iterator[_PinnedFileResponse]:
     """Open one *real* pinned HTTPS exchange; caller independently controls 3xx.
 
     TLS is standard verified Python system trust. The trusted DNS subsystem
@@ -166,34 +221,43 @@ def open_pinned_https_file_v10(url: str) -> Iterator[_PinnedFileResponse]:
         timeout=min(15.0, budget),
         context=context,
     )
-    try:
+    # Host-owned, not an MCP/browser configurable knob. Default 15 minutes
+    # (30-second remote idle timeout x 30), bounded 5..60 minutes.
+    deadline_seconds=(
+        max(300.0,min(3600.0,budget*30.0))
+        if max_transfer_seconds is None else max_transfer_seconds
+    )
+    with _NativeFileDeadline(connection,deadline_seconds) as deadline:
         try:
-            # HTTPSConnection.connect() itself is prohibited: it would make
-            # a second DNS lookup, enabling post-validation rebinding.
-            connection.connect()
-            connection.putrequest(
-                "GET", target, skip_host=True, skip_accept_encoding=True,
-            )
-            connection.putheader("Host", host)
-            connection.putheader("User-Agent", "Postmaster-MCP/v10")
-            connection.putheader("Accept", "*/*")
-            connection.putheader("Accept-Encoding", "identity")
-            connection.putheader("Connection", "close")
-            connection.putheader("Cache-Control", "no-store")
-            connection.endheaders()
-            original = connection.getresponse()
-            headers = _validated_headers(original)
-        except RemoteFileError:
-            raise
-        except (OSError, ssl.SSLError, http.client.HTTPException,
-                ValueError, RuntimeError) as exc:
-            # Never include the original source URL or signed query tokens.
-            raise RemoteFileError(
-                "native HTTPS pinned TLS connection or HTTP framing failed"
-            ) from exc
-        yield _PinnedFileResponse(original, headers)
-    finally:
-        connection.close()
+            try:
+                # HTTPSConnection.connect() itself is prohibited: it would
+                # perform a second DNS lookup, enabling postcheck rebinding.
+                connection.connect()
+                deadline.check()
+                connection.putrequest(
+                    "GET", target, skip_host=True, skip_accept_encoding=True,
+                )
+                connection.putheader("Host", host)
+                connection.putheader("User-Agent", "Postmaster-MCP/v10")
+                connection.putheader("Accept", "*/*")
+                connection.putheader("Accept-Encoding", "identity")
+                connection.putheader("Connection", "close")
+                connection.putheader("Cache-Control", "no-store")
+                connection.endheaders()
+                original = connection.getresponse()
+                deadline.check()
+                headers = _validated_headers(original)
+            except RemoteFileError:
+                raise
+            except (OSError, ssl.SSLError, http.client.HTTPException,
+                    ValueError, RuntimeError) as exc:
+                # Never include original source URL or signed query tokens.
+                raise RemoteFileError(
+                    "native HTTPS pinned TLS connection or HTTP framing failed"
+                ) from exc
+            yield _PinnedFileResponse(original, headers, deadline)
+        finally:
+            connection.close()
 
 
 __all__ = ["open_pinned_https_file_v10"]
