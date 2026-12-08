@@ -30,6 +30,7 @@ COPY src/postmaster/__init__.py /app/src/postmaster/
 COPY src/postmaster/v10_core_standalone.py /app/src/postmaster/
 COPY src/postmaster/plugin_v9_compact_tools_v10.py /app/src/postmaster/
 COPY src/postmaster/v10_core_migrated_read.py /app/src/postmaster/
+COPY src/postmaster/v10_core_signed_plugin_recovery.py /app/src/postmaster/
 COPY src/postmaster/v10_core_mail_drafts.py /app/src/postmaster/
 COPY src/postmaster/smtp_charset_compat.py /app/src/postmaster/
 COPY src/postmaster/v10_core_legacy_mail_quarantine.py /app/src/postmaster/
