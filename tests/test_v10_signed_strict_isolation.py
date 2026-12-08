@@ -17,6 +17,7 @@ from postmaster.plugin_signed_wasm_installer_v10 import (
 from postmaster.plugin_runner_multiservice_ipc_v10 import RunnerMultiServiceClient
 from postmaster.plugin_runner_flex_ipc_v10 import RunnerFlexibleServiceClient
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+from postmaster.plugin_extension_surfaces_v10 import SurfaceDenied
 from postmaster.plugin_signed_runner_isolation_v10 import (
     validate_proc_status, validate_unified_cgroup_membership,
 )
