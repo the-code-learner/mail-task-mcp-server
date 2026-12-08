@@ -371,13 +371,38 @@ async fn main() -> Result<()> {
             #[cfg(target_os = "linux")]
             {
                 use std::os::unix::fs::MetadataExt;
-                let old = std::fs::metadata("/proc/self/ns/net")?.ino();
+                // The exact Rust Runner under test must independently
+                // prove EVERY namespace, not infer user/ipc/uts from net.
+                // This entire probe executes in one disposable child
+                // process with no externally supplied guest bytes.
+                let names = ["user", "net", "ipc", "uts"];
+                let old = names
+                    .map(|ns| -> std::io::Result<u64> {
+                        Ok(std::fs::metadata(format!("/proc/self/ns/{ns}"))?.ino())
+                    })
+                    .into_iter()
+                    .collect::<std::io::Result<Vec<_>>>()?;
                 let isolated = namespaces_v10::enter_if_requested()?;
                 external_worker_os_limits()?;
-                let new = std::fs::metadata("/proc/self/ns/net")?.ino();
+                let new = names
+                    .map(|ns| -> std::io::Result<u64> {
+                        Ok(std::fs::metadata(format!("/proc/self/ns/{ns}"))?.ino())
+                    })
+                    .into_iter()
+                    .collect::<std::io::Result<Vec<_>>>()?;
+                let separated: Vec<bool> = old.iter().zip(new.iter())
+                    .map(|(before, after)| before != after)
+                    .collect();
+                if isolated && !separated.iter().all(|value| *value) {
+                    return Err(Error::msg("original Rust Runner namespace probe incomplete"));
+                }
                 println!("{}",serde_json::json!({
                     "requested":isolated,
-                    "network_isolated":old != new,
+                    "user_namespace_isolated":separated[0],
+                    "network_isolated":separated[1],
+                    "ipc_namespace_isolated":separated[2],
+                    "uts_namespace_isolated":separated[3],
+                    "uid_gid_mapping_checked":isolated,
                     "seccomp_mode":unsafe {
                         libc::prctl(libc::PR_GET_SECCOMP,0,0,0,0)
                     },
