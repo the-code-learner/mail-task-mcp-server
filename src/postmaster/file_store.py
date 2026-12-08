@@ -8,6 +8,7 @@ import mimetypes
 import os
 import sqlite3
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,11 +51,9 @@ def _safe_filename(value: str) -> str:
 
 
 class FileStore:
-    """Persistent small-file store with SQLite metadata and content-addressed blobs."""
+    """Persistent File Store with deduplication and cross-process quota reservations."""
 
-    HARD_MAX_BYTES = 10 * 1024 * 1024
-    HARD_MAX_TOTAL_BYTES = 1024 * 1024 * 1024
-    HARD_MAX_FILES = 10000
+    RESERVATION_TTL_SECONDS = 3600
 
     def __init__(
         self,
@@ -64,22 +63,53 @@ class FileStore:
         max_total_bytes: int | None = None,
         max_files: int | None = None,
         text_max_chars: int | None = None,
+        settings: Any | None = None,
     ) -> None:
         self.db_path = db_path or os.getenv("FILE_STORE_DB_PATH", "/data/files.db")
         self.root = Path(root or os.getenv("FILE_STORE_ROOT", "/data/files"))
-        configured_max = max_bytes if max_bytes is not None else int(os.getenv("FILE_STORE_MAX_BYTES", str(1024 * 1024)))
-        configured_total = max_total_bytes if max_total_bytes is not None else int(os.getenv("FILE_STORE_MAX_TOTAL_BYTES", str(100 * 1024 * 1024)))
-        configured_files = max_files if max_files is not None else int(os.getenv("FILE_STORE_MAX_FILES", "1000"))
-        configured_text = text_max_chars if text_max_chars is not None else int(os.getenv("FILE_STORE_TEXT_MAX_CHARS", "200000"))
-        self.max_bytes = max(1, min(int(configured_max), self.HARD_MAX_BYTES))
-        self.max_total_bytes = max(self.max_bytes, min(int(configured_total), self.HARD_MAX_TOTAL_BYTES))
-        self.max_files = max(1, min(int(configured_files), self.HARD_MAX_FILES))
-        self.text_max_chars = max(1000, min(int(configured_text), 2_000_000))
+        # Explicit test/migration arguments take precedence; otherwise consult the
+        # shared v10 registry on every operation. Do not mutate os.environ.
+        self._settings = settings
+        self._explicit_limits = {
+            "FILE_STORE_MAX_BYTES": max_bytes,
+            "FILE_STORE_MAX_TOTAL_BYTES": max_total_bytes,
+            "FILE_STORE_MAX_FILES": max_files,
+            "FILE_STORE_TEXT_MAX_CHARS": text_max_chars,
+        }
         self.blob_root = self.root / "blobs"
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self.blob_root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._init_db()
+
+    def _limit(self, key: str, default: int, maximum: int) -> int:
+        explicit = self._explicit_limits[key]
+        try:
+            raw = (explicit if explicit is not None else
+                   self._settings.get(key) if self._settings is not None else
+                   os.getenv(key, str(default)))
+            value = int(raw)
+        except (ValueError, TypeError) as exc:
+            raise FileStoreError(f"{key} must be a positive integer") from exc
+        if not 1 <= value <= maximum:
+            raise FileStoreError(f"{key} must be between 1 and {maximum}")
+        return value
+
+    @property
+    def max_bytes(self) -> int:
+        return self._limit("FILE_STORE_MAX_BYTES", 1024 * 1024, 2**45)
+
+    @property
+    def max_total_bytes(self) -> int:
+        return self._limit("FILE_STORE_MAX_TOTAL_BYTES", 100 * 1024 * 1024, 2**50)
+
+    @property
+    def max_files(self) -> int:
+        return self._limit("FILE_STORE_MAX_FILES", 1000, 10_000_000)
+
+    @property
+    def text_max_chars(self) -> int:
+        return self._limit("FILE_STORE_TEXT_MAX_CHARS", 200000, 2_000_000)
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=20)
@@ -109,6 +139,14 @@ class FileStore:
                     ON stored_files(owner_id, project_id, updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_stored_files_sha
                     ON stored_files(sha256);
+                CREATE TABLE IF NOT EXISTS file_store_reservations (
+                    token TEXT PRIMARY KEY,
+                    file_id TEXT NOT NULL UNIQUE,
+                    size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
+                    created_epoch INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_file_store_reservations_created
+                    ON file_store_reservations(created_epoch);
                 """
             )
 
@@ -130,10 +168,16 @@ class FileStore:
         count, total = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(size_bytes),0) FROM stored_files"
         ).fetchone()
-        if int(count) >= self.max_files:
+        reserved_count, reserved_size = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(size_bytes),0) FROM file_store_reservations"
+        ).fetchone()
+        if int(count) + int(reserved_count) >= self.max_files:
             raise FileStoreError(f"file store limit reached ({self.max_files} files)")
-        if int(total) + int(incoming_size) > self.max_total_bytes:
-            raise FileStoreError(f"file store total-size limit exceeded ({self.max_total_bytes} bytes)")
+        remaining = max(0, self.max_total_bytes - int(total) - int(reserved_size))
+        if incoming_size > remaining:
+            raise FileStoreError(
+                f"file store total-size limit exceeded: available={remaining}, requested={incoming_size} bytes"
+            )
 
     def save_bytes(
         self,
@@ -168,31 +212,71 @@ class FileStore:
         now = _now()
         blob = self._blob_path(digest)
 
+        token = uuid.uuid4().hex
+        # Reservation is committed before writing: independent workers/processes
+        # see each other's reserved bytes and cannot overbook the same quota.
         with self._lock, self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM file_store_reservations WHERE created_epoch < ?",
+                (int(time.time()) - self.RESERVATION_TTL_SECONDS,)
+            )
             self._enforce_capacity(conn, len(payload))
             if conn.execute("SELECT 1 FROM stored_files WHERE id=?", (fid,)).fetchone():
                 raise FileStoreError(f"file id already exists: {fid}")
+            conn.execute(
+                "INSERT INTO file_store_reservations(token,file_id,size_bytes,created_epoch) VALUES (?,?,?,?)",
+                (token, fid, len(payload), int(time.time()))
+            )
+
+        tmp = None
+        try:
             blob.parent.mkdir(parents=True, exist_ok=True)
             if not blob.exists():
                 tmp = blob.with_name(blob.name + f".tmp-{uuid.uuid4().hex}")
                 tmp.write_bytes(payload)
                 try:
                     os.chmod(tmp, 0o600)
-                except Exception:
+                except OSError:
                     pass
-                os.replace(tmp, blob)
-            conn.execute(
-                """
-                INSERT INTO stored_files(
-                    id, owner_id, project_id, filename, media_type, size_bytes, sha256,
-                    description, tags_json, created_at, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                (
-                    fid, owner_id, project_id, filename, media_type, len(payload), digest,
-                    description, json.dumps(clean_tags, ensure_ascii=False), now, now,
-                ),
-            )
+                # link is create-if-absent: replacing a shared deduplicated
+                # blob could interfere with another process's committed file.
+                try:
+                    os.link(tmp, blob)
+                except FileExistsError:
+                    pass
+            with self._lock, self._conn() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                lease = conn.execute(
+                    "SELECT size_bytes FROM file_store_reservations WHERE token=? AND file_id=?",
+                    (token, fid),
+                ).fetchone()
+                if not lease or int(lease[0]) != len(payload):
+                    raise FileStoreError("upload capacity reservation expired")
+                conn.execute(
+                    """
+                    INSERT INTO stored_files(
+                        id, owner_id, project_id, filename, media_type, size_bytes, sha256,
+                        description, tags_json, created_at, updated_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        fid, owner_id, project_id, filename, media_type, len(payload), digest,
+                        description, json.dumps(clean_tags, ensure_ascii=False), now, now,
+                    ),
+                )
+                conn.execute("DELETE FROM file_store_reservations WHERE token=?", (token,))
+        except Exception:
+            with self._lock, self._conn() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("DELETE FROM file_store_reservations WHERE token=?", (token,))
+            raise
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
         return self.get_info(fid)
 
     def save_base64(self, *, content_base64: str, **kwargs: Any) -> dict[str, Any]:
@@ -247,7 +331,7 @@ class FileStore:
         # complete bounded candidate set first, then paginate the matches. Filtering
         # after the SQL LIMIT could otherwise hide valid tagged files behind newer
         # non-matching records.
-        sql_limit = min(self.max_files, self.HARD_MAX_FILES) if tag else requested_limit
+        sql_limit = self.max_files if tag else requested_limit
         sql_offset = 0 if tag else requested_offset
         sql = "SELECT * FROM stored_files" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY updated_at DESC LIMIT ? OFFSET ?"
         args.extend([sql_limit, sql_offset])
@@ -358,6 +442,15 @@ class FileStore:
             count, total, unique_blobs = conn.execute(
                 "SELECT COUNT(*),COALESCE(SUM(size_bytes),0),COUNT(DISTINCT sha256) FROM stored_files"
             ).fetchone()
+            reserved_count, reserved_bytes = conn.execute(
+                "SELECT COUNT(*),COALESCE(SUM(size_bytes),0) FROM file_store_reservations"
+            ).fetchone()
+        available = max(0, self.max_total_bytes - int(total) - int(reserved_bytes))
+        configured = self.max_bytes
+        config_source = ("webgui" if self._settings is not None and
+                         self._settings.resolve("FILE_STORE_MAX_BYTES")["source"] == "webgui"
+                         else "environment" if "FILE_STORE_MAX_BYTES" in os.environ
+                         else "default")
         return {
             "ok": True,
             "db_path": self.db_path,
@@ -365,8 +458,15 @@ class FileStore:
             "files": int(count),
             "logical_bytes": int(total),
             "unique_blobs": int(unique_blobs),
-            "max_bytes_per_file": self.max_bytes,
+            "max_bytes_per_file": configured,
+            "effective_max_file_bytes": min(configured, available),
             "max_total_bytes": self.max_total_bytes,
             "max_files": self.max_files,
             "text_max_chars": self.text_max_chars,
+            "reserved_bytes": int(reserved_bytes),
+            "reserved_uploads": int(reserved_count),
+            "available_bytes": available,
+            "dynamic_hard_max_bytes": available,
+            "configuration_source": config_source,
+            "restart_required": False,
         }
