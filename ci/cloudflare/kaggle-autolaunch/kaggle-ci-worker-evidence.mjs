@@ -118,7 +118,11 @@ function verify(o,j){
       JSON.stringify(Object.keys(expected).sort())&&
     Object.keys(expected).every(key=>value[key]===expected[key]);
   const matched=o.matched_fim_runs;
-  const realCudaT4=publicV4&&j.profile==='t4';
+  const nativeRealDp2Cpu=publicV4&&j.profile==='cpu'&&[
+    '42ee23bbc149f27eb79b5093203725fe574924d3',
+    'ceda59c26fdb5de6f03fa68748f5e4d5c5f7cad4'
+  ].includes(j.approved_sha);
+ const realCudaT4=publicV4&&j.profile==='t4';
   if((j.profile!=='cpu'&&!realCudaT4)||
     o.approved_original_cortex_sha!==j.approved_sha||
     !HEX64.test(o.source_bundle_sha256)||o.real_public_upstream_repository_count!==4||
@@ -189,6 +193,9 @@ function verify(o,j){
       !Number.isFinite(o.real_original_2T4_GPU_source_heldout_ce)||
       o.real_original_2T4_GPU_source_heldout_ce<=0))||
     (!realCudaT4&&o.real_original_2T4_source_cuda_distributed_training===true)||
+    (nativeRealDp2Cpu&&(
+      o.actual_original_2rank_native_DP2_FSDP2_CPU_cold_verified!==true||
+      !HEX64.test(o.actual_original_2rank_DP2_FSDP2_CPU_proof_sha256)))||
     o.github_actions_used!==false)
     fail('real-public-upstream-four-source-2d-native-and-fim');
  }else if(j.source_path==='ci/kaggle/cortex_native_fim_worker_snapshot.py'){
@@ -434,6 +441,91 @@ function verifyOriginalDualT4Evidence(g,outer,approvedSha){
    Object.entries(g).filter(([k])=>k!=='proof_sha256')));
 }
 
+/** Independently verify the SECOND genuine Kaggle artifact from the
+ * original source-locking DP2 native FSDP2+AdamW PyTorch DCP program.
+ * This only verifies a CPU/Gloo 2-rank Tiny gate, NOT CUDA H200 or
+ * four GPU orthogonal DP2×EP2. Trust no run status or summary boolean.
+ */
+function verifyNativeDp2CpuFSDP2Evidence(g,outer,approvedSha){
+ if(!g||Array.isArray(g)||typeof g!=='object'||
+   g.schema!=='cortex-original-2physical-T4-FSDP2-DP2-EP1-E32-cold-DCP-v1'||
+   g.source_sha!==approvedSha||
+   g.original_4_upstream_git_python_repos_sha_attested!==true||
+   g.source_train_heldout_repo_disjoint!==true||
+   g.physical_T4x2!==false||g.actual_backend!=='gloo'||
+   g.physical_os_ranks!==2||g.actual_E32_mhc3_kda_topk!==true||
+   g.true_native_FSDP2_DP2_shard_of_mhc_transport_and_attention!==true||
+   g.real_original_source_FIM_neural_AdamW_four_vs_2plus2_exact!==true||
+   g.sha256_verified_disk_PyTorch_DCP_native_cold!==true||
+   g.real_tied_embedding_replicated!==true||
+   g.EP_topology!=='EP1 only: no 4GPU 2D EP2 proof'||
+   g.full_24b_physically_trained!==false||
+   g.github_actions_used!==false||
+   g.independent_full_vs_cold_original_real_source_checksum!==true||
+   !HEX64.test(g.proof_sha256)||
+   g.proof_sha256!==outer.actual_original_2rank_DP2_FSDP2_CPU_proof_sha256)
+   fail('original-native-DP2-CPU-FSDP2-source-or-schema');
+ for(let i=0;i<2;i++){
+   const r=g['rank'+i+'_reference'],cold=g['rank'+i+'_cold'];
+   if(!r||!cold||r.schema!==g.schema||cold.schema!==g.schema||
+      r.rank!==i||cold.rank!==i||
+      r.phase!=='full'||cold.phase!=='resume'||
+      r.backend!=='gloo'||cold.backend!=='gloo'||
+      r.device_type!=='cpu'||cold.device_type!=='cpu'||
+      r.physically_cuda!==false||cold.physically_cuda!==false||
+      r.local_cuda_index!==null||cold.local_cuda_index!==null||
+      r.max_cuda_allocated_bytes!==0||cold.max_cuda_allocated_bytes!==0||
+      r.true_native_FSDP2_sharded_parameter_count<3||
+      r.true_native_FSDP2_sharded_parameter_count!==
+      cold.true_native_FSDP2_sharded_parameter_count||
+      !HEX64.test(r.source_manifest_sha256)||
+      !HEX64.test(r.source_train_sha256)||!HEX64.test(r.source_val_sha256)||
+      r.source_train_sha256===r.source_val_sha256||
+      r.source_manifest_sha256!==cold.source_manifest_sha256||
+      r.source_train_sha256!==cold.source_train_sha256||
+      r.source_val_sha256!==cold.source_val_sha256||
+      !HEX64.test(r.exact_native_model_optimizer_local_sha256)||
+      r.exact_native_model_optimizer_local_sha256!==
+      cold.exact_native_model_optimizer_local_sha256||
+      r.real_native_pytorch_DCP_file_manifest_sha256!==null||
+      !HEX64.test(cold.real_native_pytorch_DCP_file_manifest_sha256)||
+      !Array.isArray(r.source_rank_batch_sha256)||
+      r.source_rank_batch_sha256.length!==4||
+      !r.source_rank_batch_sha256.every(x=>HEX64.test(x))||
+      !Array.isArray(cold.source_rank_batch_sha256)||
+      cold.source_rank_batch_sha256.length!==2||
+      !cold.source_rank_batch_sha256.every(x=>HEX64.test(x))||
+      r.source_rank_batch_sha256.slice(2).join(',')!==
+      cold.source_rank_batch_sha256.join(',')||
+      !Array.isArray(r.real_train_loss_per_step)||
+      r.real_train_loss_per_step.length!==4||
+      !r.real_train_loss_per_step.every(x=>Number.isFinite(x)&&x>0)||
+      !Array.isArray(cold.real_train_loss_per_step)||
+      cold.real_train_loss_per_step.length!==2||
+      r.real_train_loss_per_step.slice(2).join(',')!==
+      cold.real_train_loss_per_step.join(',')||
+      !Number.isFinite(r.real_original_heldout_fim_ce)||
+      r.real_original_heldout_fim_ce<=0||
+      r.real_original_heldout_fim_ce!==cold.real_original_heldout_fim_ce||
+      r.real_two_rank_E32_FSDP2_DP2_EP1_only!==true||
+      r.not_a_4rank_2D_DP2xEP2_proof!==true||
+      r.not_full_24b_pretraining!==true||
+      r.github_actions_used!==false)
+      fail('original-native-DP2-real-2rank-CPU-FSDP2-cold-evidence');
+ }
+ if(g.rank0_reference.source_train_sha256!==
+    g.rank1_reference.source_train_sha256||
+    g.rank0_reference.source_val_sha256!==
+    g.rank1_reference.source_val_sha256||
+    g.rank0_reference.source_manifest_sha256!==
+    g.rank1_reference.source_manifest_sha256||
+    !g.rank0_reference.source_rank_batch_sha256.every((x,i)=>
+      x!==g.rank1_reference.source_rank_batch_sha256[i]))
+   fail('original-native-DP2-Gloo-global-source-collision');
+ return canonical(Object.fromEntries(
+   Object.entries(g).filter(([k])=>k!=='proof_sha256')));
+}
+
 async function readEvidence(j,env,fetchFn){
  const wanted=RECIPES[j.source_path][0];
  const items=await listExactEvidenceFiles(j,env,fetchFn,wanted);
@@ -450,6 +542,28 @@ async function readEvidence(j,env,fetchFn){
  let obj;try{obj=JSON.parse(raw)}catch{fail('provider-proof-invalid-json')}
  const canon=verify(obj,j);
  if(await sha(canon)!==obj.proof_sha256)fail('provider-self-sha-invalid');
+ if(j.profile==='cpu'&&[
+     '42ee23bbc149f27eb79b5093203725fe574924d3',
+     'ceda59c26fdb5de6f03fa68748f5e4d5c5f7cad4'
+   ].includes(j.approved_sha)&&j.source_path===
+    'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py'){
+   const extras=await listExactEvidenceFiles(
+     j,env,fetchFn,'native-fsdp2-cpu-report.json');
+   if(extras.length!==1)fail('real-native-DP2-FSDP2-CPU-file-missing');
+   const extra=await fetchFn(signedOutput(extras[0].url),{
+     method:'GET',redirect:'manual',headers:{Accept:'application/json'},
+     signal:AbortSignal.timeout(15000)});
+   if(!extra.ok||extra.redirected||
+      Number(extra.headers.get('content-length')||0)>100000)
+     fail('original-native-DP2-source-provider-denied');
+   const rawExtra=await extra.text();
+   if(rawExtra.length>100000)fail('original-native-DP2-artifact-oversized');
+   let native;try{native=JSON.parse(rawExtra)}
+   catch{fail('original-native-DP2-artifact-JSON')}
+   const nativeCanon=verifyNativeDp2CpuFSDP2Evidence(native,obj,j.approved_sha);
+   if(await sha(nativeCanon)!==native.proof_sha256)
+     fail('original-native-DP2-independent-disk-proof-SHA-invalid');
+ }
  if(j.profile==='t4'&&j.source_path===
     'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py'){
    const gpuItems=await listExactEvidenceFiles(
