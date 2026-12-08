@@ -235,14 +235,25 @@ def _snapshot(db:sqlite3.Connection,*,max_rows:int)->KnowledgeSnapshotV10:
         WHERE c.id IS NULL OR i.id IS NULL
            OR c.item_id!=f.item_id OR c.content!=f.content
            OR i.title!=f.title
-           OR f.tags!=COALESCE((
-               SELECT group_concat(tag,' ') FROM
-                 (SELECT tag FROM knowledge_item_tags t
-                  WHERE t.item_id=f.item_id ORDER BY tag)
-               ),'')
         LIMIT 1
     """).fetchone():
-        raise CoreV10KnowledgeReadinessDenied("FTS original item, text or tag projection changed")
+        raise CoreV10KnowledgeReadinessDenied("FTS original item or text projection changed")
+    # Original _tags_for() explicitly ORDERs by tag; avoid depending on
+    # SQLite's unspecified group_concat iteration order or unsupported
+    # correlated ORDER BY inside a derived table. Build a bounded
+    # canonical projection once, then check every real FTS row.
+    original_tags={}
+    tracked_tags=0
+    for item_id,tag in db.execute(
+        "SELECT item_id,tag FROM knowledge_item_tags ORDER BY item_id,tag"
+    ):
+        tracked_tags+=1
+        if tracked_tags>max_rows:
+            raise CoreV10KnowledgeReadinessDenied("unbounded original tag links")
+        original_tags.setdefault(item_id,[]).append(tag)
+    for item_id,tags in db.execute("SELECT item_id,tags FROM knowledge_fts"):
+        if tags!=" ".join(original_tags.get(item_id,[])):
+            raise CoreV10KnowledgeReadinessDenied("original knowledge FTS tag projection changed")
     if db.execute("""
         SELECT 1 FROM knowledge_chunks c
         LEFT JOIN knowledge_fts f ON f.chunk_id=c.id AND f.item_id=c.item_id
