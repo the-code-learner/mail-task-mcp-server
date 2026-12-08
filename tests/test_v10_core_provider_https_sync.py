@@ -40,6 +40,9 @@ from postmaster.v10_core_provider_https_sync import (
     NativeV10ProviderHttpsSyncDenied,
 )
 from postmaster.v10_core_suppression_registry import NativeV10SuppressionDenied
+from postmaster.v10_core_https_source_journal import (
+    NativeV10HttpsSourceJournal,NativeV10HttpsSourceJournalDenied,
+)
 from postmaster.v10_core_mail_send_review import NativeV10MailReviewDenied
 from test_v10_native_host_optout_import import NativeV10HostOptOutCLIImportTests
 from test_v10_core_pinned_https import FakeConnection,FakeResponse,dns
@@ -555,6 +558,109 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
             self.assert_no_evidence()
             self.assertEqual(self.bridge._stage_seals,{})
 
+
+    def test_entire_source_pages_encrypted_hmac_recoverable_with_original_proofs(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        staged=self.stage()
+        receipt=self.commit(staged)
+        self.assertTrue(receipt[
+            "encrypted_original_https_source_pages_committed_atomically"
+        ])
+        self.assertFalse(receipt["external_source_head_pinned"])
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            db.row_factory=sqlite3.Row
+            row=db.execute(
+                "SELECT * FROM v10_core_https_adapter_sources"
+            ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["source_sha256"],staged.source_sha256)
+            original=self.bridge._source_journal._drafts._cipher.decrypt(
+                row["entries_ciphertext"]
+            )
+            decoded=json.loads(original)
+            self.assertEqual(len(decoded["pages"]),2)
+            self.assertEqual(len(decoded["pages"][0]["events"]),2)
+            self.assertEqual(len(decoded["pages"][1]["events"]),1)
+        self.assert_private(repr(self.bridge._source_journal.verify_by_host()))
+        raw=(self.old.private/"authority.sqlite").read_bytes()
+        self.assertNotIn(b"provider-deny-event-00001",raw)
+        self.assertNotIn(b"to@safe.example",raw)
+        reopened=NativeV10HttpsSourceJournal(
+            registry=self.old.core().suppression_registry
+        )
+        self.assertEqual(reopened.verify_by_host()["sources_verified"],1)
+
+    def test_source_journal_error_rolls_back_independent_recipient_cas(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        staged=self.stage()
+        with mock.patch.object(
+            self.bridge._source_journal,"append_in_tx",
+            side_effect=NativeV10HttpsSourceJournalDenied(
+                "synthetic closed-disk original source write"
+            ),
+        ):
+            with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+                self.commit(staged)
+        self.assert_no_evidence()
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_https_adapter_sources"
+            ).fetchone()[0],0)
+
+    def test_mutated_encrypted_source_invalidates_reopen_and_future_reads(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            db.execute(
+                "UPDATE v10_core_https_adapter_sources SET entries_ciphertext=?",
+                (b"tampered-ciphertext",),
+            )
+        with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+            self.bridge._source_journal.verify_by_host()
+        with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+            NativeV10HttpsSourceJournal(
+                registry=self.old.core().suppression_registry
+            )
+
+    def test_repeated_full_https_source_does_not_duplicate_journal_or_proofs(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        self.serve()
+        second=self.stage()
+        with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+            self.commit(second,generation=1)
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_https_adapter_sources"
+            ).fetchone()[0],1)
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+
+    def test_modified_staged_raw_page_denied_before_any_recipient_write(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        staged=self.stage()
+        staged._original_pages["pages"][0]["events"][0]["recipient"]="fraud@safe.example"
+        with self.assertRaises(NativeV10ProviderHttpsSyncDenied):
+            self.commit(staged)
+        self.assert_no_evidence()
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_core_https_adapter_sources"
+            ).fetchone()[0],0)
 
 if __name__=="__main__":
     unittest.main()
