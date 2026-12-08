@@ -1,0 +1,94 @@
+name: v10 real Docker Compose signed Core-parent WIT kernel acceptance (no Portainer deploy)
+
+on:
+  pull_request:
+    paths:
+      - '.github/ci/v10-signed-runner-kernel.compose.yml'
+      - 'scripts/v10_compose_runner_kernel_proof.py'
+      - 'docker/Dockerfile.v10.core-runner-parent.dev'
+      - 'plugin-runner/**'
+      - 'tests/test_v10_signed_external_wasm_installer.py'
+      - '.github/workflows/v10-compose-real-kernel-ci.yml'
+      - 'docs/v10-compose-real-kernel-acceptance.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-compose-real-kernel-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-created-original-core-parent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C debuginfo=0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Confirm CI-only single synthetic Compose and original identity requirements
+        run: |
+          python -m py_compile scripts/v10_compose_runner_kernel_proof.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('.github/ci/v10-signed-runner-kernel.compose.yml').read_text()
+          script=Path('scripts/v10_compose_runner_kernel_proof.py').read_text()
+          for expected in (
+              'init: true','network_mode: none','cgroup: private',
+              'read_only: true','privileged: false',
+              'user: "10001:10001"','no-new-privileges:true',
+          ):
+              assert expected in code,expected
+          for forbidden in ('ports:','env_file:','secrets:','host_path:',
+                            'volumes:','docker.sock','POSTMASTER_MASTER_KEY:'):
+              assert forbidden not in code,forbidden
+          assert 'HostConfig' in script
+          assert 'host.get("Init") is True' in script
+          assert 'host.get("CgroupnsMode")=="private"' in script
+          print('The synthetic Compose has a real PID1 and no production connection.')
+          PY
+      - name: Compile signed Rust Wasmtime Runner (no external ZIP input)
+        run: |
+          cargo build --manifest-path plugin-runner/Cargo.toml
+          cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Real Docker Compose build and private cgroup/HostConfig admission
+        run: |
+          set -euo pipefail
+          P="pmv10kernel-${GITHUB_RUN_ID}"
+          FILE=".github/ci/v10-signed-runner-kernel.compose.yml"
+          cleanup() {
+            docker compose -f "$FILE" --project-name "$P" down --remove-orphans || true
+          }
+          trap cleanup EXIT
+          docker compose -f "$FILE" --project-name "$P" config --format json > /dev/null
+          docker compose -f "$FILE" --project-name "$P" build
+          docker compose -f "$FILE" --project-name "$P" create --no-recreate
+          CID="$(docker compose -f "$FILE" --project-name "$P" ps -a -q signed-runner-kernel-probe)"
+          test -n "$CID"
+          python scripts/v10_compose_runner_kernel_proof.py \
+            --compose-file "$FILE" --container-id "$CID" --project-name "$P"
+          # The original Core process must ACTUALLY start the Rust process
+          # from the signed Ed25519 ZIP, complete two guarded WIT imports,
+          # deny a same-UID socket intruder and survive required Landlock.
+          docker compose -f "$FILE" --project-name "$P" up \
+            --no-build --abort-on-container-exit \
+            --exit-code-from signed-runner-kernel-probe
+      - name: Verify the CI never deployed a real Portainer or release image
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          file=Path('.github/workflows/v10-compose-real-kernel-ci.yml').read_text()
+          assert 'contents: read' in file
+          for forbidden in ('docker '+'push','gh release '+'create','docker '+'stack deploy',
+                            'kubectl '+'apply','postmaster-mcp.yml'):
+              assert forbidden not in file
+          print('This is a no-publish one-service disposable Docker Compose kernel test.')
+          PY
