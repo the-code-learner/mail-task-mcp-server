@@ -14,10 +14,12 @@ on:
       - 'scripts/v10_install_preflight.py'
       - 'scripts/v10_strict_four_store_preflight.py'
       - 'scripts/v10_strict_five_store_preflight.py'
+      - 'scripts/v10_strict_eight_store_preflight.py'
       - 'src/postmaster/core_v10_live_knowledge_readiness.py'
       - 'tests/test_v10_install_preflight.py'
       - 'tests/test_v10_manifest_pinned_four_store_preflight.py'
       - 'tests/test_v10_manifest_pinned_five_store_preflight.py'
+      - 'tests/test_v10_manifest_pinned_eight_store_preflight.py'
       - 'scripts/v10_discover_volumes.py'
       - 'tests/test_v10_volume_discovery.py'
       - 'scripts/v10_state_path_audit.py'
@@ -119,3 +121,7 @@ jobs:
         run: |
           python -m py_compile scripts/v10_strict_five_store_preflight.py src/postmaster/core_v10_live_knowledge_readiness.py
           python -m unittest discover -s tests -p 'test_v10_manifest_pinned_five_store_preflight.py' -v
+      - name: Exact original mailbox raw emails + cached resources, saved/ignored contacts, tracking approval and unsubscribe secret
+        run: |
+          python -m py_compile scripts/v10_strict_eight_store_preflight.py scripts/v10_install_preflight.py
+          python -m unittest discover -s tests -p 'test_v10_manifest_pinned_eight_store_preflight.py' -v
