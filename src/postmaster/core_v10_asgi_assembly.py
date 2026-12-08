@@ -369,13 +369,29 @@ class CoreV10SignedBrowserASGI:
                     raise CoreV10AsgiDenied("duplicate Core WSGI response start")
                 captured.append((status,headers))
             result=None
+            started=False
             try:
                 result=await asyncio.to_thread(self.gateway,env,start_response)
                 if len(captured)!=1:
                     raise CoreV10AsgiDenied("Core WSGI response unavailable")
                 status,raw_headers=_response_headers(*captured[0])
-                # Header-first means any unexpectedly interrupted file stream
-                # is a *truncated* response (never a complete successful body).
+                declared_headers=[
+                    value for key,value in raw_headers if key==b"content-length"
+                ]
+                if (
+                    len(declared_headers)!=1
+                    or not declared_headers[0].isascii()
+                    or not declared_headers[0].isdecimal()
+                    or len(declared_headers[0])>20
+                ):
+                    raise CoreV10AsgiDenied(
+                        "original Core HTTP response length unavailable"
+                    )
+                expected_out=int(declared_headers[0])
+                # Header-first means an interrupted file stream is TRUNCATED,
+                # never a false completed 200 OK. Do not send an alternative
+                # response.start after the streaming body has started.
+                started=True
                 await send({
                     "type":"http.response.start",
                     "status":status,"headers":raw_headers,
@@ -393,6 +409,13 @@ class CoreV10SignedBrowserASGI:
                         "type":"http.response.body",
                         "body":part,"more_body":True,
                     })
+                if (
+                    (scope.get("method")!="HEAD" and sent!=expected_out)
+                    or (scope.get("method")=="HEAD" and sent!=0)
+                ):
+                    raise CoreV10AsgiDenied(
+                        "original Core HTTP response bytes did not match Content-Length"
+                    )
                 await send({
                     "type":"http.response.body","body":b"","more_body":False,
                 })
@@ -407,8 +430,14 @@ class CoreV10SignedBrowserASGI:
                     with suppress(asyncio.CancelledError,CoreV10AsgiDenied):
                         await pump
         except (CoreV10AsgiDenied,AccessAuthenticationDenied,ValueError,TypeError):
+            if locals().get("started",False):
+                # Any mid-stream revocation aborts the HTTP connection.
+                # A second response.start would be an ASGI protocol error.
+                raise
             await _reject(send,403)
         except Exception:
+            if locals().get("started",False):
+                raise
             # Never include private signing tokens or internal host paths.
             await _reject(send,503)
 
