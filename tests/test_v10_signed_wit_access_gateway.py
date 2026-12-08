@@ -737,6 +737,103 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             self.new_gateway(settings=settings,file_upload=wrong_store)
 
+    def _private_download(self,file_id,*,token=None,method="GET",
+                          headers=None,consume=True):
+        env={
+            "REQUEST_METHOD":method,
+            "PATH_INFO":"/admin/v10/files/download/"+file_id,
+            "QUERY_STRING":"",
+            "wsgi.url_scheme":"https",
+            "HTTP_HOST":HOST,
+            "HTTP_CF_ACCESS_JWT_ASSERTION":self.token if token is None else token,
+        }
+        env.update(headers or {})
+        response=[]
+        def start_response(status,hdr):
+            response.append((status,dict(hdr)))
+        body_iter=self.gateway(env,start_response)
+        if consume:
+            data=b"".join(body_iter)
+            self.assertEqual(len(response),1)
+            return response[0][0],data,response[0][1]
+        return response,body_iter
+
+    def test_v10_private_download_streams_original_large_blob_and_checks_scopes(self):
+        _,store=self._file_upload_gateway()
+        saved=store.save_stream(
+            owner_id=self.admin_principal,project_id="tenant-a",
+            filename="Private È.zip",
+            stream=BytesIO(b"abcdefgh"*(3*1024*1024//8+1)),
+        )
+        status,body,headers=self._private_download(saved["id"])
+        self.assertEqual(status,"200 OK")
+        self.assertEqual(len(body),saved["size_bytes"])
+        self.assertEqual(hashlib.sha256(body).hexdigest(),saved["sha256"])
+        self.assertEqual(headers["Content-Type"],"application/octet-stream")
+        self.assertIn("attachment;",headers["Content-Disposition"])
+        self.assertIn("%C3%88",headers["Content-Disposition"])
+        self.assertEqual(headers["Content-Length"],str(len(body)))
+        self.assertEqual(headers["X-Content-Type-Options"],"nosniff")
+        self.assertEqual(self._private_download(saved["id"],method="HEAD")[1],b"")
+        outside=store.save_bytes(
+            owner_id="other-owner",project_id="tenant-b",
+            filename="other-private.txt",data=b"other-tenant-secret",
+        )
+        status,body,_=self._private_download(outside["id"])
+        self.assertEqual(status,"404 Not Found")
+        self.assertNotIn(b"other-tenant-secret",body)
+        self.assertEqual(
+            self._private_download(
+                saved["id"],token=self.sign(subject="person-2"),
+            )[0],"403 Forbidden",
+        )
+        self.assertEqual(
+            self._private_download(
+                saved["id"],headers={"HTTP_RANGE":"bytes=0-1"},
+            )[0],"403 Forbidden",
+        )
+
+    def test_v10_private_download_refuses_corrupted_blob_before_any_byte(self):
+        _,store=self._file_upload_gateway()
+        saved=store.save_bytes(
+            owner_id=self.admin_principal,project_id="tenant-a",
+            filename="private.txt",data=b"Private ORIGINAL content",
+        )
+        path=store.resolve_blob(saved["id"])[1]
+        path.write_bytes(b"Private UNTRUSTED content")
+        self.assertEqual(path.stat().st_size,saved["size_bytes"])
+        status,body,_=self._private_download(saved["id"])
+        self.assertEqual(status,"404 Not Found")
+        self.assertNotIn(b"UNTRUSTED",body)
+
+    def test_revocation_stops_private_download_before_next_chunk(self):
+        _,store=self._file_upload_gateway(
+            max_bytes=8*1024*1024,total_bytes=16*1024*1024,
+        )
+        saved=store.save_bytes(
+            owner_id=self.admin_principal,project_id="tenant-a",
+            filename="private-large.bin",
+            data=b"Z"*(3*1024*1024+15),
+        )
+        observed,iterator=self._private_download(saved["id"],consume=False)
+        self.assertEqual(observed[0][0],"200 OK")
+        first=next(iterator)
+        self.assertEqual(len(first),1024*1024)
+        with self.fixture.broker._connect() as db:
+            session=db.execute(
+                "SELECT session_id FROM v10_external_access_sessions "
+                "WHERE principal_id=?",(self.admin_principal,),
+            ).fetchone()[0]
+        self.fixture.auth.revoke_session_by_host(
+            session,authorized_actor=self.admin_principal,
+            user_confirmed=True,
+        )
+        with self.assertRaises(Exception):
+            next(iterator)
+        iterator.close()
+        self.assertEqual(store.status()["files"],1)
+        self.assertEqual(store.status()["reserved_uploads"],0)
+
     def test_requires_explicit_opt_in_and_separate_host_csrf_secrets(self):
         for kw in (
             {"enabled":False},
