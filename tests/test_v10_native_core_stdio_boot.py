@@ -135,6 +135,12 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         discover=asyncio.run(app.call_tool(
             "postmaster_compact_find",{"query":"files", "limit":8},
         ))
+        self.assertFalse(discover.is_error,[
+            x.text for x in discover.content if getattr(x,"type","")=="text"
+        ])
+        self.assertIsNotNone(discover.structured_content,[
+            x.text for x in discover.content if getattr(x,"type","")=="text"
+        ])
         page=discover.structured_content
         self.assertIn("postmaster_files_list",[
             x["name"] for x in page["results"]
@@ -262,7 +268,7 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
                         "postmaster_knowledge_list",
                         "postmaster_knowledge_get",
                         "postmaster_tool_search",
-                        "postmaster_compact_describe",
+                        "postmaster_tool_describe",
                         "postmaster_tool_invoke",
                     })
                     result=await session.call_tool(
