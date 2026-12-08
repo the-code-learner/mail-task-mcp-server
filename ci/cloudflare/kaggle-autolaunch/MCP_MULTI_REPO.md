@@ -36,16 +36,16 @@ Modal SDK deployment tokens and Modal Proxy Auth `wk-` / `ws-` tokens are **diff
 | Compute queue D1 | `postmaster-compute-mcp` / binding `JOBS_DB` / `b364098a-920c-4349-ab1d-8f47f9472a86` |
 | Shared Postmaster launch D1 | `postmaster-v10-kaggle-launches` / `RUN_DB` / `e5601388-b983-4cfa-8ff3-6b41ceb53fb8` |
 | Scheduler | Existing `KaggleAlarmClock` Durable Object; normally polls around every five minutes, with special shorter checks for active GPU jobs |
-| Main compute project | `cortex-24b` → private `the-code-learner/CORTEX`; currently `enabled=1` and Kaggle source `approved_sha=66eb578cfdd956da931b5d10452e196bda44a08d` |
+| Main compute project | `cortex-24b` → private `the-code-learner/CORTEX`; currently `enabled=1` and Kaggle source `approved_sha=126cb20122df832ea97f89d6bebb1db2b9c31b59` |
 | **Modal Workbench secondary** | `modal-secondary`: `enabled=1`, `verified=1`, **baked/approved SHA `ae15b1a6d985ec81e06bfc68bf72d5d8b978e113`**, configured `max_parallel_jobs=4` |
 | **Modal Workbench primary** | `modal-primary`: `enabled=0`, `verified=0`, eligible no earlier than `2027-01`; **not available** |
 | Modal GPU canary secondary image | Separate approved SHA `1e4e0a8de57fc6886cf56c056a05aa67b01d4356` |
 | Modal neural recipe secondary image | Separate approved SHA `0ddc9707c615d18f8155e567e3dd319facec40b0` |
-| CORTEX `main` at this inspection | `66eb578cfdd956da931b5d10452e196bda44a08d` |
+| CORTEX `main` at this inspection | `7e33cefb1ac083bd453c0ab47ebd43b6526be52f` |
 
-**These source SHAs are deliberately different.** The registered Kaggle single-file project SHA (currently advanced to the **2026-12-08 CORTEX main merge**), each older Workbench baked tree, GPU canary/recipe source and historical compute job source are **not interchangeable**. Historical validation of `ae15b1a6...` cannot be cited as CI on `d60f4d5...` or any later model commit. Likewise, an 8/12-hour-old Workbench image cannot run newly introduced mHC/CSA2 files until the image is rebuilt and reverified.
+**These source SHAs are deliberately different.** The registered Kaggle single-file project SHA (now intentionally **behind newest main** while a source-pinned T4×2 test is in flight), each older Workbench baked tree, GPU canary/recipe source and historical compute job source are **not interchangeable**. Historical validation of `ae15b1a6...` cannot be cited as CI on newer `7e33cef...` or any other untested model commit. Likewise, an 8/12-hour-old Workbench image cannot run newly introduced mHC/CSA2 files until the image is rebuilt and reverified.
 
-Current project `cortex-24b` has `allow_modal=1`, legacy `max_modal_jobs=1` and `max_kaggle_gpu_seconds=1800` (project limit). The **global** Kaggle limit is `108000` GPU seconds (30 hours) and legacy `compute_global_budget.max_modal_jobs=1`. The Workbench's configured `max_parallel_jobs=4` is an **app ceiling, not a guarantee of four simultaneous admissions**; separate workspace cost, approved-source and dispatcher constraints still apply. Do not equate any configured maximum with remaining provider quota.
+Current project `cortex-24b` has `allow_modal=1`, legacy `max_modal_jobs=1` and `max_kaggle_gpu_seconds=3600` (project reservation cap raised within unchanged 108000-second global maximum for a source-bound T4×2 test). The **global** Kaggle limit is `108000` GPU seconds (30 hours) and legacy `compute_global_budget.max_modal_jobs=1`. The Workbench's configured `max_parallel_jobs=4` is an **app ceiling, not a guarantee of four simultaneous admissions**; separate workspace cost, approved-source and dispatcher constraints still apply. Do not equate any configured maximum with remaining provider quota.
 
 For the secondary Modal workspace, last observed December 2026 billing was `metered_cost_cents=25`, `billed_cost_cents=0` and `verified_available_credit_cents=2975`. These are **ledger estimates**, not guaranteed credits, fresh provider balances or spend-limit substitutes. The Workbench account's configured cycle reservation cap is `2300` cents; individual jobs also require their conservative reservation quote, billing checks and provider-side cost protection.
 
@@ -58,6 +58,17 @@ For the secondary Modal workspace, last observed December 2026 billing was `mete
 - **Other Kaggle CPU CI:** some older source-bound jobs have `CPU_PROOF_VERIFIED`; others have `PROVIDER_FAILED`. Read the exact job-specific source and evidence row rather than inferring a global CI status.
 
 Provider `COMPLETE` means the provider reported a terminal job, **not that Python tests passed**. An `evidence_sha256` only supports the **specific validated schema/source/job/test** in its ledger; it never upgrades another source SHA. Do not retry `UNCERTAIN` submissions or duplicate notebooks.
+
+### Further Cortex development — 2026-12-08 (after shared-bank GPU harness)
+
+- **Latest CORTEX main:** `7e33cefb1ac083bd453c0ab47ebd43b6526be52f` (merged PR #313). Tiny mHC3/KDA shared compressed KV now additionally supports optional bounded-memory TopK score scanning. This is O(T×S) compute, **not** optimized CSA2 or a full 24B trained checkpoint.
+- **Main compute project `cortex-24b` source pin:** `126cb20122df832ea97f89d6bebb1db2b9c31b59` (PR #312 FP16/BF16 projected-KV cache ABI fix). It intentionally remains pinned while the already submitted exact-source physical T4×2 job runs. Its project GPU reservation cap is now **3600 seconds**; global 30h maximum stays **108000 seconds**. The first proposed CUDA job `cortex-mhc-bank-t4x2-amp-dec08a` was marked `BLOCKED` while still `QUEUED`, with 0 GPU reservation and no provider receipt, after source preflight found the half-precision cache contract problem. **Do not retry or repurpose that job ID.**
+- **Corrected source-bound Kaggle BF16 CPU:** `cortex-mhc-bank-amp-bf16-cpu-dec08a`: provider `COMPLETE`, zero GPU reservation; no independently verified pytest receipt yet. Its notebook is [here](https://www.kaggle.com/code/itsameeee/mcp-cortex-mhc-bank-amp-bf16-cpu-dec08a).
+- **Corrected real 2×T4 NCCL/FP16 neural workload:** `cortex-mhc-bank-t4x2-ampfix-dec08b`: at the last authenticated query `SUBMITTED`, 1200 GPU-seconds reserved, [Kaggle notebook](https://www.kaggle.com/code/itsameeee/mcp-cortex-mhc-bank-t4x2-ampfix-dec08b). **No independent CUDA proof or neural pytest PASS has been established**; even a future provider `COMPLETE` would not change that without checking the actual two-rank source-bound report.
+- **Separate CPU-only source project:** `cortex-csa-topk-cpu-dec08`, source pin `7e33cefb1ac083bd453c0ab47ebd43b6526be52f`, project GPU allowance 0, to avoid editing the live GPU job's source admission. Its new `cortex-csa-topk-blobci-cpu-dec08a` uses the 25-blob source-exact streaming TopK+BF16 test bundle and currently was `QUEUED`, planned/reserved GPU seconds 0. No result or PASS was implied.
+- **Independent proof gap is explicit:** the currently deployed Cloudflare source-specific `compute_kaggle_ci_proofs` collector recognizes older native job schemas, not the new generic `CORTEX_SOURCE_CI_RECEIPT_JSON` bundle path. Existing `WAITING_OUTPUT`, missing proof rows and provider receipts **must not** be marked `CPU_PROOF_VERIFIED`/`GPU_PROOF_VERIFIED` until a reviewed validator actually retrieves and checks the output. The [CORTEX two-rank offline receipt verifier](https://github.com/the-code-learner/CORTEX/blob/main/ci/kaggle/verify_mhc_t4x2_receipt.py) checks content/hash fields but alone does **not** authenticate provider origin.
+
+These are time-stamped ledger observations; requery D1 and active Worker deployments before using them. **No GitHub Actions** are part of these runs.
 
 ## 5. Safe read-only inspection (authorized Cloudflare account)
 
