@@ -29,6 +29,7 @@ from postmaster.plugin_access_jwt_v10 import (
 )
 from postmaster.plugin_signed_wit_access_gateway_v10 import (
     CoreSignedWitAccessGateway,
+    CoreSignedWitAccessGatewayDenied,
 )
 from postmaster.plugin_signed_wit_admin_console_v10 import (
     HostSelectedWitResourcePlan,
@@ -800,11 +801,11 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
             filename="private.txt",data=b"Private ORIGINAL content",
         )
         path=store.resolve_blob(saved["id"])[1]
-        path.write_bytes(b"Private UNTRUSTED content")
+        path.write_bytes(b"Private BADBYTES content")
         self.assertEqual(path.stat().st_size,saved["size_bytes"])
         status,body,_=self._private_download(saved["id"])
         self.assertEqual(status,"404 Not Found")
-        self.assertNotIn(b"UNTRUSTED",body)
+        self.assertNotIn(b"BADBYTES",body)
 
     def test_revocation_stops_private_download_before_next_chunk(self):
         _,store=self._file_upload_gateway(
@@ -828,7 +829,7 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
             session,authorized_actor=self.admin_principal,
             user_confirmed=True,
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(CoreSignedWitAccessGatewayDenied):
             next(iterator)
         iterator.close()
         self.assertEqual(store.status()["files"],1)
