@@ -43,6 +43,11 @@ from postmaster.v10_core_suppression_registry import NativeV10SuppressionDenied
 from postmaster.v10_core_https_source_journal import (
     NativeV10HttpsSourceJournal,NativeV10HttpsSourceJournalDenied,
 )
+from postmaster.v10_core_https_source_witness import (
+    NativeV10HttpsSourceHeadDenied,
+    export_by_host as export_https_source_head,
+    verify_by_host as verify_https_source_head,
+)
 from postmaster.v10_core_mail_send_review import NativeV10MailReviewDenied
 from test_v10_native_host_optout_import import NativeV10HostOptOutCLIImportTests
 from test_v10_core_pinned_https import FakeConnection,FakeResponse,dns
@@ -223,12 +228,32 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
             operator_confirmed=True,**kwargs,
         )
 
-    def commit(self,staged,generation=0):
+    def commit(self,staged,generation=0,**host_kwargs):
         return self.bridge.commit_by_host(
             staged,expected_suppression_generation=generation,
             authorized_operator="original-owner",
             operator_confirmed=True,
+            **host_kwargs,
         )
+
+    def save_independent_source_head(self,name="https-head-v1.json"):
+        folder=self.old.f.original.root/"outside-core-source-head"
+        folder.mkdir(mode=0o700,exist_ok=True)
+        os.chmod(folder,0o700)
+        path=folder/name
+        receipt=export_https_source_head(
+            self.bridge._source_journal,destination=path,
+            expected_uid=os.geteuid(),
+            authorized_operator="original-owner",operator_confirmed=True,
+        )
+        return path,receipt["external_head_sha256"]
+
+    def current_external_head(self,path,sha):
+        return {
+            "external_head_file":path,
+            "external_head_sha256":sha,
+            "external_head_uid":os.geteuid(),
+        }
 
     def assert_no_evidence(self):
         with sqlite3.connect(self.old.private/"authority.sqlite") as db:
@@ -678,8 +703,12 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
                           "provider-deny-event-00004")],
             cursor_before="cursor002",cursor_after="cursor003",
             has_more=False,complete=True)])
+        path,pin=self.save_independent_source_head()
         second_stage=self.stage(second_plan)
-        second=self.commit(second_stage,generation=1)
+        second=self.commit(
+            second_stage,generation=1,
+            **self.current_external_head(path,pin),
+        )
         self.assertEqual(second["added_evidence_count"],1)
         self.assertEqual(second["suppression_generation"],2)
         self.assertEqual(self.bridge._source_journal.verify_by_host()[
@@ -732,6 +761,94 @@ class NativeV10CoreHttpsProviderCursorTests(unittest.TestCase):
         self.assertEqual(journal.verify_by_host()["sources_verified"],1)
         self.assertTrue(verify_backup(self.old.f.original.backup)["ok"])
 
+
+    def test_external_sha_pinned_source_head_detects_complete_valid_tail_rollback(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        path,pin=self.save_independent_source_head("first-immutable-head.json")
+        self.assertTrue(verify_https_source_head(
+            self.bridge._source_journal,file=path,
+            expected_uid=os.geteuid(),pinned_sha256=pin
+        )["external_sha_pin_verified"])
+        self.assert_private(repr(path.name))
+        next_plan=NativeV10ProviderHttpsPagePlan(
+            original_account_id="migration-mail-account",
+            provider_id="synthetic-provider",feed_id="synthetic-adapter-read-001",
+            destinations=("provider_page_a",),
+            cursor_before="cursor002",expected_final_cursor="cursor003",
+        )
+        self.serve([page(idx=0,
+            events=[event("hard_bounce","head-fenced@safe.example",
+                          "provider-deny-event-00005")],
+            cursor_before="cursor002",cursor_after="cursor003",
+            has_more=False,complete=True)])
+        self.assertTrue(self.commit(
+            self.stage(next_plan),generation=1,
+            **self.current_external_head(path,pin),
+        )["external_source_head_pinned"])
+        path2,pin2=self.save_independent_source_head("second-immutable-head.json")
+        self.assertTrue(verify_https_source_head(
+            self.bridge._source_journal,file=path2,
+            expected_uid=os.geteuid(),pinned_sha256=pin2
+        )["checkpoint_equals_current_head"])
+        # Replay older internally valid sources, with all original Core HMAC
+        # material still intact. Only the INDEPENDENT newer SHA pin finds it.
+        with sqlite3.connect(self.old.private/"authority.sqlite") as db:
+            db.execute("DELETE FROM v10_core_https_adapter_sources WHERE sequence=2")
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+        with self.assertRaises(NativeV10HttpsSourceHeadDenied):
+            verify_https_source_head(
+                self.bridge._source_journal,file=path2,
+                expected_uid=os.geteuid(),pinned_sha256=pin2,
+            )
+
+    def test_external_https_source_head_sha_mismatch_denies_without_writes(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        path,pin=self.save_independent_source_head("independent-sha.json")
+        with self.assertRaises(NativeV10HttpsSourceHeadDenied):
+            verify_https_source_head(
+                self.bridge._source_journal,file=path,
+                expected_uid=os.geteuid(),pinned_sha256="0"*64,
+            )
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+
+    def test_second_source_denied_when_no_independent_pin(self):
+        self.grant()
+        self.bind()
+        self.serve()
+        self.commit(self.stage())
+        second_plan=NativeV10ProviderHttpsPagePlan(
+            original_account_id="migration-mail-account",
+            provider_id="synthetic-provider",feed_id="synthetic-adapter-read-001",
+            destinations=("provider_page_a",),
+            cursor_before="cursor002",expected_final_cursor="cursor003",
+        )
+        self.serve([page(idx=0,
+            events=[event("unsubscribe","no-pin@safe.example",
+                          "provider-deny-event-00006")],
+            cursor_before="cursor002",cursor_after="cursor003",
+            has_more=False,complete=True)])
+        with self.assertRaises(NativeV10HttpsSourceJournalDenied):
+            self.commit(self.stage(second_plan),generation=1)
+        self.assertEqual(self.bridge._source_journal.verify_by_host()[
+            "sources_verified"
+        ],1)
+        with self.core.broker._lock,self.core.broker._connect() as db:
+            row=self.core.suppression_registry._get_in_tx(
+                db,account_id="migration-mail-account"
+            )
+            self.assertEqual(len(self.core.suppression_registry._validated_row(
+                row
+            )["items"]),3)
 
 if __name__=="__main__":
     unittest.main()
