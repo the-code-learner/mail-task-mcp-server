@@ -225,10 +225,49 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
             if row is None:
                 self._trusted.pop((publisher,key_id),None)
                 raise SignedWasmPackageDenied("publisher root revoked or untrusted")
+            # Current trust is allowed ONLY when all ORIGINAL host approval
+            # evidence agrees with the exact current public key and revision.
+            # A matching forged/rewritten package SHA is no replacement
+            # for Ed25519 key pinning or the first host consent event.
+            historical=db.execute(
+                """SELECT public_key,allowed_plugins FROM
+                   v10_publisher_historical_keys
+                   WHERE publisher_id=? AND key_id=? AND revision=?""",
+                (publisher,key_id,row["revision"]),
+            ).fetchone()
+            proof=db.execute(
+                """SELECT publisher_id,key_id,event,allowed_plugins
+                   FROM v10_publisher_trust_audit WHERE id=?""",
+                (row["revision"],),
+            ).fetchone()
             try:
-                allowed = tuple(json.loads(row["allowed_plugins"]))
+                decoded=json.loads(row["allowed_plugins"])
+                allowed=tuple(decoded)
+                if (
+                    type(decoded) is not list
+                    or not 1<=len(decoded)<=32
+                    or any(type(x) is not str or not PLUGIN_RE.fullmatch(x) for x in decoded)
+                    or decoded!=sorted(set(decoded))
+                    or json.dumps(
+                        decoded,separators=(",",":"),ensure_ascii=True,
+                    )!=row["allowed_plugins"]
+                    or type(row["public_key"]) is not bytes
+                    or len(row["public_key"])!=32
+                    or hashlib.sha256(row["public_key"]).hexdigest()!=key_id
+                    or type(row["revision"]) is not int or row["revision"]<1
+                    or historical is None
+                    or historical["public_key"]!=row["public_key"]
+                    or historical["allowed_plugins"]!=row["allowed_plugins"]
+                    or proof is None
+                    or tuple(proof)!=(publisher,key_id,"trust",row["allowed_plugins"])
+                ):
+                    raise SignedWasmPackageDenied(
+                        "original Core publisher approval history does not match live trust"
+                    )
             except (ValueError,TypeError) as exc:
-                raise SignedWasmPackageDenied("corrupted durable publisher allowlist") from exc
+                raise SignedWasmPackageDenied(
+                    "corrupted durable publisher allowlist or public key"
+                ) from exc
             if plugin not in allowed:
                 raise SignedWasmPackageDenied("publisher not approved for requested plugin")
             cached = self._trusted.get((publisher,key_id))
