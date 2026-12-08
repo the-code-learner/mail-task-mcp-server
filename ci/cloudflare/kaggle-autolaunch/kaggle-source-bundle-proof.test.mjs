@@ -236,13 +236,16 @@ test('new physical T4x2 source-locked streamed TopK selected-score autograd proo
     r=>r.selected_score_gradient_replay=false,
     r=>r.source_arch='old-source-arch',
   ]) {
-    const bad=structuredClone(proof);
+    const bad=JSON.parse(JSON.stringify(proof));
     mutate(bad.two_rank_neural_reports[0]);
-    await digest();
+    // Recompute the rank SHA to prove the semantic gate rejects each
+    // forged assertion even when the attacker supplies a consistent hash.
+    bad.two_rank_neural_evidence_sha256=await sha256(
+      canonical(bad.two_rank_neural_reports));
     await assert.rejects(verifyCortexBundleReceipt(job(id),bad),
       /kaggle-source-bundle:/);
   }
-  const invalid=structuredClone(proof);
+  const invalid=JSON.parse(JSON.stringify(proof));
   invalid.source_uncompressed_bytes=208719;
   await assert.rejects(verifyCortexBundleReceipt(job(id),invalid),
     /private-source-manifest-or-test-list-mismatch/);
