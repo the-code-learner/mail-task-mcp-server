@@ -42,6 +42,7 @@ from .plugin_scoped_permissions_v10 import ScopedInstallation
 from .plugin_tool_catalog_v10 import TrustedCaller,VerifiedArtifact
 from .v10_core_mail_drafts import _bytes,_ADDRESS
 from .v10_core_suppression_registry import NativeV10SuppressionRegistry
+from .v10_core_https_source_journal import NativeV10HttpsSourceJournal
 from .v10_core_host_provider_optout_import import (
     _ACCOUNT,_PROVIDER,_ID,_EVENT_TIME,_KINDS,
 )
@@ -112,6 +113,7 @@ class NativeV10ProviderHttpsStaged:
     negative_evidence_count:int
     original_account_id:str=field(repr=False)
     _evidence:tuple[dict,...]=field(repr=False)
+    _original_pages:dict=field(repr=False)
     _read_pendings:tuple[_Pending,...]=field(repr=False)
     _credential_revisions:tuple[int,...]=field(repr=False)
     _nonce:str=field(repr=False)
@@ -178,6 +180,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
         self._transport=transport
         self._quota=quota_gate
         self._vault=credential_vault
+        self._source_journal=NativeV10HttpsSourceJournal(registry=registry)
         self._caller=caller
         self._artifact=artifact
         self._generation=runner_generation
@@ -202,6 +205,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 "count":staged.negative_evidence_count,
                 "account":staged.original_account_id,
                 "evidence":staged._evidence,
+                "original_pages":staged._original_pages,
                 "pendings":tuple(id(p) for p in staged._read_pendings),
                 "revisions":staged._credential_revisions,
                 "nonce":staged._nonce,
@@ -383,7 +387,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
             # No partial/truncated page set is retained. The whole
             # canonical provider adapter snapshot is committed as a
             # source SHA in each independent source proof.
-            digest=hashlib.sha256(_bytes({
+            full_source={
                 "actor_id":self._caller.principal_id,
                 "project_id":self._caller.tenant_id,
                 "account_id":plan.original_account_id,
@@ -393,7 +397,8 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 "end_cursor":plan.expected_final_cursor,
                 "destinations":plan.destinations,
                 "pages":pages,
-            })).hexdigest()
+            }
+            digest=hashlib.sha256(_bytes(full_source)).hexdigest()
             evidence=[]
             for event in events:
                 commitment={
@@ -417,6 +422,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 negative_evidence_count=len(evidence),
                 original_account_id=plan.original_account_id,
                 _evidence=tuple(evidence),
+                _original_pages=full_source,
                 _read_pendings=tuple(pending),
                 _credential_revisions=tuple(revisions),
                 _nonce=secrets.token_hex(24),
@@ -542,6 +548,11 @@ class NativeV10ProviderHttpsSuppressionBridge:
                     authorized_operator=self._caller.principal_id,
                     operator_confirmed=True,
                     verify_original_grants_in_tx=original_grants_in_tx,
+                    persist_original_source_in_tx=lambda db:
+                        self._source_journal.append_in_tx(
+                            db,source=staged._original_pages,
+                            expected_source_sha256=staged.source_sha256,
+                        ),
                 )
             # Original provider-v1 proofs are explicitly an adapter
             # claim, NOT a signed complete SaaS provider log.
@@ -556,6 +567,9 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 "added_evidence_count":output["added_evidence_count"],
                 "added_block_count":output["added_block_count"],
                 "all_previous_independent_proofs_retained":True,
+                "encrypted_original_https_source_pages_committed_atomically":True,
+                "https_source_internal_chain_verified":True,
+                "external_source_head_pinned":False,
                 "adapter_tls_and_bearer_do_not_verify_saas_log_completeness":True,
                 "external_provider_optouts_reconciled":False,
                 "authoritative_optout_ingestion_complete":False,
