@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -21,6 +22,19 @@ class FileStoreError(RuntimeError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def re_fullmatch_token(value: str) -> bool:
+    return len(value) == 32 and all(ch in "0123456789abcdef" for ch in value)
+
+
+def _fsync_directory(path: Path) -> None:
+    """Do not publish committed metadata before its new blob link is durable."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _clean_tags(tags: list[str] | None) -> list[str]:
@@ -54,6 +68,8 @@ class FileStore:
     """Persistent File Store with deduplication and cross-process quota reservations."""
 
     RESERVATION_TTL_SECONDS = 3600
+    IO_CHUNK_BYTES = 1024 * 1024
+    MAX_INLINE_BASE64_BYTES = 16 * 1024 * 1024
 
     def __init__(
         self,
@@ -79,6 +95,12 @@ class FileStore:
         self.blob_root = self.root / "blobs"
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self.blob_root.mkdir(parents=True, exist_ok=True)
+        if self.root.is_symlink() or self.blob_root.is_symlink():
+            raise FileStoreError("file store root must not be a symbolic link")
+        self.incoming_root = self.blob_root / ".incoming"
+        if self.incoming_root.is_symlink():
+            raise FileStoreError("upload staging path must not be a symbolic link")
+        self.incoming_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._init_db()
 
@@ -163,6 +185,36 @@ class FileStore:
                     "ALTER TABLE file_store_reservations ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''"
                 )
         self._recover_pending_gc()
+        self._reap_stale_upload_temps()
+
+    def _reap_stale_upload_temps(self) -> None:
+        """Only unlink old, unreferenced private upload staging files.
+
+        Never delete staging files of an active reservation from another
+        worker. Temporary blobs have random token names, not user filenames.
+        """
+        cutoff = int(time.time()) - self.RESERVATION_TTL_SECONDS
+        with self._lock, self._conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM file_store_reservations WHERE created_epoch < ?",
+                (cutoff,),
+            )
+            active = {
+                row[0] for row in db.execute(
+                    "SELECT token FROM file_store_reservations"
+                )
+            }
+        for item in self.incoming_root.iterdir():
+            if (item.is_symlink() or not item.is_file()
+                    or item.name in active
+                    or not re_fullmatch_token(item.name)):
+                continue
+            try:
+                if int(item.stat().st_mtime) < cutoff:
+                    item.unlink()
+            except FileNotFoundError:
+                pass
 
     def _finalize_pending_gc(self, digest: str) -> bool:
         """Unlink only behind a durable digest tombstone and SQLite writer fence.
@@ -237,6 +289,216 @@ class FileStore:
                 f"file store total-size limit exceeded: available={remaining}, requested={incoming_size} bytes"
             )
 
+    def _increase_reservation(self, token: str, fid: str, size: int, delta: int) -> None:
+        with self._lock, self._conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT size_bytes FROM file_store_reservations "
+                "WHERE token=? AND file_id=?",
+                (token, fid),
+            ).fetchone()
+            if row is None or int(row[0]) != size:
+                raise FileStoreError("upload reservation unavailable or changed")
+            if size + delta > self.max_bytes:
+                raise FileStoreError(
+                    f"file exceeds FILE_STORE_MAX_BYTES ({self.max_bytes} bytes)"
+                )
+            # Existing reservation size is part of the shared occupied space;
+            # only the requested incremental bytes need admission.
+            self._enforce_capacity_for_chunk(db, delta)
+            db.execute(
+                "UPDATE file_store_reservations SET size_bytes=?, created_epoch=? "
+                "WHERE token=? AND file_id=?",
+                (size + delta, int(time.time()), token, fid),
+            )
+
+    def _enforce_capacity_for_chunk(self, db: sqlite3.Connection, incoming: int) -> None:
+        used = int(db.execute(
+            "SELECT COALESCE(SUM(size_bytes),0) FROM stored_files"
+        ).fetchone()[0])
+        reserved = int(db.execute(
+            "SELECT COALESCE(SUM(size_bytes),0) FROM file_store_reservations"
+        ).fetchone()[0])
+        available = max(0, self.max_total_bytes - used - reserved)
+        if incoming > available:
+            raise FileStoreError(
+                "file store total-size limit exceeded: "
+                f"available={available}, requested={incoming} bytes"
+            )
+
+    def _pin_reservation_digest(
+        self, token: str, fid: str, digest: str, size: int
+    ) -> None:
+        with self._lock, self._conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            lease = db.execute(
+                "SELECT size_bytes FROM file_store_reservations "
+                "WHERE token=? AND file_id=?",
+                (token, fid),
+            ).fetchone()
+            if lease is None or int(lease[0]) != size:
+                raise FileStoreError("upload capacity reservation expired")
+            if db.execute(
+                "SELECT 1 FROM file_store_pending_gc WHERE sha256=?", (digest,)
+            ).fetchone():
+                raise FileStoreError("file blob maintenance pending; retry upload")
+            if db.execute(
+                "SELECT 1 FROM stored_files WHERE id=?", (fid,)
+            ).fetchone():
+                raise FileStoreError("file id already exists")
+            db.execute(
+                "UPDATE file_store_reservations SET sha256=?,created_epoch=? "
+                "WHERE token=?", (digest, int(time.time()), token)
+            )
+
+    def _secure_blob_path(self, digest: str) -> Path:
+        blob = self._blob_path(digest)
+        if (self.blob_root.is_symlink() or blob.parent.is_symlink()
+                or blob.is_symlink()):
+            raise FileStoreError("file blob path cannot contain symbolic links")
+        blob.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if blob.parent.is_symlink():
+            raise FileStoreError("file blob directory cannot be a symbolic link")
+        return blob
+
+    def _verify_blob(self, blob: Path, expected_digest: str, length: int) -> None:
+        if blob.is_symlink() or not blob.is_file():
+            raise FileStoreError("existing file blob is not a regular file")
+        if blob.stat().st_size != length:
+            raise FileStoreError("existing file blob failed size verification")
+        hash_value = hashlib.sha256()
+        with blob.open("rb") as handle:
+            while chunk := handle.read(self.IO_CHUNK_BYTES):
+                hash_value.update(chunk)
+        if hash_value.hexdigest() != expected_digest:
+            raise FileStoreError("existing file blob failed integrity verification")
+
+    def save_stream(
+        self,
+        *,
+        owner_id: str,
+        filename: str,
+        stream: Any,
+        project_id: str | None = None,
+        media_type: str | None = None,
+        description: str = "",
+        tags: list[str] | None = None,
+        file_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Accept bounded binary chunks with durable, atomic quota growth.
+
+        This does not read the entire upload into RAM. Nothing becomes visible
+        in the canonical file index until the blob link has been SHA-verified,
+        fsynced and atomically committed with the reservation release.
+        """
+        owner = str(owner_id or "").strip()
+        if not owner:
+            raise FileStoreError("owner_id is required")
+        filename = _safe_filename(filename)
+        if not callable(getattr(stream, "read", None)):
+            raise FileStoreError("binary input stream is required")
+        project_id = str(project_id).strip() if project_id else None
+        guessed = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        media_type = str(media_type or guessed).strip() or "application/octet-stream"
+        if len(media_type) > 200 or any(ch in media_type for ch in "\r\n"):
+            raise FileStoreError("invalid media_type")
+        description = str(description or "").strip()
+        if len(description) > 4000:
+            raise FileStoreError("description must be at most 4000 characters")
+        clean_tags = _clean_tags(tags)
+        fid = str(file_id or uuid.uuid4())
+        now = _now()
+        token = uuid.uuid4().hex
+        incoming = self.incoming_root / token
+        if incoming.is_symlink() or incoming.exists():
+            raise FileStoreError("unsafe upload staging path")
+        with self._lock, self._conn() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # A single transaction fences all independent OS processes.
+            self._enforce_capacity(db, 0)
+            if db.execute(
+                "SELECT 1 FROM stored_files WHERE id=?", (fid,)
+            ).fetchone():
+                raise FileStoreError(f"file id already exists: {fid}")
+            db.execute(
+                "INSERT INTO file_store_reservations"
+                "(token,file_id,size_bytes,created_epoch,sha256) "
+                "VALUES (?,?,?,?,?)",
+                (token, fid, 0, int(time.time()), ""),
+            )
+        size = 0
+        digest_obj = hashlib.sha256()
+        try:
+            with incoming.open("xb") as target:
+                try:
+                    os.chmod(incoming, 0o600)
+                except OSError:
+                    pass
+                while True:
+                    chunk = stream.read(self.IO_CHUNK_BYTES)
+                    if not isinstance(chunk, bytes):
+                        raise FileStoreError("upload stream must yield bytes")
+                    if not chunk:
+                        break
+                    if len(chunk) > self.IO_CHUNK_BYTES:
+                        raise FileStoreError("upload stream exceeded bounded chunk size")
+                    self._increase_reservation(token, fid, size, len(chunk))
+                    target.write(chunk)
+                    digest_obj.update(chunk)
+                    size += len(chunk)
+                target.flush()
+                os.fsync(target.fileno())
+            digest = digest_obj.hexdigest()
+            self._pin_reservation_digest(token, fid, digest, size)
+            blob = self._secure_blob_path(digest)
+            try:
+                os.link(incoming, blob)
+                _fsync_directory(blob.parent)
+            except FileExistsError:
+                pass
+            # Do not let a corrupted pre-existing shared digest enter the
+            # committed metadata even if the filename and byte count agree.
+            self._verify_blob(blob, digest, size)
+            with self._lock, self._conn() as db:
+                db.execute("BEGIN IMMEDIATE")
+                lease = db.execute(
+                    "SELECT size_bytes,sha256 FROM file_store_reservations "
+                    "WHERE token=? AND file_id=?", (token, fid)
+                ).fetchone()
+                if (lease is None or int(lease[0]) != size
+                        or lease[1] != digest):
+                    raise FileStoreError("upload capacity reservation expired")
+                db.execute(
+                    """
+                    INSERT INTO stored_files(
+                        id, owner_id, project_id, filename, media_type, size_bytes, sha256,
+                        description, tags_json, created_at, updated_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        fid, owner, project_id, filename, media_type, size, digest,
+                        description, json.dumps(clean_tags, ensure_ascii=False), now, now,
+                    ),
+                )
+                db.execute(
+                    "DELETE FROM file_store_reservations WHERE token=?", (token,)
+                )
+        except BaseException:
+            with self._lock, self._conn() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "DELETE FROM file_store_reservations WHERE token=?", (token,)
+                )
+            raise
+        finally:
+            # Remove only this worker's private staging name. A crashed worker
+            # leaves a time-bounded .incoming orphan, never a partial file row.
+            try:
+                incoming.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return self.get_info(fid)
+
     def save_bytes(
         self,
         *,
@@ -249,99 +511,18 @@ class FileStore:
         tags: list[str] | None = None,
         file_id: str | None = None,
     ) -> dict[str, Any]:
-        owner_id = str(owner_id or "").strip()
-        if not owner_id:
-            raise FileStoreError("owner_id is required")
-        project_id = str(project_id).strip() if project_id else None
-        filename = _safe_filename(filename)
-        payload = bytes(data)
-        if len(payload) > self.max_bytes:
-            raise FileStoreError(f"file exceeds FILE_STORE_MAX_BYTES ({self.max_bytes} bytes)")
-        digest = hashlib.sha256(payload).hexdigest()
-        guessed = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        media_type = str(media_type or guessed).strip() or "application/octet-stream"
-        if len(media_type) > 200 or any(ch in media_type for ch in "\r\n"):
-            raise FileStoreError("invalid media_type")
-        description = str(description or "").strip()
-        if len(description) > 4000:
-            raise FileStoreError("description must be at most 4000 characters")
-        clean_tags = _clean_tags(tags)
-        fid = str(file_id or uuid.uuid4())
-        now = _now()
-        blob = self._blob_path(digest)
-
-        token = uuid.uuid4().hex
-        # Reservation is committed before writing: independent workers/processes
-        # see each other's reserved bytes and cannot overbook the same quota.
-        with self._lock, self._conn() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                "DELETE FROM file_store_reservations WHERE created_epoch < ?",
-                (int(time.time()) - self.RESERVATION_TTL_SECONDS,)
-            )
-            self._enforce_capacity(conn, len(payload))
-            # A last-reference delete may be cleaning this exact digest.
-            # Do not publish a new file against a blob about to be unlinked.
-            if conn.execute(
-                "SELECT 1 FROM file_store_pending_gc WHERE sha256=?", (digest,)
-            ).fetchone():
-                raise FileStoreError("file blob maintenance pending; retry upload")
-            if conn.execute("SELECT 1 FROM stored_files WHERE id=?", (fid,)).fetchone():
-                raise FileStoreError(f"file id already exists: {fid}")
-            conn.execute(
-                "INSERT INTO file_store_reservations(token,file_id,size_bytes,created_epoch,sha256) VALUES (?,?,?,?,?)",
-                (token, fid, len(payload), int(time.time()), digest)
-            )
-
-        tmp = None
-        try:
-            blob.parent.mkdir(parents=True, exist_ok=True)
-            if not blob.exists():
-                tmp = blob.with_name(blob.name + f".tmp-{uuid.uuid4().hex}")
-                tmp.write_bytes(payload)
-                try:
-                    os.chmod(tmp, 0o600)
-                except OSError:
-                    pass
-                # link is create-if-absent: replacing a shared deduplicated
-                # blob could interfere with another process's committed file.
-                try:
-                    os.link(tmp, blob)
-                except FileExistsError:
-                    pass
-            with self._lock, self._conn() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                lease = conn.execute(
-                    "SELECT size_bytes FROM file_store_reservations WHERE token=? AND file_id=?",
-                    (token, fid),
-                ).fetchone()
-                if not lease or int(lease[0]) != len(payload):
-                    raise FileStoreError("upload capacity reservation expired")
-                conn.execute(
-                    """
-                    INSERT INTO stored_files(
-                        id, owner_id, project_id, filename, media_type, size_bytes, sha256,
-                        description, tags_json, created_at, updated_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-                    """,
-                    (
-                        fid, owner_id, project_id, filename, media_type, len(payload), digest,
-                        description, json.dumps(clean_tags, ensure_ascii=False), now, now,
-                    ),
-                )
-                conn.execute("DELETE FROM file_store_reservations WHERE token=?", (token,))
-        except Exception:
-            with self._lock, self._conn() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute("DELETE FROM file_store_reservations WHERE token=?", (token,))
-            raise
-        finally:
-            if tmp is not None:
-                try:
-                    tmp.unlink(missing_ok=True)
-                except OSError:
-                    pass
-        return self.get_info(fid)
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise FileStoreError("file data must be bytes")
+        return self.save_stream(
+            owner_id=owner_id,
+            filename=filename,
+            stream=io.BytesIO(data),
+            project_id=project_id,
+            media_type=media_type,
+            description=description,
+            tags=tags,
+            file_id=file_id,
+        )
 
     def save_base64(self, *, content_base64: str, **kwargs: Any) -> dict[str, Any]:
         raw = str(content_base64 or "").strip()
@@ -432,6 +613,12 @@ class FileStore:
         return info, data
 
     def read_base64(self, file_id: str) -> dict[str, Any]:
+        info = self.get_info(file_id)
+        if int(info["size_bytes"]) > self.MAX_INLINE_BASE64_BYTES:
+            raise FileStoreError(
+                "file too large for in-band base64; use the authenticated "
+                "file resource or streaming download instead"
+            )
         info, data = self._read_bytes(file_id)
         return {"ok": True, "file": info, "content_base64": base64.b64encode(data).decode("ascii")}
 
@@ -517,6 +704,7 @@ class FileStore:
                 "SELECT COUNT(*),COALESCE(SUM(size_bytes),0) FROM file_store_reservations"
             ).fetchone()
         available = max(0, self.max_total_bytes - int(total) - int(reserved_bytes))
+        slots = max(0, self.max_files - int(count) - int(reserved_count))
         configured = self.max_bytes
         config_source = (
             self._settings.resolve("FILE_STORE_MAX_BYTES")["source"]
@@ -533,7 +721,8 @@ class FileStore:
             "logical_bytes": int(total),
             "unique_blobs": int(unique_blobs),
             "max_bytes_per_file": configured,
-            "effective_max_file_bytes": min(configured, available),
+            "effective_max_file_bytes": min(configured, available) if slots else 0,
+            "available_file_slots": slots,
             "max_total_bytes": self.max_total_bytes,
             "max_files": self.max_files,
             "text_max_chars": self.text_max_chars,
