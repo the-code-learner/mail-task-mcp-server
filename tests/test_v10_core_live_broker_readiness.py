@@ -327,7 +327,10 @@ class RealCoreBrokerServiceReadinessTests(unittest.TestCase):
         with self.assertRaises(CoreV10LiveReadinessDenied):
             self.original.new_policy(
                 verified_broker_by_host=self.make_broker_policy(
-                    signed_access_assertion_by_host=other.fixture.token,
+                    # Test fixtures may mint byte-identical JWTs in the
+                    # same second under shared test keys. Supply an
+                    # *unambiguously different* token for this rejection.
+                    signed_access_assertion_by_host=self.original.fixture.token+".invalid",
                 )
             )
 
