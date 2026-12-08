@@ -180,6 +180,7 @@ test('read-only monitor stores only sanitized CPU proof, NEVER calls Kaggle Save
   assert.equal(answer.results[0].state,'CPU_PROOF_VERIFIED');
   assert.equal(spy.fetches.length,1);
   assert.equal(spy.queries.length,2);
+  assert.match(spy.queries[0],/ORDER BY COALESCE\(p.last_checked_ms,0\) ASC/);
   assert.match(spy.queries[1],/INSERT INTO compute_kaggle_ci_proofs/);
   const written=spy.bound[1];
   assert.equal(written[4],'CPU_PROOF_VERIFIED');
