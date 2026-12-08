@@ -202,7 +202,10 @@ e = os.getenv("not_a_system_key", "")
         payload = stream.getvalue()
         self.assertGreater(len(payload), 36 * 1024 * 1024)
         sha256 = hashlib.sha256(payload).hexdigest()
-        info = store.save_bytes(owner_id="alice", filename="private-archive.zip", data=payload)
+        info = store.save_stream(
+            owner_id="alice", filename="private-archive.zip",
+            stream=io.BytesIO(payload),
+        )
         self.assertEqual(info["sha256"], sha256)
         restored = store.resolve_blob(info["id"])[1].read_bytes()
         self.assertEqual(hashlib.sha256(restored).hexdigest(), sha256)
@@ -240,6 +243,91 @@ e = os.getenv("not_a_system_key", "")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM file_store_pending_gc").fetchone()[0], 0)
         entry = reopened.save_bytes(owner_id="alice", filename="second.bin", data=b"content")
         self.assertEqual(reopened.raw_bytes(entry["id"])[1], b"content")
+
+    def test_chunked_stream_reservation_fails_at_quota_boundary_and_cleans_up(self):
+        store = self.store(max_bytes=3 * 1024 * 1024,
+                           max_total_bytes=1400 * 1024)
+        blob = io.BytesIO(b"x" * (2 * 1024 * 1024))
+        with self.assertRaisesRegex(FileStoreError, "total-size limit"):
+            store.save_stream(owner_id="owner", filename="over-quota.zip", stream=blob)
+        status = store.status()
+        self.assertEqual(status["reserved_bytes"], 0)
+        self.assertEqual(status["files"], 0)
+        self.assertEqual(list(store.incoming_root.iterdir()), [])
+        self.assertEqual(list((store.blob_root).glob("[0-9a-f][0-9a-f]/*")), [])
+
+    def test_stream_reads_are_bounded_and_never_request_entire_payload(self):
+        store = self.store(max_bytes=6 * 1024 * 1024,
+                           max_total_bytes=6 * 1024 * 1024)
+        class GuardedReader:
+            def __init__(self):
+                self.input = io.BytesIO(b"x" * (3 * 1024 * 1024 + 19))
+                self.max_seen = 0
+            def read(self, size=-1):
+                if size < 0 or size > store.IO_CHUNK_BYTES:
+                    raise AssertionError("unbounded input read")
+                self.max_seen = max(self.max_seen, size)
+                return self.input.read(size)
+        guarded = GuardedReader()
+        saved = store.save_stream(owner_id="o", filename="large.bin",
+                                  stream=guarded)
+        self.assertEqual(saved["size_bytes"], 3 * 1024 * 1024 + 19)
+        self.assertEqual(guarded.max_seen, store.IO_CHUNK_BYTES)
+        self.assertEqual(store.status()["reserved_bytes"], 0)
+
+    def test_corrupted_existing_shared_digest_fails_closed(self):
+        store = self.store(max_bytes=1024, max_total_bytes=2048)
+        row = store.save_bytes(owner_id="o", filename="one.bin", data=b"abcdef")
+        blob = store.resolve_blob(row["id"])[1]
+        blob.write_bytes(b"ABCDEF")
+        with self.assertRaisesRegex(FileStoreError, "integrity"):
+            store.save_stream(
+                owner_id="o", filename="second.bin",
+                stream=io.BytesIO(b"abcdef"),
+            )
+        self.assertEqual(store.status()["files"], 1)
+        self.assertEqual(store.status()["reserved_uploads"], 0)
+        self.assertEqual(list(store.incoming_root.iterdir()), [])
+        with self.assertRaisesRegex(FileStoreError, "integrity"):
+            store.raw_bytes(row["id"])
+
+    def test_file_count_exhaustion_sets_effective_limit_zero(self):
+        store = self.store(max_bytes=1024, max_total_bytes=100000, max_files=1)
+        store.save_bytes(owner_id="o", filename="first.bin", data=b"a")
+        status = store.status()
+        self.assertEqual(status["available_file_slots"], 0)
+        self.assertEqual(status["effective_max_file_bytes"], 0)
+        with self.assertRaisesRegex(FileStoreError, "file store limit"):
+            store.save_bytes(owner_id="o", filename="second.bin", data=b"b")
+
+    def test_inband_base64_fails_for_large_files_but_streaming_resource_remains(self):
+        store = self.store(max_bytes=18 * 1024 * 1024,
+                           max_total_bytes=32 * 1024 * 1024)
+        info = store.save_stream(
+            owner_id="o", filename="big.bin",
+            stream=io.BytesIO(b"x" * (17 * 1024 * 1024)),
+        )
+        with self.assertRaisesRegex(FileStoreError, "in-band base64"):
+            store.read_base64(info["id"])
+        self.assertEqual(store.resolve_blob(info["id"])[1].stat().st_size,
+                         17 * 1024 * 1024)
+
+    def test_symlink_blob_digest_cannot_poison_new_committed_file(self):
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks unsupported")
+        store = self.store(max_bytes=1024,max_total_bytes=2048)
+        payload = b"safe"
+        digest = hashlib.sha256(payload).hexdigest()
+        candidate = store.blob_root / digest[:2]
+        candidate.mkdir()
+        target = self.path / "external"
+        target.write_bytes(payload)
+        (candidate / digest[2:]).symlink_to(target)
+        with self.assertRaisesRegex(FileStoreError, "symbolic"):
+            store.save_bytes(owner_id="o", filename="symlink.bin", data=payload)
+        self.assertEqual(store.status()["files"], 0)
+        self.assertEqual(store.status()["reserved_uploads"], 0)
+        self.assertEqual(target.read_bytes(), payload)
 
     def test_capacity_reduction_preserves_existing_files(self):
         store = self.store()
