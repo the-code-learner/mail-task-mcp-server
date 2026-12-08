@@ -1,0 +1,84 @@
+# v10 Core System Settings and dynamic File Store capacity
+
+**Status: v10 development candidate, NOT a v9.8.x hotfix or a deployable migration.** Nothing here authorizes changing a live Portainer stack.
+
+## Typed configuration, not arbitrary environment editing
+
+A running container cannot safely rewrite its parent Compose environment, and arbitrary environment mutation would expose credentials, let a plugin bypass the sandbox, or invalidate live mounts. Instead, the **Core owns a typed registry of application settings**. All variables in the original v9 public Compose file have an explicit classification:
+
+- **Hot runtime:** applied when the consuming service reads the shared registry. The four File Store limits are implemented this way.
+- **Restart-staged:** persist now, but apply only through a controlled consumer restart; no misleading claim of immediate application.
+- **Bootstrap-only:** image/release selection, bind ports, storage paths, key paths, privileged send policy and model artifact pins are displayed with source but not mutable generically. A future purpose-built administrative workflow must validate/restart/rollback them.
+- **Secrets:** never displayed or persisted in plaintext in this registry. Use the existing mail-account editor or the separately sealed Core credential vault. Unregistered environment variables are never writable, enumerated or echoed.
+- **Plugin settings:** registered explicitly by the trusted host in its PLUGIN_ namespace; a guest/plugin cannot declare a mutable Core setting at runtime merely by naming it.
+
+SQLite stores administrative overrides in /data/postmaster-system-settings-v10.db. Values are resolved as:
+
+**Built-in default → Docker/Portainer environment → validated persisted administrator override.**
+
+Restore removes an override so the inherited environment/default takes effect again. YAML, process environment, encryption keys, existing file rows and volumes are never rewritten.
+
+Admin updates are bounded and strictly typed; SQLite WAL + BEGIN IMMEDIATE and revision compare-and-swap prevent concurrent lost updates. Each change records an append-only audit row with authenticated actor, key, revision, action and previous/next configuration source. Secrets are not included in the audit.
+
+## Secured v10 browser endpoint
+
+The optional **/admin/v10/settings** WebGUI is reachable exclusively through the existing opted-in CoreSignedWitAccessGateway, not through the v9 WebGUI or unauthenticated MCP. Its requirements are:
+
+1. Exact HTTPS host and locally verified original Cloudflare Access JWT (issuer, AUD, signature and expiry), not a forwarded identity header.
+2. Live Core session in the original authority ledger and membership in the exact host admin allowlist, checked every request.
+3. Independent 32-byte CSRF host key, session-bound HMAC, exact same-origin POST and bounded/allowlisted form fields.
+4. Core-injected settings instance and optional trusted File Store status callback, not request-driven or plugin-chosen dependencies.
+5. Native B/KiB/MiB/GiB editing with exact integer conversion and capacity progress display.
+
+The independent System Settings, signed-WIT administrator and owner CSRF keys must all differ. Resource owners are not administrators.
+
+Illustrative host bootstrap (NOT a deployment command):
+
+    settings = SystemSettingsV10()
+    files = FileStore(settings=settings)
+    # Pass settings and files.status into the verified v10 Core gateway,
+    # together with an independent settings_csrf_host_key.
+    # Do not mount the WSGI endpoint directly.
+
+## File Store limits, concurrency and integrity
+
+The fixed 10 MiB HARD_MAX_BYTES clamp and fixed 1 GiB total-capacity clamp are removed. A new upload computes its maximum from:
+
+    used = SUM(stored_files.size_bytes)
+    reserved = SUM(file_store_reservations.size_bytes)
+    available = max(0, configured_total - used - reserved)
+    effective_max_file_bytes = min(configured_per_file_max, available)
+
+The upload first checks the configured per-file maximum. With BEGIN IMMEDIATE it checks logical usage plus outstanding reservations, checks the file count including in-progress uploads, and atomically reserves incoming bytes before writing. A second worker cannot use the same remaining quota. After writing, the metadata insert and reservation release share a second SQLite transaction. Temporary files are cleaned up on error. Stale reservations can be reclaimed after a bounded one-hour lease, and late finalization is denied.
+
+Deduplication remains physical, quota logical: two file records for one SHA-256 blob count twice toward storage. Lowering a quota below existing usage never deletes current files, but blocks further uploads.
+
+Diagnostics preserve existing keys and add:
+
+| Field | Description |
+|---|---|
+| max_bytes_per_file | Configured maximum file size |
+| effective_max_file_bytes | Live maximum for next upload |
+| max_total_bytes | Configured logical capacity |
+| logical_bytes | Current logical usage |
+| reserved_bytes / reserved_uploads | Uncommitted accepted uploads |
+| available_bytes / dynamic_hard_max_bytes | Capacity left after reservations |
+| configuration_source | default, environment, WebGUI |
+| restart_required | False for live quota limits |
+
+MCP save_file, native ChatGPT uploads, WebGUI upload and base64 ingestion share FileStore when created by the v10 Core with the settings instance. HTTPS/proxy multipart, SMTP attachment and transfer tool limits are separate and must not be bypassed silently. File downloads and tracked links retain their individual access policies; **private artifacts must not be exposed through public tracking URLs**.
+
+## Fresh install and v9-to-v10 migration
+
+- Fresh v10 installations create the additive settings registry, with no overrides by default.
+- Upgrades must preserve both original Docker volumes, legacy SQLite metadata, files, deduplicated blobs, accounts, scheduler state and encryption keys. No modification of a live v9 production volume is authorized by this branch.
+- Backup/restore, idempotent migrations, SHA-256 verification, old v9 rollback and cross-process I/O remain release gates. Do not delete legacy file rows or blobs when lowering limits.
+- The old deployment YAML must remain unchanged pending the separately gated v10 release.
+
+## Implementation and remaining release gates
+
+Implemented in this v10 candidate branch: typed durable settings with provenance/audit, admin-only CSRF-bound WSGI editor behind the original Core identity gateway, live File Store limit resolution, removed 10 MiB clamp, atomic cross-process reservations, dynamic capacity diagnostics, large-blob SHA-256 tests and concurrency regression tests.
+
+**Not yet proven:** actual production HTTP/proxy 50 MiB upload, a real 36 MiB ZIP end-to-end over HTTPS in the upgraded container, final v10 OCI deployment integration, all restart-staged settings consumers, full migration rehearsals, abrupt-crash reservation recovery, cross-process delete/upload race and complete CI. These must be checked before v10 can be called finished.
+
+Source: Postmaster 9.8.11-beta.2 File Store configuration feature request, adopted and broadened for v10.
