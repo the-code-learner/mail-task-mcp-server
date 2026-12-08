@@ -599,20 +599,35 @@ class FileStore:
                 args.append(str(project_id))
         requested_limit = max(1, min(int(limit), 1000))
         requested_offset = max(0, int(offset))
-        # Tags are stored as normalized JSON metadata. When filtering by tag, fetch the
-        # complete bounded candidate set first, then paginate the matches. Filtering
-        # after the SQL LIMIT could otherwise hide valid tagged files behind newer
-        # non-matching records.
-        sql_limit = self.max_files if tag else requested_limit
-        sql_offset = 0 if tag else requested_offset
-        sql = "SELECT * FROM stored_files" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY updated_at DESC LIMIT ? OFFSET ?"
-        args.extend([sql_limit, sql_offset])
+        sql = "SELECT * FROM stored_files" + (
+            " WHERE " + " AND ".join(where) if where else ""
+        ) + " ORDER BY updated_at DESC"
+        if not tag:
+            with self._conn() as conn:
+                return [
+                    self._snapshot(row) for row in conn.execute(
+                        sql + " LIMIT ? OFFSET ?", (*args, requested_limit, requested_offset)
+                    )
+                ]
+        # In v10 FILE_STORE_MAX_FILES can be much larger than the old 10k
+        # clamp. Never materialize up to millions of rows just to filter tags
+        # after pagination: scan the database cursor in bounded batches and
+        # stop once the requested matching page has been collected.
+        wanted = str(tag).strip().lower()
+        matched = 0
+        items: list[dict[str, Any]] = []
         with self._conn() as conn:
-            items = [self._snapshot(row) for row in conn.execute(sql, args).fetchall()]
-        if tag:
-            wanted = str(tag).strip().lower()
-            items = [item for item in items if wanted in item.get("tags", [])]
-            items = items[requested_offset:requested_offset + requested_limit]
+            cursor = conn.execute(sql, args)
+            while rows := cursor.fetchmany(256):
+                for record in rows:
+                    item = self._snapshot(record)
+                    if wanted not in item.get("tags", []):
+                        continue
+                    if matched >= requested_offset:
+                        items.append(item)
+                        if len(items) >= requested_limit:
+                            return items
+                    matched += 1
         return items
 
     def resolve_blob(self, file_id: str) -> tuple[dict[str, Any], Path]:
