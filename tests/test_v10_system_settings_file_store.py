@@ -320,6 +320,25 @@ e = os.getenv("not_a_system_key", "")
         with self.assertRaisesRegex(FileStoreError, "integrity"):
             store.raw_bytes(row["id"])
 
+    def test_large_configured_file_count_keeps_tag_filtering_paged(self):
+        store = self.store(max_bytes=20, max_total_bytes=200_000, max_files=4_000_000)
+        for i in range(90):
+            store.save_bytes(
+                owner_id="tag-owner",
+                filename=f"file-{i}.txt",
+                data=f"{i}".encode(),
+                tags=["hit"] if i % 9 == 0 else ["not-hit"],
+            )
+        matched = store.list_files(owner_id="tag-owner", tag="hit", limit=3, offset=4)
+        self.assertEqual(len(matched), 3)
+        self.assertTrue(all("hit" in row["tags"] for row in matched))
+        self.assertEqual(
+            len(store.list_files(owner_id="tag-owner", tag="hit", limit=1000)),10
+        )
+        self.assertEqual(
+            len(store.list_files(owner_id="tag-owner", tag="hit", limit=10, offset=11)),0
+        )
+
     def test_file_count_exhaustion_sets_effective_limit_zero(self):
         store = self.store(max_bytes=1024, max_total_bytes=100000, max_files=1)
         store.save_bytes(owner_id="o", filename="first.bin", data=b"a")
