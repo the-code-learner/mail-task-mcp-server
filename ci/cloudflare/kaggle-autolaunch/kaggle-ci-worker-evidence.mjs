@@ -550,7 +550,12 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "'ci/kaggle/cortex_native_2d_cpu_worker_runner.py',"+
   "'ci/kaggle/cortex_native_public_code_cpu_worker_runner.py',"+
   "'ci/kaggle/cortex_native_fim_worker_snapshot.py') "+
-  "AND (p.job_id IS NULL OR (p.state='WAITING_OUTPUT' AND p.attempt_count < CASE WHEN j.profile='t4' THEN 60 ELSE 5 END) OR (j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
+  "AND (p.job_id IS NULL OR " +
+  "((p.state='WAITING_OUTPUT' OR (j.profile='t4' AND " +
+  "p.state='PROOF_UNVERIFIED')) AND p.attempt_count < CASE WHEN " +
+  "j.profile='t4' THEN 60 ELSE 5 END) OR " +
+  "(j.state='FAILED' AND NOT EXISTS (SELECT 1 FROM " +
+  "compute_kaggle_ci_diagnostics d WHERE d.job_id=j.job_id))) "+
   "ORDER BY j.created_ms ASC LIMIT 2").bind(now-300000).all();
  if(!q.success)return {state:'D1_READ_ERROR',checked:0};
  const results=[];
@@ -574,7 +579,13 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
      state=j.profile==='t4'?'GPU_PROOF_VERIFIED':'CPU_PROOF_VERIFIED';
      body=item.json;hash=item.sha256;
    }catch(e){
-     state=Number(j.attempts)>=4?'PROOF_UNVERIFIED':'WAITING_OUTPUT';
+     // A T4 GPU can sit in Kaggle's physical accelerator queue while
+     // output listing legitimately has no files. Continue bounded,
+     // read-only source proof checks: no resubmission or quota charge.
+     // The first five misses are NOT definitive GPU failures.
+     const maxReadAttempts=j.profile==='t4'?60:5;
+     state=Number(j.attempts)>=maxReadAttempts-1
+       ?'PROOF_UNVERIFIED':'WAITING_OUTPUT';
      const msg=String(e?.message||e);
      code=/^kaggle-ci:[a-z0-9-]+$/.test(msg)
        ?msg.slice('kaggle-ci:'.length):'provider-read-transient';
