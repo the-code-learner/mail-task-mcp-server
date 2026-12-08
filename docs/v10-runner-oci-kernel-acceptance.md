@@ -40,8 +40,16 @@ The Rust seccomp kernel probe must deny IPv4 sockets, `execve`, process
 clone, descriptor transfer via sendmsg/recvmsg, socketpair, explicitly
 addressed local sendto, io_uring and pidfd_getfd; authenticated Unix stream
 primitives remain available. Denial of missing trusted namespace markers
-is checked separately. Finally, actual Wasmtime Component Model
-execution must still pass in the same constrained container.
+is checked separately.
+
+The stronger `--oci-kernel-wit-probe` executes a **real typed Component
+Model guest in the very same Rust process AFTER the same kernel seccomp
+and Landlock filters are installed**, and only after confirming the
+synthetic readable original-Core sentinel has become inaccessible.
+It must simultaneously preserve a narrowly allowed private Unix socket.
+A separate `--self-test` also verifies the base Wasmtime engine under the
+OCI cgroup/read-only/network restrictions, but never substitutes for the
+post-Landlock proof.
 
 All tests run without any real mailbox, project knowledge, authentication
 keys, network connection or arbitrary third-party ZIP.
