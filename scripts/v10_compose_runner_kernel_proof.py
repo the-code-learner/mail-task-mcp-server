@@ -148,6 +148,11 @@ def _physical_container(info:object,*,project:str)->None:
         _check(value in flags,"physical Core/Runner IPC tmpfs is not private")
     _check(any(value in flags for value in ("size=67108864","size=64m")),
            "physical Core/Runner tmpfs exceeds reviewed capacity")
+    env=config.get("Env") or []
+    _check("POSTMASTER_V10_TEST_COMPOSE_STRICT_DENY=1" in env,
+           "synthetic strict plugin cgroup admission cannot be skipped")
+    _check("POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK=1" in env,
+           "synthetic signed Landlock plugin admission cannot be skipped")
     _check(not config.get("ExposedPorts"),"no exposed network ports")
     for key in ("SMTP_","MAIL_","DOCKER_HOST=","POSTMASTER_MASTER_KEY=",
                 "POSTMASTER_ENCRYPTION_KEY="):
