@@ -99,14 +99,14 @@ def audit_settings_database(data_root: Path) -> dict:
                 except SettingsError as exc:
                     raise V10SettingsAuditDenied("invalid settings override") from exc
             history = db.execute(
-                """SELECT id,revision,actor,action,key,previous_source,new_source
+                """SELECT id,revision,actor,action,key,previous_source,new_source,value_sha256
                 FROM system_setting_audit ORDER BY id"""
             ).fetchall()
             if revision == 0 and history:
                 raise V10SettingsAuditDenied("audit events without revision")
             distinct = []
             previous_id = 0
-            for event_id, changed, actor, action, key, old, new in history:
+            for event_id, changed, actor, action, key, old, new, value_digest in history:
                 if (type(event_id) is not int or event_id <= previous_id
                         or type(changed) is not int or changed < 1
                         or not actor or type(actor) is not str or len(actor) > 200
@@ -117,20 +117,29 @@ def audit_settings_database(data_root: Path) -> dict:
                         or old not in {"default", "environment", "webgui"}
                         or new not in {"default", "environment", "webgui"}
                         or (action == "set" and new != "webgui")
-                        or (action == "reset" and old != "webgui")):
+                        or (action == "set" and not isinstance(value_digest, str))
+                        or (action == "set" and not re.fullmatch(r"[a-f0-9]{64}", value_digest))
+                        or (action == "reset" and old != "webgui")
+                        or (action == "reset" and value_digest != "")):
                     raise V10SettingsAuditDenied("settings audit chain inconsistent")
                 if not distinct or distinct[-1] != changed:
                     distinct.append(changed)
                 previous_id = event_id
             if distinct != list(range(1, revision + 1)):
                 raise V10SettingsAuditDenied("settings revision history truncated or reordered")
-            last_action: dict[str, str] = {}
-            for _, _, _, action, key, _, _ in history:
-                last_action[key] = action
-            if {k for k, action in last_action.items() if action == "set"} != {
+            last_action: dict[str, tuple[str, str]] = {}
+            for _, _, _, action, key, _, _, value_digest in history:
+                last_action[key] = (action, value_digest)
+            if {k for k, (action, _) in last_action.items() if action == "set"} != {
                 row[0] for row in found
             }:
                 raise V10SettingsAuditDenied("settings current state disagrees with audit")
+            for key, value in found:
+                expected_digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+                if last_action[key][1] != expected_digest:
+                    raise V10SettingsAuditDenied(
+                        "saved override disagrees with its revision audit digest"
+                    )
         if _hash_file(path) != before:
             raise V10SettingsAuditDenied("settings snapshot drifted during read")
         return {
