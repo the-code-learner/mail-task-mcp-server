@@ -6,6 +6,7 @@ No production path, network, SMTP, remote plugin or original source write.
 """
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import os
@@ -67,6 +68,27 @@ class NativeV10OriginalV9SuppressionImportTests(unittest.TestCase):
         # Even old v9's unsuppress history must not be interpreted by
         # v10 as blanket permission to contact this recipient again.
         del original_v9
+        # ORIGINAL v9 ReliabilityStore deliberately uses SQLite WAL.
+        # Its context managers COMMIT but do not necessarily CLOSE the
+        # underlying connections. A later Python GC finalizer can therefore
+        # checkpoint the disposable old-v9 source *after* this test took
+        # the physical .db SHA, producing a false data-mutation alarm.
+        #
+        # This is ONLY a synthetic offline test root. Settle the fixture's
+        # pending commits BEFORE making its pinned backup and SHA. NEVER
+        # run this checkpoint against a live v9 account or during upgrade.
+        gc.collect()
+        original_path=f.original.data/"email_analytics.db"
+        connection=sqlite3.connect(str(original_path),timeout=10)
+        try:
+            busy,remaining,checkpointed=connection.execute(
+                "PRAGMA wal_checkpoint(TRUNCATE)",
+            ).fetchone()
+            self.assertEqual(busy,0,"synthetic v9 writer still active at offline snapshot")
+            self.assertEqual(remaining,0,"synthetic v9 WAL must be fully settled")
+            self.assertEqual(checkpointed,0,"synthetic v9 WAL must be fully settled")
+        finally:
+            connection.close()
         self.snapshot_again("source-with-v9-suppression-history")
         self.original_analytics_sha256=hashlib.sha256(
             (f.original.data/"email_analytics.db").read_bytes()
