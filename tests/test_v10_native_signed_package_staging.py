@@ -452,6 +452,53 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
                 stopped_confirmed=True,
             )
 
+    def test_previous_v10_snapshot_current_approved_pub_without_history_is_read_only_verified(self):
+        # A previous *valid* v10 private state might contain a publisher
+        # root and exact trust audit but no newer historical-key table.
+        # The offline copy/restore must preserve those original bytes and
+        # verify the original Ed25519 without creating any new table in
+        # its source. Newly opened restored Core may backfill the old root.
+        self.stage()
+        with sqlite3.connect(self.trust_file) as db:
+            db.execute("DROP TABLE v10_publisher_historical_keys")
+        before=self.db_rows()
+        backup=self.root/"prior-native-core-public-trust-snapshot"
+        pin=create_private_snapshot(
+            source_core=self.db.parent,destination=backup,
+            stopped_confirmed=True,
+        )["manifest_sha256"]
+        self.assertTrue(verify_private_snapshot(
+            backup,pinned_manifest_sha256=pin,
+        )["ok"])
+        self.assertEqual(self.db_rows(),before)
+        with sqlite3.connect(self.trust_file) as db:
+            self.assertIsNone(db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='v10_publisher_historical_keys'"
+            ).fetchone())
+        restored=self.root/"prior-native-core-public-trust-restored"
+        self.assertTrue(restore_private_core_copy(
+            snapshot=backup,pinned_manifest_sha256=pin,
+            destination=restored,
+        )["ok"])
+        recovered=NativeV10Core(
+            settings=replace(self.settings,broker_db=restored/"authority.sqlite"),
+        )
+        verifier=CoreSignedWasmPackageVerifier(
+            trust=DurablePublisherTrustStore(restored/"publisher-trust.sqlite"),
+        )
+        self.assertTrue(recovered.reinspect_staged_signed_candidate_by_host(
+            installation_id=INSTALL,expected_package_sha256=self.pin,
+            verifier=verifier,actor=self.caller,
+            host_authenticated=True,host_is_administrator=True,
+            user_confirmed=True,
+        )["signed_package_reverified_after_restart"])
+        with sqlite3.connect(restored/"publisher-trust.sqlite") as db:
+            historical=db.execute(
+                "SELECT public_key FROM v10_publisher_historical_keys",
+            ).fetchone()
+            self.assertEqual(historical[0],self.pub)
+        self.assertEqual(self.db_rows(),before)
+
     def test_erased_original_publisher_history_denies_backup_without_losing_source(self):
         self.stage()
         with sqlite3.connect(self.trust_file) as db:
