@@ -82,6 +82,15 @@ const SPEC = Object.freeze({
     ], count: 38, profile: 'cpu',
     expected_uncompressed_bytes: 197549
   },
+  'cortex-csa-t4-proof-validator-cpu-dec08a': {
+    approved_sha: '0d276e4ddcf921319ce59099ef81b4ead804a8e1',
+    source_path: 'ci/kaggle/private_mhc_topk_t4x2_verifier_cpu_20261208.py',
+    embedded_sha: '533a24b2a78f9c9d56a8a84427005e62404fb47f',
+    manifest_sha256: 'f0bca750c869f139cbf18d7f0d5b8fc7fc58c2a21e852447dbd4ea0f841cbfc8',
+    schema: 'cortex-offline-mhc-t4x2-receipt-verifier-cpu-v1',
+    test_paths: ['tests/test_mhc_shared_topk_t4x2_receipt_validator.py'],
+    count: 3, profile: 'cpu', expected_uncompressed_bytes: 106664
+  },
   'cortex-csa-grad-t4x2-nccl-dec08a': {
     approved_sha: '84bb4a6eb97db606ca9b6b7149fc4b37b6576f81',
     source_path: 'ci/kaggle/private_mhc_shared_topk_autograd_t4x2_20261208.py',
