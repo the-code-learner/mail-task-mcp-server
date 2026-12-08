@@ -59,7 +59,17 @@ jobs:
           assert 'COPY src/postmaster/runtime.py' not in file
           assert 'COPY src/postmaster/server.py' not in file
           assert 'docker.sock' not in file
-          print('The original Core signature, Linux parent and grant path are retained.')
+          core=Path('scripts/v10_core_supervised_runner_oci_smoke.py').read_text()
+          signal_policy=Path('plugin-runner/src/seccomp_v10.rs').read_text()
+          assert '"--init"' in core
+          assert 'host.get("Init") is True' in core
+          for syscall in (
+              'SYS_kill','SYS_tkill','SYS_tgkill',
+              'SYS_rt_sigqueueinfo','SYS_rt_tgsigqueueinfo',
+              'SYS_pidfd_send_signal',
+          ):
+              assert syscall in signal_policy,syscall
+          print('The original Core PID1 init, Rust signal fence, signed WIT and grant path are retained.')
           PY
       - name: Compile real Wasmtime signed parent child Runner
         run: cargo build --manifest-path plugin-runner/Cargo.toml

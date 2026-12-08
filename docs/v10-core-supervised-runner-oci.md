@@ -85,18 +85,24 @@ verification and these development fixture tests.
 until actual Portainer-tested Core/Runner isolation and malicious-plugin
 negative tests are complete. No production release/publish/cutover claimed.
 
-## Required PID1 init in OCI / Portainer
+## Defense-in-depth: same-UID process signal fence
 
-The first full signed-package Docker regression exposed a genuine difference
-from bare Linux: a container's entrypoint often runs as **PID 1**. The Rust
-Runner deliberately refuses an original Core parent PID 1 to prevent orphan
-reparenting from being mistaken for a trusted Core supervisor. The fix is
-**not to weaken the Rust check**. Use Docker `--init` (or Compose
-`init: true`) to start an independent minimal PID1 reaper; the actual
-trusted Python Core then has PID > 1, and its freshly spawned Rust worker
-can still pin its exact original `getppid`, arm `PR_SET_PDEATHSIG(SIGKILL)`
-and authenticate bidirectionally with `SO_PEERCRED`. The real OCI test now
-checks `HostConfig.Init == true` before permitting any signed guest bytes.
-Future single-YAML Portainer deployment must require and inspect this
-PID1 init feature. The trust boundary depends on a non-orphaned Core parent;
-merely setting a plugin UID or mounting a socket does not provide it.
+The development Runner's Linux seccomp BPF denies `kill`, `tkill`,
+`tgkill`, queued process/thread signals and `pidfd_send_signal`. Without
+this the same-UID worker could send `SIGKILL` to its authenticated
+Core parent even though filesystem, socket and WASI imports are denied.
+The actual OCI kernel regression issues safe **signal 0 only** syscall
+probes and demands kernel `EPERM` before argument validation. Normal
+Linux signal handlers needed by Wasmtime are retained. The final deployed
+per-plugin namespace/cgroup controls remain mandatory; this does not
+establish full production-grade isolation alone.
+
+## Required Docker PID1 init (no weaker Core identity)
+
+The first real OCI signed WIT test exposed a PID1-specific admission refusal:
+without Docker `--init` (Compose `init: true`) the Python Core itself is
+PID 1, which Rust correctly rejects as a noncanonical/orphan-prone trusted
+parent. A tiny independent container reaper makes the Core PID >1 while
+retaining its exact original-child `getppid`, `PR_SET_PDEATHSIG(SIGKILL)`
+and `SO_PEERCRED` authentication. The OCI test inspects
+`HostConfig.Init == true`; do not loosen Rust's PID1 denial for Docker.

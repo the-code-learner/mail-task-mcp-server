@@ -513,7 +513,44 @@ async fn main() -> Result<()> {
                                   std::ptr::null_mut::<i32>())
                 };
                 let socketpair_errno = std::io::Error::last_os_error().raw_os_error();
+                // Signal 0 NEVER delivers a signal; if policy regresses
+                // the test sees kernel success/error rather than harming
+                // the original parent or any sibling process.
+                let parent=unsafe {libc::getppid()};
+                let signal_parent=unsafe {libc::syscall(libc::SYS_kill,parent,0_i32)};
+                let signal_parent_errno=std::io::Error::last_os_error().raw_os_error();
+                let thread=unsafe {libc::syscall(libc::SYS_gettid)};
+                let thread_signal=unsafe {libc::syscall(libc::SYS_tkill,thread,0_i32)};
+                let thread_signal_errno=std::io::Error::last_os_error().raw_os_error();
+                let group_signal=unsafe {
+                    libc::syscall(libc::SYS_tgkill,libc::getpid(),thread,0_i32)
+                };
+                let group_signal_errno=std::io::Error::last_os_error().raw_os_error();
+                let queued_signal=unsafe {
+                    libc::syscall(libc::SYS_rt_sigqueueinfo,parent,0_i32,std::ptr::null::<u8>())
+                };
+                let queued_signal_errno=std::io::Error::last_os_error().raw_os_error();
+                let queued_thread_signal=unsafe {
+                    libc::syscall(
+                        libc::SYS_rt_tgsigqueueinfo,parent,thread,0_i32,
+                        std::ptr::null::<u8>(),
+                    )
+                };
+                let queued_thread_signal_errno=std::io::Error::last_os_error().raw_os_error();
+                let pidfd_signal=unsafe {
+                    libc::syscall(
+                        libc::SYS_pidfd_send_signal,-1_i32,0_i32,
+                        std::ptr::null::<u8>(),0_u32,
+                    )
+                };
+                let pidfd_signal_errno=std::io::Error::last_os_error().raw_os_error();
                 println!("{}",serde_json::json!({
+                    "core_parent_signal_denied":signal_parent == -1 && signal_parent_errno == Some(libc::EPERM),
+                    "thread_signal_denied":thread_signal == -1 && thread_signal_errno == Some(libc::EPERM),
+                    "thread_group_signal_denied":group_signal == -1 && group_signal_errno == Some(libc::EPERM),
+                    "queued_process_signal_denied":queued_signal == -1 && queued_signal_errno == Some(libc::EPERM),
+                    "queued_thread_signal_denied":queued_thread_signal == -1 && queued_thread_signal_errno == Some(libc::EPERM),
+                    "pidfd_signal_denied":pidfd_signal == -1 && pidfd_signal_errno == Some(libc::EPERM),
                     "unix_sendto_addressed_denied":sendto_addressed == -1 && addressed_errno == Some(libc::EPERM),
                     "unix_sendto_unaddressed_allowed":sendto_unaddressed == -1 && unaddressed_errno == Some(libc::EBADF),
                     "unix_sendmsg_denied":sendmsg == -1 && sendmsg_errno == Some(libc::EPERM),
