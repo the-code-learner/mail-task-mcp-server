@@ -42,7 +42,19 @@ Illustrative host bootstrap (NOT a deployment command):
     files = FileStore(settings=settings)
     # Pass settings and files.status into the verified v10 Core gateway,
     # together with an independent settings_csrf_host_key.
-    # Do not mount the WSGI endpoint directly.
+    # To opt in to secure browser uploads, also bind file_store_upload=files
+    # and a DIFFERENT 32-byte file_upload_csrf_host_key.
+    # Do not mount either WSGI endpoint directly.
+
+## Opt-in v10 native binary HTTP and ChatGPT ingestion
+
+A new Core-only browser route `GET /admin/v10/files` serves an upload page behind the **same original JWT-verified Core administrative gateway**, with its own separate CSRF key. The browser sends the File object as raw binary bytes to `POST /admin/v10/files/upload` with exact Content-Length, UTF-8 percent-encoded filename and session-bound CSRF. **No multipart parser or in-memory body concatenation** runs in this route; the WSGI input is a bounded exact-length stream. Owner and project are resolved solely from the signed Core actor and tenant, not browser-supplied values. The original Core revocable session is rechecked before a long transfer and again **after the full bytes are staged but before file metadata publication**.
+
+This endpoint is **optional and unmounted** until the v10-native deployment explicitly integrates the verified gateway. It has no route in the v9 WebGUI or original v9 HTTP server. The Core's signed gateway buffers only the small upload acknowledgment, never the incoming bytes. Aborted streams, rejected CSRF, invalid length, changed credentials, revoked sessions and failed blob integrity checks cannot publish metadata. Orphaned canonical links from failed commits use the durable guarded GC tombstones.
+
+The separate `remote_file_stream_v10.import_openai_file_v10` accepts the ChatGPT native `file_id` and signed `download_url` **only from an authenticated host Core call**, requires the host's precommit authorization callback, validates public HTTPS destinations at each bounded redirect and streams raw response chunks into the same SQLite quota reservation and SHA-256 File Store pipeline. It explicitly rejects HTTP compression and mismatched Content-Length instead of importing altered or partial bytes. Current v9 `save_uploaded_file` remains unchanged; the native v10 Core tool-dispatch wiring is still a release gate. DNS re-resolution between validation and transport remains a separate security hardening gate for future production deployments.
+
+CI includes a 36 MiB ZIP via the original JWT/CSRF WSGI handler, a separate native ChatGPT HTTPS streaming mock with an actual original ZIP, and a **real encrypted ephemeral local TLS socket** round trip. These prove the new Core adapter and test TLS stack, **not** the future production Cloudflare/Portainer/OCI proxy deployment.
 
 ## File Store limits, concurrency and integrity
 
@@ -72,7 +84,7 @@ Diagnostics preserve existing keys and add:
 | configuration_source | default, environment, WebGUI |
 | restart_required | False for live quota limits |
 
-MCP save_file, native ChatGPT uploads, WebGUI upload and base64 ingestion share FileStore when created by the v10 Core with the settings instance. HTTPS/proxy multipart, SMTP attachment and transfer tool limits are separate and must not be bypassed silently. File downloads and tracked links retain their individual access policies; **private artifacts must not be exposed through public tracking URLs**.
+All native v10 File Store entry points are designed to share FileStore when explicitly constructed by the trusted v10 Core with the same settings instance; final native MCP/OCI routing is not yet wired. The legacy v9 MCP and WebGUI handlers are unchanged. HTTPS/proxy multipart, SMTP attachment and transfer tool limits are separate and must not be bypassed silently. File downloads and tracked links retain their individual access policies; **private artifacts must not be exposed through public tracking URLs**.
 
 ## Offline v10 configuration admission
 
@@ -91,8 +103,8 @@ This admission intentionally fails closed on unknown plugin settings until the v
 
 Implemented in this v10 candidate branch: typed durable settings with provenance/audit, admin-only CSRF-bound WSGI editor behind the original Core identity gateway, live File Store limit resolution, removed 10 MiB clamp, atomic cross-process reservations, dynamic capacity diagnostics, large-blob SHA-256 tests and concurrency regression tests.
 
-The development tests include a real ZIP_STORED archive containing 36 MiB of random bytes, with byte-for-byte recovery, ZIP CRC validation and SHA-256 integrity. A separate POSIX **OS-process**, rather than only thread, concurrency regression now verifies atomic quota admission.
+The development tests include real ZIP_STORED archives with 36 MiB payloads, with byte-for-byte recovery, ZIP CRC validation and SHA-256 integrity. A separate POSIX **OS-process**, rather than only thread, concurrency regression now verifies atomic quota admission.
 
-**Not yet proven:** production HTTP/Cloudflare/proxy 50 MiB upload, a 36 MiB ZIP end-to-end through the actual upgraded OCI container and back, the final v10 OCI deployment wiring, every restart-staged setting consumer, full offline backup/restore and rollback rehearsal, power-loss durability under abrupt kernel termination, physical-disk race with external writers, plugin-provided settings schemas at cutover and the full release-level CI. These remain hard gates before v10 is called finished. The in-memory v9 WebGUI multipart handler must not be mistaken for the new native streaming backend until the v10-native HTTP upload endpoint is connected and exercised.
+**Not yet proven:** production HTTP/Cloudflare/proxy 50 MiB upload, a 36 MiB ZIP end-to-end through the actual upgraded OCI container and back, the final v10 OCI deployment wiring, every restart-staged setting consumer, DNS-rebinding-proof address-pinned native HTTPS transport, full offline backup/restore and rollback rehearsal, power-loss durability under abrupt kernel termination, physical-disk race with external writers, plugin-provided settings schemas at cutover and full release-level CI. These remain hard gates before v10 is called finished. In particular, the v9 WebGUI multipart handler must **not** be mistaken for the verified, native v10 binary ingress.
 
 Source: Postmaster 9.8.11-beta.2 File Store configuration feature request, adopted and broadened for v10.
