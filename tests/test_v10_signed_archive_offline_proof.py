@@ -197,6 +197,53 @@ class DurablePublicPublisherHistoryTests(unittest.TestCase):
             self.assertEqual(rows[1][1],self.pub)
         self.assertEqual(self.db.stat().st_mode & 0o777,0o600)
 
+    def test_live_trust_cannot_replace_original_key_or_remove_original_approval_proof(self):
+        import sqlite3
+        from postmaster.plugin_durable_publisher_trust_v10 import DurablePublisherTrustStore
+        from postmaster.plugin_signed_wasm_package_v10 import SignedWasmPackageDenied
+        trust=DurablePublisherTrustStore(self.db)
+        trust.trust_by_host(
+            publisher_id=PUBLISHER,public_key=self.pub,
+            allowed_plugins=(PLUGIN,),
+            authorized_actor="alice",user_confirmed=True,
+        )
+        trust.assert_original_revision(
+            publisher_id=PUBLISHER,key_id=self.key_id,
+            plugin_id=PLUGIN,trust_revision=1,
+        )
+        alien=Ed25519PrivateKey.generate().public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "UPDATE v10_publisher_trust SET public_key=? WHERE key_id=?",
+                (alien,self.key_id),
+            )
+        with self.assertRaises(SignedWasmPackageDenied):
+            trust.assert_original_revision(
+                publisher_id=PUBLISHER,key_id=self.key_id,
+                plugin_id=PLUGIN,trust_revision=1,
+            )
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "UPDATE v10_publisher_trust SET public_key=? WHERE key_id=?",
+                (self.pub,self.key_id),
+            )
+            db.execute("DELETE FROM v10_publisher_historical_keys")
+        with self.assertRaises(SignedWasmPackageDenied):
+            trust.assert_original_revision(
+                publisher_id=PUBLISHER,key_id=self.key_id,
+                plugin_id=PLUGIN,trust_revision=1,
+            )
+        # The incomplete trusted-root evidence must not be reissued by
+        # merely reopening a cached CorePublisherTrustStore object.
+        with self.assertRaises(SignedWasmPackageDenied):
+            DurablePublisherTrustStore(self.db).assert_original_revision(
+                publisher_id=PUBLISHER,key_id=self.key_id,
+                plugin_id=PLUGIN,trust_revision=1,
+            )
+
     def test_old_development_public_trust_with_valid_original_audit_backfills_without_regrant(self):
         import sqlite3
         import json
