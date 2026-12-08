@@ -79,3 +79,20 @@ returns and SDK CallToolResult propagation. The synthetic 134 scale test
 
 Do not change the live v9 instance, v9 latest release feed or YAML as part
 of this unmerged development branch.
+
+## Unified native v10 Core compact mode
+
+The standalone native Core now accepts a host-only `--compact-tools` CLI flag
+**only together with `--stdio`**. Its default remains the full original
+Core tool list in existing tests. The opt-in mode exposes the three exact
+find/describe/run tools plus `postmaster_core_status`, while retaining the
+same Core service handlers (including the existing v10 plugin catalog tools)
+for on-demand description and dispatch. The status identifies mode and
+continues to say SMTP/cutover are disabled. The native OCI development
+image contains this single optional catalog module.
+
+This is one presentation layer for the preserved v9 operations and the new
+v10 Core/WIT services, not two incompatible ways to name tool capabilities.
+No host identity, project, Runner generation or permission grant is accepted
+from metadata results. Full-to-compact changes are server-wide and explicit;
+never vary tools/list per connection as a side effect of a search.
