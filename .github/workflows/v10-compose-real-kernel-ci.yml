@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/ci/v10-signed-runner-kernel.compose.yml'
       - 'scripts/v10_compose_runner_kernel_proof.py'
+      - 'tests/test_v10_compose_kernel_admission.py'
       - 'docker/Dockerfile.v10.core-runner-parent.dev'
       - 'plugin-runner/**'
       - 'tests/test_v10_signed_external_wasm_installer.py'
@@ -36,7 +37,8 @@ jobs:
           workspaces: plugin-runner
       - name: Confirm CI-only single synthetic Compose and original identity requirements
         run: |
-          python -m py_compile scripts/v10_compose_runner_kernel_proof.py
+          python -m py_compile scripts/v10_compose_runner_kernel_proof.py tests/test_v10_compose_kernel_admission.py
+          python -m unittest discover -s tests -p 'test_v10_compose_kernel_admission.py' -v
           python - <<'PY'
           from pathlib import Path
           code=Path('.github/ci/v10-signed-runner-kernel.compose.yml').read_text()
@@ -88,7 +90,7 @@ jobs:
           file=Path('.github/workflows/v10-compose-real-kernel-ci.yml').read_text()
           assert 'contents: read' in file
           for forbidden in ('docker '+'push','gh release '+'create','docker '+'stack deploy',
-                            'kubectl '+'apply','postmaster-mcp.yml'):
+                            'kubectl '+'apply','postmaster-'+'mcp.yml'):
               assert forbidden not in file
           print('This is a no-publish one-service disposable Docker Compose kernel test.')
           PY
