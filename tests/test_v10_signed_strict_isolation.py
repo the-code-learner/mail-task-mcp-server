@@ -149,31 +149,44 @@ class StrictLiveInvocationFence(unittest.TestCase):
                 expected_runner_uid=1234,trusted_core_preflight=True,
             )
 
-    def test_strict_session_rejects_changed_core_and_dead_runner(self):
+    def test_strict_session_rejects_changed_core_and_unbound_authority(self):
         class FakeProcess:
             pid=12345
+            ended=False
             def poll(self):
-                return None
+                return 1 if self.ended else None
+        process=FakeProcess()
         cgroup=CoreLinuxCgroupV2Admission(
             delegated_root=Path("/nonexistent/delegation"),
         )
         session=SignedExternalRunnerSession(
             VerifiedArtifact("com.postmaster.multi-service","inst_strict_test","a"*64),
-            1,Path("/nonexistent/runner.sock"),1234,FakeProcess(),
+            1,Path("/nonexistent/runner.sock"),1234,process,
             cgroup_directory=Path("/nonexistent/delegation/signed-"+"a"*24),
             cgroup_admission=cgroup,strict_isolation=True,
             original_core_pid=os.getpid()+1,
         )
+        # The unbound synthetic fixture may inspect the original kernel
+        # policy, but MUST NOT obtain a callable Core data transport.
         with self.assertRaisesRegex(SignedWasmPackageDenied,"original Core"):
+            session.assert_strict_kernel_isolation_by_host()
+        with self.assertRaises(SurfaceDenied):
             session.client()
         session.original_core_pid=os.getpid()
         with patch(
             "postmaster.plugin_signed_wasm_installer_v10.attest_strict_worker_kernel_by_host"
         ) as audit:
-            client=session.client()
-            client._assert_live_core_boundary()
-            session.flex_client()._assert_live_core_boundary()
-            self.assertGreaterEqual(audit.call_count,4)
+            session.assert_strict_kernel_isolation_by_host()
+            audit.assert_called_once()
+            # New original host-authority lease is mandatory independently
+            # of seccomp/cgroup and a same-UID original Rust process.
+            with self.assertRaises(SurfaceDenied):
+                session.client()
+            with self.assertRaises(SurfaceDenied):
+                session.flex_client()
+        process.ended=True
+        with self.assertRaisesRegex(SignedWasmPackageDenied,"original Core"):
+            session.assert_strict_kernel_isolation_by_host()
         session.strict_isolation=False
         self.assertIsNone(session.assert_strict_kernel_isolation_by_host())
 
