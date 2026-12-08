@@ -499,3 +499,40 @@ The existing 50-case Kaggle source recipe will require exact new-source
 acceptance, after a fresh Git SHA review and successful prior ninth
 provider proof. Do not register an unsupported mutable branch name,
 re-use the ninth provider receipt or trigger GitHub Actions.
+
+## Ninth original native source job FAILED — source-scope defect isolated (2026-12-08)
+
+Exact immutable ninth source `9af3d933ad784f4d9985761130d80228334572e2`,
+job `cortex-fi-ci-9af3d933ad78`, provider notebook
+`https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-9af3d933ad78`:
+**provider terminal ERROR**, D1 state `FAILED`, proof
+`PROVIDER_FAILED`, error code `provider-terminal-failure`,
+`compute_kaggle_ci_diagnostics.state=NO_TEST_LOG_IN_OUTPUT`.
+No authoritative Kaggle Python traceback was available to the Worker;
+never call this proof a PASS or invent a provider error message.
+
+Independent source inspection revealed a concrete likely root cause:
+`training/mhc_dp2ep2_native_checkpoint.py` accidentally put
+`if schedule_receipt is not None: fingerprint[...]` inside the
+`_build_model` FSDP2 sharding helper (around line 178), where
+`schedule_receipt` and `fingerprint` are NOT defined, rather than
+inside `run()` after the source manifest and fingerprint are built.
+This was a misplaced string-based source edit, capable of raising an
+early `NameError` on all real original distributed model builds.
+
+In the NEW distinct CORTEX branch
+`research/native-mtp-verified-speculative-real-fim-20261208` the
+errant block was removed from the sharding helper and inserted in
+`run()` after SHA-verified source admission and before DCP load.
+An AST-based assertion was added to the existing original upstream
+source test to reject any run-only `schedule_receipt`/`fingerprint`
+references in native `_build_model`/`_shard_model` helpers while
+requiring the source schedule fingerprint in `run()`.
+The branch additionally tests trained real-source MTP future draft
+acceptance versus an independent original incremental causal cache.
+**No independent proof exists for this corrective snapshot yet.**
+
+Never re-submit the FAILED ninth job or change its pinned Git SHA.
+Register the corrected Git HEAD as a NEW D1 project/CPU-only job after
+review; only its own successful 50-test independent source receipt
+would establish the correction. No GitHub Actions, Modal or GPU billing.
