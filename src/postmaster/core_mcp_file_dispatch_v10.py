@@ -19,7 +19,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import re
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Literal
 
 from .file_store import FileStore, FileStoreError, _safe_filename
 from .plugin_access_jwt_v10 import (
@@ -327,4 +327,70 @@ class CoreMcpFileStoreV10:
         )
 
 
-__all__ = ["CoreMcpFileStoreV10", "CoreMcpFileDispatchDenied", "CORE_FILE_TOOL_NAME"]
+def attach_core_file_tool_to_mcp_v10(
+    mcp: Any, *, router: CoreMcpFileStoreV10,
+    original_request_headers_by_host: Callable[[], Mapping[str, str]],
+) -> None:
+    """Register ONE Core-owned tool on a newly assembled v10 MCP server.
+
+    This is the actual FastMCP add_tool boundary, but intentionally not
+    called by legacy runtime.py/server.py. A v10 authenticated transport MUST
+    implement original_request_headers_by_host using the CURRENT request's
+    verified proxy/Access context, and register its own request-bound native
+    attachment resolver before enabling this tool. No fallback to environment,
+    global mutable caller, email headers or request argument identity exists.
+    """
+    if (
+        not isinstance(router, CoreMcpFileStoreV10)
+        or not callable(original_request_headers_by_host)
+        or not callable(getattr(mcp, "add_tool", None))
+    ):
+        raise TypeError("paired v10 authenticated MCP host and Core file tools required")
+
+    def v10_core_files(
+        action: Literal["list", "inspect", "import_attached", "delete"],
+        file_id: str | None = None,
+        native_file_id: str | None = None,
+        filename: str | None = None,
+        description: str | None = None,
+        tag: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+        expected_sha256: str | None = None,
+        confirm: bool | None = None,
+    ) -> dict[str, Any]:
+        """Manage your own Core v10 files with original Access authorization.
+
+        Import accepts a native ChatGPT attachment ID that the TRUSTED MCP
+        host resolves from the original authenticated request. Signed URLs,
+        owner IDs, tenant IDs and JWTs are never tool arguments. Deletion
+        additionally requires an independent Core host approval policy.
+        """
+        supplied = {
+            "action": action,
+            "file_id": file_id,
+            "native_file_id": native_file_id,
+            "filename": filename,
+            "description": description,
+            "tag": tag,
+            "limit": limit,
+            "offset": offset,
+            "expected_sha256": expected_sha256,
+            "confirm": confirm,
+        }
+        args = {
+            name: value for name, value in supplied.items()
+            if value is not None
+        }
+        # The provider must be invoked once per MCP call, not bound when
+        # tools are registered or cached across concurrent caller sessions.
+        headers = original_request_headers_by_host()
+        return router.invoke(headers=headers, arguments=args)
+
+    mcp.add_tool(v10_core_files, name=CORE_FILE_TOOL_NAME)
+
+
+__all__ = [
+    "CoreMcpFileStoreV10", "CoreMcpFileDispatchDenied",
+    "CORE_FILE_TOOL_NAME", "attach_core_file_tool_to_mcp_v10",
+]
