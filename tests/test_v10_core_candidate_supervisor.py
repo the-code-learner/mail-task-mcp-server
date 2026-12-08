@@ -54,7 +54,7 @@ class CandidateSupervisorTests(unittest.TestCase):
             private_synthetic_workdir=self.workdir,
             explicit_development_opt_in=True,
         )
-        self.env={"PATH":"/usr/bin", "MAIL_PASSWORD":"private-never-log"}
+        self.env={"PATH":"/usr/bin", "LANG":"C"}
         self.exe=Path(sys.executable).resolve()
         self.sha=hashlib.sha256(self.exe.read_bytes()).hexdigest()
 
@@ -218,6 +218,22 @@ class CandidateSupervisorTests(unittest.TestCase):
             ):
                 pass
 
+    def test_real_credentials_and_bootstrap_environment_are_never_passed_to_fixture(self):
+        for key in ("MAIL_PASSWORD","IMAP_PASSWORD","SMTP_PASSWORD",
+                    "MCP_HOST","POSTMASTER_REPO","UNCLASSIFIED_SECRET"):
+            with self.subTest(key=key):
+                env=dict(self.env, **{key:"secret-never-pass"})
+                ticket=self.gate.prepare(env)
+                with patch("postmaster.core_candidate_supervisor_v10.subprocess.Popen") as popen:
+                    with self.assertRaisesRegex(CandidateLaunchDenied,"non-synthetic"):
+                        with self.supervisor.stage_and_probe(
+                            ticket=ticket,trusted_base_environment=env,
+                            candidate=self.candidate(),authorized_by_host=True,
+                        ):
+                            pass
+                    popen.assert_not_called()
+        self.assertNotIn("secret-never-pass",repr(self.ticket()))
+
     def test_scoped_host_approval_unforgeable_by_default(self):
         ticket=self.ticket()
         with patch("postmaster.core_candidate_supervisor_v10.subprocess.Popen") as popen:
@@ -302,8 +318,8 @@ class CandidateSupervisorTests(unittest.TestCase):
                 candidate=self.candidate(_BAD_SCRIPT),authorized_by_host=True,
             ):
                 pass
-        self.assertNotIn("private-never-log",str(err.exception))
-        self.assertNotIn("private-never-log",repr(ticket))
+        self.assertNotIn("MAIL_PASSWORD",str(err.exception))
+        self.assertNotIn("MAIL_PASSWORD",repr(ticket))
 
 
 if __name__=="__main__":
