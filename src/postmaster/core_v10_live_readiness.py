@@ -38,6 +38,9 @@ from .core_v10_asgi_assembly import (
     CoreV10ASGIAssembly,CoreV10SignedBrowserASGI,
 )
 from .file_store import FileStore
+from .core_v10_live_broker_readiness import (
+    CoreV10LiveBrokerReadiness,CoreV10BrokerReadinessDenied,
+)
 from .plugin_access_jwt_v10 import (
     AccessAuthenticationDenied,CoreAccessSessionBridge,
 )
@@ -63,6 +66,9 @@ class CoreV10LiveReadinessReceipt:
     actual_sdk_tool_count: int
     access_signed_principal_verified: bool
     read_only_ingress: bool
+    real_core_broker_verified: bool = False
+    original_broker_policy_sha256: str | None = None
+    original_broker_session_binding_sha256: str | None = None
     synthetic_disposable_only: bool = True
     production_ready: bool = False
     smtp_or_plugin_execution_verified: bool = False
@@ -85,6 +91,7 @@ class CoreV10LiveFileMcpReadiness:
         expected_file_sha256:str|None,
         expected_file_owner_id:str|None,
         expected_original_file_count:int,
+        verified_broker_by_host:CoreV10LiveBrokerReadiness|None=None,
         explicit_development_opt_in:bool=False,
     ) -> None:
         if (
@@ -97,6 +104,16 @@ class CoreV10LiveFileMcpReadiness:
             or type(public_host) is not str or gateway._host!=public_host
             or type(signed_access_assertion_by_host) is not str
             or not 1<=len(signed_access_assertion_by_host)<=8192
+            or (
+                verified_broker_by_host is not None
+                and (
+                    not isinstance(
+                        verified_broker_by_host,CoreV10LiveBrokerReadiness
+                    )
+                    or verified_broker_by_host._bridge is not access_bridge
+                    or verified_broker_by_host._assertion!=signed_access_assertion_by_host
+                )
+            )
             or type(expected_original_file_count) is not int
             or not 0<=expected_original_file_count<=100000
             or (
@@ -128,6 +145,7 @@ class CoreV10LiveFileMcpReadiness:
         self._digest=expected_file_sha256
         self._owner=expected_file_owner_id
         self._count=expected_original_file_count
+        self._broker=verified_broker_by_host
         self._active=False
         self._app=None
         self._lock=threading.RLock()
@@ -262,17 +280,36 @@ class CoreV10LiveFileMcpReadiness:
         if not identity.caller.principal_id or not identity.host_session_id:
             raise CoreV10LiveReadinessDenied("original signed Core session unavailable")
         files_digest=self._actual_files()
+        # Optional fourth service: the actual original Core PermissionBroker
+        # and AuthorityLedger. No fake/proxy object or model-selected
+        # fingerprint can elevate a three-service receipt to full Core.
+        broker_evidence=(
+            self._broker.verify_by_host(identity)
+            if self._broker is not None else None
+        )
         binding=hashlib.sha256((
-            "postmaster.v10.real-access-mcp-files.v1|"
+            "postmaster.v10.real-access-mcp-files.v2|"
             +identity.caller.principal_id+"|"
             +identity.host_session_id+"|"
-            +self._host+"|"+CORE_FILE_TOOL_NAME+"|"+files_digest
+            +self._host+"|"+CORE_FILE_TOOL_NAME+"|"+files_digest+"|"
+            +(broker_evidence.verified_access_binding_sha256
+              if broker_evidence is not None else "unverified-broker")
         ).encode("utf-8")).hexdigest()
         return CoreV10LiveReadinessReceipt(
-            service_count=3,original_file_count=self._count,
+            service_count=4 if broker_evidence is not None else 3,
+            original_file_count=self._count,
             original_file_evidence_sha256=files_digest,
             trust_binding_sha256=binding,actual_sdk_tool_count=1,
             access_signed_principal_verified=True,read_only_ingress=True,
+            real_core_broker_verified=broker_evidence is not None,
+            original_broker_policy_sha256=(
+                broker_evidence.broker_policy_sha256
+                if broker_evidence is not None else None
+            ),
+            original_broker_session_binding_sha256=(
+                broker_evidence.verified_access_binding_sha256
+                if broker_evidence is not None else None
+            ),
         )
 
     def start_by_host(self,app:Any) -> CoreV10LiveReadinessReceipt:

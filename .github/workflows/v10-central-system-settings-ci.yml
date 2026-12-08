@@ -14,6 +14,7 @@ on:
       - 'src/postmaster/core_v10_asgi_assembly.py'
       - 'src/postmaster/core_v10_file_app_factory.py'
       - 'src/postmaster/core_v10_live_readiness.py'
+      - 'src/postmaster/core_v10_live_broker_readiness.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/file_handoff.py'
       - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
@@ -26,6 +27,7 @@ on:
       - 'tests/test_v10_core_asgi_assembly.py'
       - 'tests/test_v10_core_mcp_asgi_real_sdk.py'
       - 'tests/test_v10_core_live_readiness.py'
+      - 'tests/test_v10_core_live_broker_readiness.py'
       - 'tests/test_v10_file_stream_tls.py'
       - 'tests/test_v10_settings_preflight.py'
       - 'scripts/v10_settings_preflight.py'
@@ -72,6 +74,7 @@ jobs:
             src/postmaster/core_v10_asgi_assembly.py \
             src/postmaster/core_v10_file_app_factory.py \
             src/postmaster/core_v10_live_readiness.py \
+            src/postmaster/core_v10_live_broker_readiness.py \
             src/postmaster/file_store.py \
             src/postmaster/file_handoff.py \
             src/postmaster/plugin_signed_wit_access_gateway_v10.py \
@@ -84,6 +87,7 @@ jobs:
             tests/test_v10_core_asgi_assembly.py \
             tests/test_v10_core_mcp_asgi_real_sdk.py \
             tests/test_v10_core_live_readiness.py \
+            tests/test_v10_core_live_broker_readiness.py \
             tests/test_v10_file_stream_tls.py \
             tests/test_v10_settings_preflight.py \
             scripts/v10_settings_preflight.py \
@@ -103,6 +107,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_core_asgi_assembly.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_mcp_asgi_real_sdk.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_live_readiness.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_live_broker_readiness.py' -v
           python -m unittest discover -s tests -p 'test_v10_system_settings_file_store.py' -v
           python -m unittest discover -s tests -p 'test_v10_settings_preflight.py' -v
           python -m unittest discover -s tests -p 'test_v10_cutover_audit.py' -v
