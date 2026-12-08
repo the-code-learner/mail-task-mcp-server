@@ -21,6 +21,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass,field
 from datetime import datetime
 import hashlib
+import hmac
 import re
 import secrets
 import threading
@@ -183,6 +184,35 @@ class NativeV10ProviderHttpsSuppressionBridge:
         self._session=host_session_id
         self._lock=threading.RLock()
         self._staged:dict[str,NativeV10ProviderHttpsStaged]={}
+        # Integrity key never leaves this trusted host bridge instance.
+        self._stage_seal_key=secrets.token_bytes(32)
+        self._stage_seals:dict[str,bytes]={}
+
+    def _seal_stage(self,staged:NativeV10ProviderHttpsStaged)->bytes:
+        """Detect mutation of mutable staged evidence/authority before SQL CAS.
+
+        Seals the *exact* objects and content admitted by the original HTTPS
+        read. The broker still independently checks every live grant inside
+        the write transaction; this seal is not a replacement for that fence.
+        """
+        try:
+            record={
+                "source":staged.source_sha256,
+                "pages":staged.page_count,
+                "count":staged.negative_evidence_count,
+                "account":staged.original_account_id,
+                "evidence":staged._evidence,
+                "pendings":tuple(id(p) for p in staged._read_pendings),
+                "revisions":staged._credential_revisions,
+                "nonce":staged._nonce,
+                "expires":staged._expires_monotonic,
+            }
+            payload=_bytes(record)
+        except (TypeError,ValueError,AttributeError) as exc:
+            raise NativeV10ProviderHttpsSyncDenied(
+                "original HTTPS staged evidence integrity invalid"
+            ) from exc
+        return hmac.digest(self._stage_seal_key,payload,"sha256")
 
     def _checked_plan(self,plan:NativeV10ProviderHttpsPagePlan)->None:
         if not isinstance(plan,NativeV10ProviderHttpsPagePlan):
@@ -399,11 +429,14 @@ class NativeV10ProviderHttpsSuppressionBridge:
                 ]
                 for nonce in expired:
                     del self._staged[nonce]
+                    self._stage_seals.pop(nonce,None)
                 if len(self._staged)>=_MAX_STAGES:
                     raise NativeV10ProviderHttpsSyncDenied(
                         "too many concurrent private provider evidence reads"
                     )
+                seal=self._seal_stage(staged)
                 self._staged[staged._nonce]=staged
+                self._stage_seals[staged._nonce]=seal
             return staged
         except (EgressDenied,NativeV10ProviderHttpsSyncDenied):
             raise
@@ -426,6 +459,7 @@ class NativeV10ProviderHttpsSuppressionBridge:
                     "foreign or already consumed provider evidence"
                 )
             del self._staged[staged._nonce]
+            self._stage_seals.pop(staged._nonce,None)
 
     def commit_by_host(
         self,staged:NativeV10ProviderHttpsStaged,*,
@@ -450,6 +484,14 @@ class NativeV10ProviderHttpsSuppressionBridge:
             ):
                 raise NativeV10ProviderHttpsSyncDenied(
                     "provider staged source expired or previously consumed"
+                )
+            seal=self._stage_seals.pop(staged._nonce,None)
+            if seal is None or not hmac.compare_digest(
+                seal,self._seal_stage(staged),
+            ):
+                del self._staged[staged._nonce]
+                raise NativeV10ProviderHttpsSyncDenied(
+                    "original HTTPS staged evidence was modified before commit"
                 )
             # Never grant a second attempt after a failed append or
             # altered original permission. A fresh complete HTTPS
