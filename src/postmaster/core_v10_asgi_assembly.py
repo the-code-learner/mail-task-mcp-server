@@ -409,7 +409,7 @@ class CoreV10SignedBrowserASGI:
                 if (
                     len(declared_headers)!=1
                     or not declared_headers[0].isascii()
-                    or not declared_headers[0].isdecimal()
+                    or not declared_headers[0].decode("ascii").isdecimal()
                     or len(declared_headers[0])>20
                 ):
                     raise CoreV10AsgiDenied(
