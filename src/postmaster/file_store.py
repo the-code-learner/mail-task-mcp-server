@@ -186,8 +186,11 @@ class FileStore:
                 conn.execute(
                     "ALTER TABLE file_store_reservations ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''"
                 )
-        self._recover_pending_gc()
+        # Expire unfinished writer leases first, then resolve durable GC
+        # tombstones; otherwise a stale lease could unnecessarily block GC
+        # until an additional process restart.
         self._reap_stale_upload_temps()
+        self._recover_pending_gc()
 
     def _reap_stale_upload_temps(self) -> None:
         """Only unlink old, unreferenced private upload staging files.
