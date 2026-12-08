@@ -24,6 +24,7 @@ import secrets
 import signal
 import stat
 import subprocess
+import tempfile
 import time
 from typing import Iterator, Mapping
 
@@ -35,6 +36,14 @@ _READY_FD="POSTMASTER_V10_CANDIDATE_READY_FD"
 _READY_NONCE="POSTMASTER_V10_CANDIDATE_READY_NONCE"
 _CANDIDATE_MARKER="POSTMASTER_V10_SYNTHETIC_CANDIDATE_ONLY"
 _RESERVED=frozenset({_READY_FD,_READY_NONCE,_CANDIDATE_MARKER})
+# This dev-only child is intentionally *not* passed live Postmaster secrets,
+# model/API credentials, identity assertions, SMTP access, or private paths.
+# Full original Core environment handoff requires the independently attested
+# signed OCI production supervisor, not an arbitrary synthetic Python child.
+_SYNTHETIC_BASE_KEYS=frozenset({
+    "PATH","LANG","LC_ALL","TZ",
+    "PYTHONUNBUFFERED","PYTHONDONTWRITEBYTECODE",
+})
 _DIGEST=re.compile(r"[a-f0-9]{64}\Z")
 _MAX_EXE_BYTES=512*1024*1024
 _MAX_READY_BYTES=256
@@ -127,14 +136,15 @@ def _private_workdir(root: Path) -> str:
         if (
             not stat.S_ISDIR(info.st_mode)
             or info.st_uid != os.getuid()
-            or info.st_mode & (stat.S_IWGRP|stat.S_IWOTH)
+            or info.st_mode & (stat.S_IRWXG|stat.S_IRWXO)
         ):
-            raise CandidateLaunchDenied("candidate workdir must be private")
+            raise CandidateLaunchDenied("candidate workdir must be owner-only")
         # Strong no-accidental-live-deployment guard; actual container health
         # and volume checks belong to the separate production acceptance.
         normalized=root.as_posix()
-        if normalized in {"/","/data","/tmp","/var","/home","/srv"}:
-            raise CandidateLaunchDenied("candidate workdir not isolated")
+        temp_root=Path(tempfile.gettempdir()).resolve(strict=True)
+        if root == temp_root or not root.is_relative_to(temp_root):
+            raise CandidateLaunchDenied("synthetic workdir must be disposable temporary data")
         return normalized
     except OSError as exc:
         raise CandidateLaunchDenied("candidate directory unavailable") from exc
@@ -246,6 +256,17 @@ class LocalCoreCandidateSupervisorV10:
             ) as child:
                 if any(key in child for key in _RESERVED):
                     raise CandidateLaunchDenied("candidate private readiness keys preoccupied")
+                # A development Python fixture is NOT a signed complete v10
+                # Core image. It must not inherit credentials, bootstrap hosts,
+                # private storage or unreviewed/plugin configuration.
+                from .system_settings_v10 import CORE_SETTINGS
+                for name in child:
+                    spec=CORE_SETTINGS.get(name)
+                    if (
+                        name not in _SYNTHETIC_BASE_KEYS
+                        and (spec is None or spec.mode!="restart" or spec.secret)
+                    ):
+                        raise CandidateLaunchDenied("non-synthetic host environment refused")
                 env=dict(child)
                 env[_READY_FD]=str(ready_write_fd)
                 env[_READY_NONCE]=nonce
