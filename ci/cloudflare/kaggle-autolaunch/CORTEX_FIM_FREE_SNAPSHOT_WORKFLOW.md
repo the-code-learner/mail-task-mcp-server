@@ -426,3 +426,50 @@ inspect the eighth source's independent proof and diagnose first.
 
 The existing Worker binary and all bindings remain unchanged. No
 GitHub Actions workflow was triggered or spent by this work.
+
+## Verified eighth authentic FIM neural study; ninth source SHA admitted — 2026-12-08
+
+**Eighth independent Kaggle CPU evidence PASS**: source Git SHA
+`40bc4a4826f4bdf9d194a5ba0c8a4ca7fcda4ea7`, job
+`cortex-fi-ci-40bc4a4826f4`, 50 genuine PyTorch source-real
+original FIM/MTP source window + native 4/8rank DCP tests,
+`compute_kaggle_ci_proofs.state=CPU_PROOF_VERIFIED`, SHA256
+`a3cc98de7fa826ef0bc1132a88a6471f25ec2edef93d45a2ad5edc2eaa0529af`.
+Observed heldout CE seed2027 after eight original Tiny AdamW steps:
+legacy baseline 5.460129261, source-disjoint baseline 5.453511596;
+legacy parallel MTP 5.452633142, disjoint parallel MTP 5.452687979.
+Only two original FIM holes in heldout source and eight steps were
+measured; **no** coding competency, MTP quality gain or full 24B
+training has been established.
+[Verified Kaggle notebook](https://www.kaggle.com/code/itsameeee/mcp-cortex-fi-ci-40bc4a4826f4).
+
+**Ninth full original native DP2EP2/DP1EP8 globally disjoint neural
+checkpoint snapshot**: exact Git SHA
+`9af3d933ad784f4d9985761130d80228334572e2` from CORTEX branch
+`research/native-2d-disjoint-checkpoint-source-20261208`,
+D1 project `cortex-fi-9af3d933ad78`, job
+`cortex-fi-ci-9af3d933ad78`, CPU profile, 0 GPU reservation,
+no external network, no Modal. **QUEUED** at source registration,
+not yet accepted or verified. The preexisting v4 Worker binary and
+all encrypted bindings remain unchanged.
+
+New exact 50-case source gate includes actual original neural **four
+Gloo process** mHC/KDA/TopK E32 DP2×EP2 shared FSDP2 and independent
+**eight Gloo process** E32 DP1×EP8 models trained under both rank-local
+random and source-SHA-keyed globally unique source windows, with
+separate real optimizer/heldout loss comparisons, native model+DCP
+cold restart across verified RAM→disk, and rejection of the wrong
+sampler fingerprint *before model/optimizer deserialization*. The
+original Tiny MTP/FIM training also now locks its saved optimizer to
+source schedule SHA and preserves the exact legacy prefix/middle/suffix
+RNG split when swapping only raw source window coordinates.
+The original nine-GitBlob preflight additionally rejects oversized
+files **before** any Python bytes read allocation via fstat/pread,
+and the hostile Git source fixture checks that bounded refusal.
+
+Do **not** label this ninth source as PASS until the exact SHA provider
+job has completed and the independent canonical
+`CPU_PROOF_VERIFIED` row, 50 case count and evidence hash are present.
+Do not enqueue another job for an uncertain submitted provider run.
+No GitHub Actions were used or dispatched. The previous eight source
+proofs are recorded in the source Git CI ledger.
