@@ -334,12 +334,16 @@ function verifyOriginalDualT4Evidence(g,outer,approvedSha){
    !Array.isArray(g.gpu_peak_memory_bytes)||g.gpu_peak_memory_bytes.length!==2||
    !g.gpu_peak_memory_bytes.every(x=>Number.isSafeInteger(x)&&x>0)||
    !Array.isArray(g.real_rank_receipts)||g.real_rank_receipts.length!==2||
+   !Array.isArray(g.cold_checkpoint_creation_rank_receipts)||
+   g.cold_checkpoint_creation_rank_receipts.length!==2||
    !Array.isArray(g.new_process_resume_rank_receipts)||
    g.new_process_resume_rank_receipts.length!==2)
    fail('original-real-two-T4-evidence-schema-or-source');
  for(let i=0;i<2;i++){
-   const r=g.real_rank_receipts[i],c=g.new_process_resume_rank_receipts[i];
-   if(!r||!c||r.rank!==i||c.rank!==i||
+   const r=g.real_rank_receipts[i],
+     p=g.cold_checkpoint_creation_rank_receipts[i],
+     c=g.new_process_resume_rank_receipts[i];
+   if(!r||!p||!c||r.rank!==i||p.rank!==i||c.rank!==i||
      r.local_cuda_index!==i||c.local_cuda_index!==i||
      r.actual_nccl_backend!=='nccl'||c.actual_nccl_backend!=='nccl'||
      !r.gpu_name.includes('T4')||!c.gpu_name.includes('T4')||
@@ -348,7 +352,11 @@ function verifyOriginalDualT4Evidence(g,outer,approvedSha){
      !Number.isFinite(r.gpu_total_bytes)||r.gpu_total_bytes<12*1024**3||
      typeof r.torch_cuda_version!=='string'||!r.torch_cuda_version||
      r.actual_original_GPU_MTP_adamw_updates!==4||
+     p.actual_original_GPU_MTP_adamw_updates!==2||
      c.actual_original_GPU_MTP_adamw_updates!==2||
+     r.cold_checkpoint_disk_sha256!==null||
+     !h.test(p.cold_checkpoint_disk_sha256)||
+     p.cold_checkpoint_disk_sha256!==c.cold_checkpoint_disk_sha256||
      !h.test(r.model_sha256)||r.model_sha256!==c.model_sha256||
      !h.test(r.adamw_full_state_sha256)||
      r.adamw_full_state_sha256!==c.adamw_full_state_sha256||
@@ -361,9 +369,13 @@ function verifyOriginalDualT4Evidence(g,outer,approvedSha){
      !Array.isArray(r.source_train_batch_sha256)||
      r.source_train_batch_sha256.length!==4||
      !r.source_train_batch_sha256.every(x=>h.test(x))||
+     !Array.isArray(p.source_train_batch_sha256)||
+     p.source_train_batch_sha256.length!==2||
      !Array.isArray(c.source_train_batch_sha256)||
      c.source_train_batch_sha256.length!==2||
+     r.source_train_batch_sha256.slice(0,2).join(',')!==p.source_train_batch_sha256.join(',')||
      r.source_train_batch_sha256.slice(2).join(',')!==c.source_train_batch_sha256.join(',')||
+     r.actual_train_losses.join(',')!==p.actual_train_losses.concat(c.actual_train_losses).join(',')||
      !Number.isFinite(r.heldout_fim_cross_entropy)||
      r.heldout_fim_cross_entropy!==c.heldout_fim_cross_entropy)
      fail('original-real-two-T4-NCCL-rank-cold-adamw');
