@@ -79,3 +79,22 @@ Landlock must refuse signed plugin activation.
 
 **No prod cutover, arbitrary community plugin or release publication.**
 Issue #136 remains an open blocker.
+
+## Minimal Docker build context and normalized false values
+
+The synthetic Compose build uses the Dockerfile-specific allowlist
+`docker/Dockerfile.v10.core-runner-parent.dev.dockerignore`, not the
+repository's general Docker context. By default it excludes **everything**;
+only the signed Rust binary, the reviewed `plugin_*_v10.py` modules,
+`__init__.py`, original signed package test and the development Dockerfile
+may enter the build. Accidental local account settings, `.env`, the legacy
+YAML, Git metadata and unknown private files cannot be sent to a builder.
+Docker documents the filename-specific build-context precedence. This
+reduces source exposure, though it does not replace signed immutable
+production image, SBOM, or verified source provenance.
+
+Docker Compose v2 can normalize an explicitly declared `privileged: false`
+out of its rendered config. The test allows the **omitted default** but not
+`true`, numeric `0` or string `false`; it always independently inspects
+the actual container's `HostConfig.Privileged == false`. Consequently
+normalization does not weaken the kernel admission requirements.
