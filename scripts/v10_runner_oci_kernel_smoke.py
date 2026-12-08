@@ -238,6 +238,27 @@ def main()->int:
             _require(seccomp.get("seccomp_mode")==2
                      and all(seccomp.get(k) is True for k in must_be_true),
                      "actual OCI Runner seccomp kernel filter unexpectedly permitted dangerous syscall")
+            # Stronger than testing the kernel separately from Wasmtime:
+            # the SAME Rust process must perform actual typed WIT guest
+            # execution only AFTER installing seccomp and Landlock.
+            guarded_wit=json.loads(_run_isolated(
+                image,["--oci-kernel-wit-probe",
+                       _PRIVATE_TMPFS,"/probe-core-only-sentinel"],
+                env={
+                    "POSTMASTER_V10_DEV_ONLY":"1",
+                    "POSTMASTER_V10_REQUIRE_LANDLOCK":"1",
+                },
+            ))
+            _require(guarded_wit=={
+                "core_file_denied":True,
+                "landlock_enforced":True,
+                "no_new_privileges":True,
+                "seccomp_mode":2,
+                "typed_wasmtime_guest_result":3,
+                "private_unix_ipc_allowed":True,
+                "guest_wasi_imports":"none",
+                "live_untrusted_zip_enabled":False,
+            },"actual Wasmtime guest bypassed kernel confinement or failed after Landlock")
             _run_isolated(
                 image,["--combined-kernel-denial-probe",
                        _PRIVATE_TMPFS,"/probe-core-only-sentinel"],
@@ -266,6 +287,7 @@ def main()->int:
                 "landlock_synthetic_core_file_denied":True,
                 "runner_seccomp_denials_verified":len(must_be_true),
                 "wasmtime_typed_wit_operational":True,
+                "typed_wasmtime_guest_executed_after_landlock":True,
                 "not_real_portainer_deployment":True,
                 "actual_untrusted_zip_enabled":False,
                 "production_ready":False,
