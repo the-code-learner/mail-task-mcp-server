@@ -82,6 +82,21 @@ const SPEC = Object.freeze({
     ], count: 38, profile: 'cpu',
     expected_uncompressed_bytes: 197549
   },
+  'cortex-csa-grad-t4x2-nccl-dec08a': {
+    approved_sha: '84bb4a6eb97db606ca9b6b7149fc4b37b6576f81',
+    source_path: 'ci/kaggle/private_mhc_shared_topk_autograd_t4x2_20261208.py',
+    embedded_sha: '9da92e86baed6f378c1bc04bdadef9ccd7b3a7b4',
+    manifest_sha256: '05f1104302ceb85b0af2a597c684110c6d473fadb8aec60fc26154c187a75b8a',
+    schema: 'cortex-offline-mhc-streamed-topk-autograd-t4x2-neural-v1',
+    test_paths: ['tests/test_mhc_shared_topk_autograd_t4x2_cuda.py'],
+    count: 39, profile: 't4', expected_uncompressed_bytes: 208720,
+    source_arch: 'mHC3-KDA-sharedKV-streamedTopK-replayed-sequentialMTP',
+    scan_block_size: 3,
+    required_grad_keys: [
+      'topk_query_content', 'topk_query_position', 'topk_key_up',
+      'shared_position_encoder'
+    ]
+  },
   'cortex-mhc-bank-t4x2-ampfix-dec08b': {
     approved_sha: '126cb20122df832ea97f89d6bebb1db2b9c31b59',
     source_path: 'ci/kaggle/private_mhc_shared_bank_sourcebundle_t4x2_ampfixed_20261208.py',
@@ -221,7 +236,8 @@ export async function verifyCortexBundleReceipt(job, receipt) {
   for (const r of reports) {
     if (r.world_size !== 2 || r.gpu_count !== 2 ||
         typeof r.device !== 'string' || !r.device.includes('T4') ||
-        r.source_arch !== 'mHC3-KDA-sharedKV-sequentialMTP' ||
+        r.source_arch !==
+          (expected.source_arch ?? 'mHC3-KDA-sharedKV-sequentialMTP') ||
         r.amp_dtype !== 'float16' ||
         r.kda_recurrent_state_dtype !== 'float32' ||
         r.optimizer_step !== 1 ||
@@ -238,6 +254,23 @@ export async function verifyCortexBundleReceipt(job, receipt) {
         !r.gradients || typeof r.gradients !== 'object' ||
         RANK_GRAD_KEYS.some(key => r.gradients[key] !== true))
       denied('physical-t4-neural-gradient-or-cache-proof-invalid');
+    if (expected.scan_block_size !== undefined && (
+        r.scan_block_size !== expected.scan_block_size ||
+        r.selected_score_gradient_replay !== true ||
+        r.autograd_training_tape_bounded !== true ||
+        !Array.isArray(r.compute_capability) ||
+        r.compute_capability.length !== 2 ||
+        r.compute_capability[0] !== 7 ||
+        r.compute_capability[1] !== 5 ||
+        !Number.isSafeInteger(r.autograd_saved_tensors_short) ||
+        r.autograd_saved_tensors_short < 1 ||
+        r.autograd_saved_tensors_short >= 80 ||
+        !Number.isSafeInteger(r.autograd_saved_tensors_long) ||
+        r.autograd_saved_tensors_long < 1 ||
+        r.autograd_saved_tensors_long > r.autograd_saved_tensors_short+3 ||
+        (expected.required_grad_keys || []).some(key =>
+          r.gradients[key] !== true)))
+      denied('physical-t4-selected-score-autograd-or-tape-proof-invalid');
   }
   if (reports[0].optimizer_model_digest_sha256 !==
       reports[1].optimizer_model_digest_sha256)
