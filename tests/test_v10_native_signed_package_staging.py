@@ -7,6 +7,7 @@ public publisher trust. No Rust Runner, live v9 account or network.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import hashlib
 import os
 from pathlib import Path
@@ -35,6 +36,10 @@ from postmaster.plugin_signed_package_journal_v10 import CoreSignedPackageJourna
 from postmaster.plugin_tool_catalog_v10 import TrustedCaller
 from test_v10_signed_external_wasm_installer import signed_bundle, PLUGIN,PUBLISHER,INSTALL
 from v10_state_transition import prepare_fresh
+from v10_native_core_private_recovery import (
+    create_private_snapshot,restore_private_core_copy,verify_private_snapshot,
+    NativeV10PrivateBackupDenied,
+)
 
 
 @unittest.skipIf(not hasattr(os,"geteuid") or os.geteuid()==0,
@@ -320,6 +325,107 @@ class NativeV10DurableSignedStagingTests(unittest.TestCase):
         self.core=NativeV10Core(settings=self.settings)
         self.assertEqual(self.core.status()["signed_candidate_staged_unactivated_count"],0)
         self.assert_no_guest_authority(self.core)
+
+    def test_signed_staging_survives_full_pinned_original_core_copy_restore(self):
+        # The durable public publisher root must live inside the original
+        # Core's private snapshot scope to avoid losing the trust revision
+        # when moving from one nonroot v10 host volume to another.
+        bundled_trust=DurablePublisherTrustStore(
+            self.db.parent/"publisher-trust.sqlite",
+        )
+        bundled_trust.trust_by_host(
+            publisher_id=PUBLISHER,public_key=self.pub,
+            allowed_plugins=(PLUGIN,),
+            authorized_actor=self.caller.principal_id,
+            user_confirmed=True,
+        )
+        verifier=CoreSignedWasmPackageVerifier(trust=bundled_trust)
+        self.stage(verifier=verifier)
+        source_rows=self.db_rows()
+        backup=self.root/"private-original-core-signed-backup"
+        pin=create_private_snapshot(
+            source_core=self.db.parent,destination=backup,
+            stopped_confirmed=True,
+        )["manifest_sha256"]
+        self.assertTrue(verify_private_snapshot(
+            backup,pinned_manifest_sha256=pin,
+        )["ok"])
+        recovered=self.root/"restored-separate-core-root"
+        self.assertTrue(restore_private_core_copy(
+            snapshot=backup,pinned_manifest_sha256=pin,destination=recovered,
+        )["ok"])
+        self.assertTrue((recovered/"publisher-trust.sqlite").is_file())
+        self.assertEqual((recovered/"publisher-trust.sqlite").stat().st_mode & 0o777,0o600)
+        # Reboot the actual Core against the restored COPY, never the
+        # original current broker file or a live v9 account volume.
+        settings=replace(self.settings,broker_db=recovered/"broker.sqlite")
+        restored=NativeV10Core(settings=settings)
+        self.assertEqual(
+            restored.status()["signed_candidate_staged_unactivated_count"],1,
+        )
+        restored_verifier=CoreSignedWasmPackageVerifier(
+            trust=DurablePublisherTrustStore(
+                recovered/"publisher-trust.sqlite",
+            ),
+        )
+        proof=restored.reinspect_staged_signed_candidate_by_host(
+            installation_id=INSTALL,expected_package_sha256=self.pin,
+            verifier=restored_verifier,actor=self.caller,
+            host_authenticated=True,host_is_administrator=True,
+            user_confirmed=True,
+        )
+        self.assertTrue(proof["signed_package_reverified_after_restart"])
+        self.assertEqual(proof["signed_package_sha256"],self.pin)
+        self.assertFalse(proof["plugin_execution_admitted"])
+        self.assertFalse(restored.status()["untrusted_plugin_execution_enabled"])
+        self.assertEqual(self.db_rows(),source_rows)
+        with sqlite3.connect(recovered/"broker.sqlite") as db:
+            self.assertEqual(db.execute(
+                "SELECT package_bytes FROM v10_signed_packages WHERE installation_id=?",
+                (INSTALL,),
+            ).fetchone()[0],self.archive)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM plugin_grants",
+            ).fetchone()[0],0)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_plugin_installations",
+            ).fetchone()[0],0)
+        # A restore never rewrites an externally pinned immutable copy.
+        self.assertTrue(verify_private_snapshot(
+            backup,pinned_manifest_sha256=pin,
+        )["ok"])
+        self.assert_no_guest_authority(self.core)
+
+    def test_corrupt_signed_zip_refused_before_any_offline_private_backup_is_accepted(self):
+        self.stage()
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "UPDATE v10_signed_packages SET package_bytes=? "
+                "WHERE tenant_id=? AND installation_id=?",
+                (b"tampered",self.caller.tenant_id,INSTALL),
+            )
+        snapshot=self.root/"rejected-corrupt-signed-private-snapshot"
+        with self.assertRaises(NativeV10PrivateBackupDenied):
+            create_private_snapshot(
+                source_core=self.db.parent,destination=snapshot,
+                stopped_confirmed=True,
+            )
+        self.assertFalse(snapshot.exists())
+
+    def test_signed_stage_missing_audit_cannot_enter_new_private_snapshot(self):
+        self.stage()
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "DELETE FROM v10_signed_package_audit WHERE installation_id=?",
+                (INSTALL,),
+            )
+        snapshot=self.root/"rejected-missing-signed-audit"
+        with self.assertRaises(NativeV10PrivateBackupDenied):
+            create_private_snapshot(
+                source_core=self.db.parent,destination=snapshot,
+                stopped_confirmed=True,
+            )
+        self.assertFalse(snapshot.exists())
 
     def test_staged_candidate_never_yields_active_signed_wasm_recovery(self):
         self.stage()
