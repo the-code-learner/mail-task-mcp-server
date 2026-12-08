@@ -7,6 +7,7 @@ an original Core authorization callback for the final commit.
 from __future__ import annotations
 
 import httpx
+import ipaddress
 from typing import Callable, Iterator
 
 from .file_store import FileStore, FileStoreError
@@ -14,17 +15,19 @@ from .remote_file import (
     OpenAIFile, RemoteFileError, filename_for_openai_file,
     remote_max_redirects, remote_timeout_seconds, validate_public_https_url,
 )
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 
 class _HTTPChunkReader:
     """Adapt httpx.iter_bytes to FileStore.save_stream, at most 1 MiB buffered."""
 
     MAX_CHUNK = 64 * 1024
-    def __init__(self, chunks: Iterator[bytes]):
+    def __init__(self, chunks: Iterator[bytes], expected: int | None = None):
         self._source = chunks
         self._pending = bytearray()
         self._finished = False
+        self._received = 0
+        self._expected = expected
 
     def read(self, size: int) -> bytes:
         if type(size) is not int or not 1 <= size <= 1024 * 1024:
@@ -34,9 +37,14 @@ class _HTTPChunkReader:
                 new = next(self._source)
             except StopIteration:
                 self._finished = True
+                if self._expected is not None and self._received != self._expected:
+                    raise RemoteFileError("truncated remote Content-Length entity")
                 break
             if type(new) is not bytes or len(new) > self.MAX_CHUNK:
                 raise RemoteFileError("remote file yielded invalid chunk")
+            self._received += len(new)
+            if self._expected is not None and self._received > self._expected:
+                raise RemoteFileError("remote body exceeds declared Content-Length")
             if new:
                 self._pending.extend(new)
         data = bytes(self._pending[:size])
@@ -86,10 +94,22 @@ def import_openai_file_v10(
     try:
         remaining_redirects = remote_max_redirects()
         while True:
+            host = urlsplit(url).hostname
+            if host:
+                try:
+                    literal = ipaddress.ip_address(host)
+                except ValueError:
+                    literal = None
+                if literal is not None and not literal.is_global:
+                    raise RemoteFileError("remote literal IP address must be public")
             validate_public_https_url(url)
             with client.stream(
                 "GET", url,
-                headers={"User-Agent": "Postmaster-MCP/v10", "Accept": "*/*"},
+                headers={
+                    "User-Agent": "Postmaster-MCP/v10",
+                    "Accept": "*/*",
+                    "Accept-Encoding": "identity",
+                },
             ) as response:
                 if response.status_code in (301, 302, 303, 307, 308):
                     if remaining_redirects <= 0:
@@ -100,6 +120,14 @@ def import_openai_file_v10(
                     next_url = urljoin(url, location)
                     # Reject dangerous targets without opening them even if the
                     # original 3xx body asks the client to follow automatically.
+                    target_host = urlsplit(next_url).hostname
+                    if target_host:
+                        try:
+                            target_literal = ipaddress.ip_address(target_host)
+                        except ValueError:
+                            target_literal = None
+                        if target_literal is not None and not target_literal.is_global:
+                            raise RemoteFileError("remote redirect targets nonpublic literal IP")
                     validate_public_https_url(next_url)
                     remaining_redirects -= 1
                     url = next_url
@@ -108,7 +136,12 @@ def import_openai_file_v10(
                     raise RemoteFileError(
                         f"remote file download rejected with HTTP {response.status_code}"
                     )
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise RemoteFileError(
+                        "encoded remote file HTTP entities cannot be imported as original bytes"
+                    )
                 content_length = response.headers.get("content-length")
+                declared: int | None = None
                 if content_length is not None:
                     if (not content_length.isascii() or not content_length.isdecimal()
                             or len(content_length) > 20):
@@ -131,7 +164,9 @@ def import_openai_file_v10(
                     media_type=media_type,
                     description=description,
                     tags=tags,
-                    stream=_HTTPChunkReader(response.iter_bytes(64 * 1024)),
+                    stream=_HTTPChunkReader(
+                        response.iter_raw(64 * 1024), expected=declared,
+                    ),
                     before_commit=reauthorize,
                 )
                 return {"ok": True, "file": saved, "source_file_id": file_id}
