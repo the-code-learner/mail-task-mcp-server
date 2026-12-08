@@ -60,7 +60,7 @@ jobs:
               '!tests/test_v10_signed_external_wasm_installer.py',
               '!plugin-runner/target/debug/postmaster-plugin-runner',
           ]
-          assert ignore.splitlines()[8]=='**'
+          assert next(x for x in ignore.splitlines() if x.strip() and not x.startswith('#'))=='**'
           assert all(item in ignore.splitlines() for item in allowed)
           assert '!postmaster-mcp.yml' not in ignore
           assert '!**/*.env' not in ignore
