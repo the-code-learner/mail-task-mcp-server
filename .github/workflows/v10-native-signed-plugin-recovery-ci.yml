@@ -1,0 +1,72 @@
+name: v10 native Core signed plugin restart quarantine and durable owner grants (no execution)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/v10_core_signed_plugin_recovery.py'
+      - 'src/postmaster/v10_core_standalone.py'
+      - 'tests/test_v10_native_signed_plugin_recovery.py'
+      - 'docker/Dockerfile.v10.native.dev'
+      - 'docs/v10-native-signed-plugin-restart-quarantine.md'
+      - '.github/workflows/v10-native-signed-plugin-recovery-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-native-signed-quarantine-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-restart-no-auto-execution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native Core runtime dependencies only
+        run: python -m pip install 'mcp>=2,<3' 'cryptography>=45,<51' 'croniter>=6,<8'
+
+      - name: Validate actual new module shipped in Core image, never v9 runtime
+        run: |
+          python -m py_compile src/postmaster/v10_core_signed_plugin_recovery.py src/postmaster/v10_core_standalone.py tests/test_v10_native_signed_plugin_recovery.py
+          python - <<'PY'
+          from pathlib import Path
+          image=Path('docker/Dockerfile.v10.native.dev').read_text()
+          native=Path('src/postmaster/v10_core_standalone.py').read_text()
+          source=Path('src/postmaster/v10_core_signed_plugin_recovery.py').read_text()
+          assert 'COPY src/postmaster/v10_core_signed_plugin_recovery.py' in image
+          assert 'COPY src/postmaster/runtime.py' not in image
+          assert 'COPY src/postmaster/mail_bridge.py' not in image
+          assert 'signed_plugin_recovery.snapshot_by_host()' in native
+          assert '"untrusted_plugin_execution_enabled":False' in native
+          assert '"signed_plugin_auto_restart_enabled":False' in source
+          assert 'SELECT installation_id,tenant_id,plugin_id,artifact_sha256' in source
+          assert 'UPDATE v10_plugin_installations' not in source
+          assert 'DELETE FROM' not in source
+          print('The Core ships original signed plugin ledger quarantine, no auto-executor.')
+          PY
+      - name: Real private native Core SQLite boot, stored signed installs, cross-tenant isolation, corruption denial
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_native_signed_plugin_recovery.py' -v
+
+      - name: Original new-install and previous-v9 MCP SDK contract regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_native_core_stdio_boot.py' -v
+      - name: No automatic package, Docker or SMTP deployment in this workflow
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          text=Path('.github/workflows/v10-native-signed-plugin-recovery-ci.yml').read_text()
+          assert 'contents: read' in text
+          for command in ('gh release '+'create','docker '+'push',
+                          'kubectl '+'apply','git '+'push origin'):
+              assert command not in text
+          print('The quarantined native Core has no public plugin execution.')
+          PY
