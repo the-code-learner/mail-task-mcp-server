@@ -15,6 +15,9 @@ on:
       - 'src/postmaster/plugin_durable_signed_installer_v10.py'
       - 'src/postmaster/plugin_signed_package_journal_v10.py'
       - 'tests/test_v10_signed_upgrade_supervised_runner.py'
+      - 'src/postmaster/plugin_runner_multiservice_ipc_v10.py'
+      - 'src/postmaster/plugin_runner_flex_ipc_v10.py'
+      - 'tests/test_v10_signed_runner_live_lease.py'
       - '.github/workflows/v10-signed-upgrade-supervisor-ci.yml'
   workflow_dispatch:
 
@@ -69,6 +72,8 @@ jobs:
               assert "plugin_signed_runner_supervisor_v10" not in runtime
           print("Atomic signing cutover and kernel hard limits are isolated from deployed runtime")
           PY
+      - name: Original signed process lease denies WIT scalar after mid-read revoke
+        run: python -m unittest discover -s tests -p 'test_v10_signed_runner_live_lease.py' -v
       - name: Cgroup v2 policy and fail-closed synthetic admission checks
         run: |
           python -m unittest discover -s tests -p 'test_v10_linux_cgroup_admission.py' -v
