@@ -1,0 +1,22 @@
+# DEVELOPMENT-ONLY / no publish. OCI kernel policy probe for actual
+# compiled Rust/Wasmtime Runner, NOT a Postmaster v10 production image.
+# The build context MUST contain only the compiled runner and this Dockerfile.
+# TODO: sign/pin base+deps+SBOM before a real release. No Core /data mount.
+FROM debian:bookworm-slim
+
+LABEL org.opencontainers.image.title="Postmaster v10 isolated Runner kernel acceptance (development)" \
+      org.opencontainers.image.description="No Core, Docker client/socket, Python, untrusted ZIP installer, SMTP, or network server"
+
+RUN groupadd --system --gid 10001 postmaster \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent postmaster \
+    && mkdir -p /run/postmaster-runner \
+    && printf 'synthetic OCI access probe; never a production secret\n' > /probe-core-only-sentinel \
+    && chmod 0644 /probe-core-only-sentinel \
+    && chmod 0555 /run/postmaster-runner
+COPY --chown=10001:10001 postmaster-plugin-runner /usr/local/bin/postmaster-plugin-runner
+RUN chmod 0555 /usr/local/bin/postmaster-plugin-runner
+
+ENV LANG=C.UTF-8
+USER 10001:10001
+WORKDIR /run/postmaster-runner
+ENTRYPOINT ["/usr/local/bin/postmaster-plugin-runner"]
