@@ -702,7 +702,18 @@ export async function pollComputeKaggleCIProofs(env,{fetchFn=fetch,now=Date.now(
   "WHERE d.job_id=j.job_id AND d.state IN " +
   "('NO_TEST_LOG_IN_OUTPUT','PROVIDER_LIST_INVALID') AND " +
   "d.checked_ms < 1796739300000))) "+
-  "ORDER BY j.created_ms ASC LIMIT 2").bind(now-300000).all();
+  // Give completed, not-yet-attested immutable PyTorch notebooks
+  // priority over old provider-failed diagnostics. Otherwise an
+  // historical 'NO_TEST_LOG_IN_OUTPUT' row can occupy both result slots
+  // indefinitely and starve every NEW real 50-case CPU proof.
+  // Remaining old failed-job log diagnostics still receive bounded
+  // read-only rechecks once the new source proofs have been serviced.
+  "ORDER BY CASE " +
+  "WHEN j.state='COMPLETE' AND p.job_id IS NULL THEN 0 " +
+  "WHEN j.state='COMPLETE' AND p.state='WAITING_OUTPUT' THEN 1 " +
+  "WHEN j.state IN ('SUBMITTED','RUNNING') AND j.profile='t4' THEN 2 " +
+  "WHEN j.state='FAILED' THEN 3 ELSE 4 END, " +
+  "j.created_ms DESC LIMIT 2").bind(now-300000).all();
  if(!q.success)return {state:'D1_READ_ERROR',checked:0};
  const results=[];
  for(const j of q.results||[]){
