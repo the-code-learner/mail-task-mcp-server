@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'src/postmaster/system_settings_v10.py'
+      - 'src/postmaster/system_environment_inventory_v10.py'
       - 'src/postmaster/webgui_system_settings_v10.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
@@ -38,6 +39,7 @@ jobs:
         run: |
           python -m py_compile \
             src/postmaster/system_settings_v10.py \
+            src/postmaster/system_environment_inventory_v10.py \
             src/postmaster/webgui_system_settings_v10.py \
             src/postmaster/file_store.py \
             src/postmaster/plugin_signed_wit_access_gateway_v10.py \
