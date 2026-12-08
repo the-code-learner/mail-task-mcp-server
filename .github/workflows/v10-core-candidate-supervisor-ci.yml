@@ -5,11 +5,18 @@ on:
       - 'src/postmaster/core_candidate_supervisor_v10.py'
       - 'src/postmaster/core_candidate_health_v10.py'
       - 'src/postmaster/core_candidate_file_store_probe_v10.py'
+      - 'src/postmaster/core_candidate_operational_probes_v10.py'
       - 'src/postmaster/system_settings_restart_v10.py'
       - 'scripts/v10_settings_preflight.py'
       - 'tests/test_v10_core_candidate_supervisor.py'
       - 'tests/test_v10_core_candidate_host_health.py'
       - 'tests/test_v10_core_candidate_file_store_probe.py'
+      - 'tests/test_v10_core_candidate_operational_probes.py'
+      - 'tests/test_v10_core_candidate_operational_health.py'
+      - 'src/postmaster/scheduler_engine.py'
+      - 'src/postmaster/scheduled_email_v98919.py'
+      - 'src/postmaster/email_analytics.py'
+      - 'src/postmaster/link_tracking.py'
       - 'src/postmaster/file_store.py'
       - 'tests/test_v10_settings_restart_gate.py'
       - 'docs/v10-core-candidate-supervisor.md'
@@ -30,21 +37,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install original SchedulerEngine dependency for real offline registry fixtures
+        run: python -m pip install 'croniter>=2,<7'
       - name: Static compile all new v10 development components
         run: |
           python -m py_compile src/postmaster/core_candidate_supervisor_v10.py \
             src/postmaster/system_settings_restart_v10.py \
             src/postmaster/core_candidate_health_v10.py \
             src/postmaster/core_candidate_file_store_probe_v10.py \
+            src/postmaster/core_candidate_operational_probes_v10.py \
             tests/test_v10_core_candidate_supervisor.py \
             tests/test_v10_core_candidate_host_health.py \
-            tests/test_v10_core_candidate_file_store_probe.py
+            tests/test_v10_core_candidate_file_store_probe.py \
+            tests/test_v10_core_candidate_operational_probes.py \
+            tests/test_v10_core_candidate_operational_health.py
       - name: Execute original strict restart gate and new REAL Linux child tests
         run: |
           python -m unittest discover -s tests -p 'test_v10_settings_restart_gate.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_supervisor.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_host_health.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_file_store_probe.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_operational_probes.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_operational_health.py' -v
       - name: Verify v9 and production entrypoints remain inert
         run: |
           python - <<'PY'
