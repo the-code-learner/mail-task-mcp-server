@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { processComputeQueue, pollComputeKaggleJobs } from './compute-mcp.mjs';
 import { pollComputeKaggleCIProofs } from './kaggle-ci-worker-evidence.mjs';
+import { pollCortexSourceBundleProofs } from './kaggle-source-bundle-proof.mjs';
 import { pollDualModalCanaries } from './modal-dual-bridge.mjs';
 import { pollExistingKaggleEp2 } from './kaggle-original-ep2-readonly.mjs';
 import { refreshGpuApps, processGpuQueue, pollGpuJobs } from './modal-gpu-compute.mjs';
@@ -261,6 +262,10 @@ export class KaggleAlarmClock extends DurableObject {
       // COMPLETE. Does not launch jobs, access public app routes, or use Actions.
       try { await pollComputeKaggleCIProofs(this.env); }
       catch { console.error('CORTEX private Kaggle CI evidence collector denied safely'); }
+      // Separate source-exact single-file Kaggle bundle proof monitoring:
+      // read-only authenticated Kaggle logs and sanitized D1 receipts.
+      try { await pollCortexSourceBundleProofs(this.env); }
+      catch { console.error('CORTEX source bundle proof collector denied safely'); }
       // Strict read-only monitor for the ONE already-submitted original Tiny
       // mHC/KDA/TopK EP2 Kaggle 2-T4 CPU-AdamW-offload notebook. Never pushes.
       try { await pollExistingKaggleEp2(this.env); }
