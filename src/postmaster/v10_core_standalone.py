@@ -36,6 +36,7 @@ from .plugin_core_origin_gate_v10 import (
 )
 from .plugin_permissions_v10 import PermissionBroker
 from .plugin_scoped_permissions_v10 import ScopedPermissionBroker
+from .v10_core_signed_plugin_recovery import NativeV10SignedPluginRecovery
 from .plugin_tool_catalog_v10 import (
     CatalogDenied,ToolCatalog,ToolEntry,TrustedCaller,TENANT_RE,
 )
@@ -254,6 +255,17 @@ class NativeV10Core:
             raise NativeV10CoreDenied("v10 Core security database not created")
         if stat.S_IMODE(settings.broker_db.stat().st_mode)&0o077:
             raise NativeV10CoreDenied("Core broker file not owner-private")
+        # A previous v10 Core may have recorded approved signed plugins.
+        # Those rows and grants must survive restart, but NONE may be
+        # confused with a *newly verified* live Rust Runner/PID, cgroup,
+        # publisher signature, WIT contract or resource-owner consent.
+        # Before exposing MCP, verify the internal Core lifecycle journal;
+        # never modify historical state or auto-replay a plugin.
+        signed_plugin_recovery=NativeV10SignedPluginRecovery(
+            authority=authority,caller=caller,
+        )
+        signed_plugin_recovery.snapshot_by_host()
+        self.signed_plugin_recovery=signed_plugin_recovery
         self.settings=settings
         self.gate=gate
         self.evidence=evidence
@@ -392,6 +404,7 @@ class NativeV10Core:
             self.gate.assert_current_candidate_by_host(self.evidence)
             return {
                 "ok":True,
+                **self.signed_plugin_recovery.snapshot_by_host().summary(),
                 "core_version":"10-development",
                 "installation_origin":self.evidence.installation_origin,
                 "candidate_test_only":True,
