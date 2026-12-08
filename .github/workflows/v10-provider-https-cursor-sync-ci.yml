@@ -1,0 +1,60 @@
+name: v10 native original-owner HTTPS provider cursor ingestion (no live peers)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/v10_core_provider_https_sync.py'
+      - 'tests/test_v10_core_provider_https_sync.py'
+      - 'src/postmaster/v10_core_suppression_registry.py'
+      - 'src/postmaster/plugin_core_egress_policy_v10.py'
+      - 'src/postmaster/plugin_core_pinned_https_v10.py'
+      - 'src/postmaster/plugin_core_egress_credentials_v10.py'
+      - 'docs/v10-native-provider-https-read-staging.md'
+      - '.github/workflows/v10-provider-https-cursor-sync-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-original-account-provider-pages:
+    name: Actual v9 sender, native Core permission Broker and fake peers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install only original source and native Core test dependencies
+        run: |
+          python -m pip install 'cryptography>=45,<51' 'mcp>=2,<3' 'croniter>=6,<8'
+      - name: Strict Python syntax and test no installed v9/production runtime import
+        run: |
+          python -m py_compile src/postmaster/v10_core_provider_https_sync.py tests/test_v10_core_provider_https_sync.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('src/postmaster/v10_core_provider_https_sync.py').read_text()
+          for protected in (
+              'stage_by_host','commit_by_host','_verify_live_transport_by_host',
+              'append_provider_export_by_host','_assert_current_by_host',
+              'CorePinnedHttpsTransport','_MAX_PAGES=8',
+              'external_provider_optouts_reconciled',
+              'authoritative_optout_ingestion_complete',
+          ):
+              assert protected in code,protected
+          for production in ('src/postmaster/server.py','src/postmaster/runtime.py'):
+              assert 'v10_core_provider_https_sync' not in Path(production).read_text()
+          print('Host-only Core provider bridge remains absent from installed v9/production/MCP.')
+          PY
+      - name: Genuine sealed original v9 sender, real broker grants, Bearer and no-network all-page cursor acceptance
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_provider_https_sync.py' -v
+      - name: Existing original approved HTTPS policy, signed grants, TLS and credential regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_egress_policy.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_pinned_https.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_egress_credentials.py' -v
