@@ -250,6 +250,9 @@ class RealCoreReadOnlyAdmissionTests(unittest.TestCase):
             with closing(sqlite3.connect(self.store.db_path)) as db:
                 db.execute("DELETE FROM stored_files WHERE id=?",
                            (self.file["id"],))
+                # contextlib.closing() closes without committing; make the
+                # synthetic external-writer corruption durable before probe.
+                db.commit()
             bad=await client.get("/admin/v10/files",headers=self.headers)
             self.assertEqual(bad.status_code,503)
             self.assertFalse(self.policy.active)
