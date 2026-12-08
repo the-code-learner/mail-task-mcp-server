@@ -1,0 +1,61 @@
+name: v10 unified Rust Wasmtime Runner foundation (non-publishing)
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'plugin-runner/**'
+      - '.github/workflows/v10-unified-runner-ci.yml'
+      - 'docs/v10-rust-runner-implementation.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-wasmtime-runner-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-engine:
+    name: Rust + Wasmtime component proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install current stable Rust (Wasmtime 48 requires Rust 1.95+)
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache compiled dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Confirm no extra interpreters/network host grants in Runner
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          cargo = Path("plugin-runner/Cargo.toml").read_text()
+          code = Path("plugin-runner/src/lib.rs").read_text()
+          assert 'wasmtime = ' in cargo and 'default-features = false' in cargo
+          assert "Linker::<PluginStore>::new(&self.engine)" in code
+          assert 'wasmtime_wasi' not in cargo
+          assert 'reqwest' not in cargo
+          assert 'hyper' not in cargo
+          assert 'std::process::Command' not in code
+          print("single-engine, no linked WASI host capabilities or external networking")
+          PY
+      - name: Run real Component Model tests (two independent guest stores)
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Execute deny-by-default local Runner smoke binary
+        run: cargo run --manifest-path plugin-runner/Cargo.toml -- --self-test
+      - name: Verify executable refuses production startup
+        run: |
+          set +e
+          cargo run --manifest-path plugin-runner/Cargo.toml --
+          status=$?
+          set -e
+          test "$status" -ne 0
