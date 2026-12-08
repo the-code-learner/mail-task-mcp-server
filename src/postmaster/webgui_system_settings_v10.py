@@ -51,6 +51,7 @@ class CoreSystemSettingsWSGI:
         allowed_origin: str,
         csrf_host_key: bytes,
         file_store_status: Callable[[], dict] | None = None,
+        show_file_upload: bool = False,
     ):
         if (not isinstance(store, SystemSettingsV10)
             or not isinstance(admin_flow, CoreSignedWitAdminReviewFlow)
@@ -66,6 +67,7 @@ class CoreSystemSettingsWSGI:
         self._origin = allowed_origin
         self._key = csrf_host_key
         self._file_status = file_store_status
+        self._show_file_upload = show_file_upload is True
 
     def _csrf(self, auth: AuthenticatedCoreAdmin) -> str:
         context = json.dumps({
@@ -179,7 +181,9 @@ class CoreSystemSettingsWSGI:
                 + '</strong> · Available file slots: <strong>' + str(slots) + '</strong></p>'
                 '<p>Effective next-file limit: <strong>' + _e(_format_bytes(eff))
                 + '</strong> (minimum of configured, logical, physical and file-count limits)</p>'
-                '</section>'
+                + ('<p><a href="/admin/v10/files">Upload a file securely</a></p>'
+                   if self._show_file_upload else '')
+                + '</section>'
             )
         except Exception:
             return '<p>File Store diagnostics unavailable.</p>'
