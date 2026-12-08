@@ -25,6 +25,7 @@ from v10_state_path_audit import audit_upgrade_state_paths, audit_fresh_state_pa
 from v10_configured_storage_audit import audit_configured_application_stores
 from v10_v9_restore_rehearsal import verify_v9_restore_rehearsal
 from v10_scheduled_mail_cutover_audit import audit_legacy_scheduled_mail_handoff
+from v10_strict_four_store_preflight import audit_strict_four_store_v10_backup
 
 
 def preflight_fresh(
@@ -55,8 +56,11 @@ def preflight_upgrade(
     pinned_manifest_sha256: str, old_environment: Path,
     candidate_environment: Path, runtime_uid: int,
     rollback_rehearsal: Path | None = None,
+    strict_four_store: bool = False,
 ) -> dict:
     """One read-only acceptance gate for volume state AND external settings."""
+    if type(strict_four_store) is not bool:
+        raise V10DataAuditDenied("strict four-store setting must be an explicit bool")
     data = audit_upgrade(
         original_backup,staged,
         expected_manifest_sha256=pinned_manifest_sha256,
@@ -100,9 +104,30 @@ def preflight_upgrade(
         or mail_handoff["past_due_scheduled_mail_count"]>0
     ):
         raise V10DataAuditDenied("v10 upgrade required evidence incomplete")
+    # This stricter opt-in only accepts complete v9.8-era source schemas.
+    # Older source versions must implement dedicated original-data adapters,
+    # never silently pass with an empty replacement store. No deployment.
+    strict_report = (
+        audit_strict_four_store_v10_backup(
+            backup=original_backup,stage=staged,
+            expected_manifest_sha256=pinned_manifest_sha256,
+            old_environment=old_values,
+            candidate_environment=candidate_values,
+        )
+        if strict_four_store else None
+    )
     return {
         "ok":True,"installation_origin":"prior-version-upgrade",
         "staged_data_and_legacy_code_verified":True,
+        "strict_four_store_source_pinned":bool(strict_report),
+        "strict_four_store_account_rows_verified":(
+            strict_report["original_mail_accounts"] if strict_report else 0
+        ),
+        "strict_four_store_original_rows_compared":(
+            strict_report["original_rows_compared"] if strict_report else 0
+        ),
+        "requires_strict_four_store_or_versioned_legacy_adapter":
+            not bool(strict_report),
         "sqlite_original_content_verified":data["sqlite_full_content_matches"],
         "sqlite_databases":data["sqlite_databases"],
         "decrypted_account_tokens":data["encrypted_account_tokens_verified"],
@@ -157,6 +182,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backup-manifest-sha256")
     parser.add_argument("--old-private-env",type=Path)
     parser.add_argument(
+        "--strict-four-store",action="store_true",
+        help="opt-in original four-store and two-key parity pinned by v3 backup manifest",
+    )
+    parser.add_argument(
         "--offline-rollback-rehearsal",type=Path,
         help="optional already-prepared isolated rollback clone (read-only verify)",
     )
@@ -168,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
                 or args.backup_manifest_sha256 is not None
                 or args.old_private_env is not None
                 or args.offline_rollback_rehearsal is not None
+                or args.strict_four_store
             ):
                 raise V10StageDenied("fresh setup cannot silently load v9 state")
             report=preflight_fresh(
@@ -188,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
                 candidate_environment=args.candidate_env,
                 runtime_uid=args.runtime_uid,
                 rollback_rehearsal=args.offline_rollback_rehearsal,
+                strict_four_store=args.strict_four_store,
             )
         print(json.dumps(report,sort_keys=True))
         return 0
