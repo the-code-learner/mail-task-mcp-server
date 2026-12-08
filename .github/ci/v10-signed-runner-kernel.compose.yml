@@ -1,0 +1,39 @@
+# DEVELOPMENT-ONLY COMPOSE kernel admission. NEVER use as production YAML.
+# This is a throwaway OCI acceptance job, NOT the live v9 Postmaster stack
+# and NOT a v10 public production deployment.
+#
+# Requires cargo build --manifest-path plugin-runner/Cargo.toml to have
+# produced the exact signed Rust Wasmtime binary before docker compose build.
+# Build uses developer CI source only and an image tagged locally. It does NOT
+# mount mailbox state or Docker socket, publish ports or invoke SMTP.
+# The separate postmaster-mcp-v10.candidate.yml remains NONDEPLOYABLE.
+name: postmaster-v10-oci-signed-runner-synthetic
+services:
+  signed-runner-kernel-probe:
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile.v10.core-runner-parent.dev
+    image: postmaster-v10-core-parent-kernel:ci-local-only
+    # PID1 is Docker's minimal init; ORIGINAL Core gets PID > 1, so its
+    # signed Rust child can independently pin getppid(), PR_SET_PDEATHSIG
+    # and both directions' SO_PEERCRED. Do not remove or bypass this.
+    init: true
+    user: "10001:10001"
+    privileged: false
+    read_only: true
+    network_mode: none
+    cgroup: private
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 48
+    mem_limit: 1536m
+    cpus: 1.5
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=67108864,mode=0700,uid=10001,gid=10001"
+    restart: "no"
+    stdin_open: false
+    tty: false
+    # No ports, devices, bind mounts, named volumes, secrets, env_file,
+    # Docker socket, host network, v9 runtime or real account sources.
