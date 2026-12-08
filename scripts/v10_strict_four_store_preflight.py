@@ -27,6 +27,7 @@ from v10_configured_storage_audit import LEGACY_DEFAULTS
 from v10_cutover_audit import V10DataAuditDenied
 from v10_state_path_audit import _parse_legacy_path, expected_migrated_setting
 from v10_state_transition import _validate_backup, V10StageDenied
+from v10_migration_safety import MigrationSafetyError
 
 _DATABASE_KEYS={
     "file_store":"FILE_STORE_DB_PATH",
@@ -100,7 +101,7 @@ def _pinned_backup_records(
                 raise V10StrictFourStoreDenied("ambiguous manifest store mapping")
             index[path]=item
         return index
-    except (V10StageDenied,KeyError,ValueError,TypeError) as exc:
+    except (V10StageDenied,MigrationSafetyError,KeyError,ValueError,TypeError) as exc:
         raise V10StrictFourStoreDenied("full externally pinned backup manifest invalid") from exc
 
 
