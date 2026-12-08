@@ -1,7 +1,7 @@
 """Frozen original v10 FileStore proof: live implementation, offline bytes only."""
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -44,6 +44,21 @@ class FrozenOriginalFileStoreTests(unittest.TestCase):
         shutil.copytree(self.store.root,self.frozen/"files")
         self.blobs=self.frozen/"files"/"blobs"
 
+    @contextmanager
+    def edit_frozen_database(self):
+        # The original FileStore DB is WAL-mode. Editing an already frozen
+        # disposable copy can create a fresh WAL even after COMMIT; seal the
+        # *test snapshot* again before invoking the immutable auditor.
+        with closing(sqlite3.connect(self.db)) as db:
+            try:
+                yield db
+                db.commit()
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                db.execute("PRAGMA journal_mode=DELETE")
+            except BaseException:
+                db.rollback()
+                raise
+
     def audit(self,**kwargs):
         return audit_original_frozen_filestore_v10(
             database=self.db,store_root=self.frozen/"files",
@@ -72,7 +87,7 @@ class FrozenOriginalFileStoreTests(unittest.TestCase):
     def test_deterministic_original_bytes_and_changed_offline_copy(self):
         first=self.audit()
         self.assertEqual(first,self.audit())
-        with sqlite3.connect(self.db) as db:
+        with self.edit_frozen_database() as db:
             db.execute("UPDATE stored_files SET owner_id='changed' WHERE id=?",
                        (self.file["id"],))
         self.assertNotEqual(first.evidence_sha256,self.audit().evidence_sha256)
@@ -105,7 +120,7 @@ class FrozenOriginalFileStoreTests(unittest.TestCase):
             self.audit()
 
     def test_reservation_and_pending_gc_require_quiescence(self):
-        with sqlite3.connect(self.db) as db:
+        with self.edit_frozen_database() as db:
             db.execute(
                 "INSERT INTO file_store_reservations"
                 "(token,file_id,size_bytes,created_epoch,sha256) VALUES (?,?,?,?,?)",
@@ -113,7 +128,7 @@ class FrozenOriginalFileStoreTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(FrozenFileStoreDenied,"unfinished"):
             self.audit()
-        with sqlite3.connect(self.db) as db:
+        with self.edit_frozen_database() as db:
             db.execute("DELETE FROM file_store_reservations")
             db.execute(
                 "INSERT INTO file_store_pending_gc(sha256,created_epoch)"
@@ -153,7 +168,7 @@ class FrozenOriginalFileStoreTests(unittest.TestCase):
             self.audit()
 
     def test_forged_inconsistent_content_length_rejected(self):
-        with sqlite3.connect(self.db) as db:
+        with self.edit_frozen_database() as db:
             db.execute(
                 "UPDATE stored_files SET size_bytes=size_bytes+1 WHERE id=?",
                 (self.file["id"],),
@@ -162,7 +177,7 @@ class FrozenOriginalFileStoreTests(unittest.TestCase):
             self.audit()
 
     def test_missing_original_schema_rejected(self):
-        with sqlite3.connect(self.db) as db:
+        with self.edit_frozen_database() as db:
             db.execute("DROP TABLE file_store_pending_gc")
         with self.assertRaises(FrozenFileStoreDenied):
             self.audit()
