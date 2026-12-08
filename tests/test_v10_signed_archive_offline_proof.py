@@ -121,7 +121,7 @@ class OriginalSignedZipOfflineProofTests(unittest.TestCase):
 
     def test_signed_original_archive_context_cannot_migrate_undocumented_installation(self):
         for case in (
-            {"installation_id":"inst_untrusted"},
+            {"installation_id":"inst_short"},
             {"installation_id":"../v9-data"},
             {"plugin_id":"evil.invalid"},
             {"plugin_version":"2.0.0"},
