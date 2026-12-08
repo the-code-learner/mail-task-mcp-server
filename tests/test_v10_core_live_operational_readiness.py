@@ -224,7 +224,7 @@ class RealSevenOrEightServiceCoreOperationalTests(unittest.TestCase):
     def test_scheduled_mail_claim_and_requeue_denied_no_retry(self):
         self.mutate(
             self.op._paths["scheduler"],
-            "INSERT INTO job_history(job_id,event_type,result_json,created_at)"
+            "INSERT INTO job_history(job_id,event_type,result_json,occurred_at_utc)"
             " VALUES (?,?,?,?)",
             (self.three.mail_job["id"],"email_send_claimed","{}",
              datetime.now(timezone.utc).isoformat()),
