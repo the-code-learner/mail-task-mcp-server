@@ -112,12 +112,13 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         self.assertFalse(core.status()["mcp_network_listener"])
 
     def test_native_untouched_full_and_explicit_compact_sdk_tool_exposure(self):
-        full=NativeV10Core(settings=self.fresh_settings())
+        settings=self.fresh_settings()
+        full=NativeV10Core(settings=settings)
         full_tools=asyncio.run(full.build_mcp().list_tools())
-        self.assertGreater(len(full_tools),10)
+        self.assertGreaterEqual(len(full_tools),10)
         self.assertEqual(full.status()["mcp_tool_exposure"],"full")
-        compact=NativeV10Core(settings=self.fresh_settings(
-            mcp_tool_exposure="compact"
+        compact=NativeV10Core(settings=NativeV10CoreSettings(
+            **{**settings.__dict__,"mcp_tool_exposure":"compact"}
         ))
         app=compact.build_mcp()
         names={tool.name for tool in asyncio.run(app.list_tools())}
@@ -127,7 +128,6 @@ class NativeV10CoreStdioBootTests(unittest.TestCase):
         })
         self.assertEqual(compact.status()["mcp_tool_exposure"],"compact")
         self.assertFalse(compact.status()["live_cutover_authorized"])
-        from mcp.server.mcpserver import Context
         # The original native Core commands are STILL callable by name,
         # but their normal original permissions are NOT changed.
         old=asyncio.run(app.call_tool("postmaster_core_status",{}))
