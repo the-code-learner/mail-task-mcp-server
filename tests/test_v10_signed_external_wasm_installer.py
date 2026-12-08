@@ -713,5 +713,114 @@ sys.exit(0)
         self.assertFalse((self.folder/"bad.sock").exists())
 
 
+
+@unittest.skipUnless(
+    REAL_RUNNER and os.environ.get("POSTMASTER_V10_TEST_COMPOSE_STRICT_DENY")=="1",
+    "only the explicit synthetic nonroot Docker Compose no-cgroup-delegation test",
+)
+class StrictComposeNoDelegationBeforeBytesTests(
+    PublisherFixture, unittest.IsolatedAsyncioTestCase,
+):
+    """Signed original Core must NEVER launch worker if per-plugin cgroup absent.
+
+    Container-wide CPU/memory/PIDs is NOT a per-plugin cgroup admission.
+    An ordinary Docker Compose project with private cgroup NS usually has
+    /sys/fs/cgroup owned by root and inaccessible to UID10001; the absence
+    must fail closed *before Popen* (and thus before signed guest byte input).
+    The only real packaged image used here is the original signed fixture.
+    """
+
+    async def asyncSetUp(self):
+        await RealSignedWasmInstallerTests.asyncSetUp(self)
+
+    async def asyncTearDown(self):
+        await RealSignedWasmInstallerTests.asyncTearDown(self)
+
+    def strict_launcher(self,root):
+        from postmaster.plugin_linux_cgroup_v10 import (
+            CoreLinuxCgroupV2Admission,CoreCgroupBudget,
+        )
+        return CoreSignedExternalRunnerLauncher(
+            runner_binary=Path(RUNNER_BIN),
+            private_socket_dir=self.folder,
+            cgroup_admission=CoreLinuxCgroupV2Admission(
+                delegated_root=root,
+                budget=CoreCgroupBudget(
+                    memory_max_bytes=128*1024*1024,
+                    pids_max=8,cpu_quota_us=50000,cpu_period_us=100000,
+                ),
+            ),
+            require_network_namespace=True,
+            require_landlock=True,
+            require_strict_isolation=True,
+        )
+
+    def strict_install(self,root):
+        launcher=self.strict_launcher(root)
+        signed=CoreSignedWasmInstaller(
+            verifier=self.verifier,launcher=launcher,
+            authority=self.authority,catalog=self.adapter.catalog,
+        )
+        package=self.verifier.verify(self.package,installation_id=INSTALL)
+        self.verifier.assert_verified_current(package)
+        return signed
+
+    def assert_rejected_before_runner_spawn(self,signed):
+        from unittest.mock import patch
+        # The fixture already created a genuine Ed25519 package and WIT
+        # signed WASM component. Only the *launcher* subprocess is blocked.
+        # If a changed launcher attempts Popen, the test fails immediately.
+        with patch(
+            "postmaster.plugin_signed_wasm_installer_v10.subprocess.Popen",
+            side_effect=AssertionError("strict Runner spawned before cgroup"),
+        ) as forbidden:
+            with self.assertRaises(SignedWasmPackageDenied):
+                signed.install_by_host(
+                    package=self.package,tenant_id="tenant-a",
+                    installation_id=INSTALL,actor="alice",
+                    user_confirmed=True,connections=2,
+                )
+            forbidden.assert_not_called()
+        with self.broker._lock,self.broker._connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_plugin_installations",
+            ).fetchone()[0],0)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_plugin_lifecycle_audit",
+            ).fetchone()[0],0)
+        self.assertFalse(any(self.folder.glob("signed-*.sock")))
+
+    async def test_real_compose_private_cgroup_without_delegation_fails_before_bytes(self):
+        root=Path("/sys/fs/cgroup")
+        self.assertTrue(root.is_dir())
+        self.assertNotEqual(
+            root.stat().st_uid,os.getuid(),
+            "this test profile must NOT delegate root cgroup to the Core",
+        )
+        self.assert_rejected_before_runner_spawn(self.strict_install(root))
+
+    async def test_owned_tmpfs_directory_cannot_spoof_linux_cgroup_v2(self):
+        fake=self.folder/"fake-delegated-cgroup"
+        fake.mkdir(mode=0o700)
+        self.assertEqual(fake.stat().st_uid,os.getuid())
+        self.assert_rejected_before_runner_spawn(self.strict_install(fake))
+
+    async def test_strict_host_policy_cannot_drop_namespace_or_landlock(self):
+        from postmaster.plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
+        admission=CoreLinuxCgroupV2Admission(
+            delegated_root=Path("/sys/fs/cgroup"),
+        )
+        for namespace,landlock in ((False,True),(True,False),(False,False)):
+            with self.subTest(network_namespace=namespace,landlock=landlock):
+                with self.assertRaises(SignedWasmPackageDenied):
+                    CoreSignedExternalRunnerLauncher(
+                        runner_binary=Path(RUNNER_BIN),
+                        private_socket_dir=self.folder,
+                        cgroup_admission=admission,
+                        require_network_namespace=namespace,
+                        require_landlock=landlock,
+                        require_strict_isolation=True,
+                    )
+
 if __name__=="__main__":
     unittest.main()
