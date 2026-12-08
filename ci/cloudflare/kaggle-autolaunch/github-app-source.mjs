@@ -218,11 +218,15 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
     // reviewed source SHA, preserving the historical 50-test CPU snapshots.
     const realCudaRevisions=new Set([
       '4e3b95795a5cc01cd68a38d6ded33a84d05bc2da',
-      '42ee23bbc149f27eb79b5093203725fe574924d3'
+      '42ee23bbc149f27eb79b5093203725fe574924d3',
+      // Real source Tiny DP2 native FSDP2 corrected to the actual
+      // MHCResearchHybridTiny.forward ABI (FIM labels, no segment kwarg).
+      'ceda59c26fdb5de6f03fa68748f5e4d5c5f7cad4'
     ]);
     if(realCudaRevisions.has(approved_sha))
       roots.push('training/cortex_t4x2_original_source_cuda_gate.py');
-    if(approved_sha==='42ee23bbc149f27eb79b5093203725fe574924d3')
+    if(approved_sha==='42ee23bbc149f27eb79b5093203725fe574924d3' ||
+       approved_sha==='ceda59c26fdb5de6f03fa68748f5e4d5c5f7cad4')
       roots.push('training/native_tiny_gpu_fsdp2_dp2_source_gate.py');
   }
   const installId=String(env.GITHUB_APP_INSTALLATION_ID||'');
