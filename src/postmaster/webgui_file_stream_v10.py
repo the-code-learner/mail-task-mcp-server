@@ -279,10 +279,15 @@ form.addEventListener("submit", async event => {
         # Admission is rechecked at the last possible point, after the bytes
         # are staged but before the original FileStore metadata is committed.
         # This prevents revocation during a slow stream from publishing a file.
-        def before_commit() -> None:
+        def before_commit():
+            # Recheck original JWT freshness, then retain the signed Core
+            # administrator SQLite session lease DURING FileStore metadata
+            # commit. Revocation and publication are serializable, not merely
+            # separated by a vulnerable check-to-write scheduling window.
             self._revalidate(env, identity)
-            with self._admin._authenticated(identity.caller, identity.session_id):
-                pass
+            return self._admin._authenticated(
+                identity.caller, identity.session_id,
+            )
         try:
             saved = self._store.save_stream(
                 owner_id=identity.caller.principal_id,
