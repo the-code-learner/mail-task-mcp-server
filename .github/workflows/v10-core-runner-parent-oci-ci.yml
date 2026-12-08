@@ -1,0 +1,81 @@
+name: 'v10 real same-container Core-parent signed Rust Runner WIT OCI (no publish)'
+
+on:
+  pull_request:
+    paths:
+      - 'docker/Dockerfile.v10.core-runner-parent.dev'
+      - 'scripts/v10_core_supervised_runner_oci_smoke.py'
+      - 'tests/test_v10_signed_external_wasm_installer.py'
+      - 'plugin-runner/**'
+      - '.github/workflows/v10-core-runner-parent-oci-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-core-runner-parent-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-parent-oci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C debuginfo=0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Validate local-only Core-parent review gates and exact source scope
+        run: |
+          python -m py_compile scripts/v10_core_supervised_runner_oci_smoke.py tests/test_v10_signed_external_wasm_installer.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('scripts/v10_core_supervised_runner_oci_smoke.py').read_text()
+          fixture=Path('tests/test_v10_signed_external_wasm_installer.py').read_text()
+          file=Path('docker/Dockerfile.v10.core-runner-parent.dev').read_text()
+          for value in (
+              '"--network","none"','"--read-only"',
+              '"--cap-drop","ALL"',
+              '"--security-opt","no-new-privileges"',
+              '"--cgroupns","private"',
+              'POSTMASTER_V10_TEST_SIGNED_RUNNER_LANDLOCK',
+          ):
+              assert value in code or value in file,value
+          for value in (
+              'test_real_signed_external_component_two_granted_wit_imports',
+              'test_same_uid_sibling_process_cannot_impersonate_original_core',
+              'test_signed_child_is_original_core_pid_and_kernel_filter_actual',
+              'require_landlock=landlock_test=="1"',
+          ):
+              assert value in fixture,value
+          assert 'COPY src/postmaster/plugin_*_v10.py' in file
+          assert 'COPY src/postmaster/runtime.py' not in file
+          assert 'COPY src/postmaster/server.py' not in file
+          assert 'docker.sock' not in file
+          print('The original Core signature, Linux parent and grant path are retained.')
+          PY
+      - name: Compile real Wasmtime signed parent child Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Existing Rust component, typed WIT and IPC tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Real nonroot networkless Core -> Ed25519 signed Runner IPC/WIT/ACL in Docker
+        run: |
+          python scripts/v10_core_supervised_runner_oci_smoke.py \
+            --runner-bin plugin-runner/target/debug/postmaster-plugin-runner
+      - name: Workflow can never publish v10 or switch v9 Portainer
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('.github/workflows/v10-core-runner-parent-oci-ci.yml').read_text()
+          assert 'contents: read' in code
+          for fragments in (('docker ','push'),('gh release ','create'),('docker ','stack deploy'),('kubectl ','apply')):
+              assert ''.join(fragments) not in code
+          print('Parent-OCI kernel proof is read-only CI, not a deployment controller.')
+          PY
