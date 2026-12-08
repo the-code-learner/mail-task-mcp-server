@@ -14,6 +14,7 @@ on:
       - 'src/postmaster/plugin_signed_runner_isolation_v10.py'
       - '.github/workflows/v10-compose-real-kernel-ci.yml'
       - 'docs/v10-compose-real-kernel-acceptance.md'
+      - 'docs/v10-strict-compose-prebyte-failclosed.md'
   workflow_dispatch:
 
 permissions:
