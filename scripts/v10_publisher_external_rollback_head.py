@@ -58,7 +58,7 @@ def _unique_pairs(pairs:list[tuple[str,object]])->dict:
 
 
 def _private_core(root:Path)->None:
-    if type(root) is not Path or not root.is_absolute():
+    if not isinstance(root,Path) or not root.is_absolute():
         raise OriginalPublisherHeadDenied("absolute original Core private root required")
     if os.name!="posix" or os.geteuid()==0:
         raise OriginalPublisherHeadDenied("original nonroot owner required")
@@ -88,7 +88,7 @@ def _private_core(root:Path)->None:
 
 def _external_location(root:Path, file:Path, *,forbid:tuple[Path,...]=())->None:
     _private_core(root)
-    if type(file) is not Path or not file.is_absolute():
+    if not isinstance(file,Path) or not file.is_absolute():
         raise OriginalPublisherHeadDenied("absolute independent witness file required")
     for node in (file,*file.parents):
         if node.is_symlink():
