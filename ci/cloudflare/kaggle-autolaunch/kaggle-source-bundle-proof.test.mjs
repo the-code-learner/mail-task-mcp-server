@@ -194,6 +194,60 @@ test('NCCL two physical T4 synchronized real gradient receipt accepts only exact
   assert.equal(checked.test_output_tail,undefined);
 });
 
+test('new physical T4x2 source-locked streamed TopK selected-score autograd proof',async()=>{
+  const id='cortex-csa-grad-t4x2-nccl-dec08a';
+  const spec=sourceBundleSpec(id);
+  assert.equal(spec.profile,'t4');
+  assert.equal(spec.count,39);
+  assert.equal(spec.expected_uncompressed_bytes,208720);
+  const proof=await gpuReceipt();
+  proof.schema=spec.schema;
+  proof.source_sha=spec.embedded_sha;
+  proof.source_blob_manifest_sha256=spec.manifest_sha256;
+  proof.source_files=39;
+  proof.source_uncompressed_bytes=208720;
+  proof.test_paths=spec.test_paths;
+  for (const rank of proof.two_rank_neural_reports) {
+    rank.source_arch=spec.source_arch;
+    rank.scan_block_size=3;
+    rank.compute_capability=[7,5];
+    rank.selected_score_gradient_replay=true;
+    rank.autograd_training_tape_bounded=true;
+    rank.autograd_saved_tensors_short=26;
+    rank.autograd_saved_tensors_long=26;
+    for (const key of spec.required_grad_keys)rank.gradients[key]=true;
+  }
+  async function digest() {
+    proof.two_rank_neural_evidence_sha256=await sha256(
+      canonical(proof.two_rank_neural_reports));
+  }
+  await digest();
+  const valid=await verifyCortexBundleReceipt(job(id),proof);
+  assert.equal(valid.profile,'t4');
+  assert.equal(valid.source_files,39);
+  assert.equal(valid.torchrun_returncode,0);
+  assert.equal(valid.physical_gpu_count,2);
+  for (const mutate of [
+    r=>r.autograd_saved_tensors_long=99,
+    r=>r.autograd_training_tape_bounded=false,
+    r=>r.gradients.topk_key_up=false,
+    r=>r.compute_capability=[8,0],
+    r=>r.scan_block_size=0,
+    r=>r.selected_score_gradient_replay=false,
+    r=>r.source_arch='old-source-arch',
+  ]) {
+    const bad=structuredClone(proof);
+    mutate(bad.two_rank_neural_reports[0]);
+    await digest();
+    await assert.rejects(verifyCortexBundleReceipt(job(id),bad),
+      /kaggle-source-bundle:/);
+  }
+  const invalid=structuredClone(proof);
+  invalid.source_uncompressed_bytes=208719;
+  await assert.rejects(verifyCortexBundleReceipt(job(id),invalid),
+    /private-source-manifest-or-test-list-mismatch/);
+});
+
 test('GPU refuses single rank, forged GPU, false gradient, inconsistent weights and digest',async()=>{
   const mutations=[
     r=>r.two_rank_neural_reports.pop(),
