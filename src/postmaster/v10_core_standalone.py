@@ -37,6 +37,8 @@ from .plugin_core_origin_gate_v10 import (
 from .plugin_permissions_v10 import PermissionBroker
 from .plugin_scoped_permissions_v10 import ScopedPermissionBroker
 from .v10_core_signed_plugin_recovery import NativeV10SignedPluginRecovery
+from .v10_core_signed_candidate_review import NativeV10SignedCandidateReview
+from .plugin_signed_wasm_package_v10 import CoreSignedWasmPackageVerifier
 from .plugin_tool_catalog_v10 import (
     CatalogDenied,ToolCatalog,ToolEntry,TrustedCaller,TENANT_RE,
 )
@@ -266,6 +268,13 @@ class NativeV10Core:
         )
         signed_plugin_recovery.snapshot_by_host()
         self.signed_plugin_recovery=signed_plugin_recovery
+        # The real native Core can now verify the exact Ed25519 public
+        # publisher provenance and typed WIT declaration of a HOST-approved
+        # candidate. This is inspection ONLY: it cannot start the Rust
+        # process, activate an installation or issue any owner consent.
+        self.signed_candidate_review=NativeV10SignedCandidateReview(
+            authority=authority,caller=caller,
+        )
         self.settings=settings
         self.gate=gate
         self.evidence=evidence
@@ -376,6 +385,27 @@ class NativeV10Core:
             execute=self._deny_execution,
         )
 
+    def inspect_signed_candidate_by_host(
+        self, *,package:bytes,installation_id:str,
+        expected_package_sha256:str,
+        verifier:CoreSignedWasmPackageVerifier,
+        actor:TrustedCaller,
+        host_authenticated:bool,
+        host_is_administrator:bool,
+        user_confirmed:bool,
+    )->dict[str,Any]:
+        """Actual signed Ed25519 host-only provenance, NEVER a guest/MCP tool."""
+        with self._lock:
+            self.gate.assert_current_candidate_by_host(self.evidence)
+            return self.signed_candidate_review.inspect_by_host(
+                package=package,installation_id=installation_id,
+                expected_package_sha256=expected_package_sha256,
+                verifier=verifier,actor=actor,
+                host_authenticated=host_authenticated,
+                host_is_administrator=host_is_administrator,
+                user_confirmed=user_confirmed,
+            )
+
     def _can_discover(self,caller:TrustedCaller,entry:ToolEntry)->bool:
         return (
             isinstance(caller,TrustedCaller)
@@ -457,6 +487,8 @@ class NativeV10Core:
                 "external_provider_optouts_reconciled":False,
                 "explicit_imap_header_read_enabled":self.imap_headers is not None,
                 "imap_mail_body_download_enabled":False,
+                "host_only_signed_candidate_inspection_available":True,
+                "signed_candidate_inspection_never_activates_plugins":True,
                 "untrusted_plugin_execution_enabled":False,
                 "live_cutover_authorized":False,
             }
