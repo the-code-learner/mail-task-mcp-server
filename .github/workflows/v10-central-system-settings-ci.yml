@@ -6,9 +6,11 @@ on:
       - 'src/postmaster/system_settings_v10.py'
       - 'src/postmaster/system_environment_inventory_v10.py'
       - 'src/postmaster/webgui_system_settings_v10.py'
+      - 'src/postmaster/webgui_file_stream_v10.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
       - 'tests/test_v10_system_settings_file_store.py'
+      - 'tests/test_v10_signed_wit_access_gateway.py'
       - 'tests/test_v10_settings_preflight.py'
       - 'scripts/v10_settings_preflight.py'
       - 'scripts/v10_cutover_audit.py'
@@ -46,9 +48,11 @@ jobs:
             src/postmaster/system_settings_v10.py \
             src/postmaster/system_environment_inventory_v10.py \
             src/postmaster/webgui_system_settings_v10.py \
+            src/postmaster/webgui_file_stream_v10.py \
             src/postmaster/file_store.py \
             src/postmaster/plugin_signed_wit_access_gateway_v10.py \
             tests/test_v10_system_settings_file_store.py \
+            tests/test_v10_signed_wit_access_gateway.py \
             tests/test_v10_settings_preflight.py \
             scripts/v10_settings_preflight.py \
             scripts/v10_cutover_audit.py
@@ -69,6 +73,8 @@ jobs:
           assert "plugin_signed_wit_access_gateway_v10" not in code
           code=Path("src/postmaster/server.py").read_text()
           assert "/admin/v10/settings" not in code
+          assert "/admin/v10/files" not in code
+          assert "webgui_file_stream_v10" not in code
           assert "HARD_MAX_BYTES = 10 * 1024 * 1024" not in Path("src/postmaster/file_store.py").read_text()
           PY
       - name: Run signed Access gateway regression
