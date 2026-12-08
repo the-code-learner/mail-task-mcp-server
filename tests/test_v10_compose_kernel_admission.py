@@ -66,11 +66,26 @@ class ComposeKernelAdmissionTests(unittest.TestCase):
         )
         self.assertIsNone(_physical_container(valid_kernel(),project="pmv10kernel-test"))
 
+    def test_compose_default_false_normalization_still_requires_kernel_false(self):
+        # Docker Compose can omit explicit privileged:false from its
+        # normalized config. This is safe ONLY if original audited YAML
+        # says false and physical Docker HostConfig proves false.
+        service=valid_service()
+        del service["privileged"]
+        self.assertIsNotNone(_one_compose_service(
+            {"services":{SERVICE:service}},repo_root=ROOT,
+        ))
+        kernel=valid_kernel()
+        kernel["HostConfig"]["Privileged"]=True
+        with self.assertRaises(ComposeKernelDenied):
+            _physical_container(kernel,project="pmv10kernel-test")
+
     def test_compose_policy_must_fail_for_every_privilege_downgrade(self):
         for key,bad in (
             ("init",False),("init",None),
             ("user","0:0"),("user","10002:10002"),
-            ("privileged",True),("read_only",False),
+            ("privileged",True),("privileged",0),("privileged","false"),
+            ("read_only",False),
             ("network_mode","host"),("network_mode","bridge"),
             ("cgroup","host"),("cgroup",None),
             ("cap_drop",[]),("cap_drop",["NET_ADMIN"]),
