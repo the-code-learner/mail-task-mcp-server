@@ -242,8 +242,15 @@ class FileStore:
             reserved = conn.execute(
                 "SELECT COUNT(*) FROM file_store_reservations WHERE sha256=?", (digest,)
             ).fetchone()[0]
-            if refs or reserved:
-                # A partially migrated old reservation must not cause deletion.
+            if refs:
+                # A surviving or newly committed reference makes this old
+                # tombstone obsolete; never leave an upload-blocking marker.
+                conn.execute(
+                    "DELETE FROM file_store_pending_gc WHERE sha256=?", (digest,)
+                )
+                return False
+            if reserved:
+                # A concurrent in-flight writer has priority over reclamation.
                 return False
             path = self._blob_path(digest)
             try:
@@ -455,6 +462,8 @@ class FileStore:
                 (token, fid, 0, int(time.time()), ""),
             )
         size = 0
+        digest: str | None = None
+        created_link = False
         digest_obj = hashlib.sha256()
         try:
             with incoming.open("xb") as target:
@@ -481,6 +490,7 @@ class FileStore:
             blob = self._secure_blob_path(digest)
             try:
                 os.link(incoming, blob)
+                created_link = True
                 _fsync_directory(blob.parent)
             except FileExistsError:
                 pass
@@ -519,12 +529,34 @@ class FileStore:
                 db.execute(
                     "DELETE FROM file_store_reservations WHERE token=?", (token,)
                 )
+                # A previous failed upload may have left a tombstone while
+                # this digest was reserved; committed metadata now owns it.
+                db.execute(
+                    "DELETE FROM file_store_pending_gc WHERE sha256=?", (digest,)
+                )
         except BaseException:
+            # A callback/revocation/ENOSPC failure can happen AFTER the
+            # canonical link is created. Never leave an unreferenced blob
+            # consuming disk indefinitely, but never unlink a shared blob
+            # while other writers hold reservations or committed references.
             with self._lock, self._conn() as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute(
                     "DELETE FROM file_store_reservations WHERE token=?", (token,)
                 )
+                if created_link and digest is not None:
+                    refs = db.execute(
+                        "SELECT COUNT(*) FROM stored_files WHERE sha256=?",
+                        (digest,),
+                    ).fetchone()[0]
+                    if not refs:
+                        db.execute(
+                            "INSERT OR IGNORE INTO file_store_pending_gc"
+                            "(sha256,created_epoch) VALUES (?,?)",
+                            (digest, int(time.time())),
+                        )
+            if created_link and digest is not None:
+                self._finalize_pending_gc(digest)
             raise
         finally:
             # Remove only this worker's private staging name. A crashed worker
