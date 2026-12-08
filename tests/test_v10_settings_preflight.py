@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import shutil
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
@@ -26,6 +28,24 @@ class V10SettingsPreflightTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.data = self.root / "staged-data"
         self.data.mkdir()
+        self.snapshot_index = 0
+
+    def _offline_copy(self) -> Path:
+        """Mirror v10's WAL-aware snapshot: never audit a live SQLite writer."""
+        self.snapshot_index += 1
+        frozen = self.root / ("offline-" + str(self.snapshot_index))
+        shutil.copytree(
+            self.data, frozen,
+            ignore=shutil.ignore_patterns("*.db", "*-wal", "*-shm"),
+        )
+        for path in self.data.rglob("*.db"):
+            relative = path.relative_to(self.data)
+            target = frozen / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(path)) as original:
+                with closing(sqlite3.connect(target)) as snapshot:
+                    original.backup(snapshot)
+        return frozen
 
     def _settings(self):
         return SystemSettingsV10(
@@ -68,7 +88,7 @@ class V10SettingsPreflightTests(unittest.TestCase):
             p.name: hashlib.sha256(p.read_bytes()).hexdigest()
             for p in self.data.glob("*.db")
         }
-        report = audit_v10_settings_stage(self.data)
+        report = audit_v10_settings_stage(self._offline_copy())
         self.assertEqual(report["system_settings_revision"], 3)
         self.assertEqual(report["system_settings_overrides_verified"], 1)
         self.assertEqual(report["system_settings_audit_events_verified"], 4)
@@ -88,7 +108,7 @@ class V10SettingsPreflightTests(unittest.TestCase):
         with sqlite3.connect(path) as db:
             db.execute("UPDATE system_setting_overrides SET value='bogus'")
         with self.assertRaises(V10SettingsAuditDenied):
-            audit_settings_database(self.data)
+            audit_settings_database(self._offline_copy())
         with sqlite3.connect(path) as db:
             db.execute("UPDATE system_setting_overrides SET value='2048'")
             db.execute("DELETE FROM system_setting_audit")
@@ -101,7 +121,7 @@ class V10SettingsPreflightTests(unittest.TestCase):
             {"FILE_STORE_MAX_BYTES": "2048"},
             actor="admin", expected_revision=0,
         )
-        self.assertEqual(audit_settings_database(self.data)["system_settings_revision"], 1)
+        self.assertEqual(audit_settings_database(self._offline_copy())["system_settings_revision"], 1)
         with sqlite3.connect(self.data / "postmaster-system-settings-v10.db") as db:
             db.execute(
                 "UPDATE system_setting_overrides SET value='4096' "
@@ -136,7 +156,7 @@ class V10SettingsPreflightTests(unittest.TestCase):
                 ("a" * 32, "file-future", 300, 123, ""),
             )
         with self.assertRaises(V10SettingsAuditDenied):
-            audit_file_store_resumability(self.data)
+            audit_file_store_resumability(self._offline_copy())
         with sqlite3.connect(files.db_path) as db:
             db.execute("DELETE FROM file_store_reservations")
             db.execute(
