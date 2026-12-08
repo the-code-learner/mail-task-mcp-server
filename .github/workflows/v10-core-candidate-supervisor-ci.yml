@@ -1,0 +1,46 @@
+name: v10 real synthetic Core candidate supervisor (draft)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_candidate_supervisor_v10.py'
+      - 'src/postmaster/system_settings_restart_v10.py'
+      - 'scripts/v10_settings_preflight.py'
+      - 'tests/test_v10_core_candidate_supervisor.py'
+      - 'tests/test_v10_settings_restart_gate.py'
+      - 'docs/v10-core-candidate-supervisor.md'
+      - '.github/workflows/v10-core-candidate-supervisor-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-core-supervisor:
+    name: pinned real Linux subprocess / health / rollback acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static compile all new v10 development components
+        run: |
+          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py \
+            src/postmaster/system_settings_restart_v10.py \
+            tests/test_v10_core_candidate_supervisor.py
+      - name: Execute original strict restart gate and new REAL Linux child tests
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_settings_restart_gate.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_supervisor.py' -v
+      - name: Verify v9 and production entrypoints remain inert
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          for p in ("src/postmaster/runtime.py","src/postmaster/server.py",
+                    "postmaster-mcp.yml"):
+              body=Path(p).read_text(encoding="utf-8")
+              assert "core_candidate_supervisor_v10" not in body, p
+              assert "system_settings_restart_v10" not in body, p
+          PY
