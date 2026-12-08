@@ -211,6 +211,19 @@ export async function fetchPinnedPrivateGitHubOriginal2DBundle(
         'tests/fixtures/upstream_real_code_v1/'+id+'/LICENSE.txt'
       ])
     );
+    // The Kaggle bundle is NOT assembled from the runner's import graph:
+    // this list is the immutable root inventory. The first original dual
+    // T4 script was otherwise absent even though its Python runner called
+    // ast.parse() and imported it lazily. Gate new executables by exact
+    // reviewed source SHA, preserving the historical 50-test CPU snapshots.
+    const realCudaRevisions=new Set([
+      '4e3b95795a5cc01cd68a38d6ded33a84d05bc2da',
+      '42ee23bbc149f27eb79b5093203725fe574924d3'
+    ]);
+    if(realCudaRevisions.has(approved_sha))
+      roots.push('training/cortex_t4x2_original_source_cuda_gate.py');
+    if(approved_sha==='42ee23bbc149f27eb79b5093203725fe574924d3')
+      roots.push('training/native_tiny_gpu_fsdp2_dp2_source_gate.py');
   }
   const installId=String(env.GITHUB_APP_INSTALLATION_ID||'');
   if(!/^[1-9]\d{0,15}$/.test(installId))fail('original-native-installation-invalid');
