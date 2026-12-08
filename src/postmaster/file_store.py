@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import codecs
+from contextlib import nullcontext
 import hashlib
 import io
 import json
@@ -497,15 +498,26 @@ class FileStore:
             # Do not let a corrupted pre-existing shared digest enter the
             # committed metadata even if the filename and byte count agree.
             self._verify_blob(blob, digest, size)
-            # Authenticated v10 HTTP ingress supplies a trusted Core-only
-            # callback. The original signed session is rechecked AFTER the
-            # potentially long byte transfer and immediately before the
-            # metadata becomes visible. No HTTP-facing caller can replace it.
+            # The trusted v10 Core callback runs AFTER staging and SHA
+            # verification. A legacy callback may simply validate and return
+            # None. An authenticated v10 host may additionally return a Core
+            # authority ContextManager; it MUST stay held over the FileStore
+            # metadata commit to serialize with concurrent Core session revoke.
+            # No client/MCP-provided callback is accepted by the HTTP router.
+            commit_guard = nullcontext()
             if before_commit is not None:
                 if not callable(before_commit):
                     raise FileStoreError("trusted upload authorization unavailable")
-                before_commit()
-            with self._lock, self._conn() as db:
+                returned_guard = before_commit()
+                if returned_guard is not None:
+                    if (not callable(getattr(returned_guard, "__enter__", None))
+                            or not callable(getattr(returned_guard, "__exit__", None))):
+                        raise FileStoreError("invalid Core commit authority fence")
+                    commit_guard = returned_guard
+            # Lock order: Core authority -> FileStore SQL reservation/metadata.
+            # The Core gate lasts only for this short transaction, not the
+            # expensive network transfer or incremental upload chunks.
+            with commit_guard, self._lock, self._conn() as db:
                 db.execute("BEGIN IMMEDIATE")
                 lease = db.execute(
                     "SELECT size_bytes,sha256 FROM file_store_reservations "
