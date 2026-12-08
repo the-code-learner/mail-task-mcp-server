@@ -84,6 +84,7 @@ class NativeV10CoreSettings:
     pinned_manifest_sha256: str | None = None
     operator_mail_metadata_allowed: bool = False
     operator_imap_exact_host: str | None = None
+    mcp_tool_exposure: str = "full"
 
     def validate(self)->None:
         if (
@@ -96,6 +97,8 @@ class NativeV10CoreSettings:
             or not _ACTOR.fullmatch(self.principal_id)
             or self.principal_id.startswith("plugin:")
             or type(self.operator_mail_metadata_allowed) is not bool
+            or self.mcp_tool_exposure not in ("full","compact")
+            or type(self.mcp_tool_exposure) is not str
             or (
                 self.operator_imap_exact_host is not None
                 and (
@@ -397,6 +400,7 @@ class NativeV10Core:
                 "preserved_email_jobs":self.evidence.preserved_email_jobs,
                 "original_data_store_read_only":True,
                 "mcp_transport":"stdio",
+                "mcp_tool_exposure":self.settings.mcp_tool_exposure,
                 "mcp_network_listener":False,
                 "remote_identity_configured":False,
                 "mail_send_enabled":False,
@@ -653,6 +657,14 @@ class NativeV10Core:
             return await self.catalog.invoke(
                 self._caller,tool_id,arguments,expected_schema_digest,
             )
+        if self.settings.mcp_tool_exposure=="compact":
+            from .plugin_v9_compact_tools_v10 import (
+                install_v9_compact_tool_mode,
+            )
+            # Reuse the same host-only metadata gateway for native and
+            # original v9 definitions. The original Core and plugin
+            # permission gates remain the ONLY authorities at call time.
+            install_v9_compact_tool_mode(app,mode="compact")
         return app
 
 
@@ -667,6 +679,10 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--runtime-uid",type=int,required=True)
     parser.add_argument("--tenant",required=True)
     parser.add_argument("--principal",required=True)
+    parser.add_argument(
+        "--compact-tools",action="store_true",
+        help="opt-in 3 tool catalog plus original Core status over local MCP stdio only",
+    )
     parser.add_argument(
         "--operator-mail-metadata",action="store_true",
         help="trusted local process owner explicitly allows GLOBAL mail metadata",
@@ -757,6 +773,10 @@ def main(argv:list[str]|None=None)->int:
     parser.add_argument("--operator-confirmed",action="store_true")
     args=parser.parse_args(argv)
     try:
+        if args.compact_tools and not args.stdio:
+            raise NativeV10CoreDenied(
+                "compact tool presentation only available in local stdio MCP mode"
+            )
         if (
             (
                 args.provider_head_checkpoint_file is not None
@@ -1197,6 +1217,7 @@ def main(argv:list[str]|None=None)->int:
             pinned_manifest_sha256=args.manifest_sha256,
             operator_mail_metadata_allowed=args.operator_mail_metadata,
             operator_imap_exact_host=args.operator_imap_exact_host,
+            mcp_tool_exposure="compact" if args.compact_tools else "full",
         ))
         if args.verify_only:
             print(json.dumps(boot.status(),sort_keys=True))
