@@ -3,6 +3,9 @@ name: v10 fresh install and lossless migration staging tests (draft)
 on:
   pull_request:
     paths:
+      - 'postmaster-mcp-v9-legacy.yml'
+      - 'postmaster-mcp-v10.candidate.yml'
+      - 'tests/test_v10_integrated_release_chain.py'
       - 'scripts/v10_migration_safety.py'
       - 'scripts/v10_native_core_private_recovery.py'
       - 'tests/test_v10_native_core_private_recovery.py'

@@ -1,0 +1,57 @@
+name: v10 safe single-YAML transition — original v9 mirror and inert draft
+
+on:
+  pull_request:
+    paths:
+      - 'postmaster-mcp.yml'
+      - 'postmaster-mcp-v9-legacy.yml'
+      - 'postmaster-mcp-v10.candidate.yml'
+      - 'VERSION'
+      - '.github/workflows/stable-release.yml'
+      - '.github/workflows/beta-release.yml'
+      - 'tests/test_v10_compose_transition_contract.py'
+      - '.github/workflows/v10-compose-transition-safety-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-not-deployable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate exact v9 bootstrap and v10 version-gated conversion
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_compose_transition_contract.py' -v
+      - name: Prove candidate is syntactically valid metadata but has no deployable services
+        run: |
+          python -m pip install 'PyYAML>=6,<7'
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          root=Path('.')
+          old=(root/'postmaster-mcp-v9-legacy.yml').read_text()
+          primary=(root/'postmaster-mcp.yml').read_text()
+          def strip_comment_banner(text):
+              lines=text.splitlines(keepends=True)
+              index=0
+              while index<len(lines) and (
+                  not lines[index].strip() or lines[index].startswith('#')
+              ):
+                  index+=1
+              return ''.join(lines[index:])
+          assert strip_comment_banner(old)==primary
+          doc=yaml.safe_load((root/'postmaster-mcp-v10.candidate.yml').read_text())
+          assert isinstance(doc,dict)
+          assert 'services' not in doc, 'the draft must NEVER be deployable'
+          metadata=doc['x-postmaster-deployment']
+          assert metadata['schema']==2
+          assert metadata['status']=='architecture-draft-not-for-production'
+          assert metadata['publish_to_legacy_github_releases'] is False
+          print('The original v9 YAML is preserved and v10 draft cannot deploy.')
+          PY

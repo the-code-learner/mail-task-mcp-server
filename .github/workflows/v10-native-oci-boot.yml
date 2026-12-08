@@ -3,6 +3,9 @@ name: v10 native OCI fresh and prior-installation MCP stdio E2E (no publish)
 on:
   pull_request:
     paths:
+      - 'postmaster-mcp-v9-legacy.yml'
+      - 'postmaster-mcp-v10.candidate.yml'
+      - 'tests/test_v10_integrated_release_chain.py'
       - 'docker/Dockerfile.v10.native.dev'
       - 'scripts/v10_native_oci_stdio_smoke.py'
       - 'scripts/v10_uid_reowner.py'
