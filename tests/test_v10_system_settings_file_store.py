@@ -220,6 +220,35 @@ e = os.getenv("not_a_system_key", "")
         self.assertEqual(status["effective_max_file_bytes"], 50 * 1024 * 1024)
         self.assertEqual(status["configuration_source"], "webgui")
 
+    def test_utf8_large_text_count_streaming_and_broken_digest(self):
+        store = self.store(max_bytes=3 * 1024 * 1024,
+                           max_total_bytes=4 * 1024 * 1024,
+                           text_max_chars=2_000_000)
+        # Three-byte UTF-8 code point straddles the 1 MiB read boundary.
+        original = b"a" * (store.IO_CHUNK_BYTES - 1) + "€".encode() + b"b" * 2048
+        entry = store.save_stream(
+            owner_id="o", filename="utf8-large.txt",
+            stream=io.BytesIO(original),
+        )
+        row = store.read_text(entry["id"], max_chars=store.IO_CHUNK_BYTES + 2)
+        self.assertTrue(row["truncated"])
+        self.assertEqual(row["returned_chars"], store.IO_CHUNK_BYTES + 2)
+        self.assertTrue(row["text"].endswith("€bb"))
+        self.assertEqual(row["total_chars"], store.IO_CHUNK_BYTES + 2048)
+        blob = store.resolve_blob(entry["id"])[1]
+        blob.write_bytes(b"b" + original[1:])
+        with self.assertRaisesRegex(FileStoreError, "integrity"):
+            store.read_text(entry["id"], max_chars=100)
+
+    def test_real_filesystem_available_bytes_in_effective_limit(self):
+        from types import SimpleNamespace
+        store = self.store(max_bytes=10_000_000, max_total_bytes=10_000_000)
+        with patch("postmaster.file_store.shutil.disk_usage",
+                   return_value=SimpleNamespace(free=512)):
+            status = store.status()
+        self.assertEqual(status["filesystem_free_bytes"], 512)
+        self.assertEqual(status["effective_max_file_bytes"], 512)
+
     def test_config_source_uses_injected_deployment_not_global_os_environ(self):
         store = self.store()
         self.assertEqual(store.status()["configuration_source"], "environment")
