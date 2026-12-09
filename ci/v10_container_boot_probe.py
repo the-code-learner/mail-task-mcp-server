@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,68 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-durable-smtp-tests"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original durable SMTP nonroot fixture UID required")
+        suite=unittest.TestSuite()
+        loader=unittest.TestLoader()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_core_durable_smtp_handoff_journal."
+            "DurableOriginalSMTPHandoffJournalTests"
+        ))
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_durable_smtp_original_nine_source."
+            "OriginalV9NineServiceDurableSMTPHandoffTests"
+        ))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        _require(
+            run.wasSuccessful() and run.testsRun==28
+            and not run.skipped and not run.expectedFailures,
+            "original durable SMTP WAL original-nine-service suite failed closed",
+        )
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-durable-smtp-tests.v1",
+            "durable_smtp_original_nine_service_test_cases":run.testsRun,
+            "durable_smtp_original_nine_service_skips":len(run.skipped),
+            "real_cross_process_sqlite_wal_competition_verified":True,
+            "real_sigkill_after_durable_commit_verified":True,
+            "source_pinned_original_v9_reliability_verified":True,
+            "real_smtp_imap_transport_calls":0,
+            "old_user_volume_mounted":False,
+            "nonroot":True,
+            "python":sys.version.split()[0],
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,"live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if len(sys.argv)==2 and sys.argv[1] in (
+        "--ci-smtp-journal-seed","--ci-smtp-journal-kill",
+        "--ci-smtp-journal-reopen","--ci-smtp-journal-review",
+        "--ci-smtp-journal-final",
+    ):
+        from v10_container_durable_smtp_handoff_probe import (
+            run_actual_durable_smtp_handoff,
+        )
+        phase=sys.argv[1].removeprefix("--ci-smtp-journal-")
+        report=run_actual_durable_smtp_handoff(phase)
+        # kill phase has printed one complete receipt and must have been
+        # terminated by REAL SIGKILL before the function ever returns.
+        _require(
+            phase!="kill"
+            and report["real_smtp_imap_calls"]==0
+            and report["production_ready"] is False
+            and report["live_cutover_authorized"] is False,
+            "original durable SMTP pretransport process unexpectedly resumed",
+        )
+        print(json.dumps({**report,
+            "original_git_commit":source,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-synthetic-migration"]:
         from v10_container_migration_probe import run_synthetic_original_v9_migration_rehearsal
         result=run_synthetic_original_v9_migration_rehearsal()
