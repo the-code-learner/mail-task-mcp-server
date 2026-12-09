@@ -202,6 +202,7 @@ def _assert_kernel_witness(frame:dict,event:str,nonce:str):
     required={
         "actual_ipv4_ipv6_socket_syscalls_denied",
         "actual_unix_socketpair_for_asyncio_allowed",
+        "actual_unix_datagram_socket_denied",
         "actual_arbitrary_unix_connect_bind_denied",
         "actual_landlock_outside_private_tmpfs_write_denied",
         "actual_landlock_inside_private_tmpfs_write_allowed",
@@ -291,6 +292,7 @@ def run_original_kernel_fenced_eight_service_core()->dict:
         "real_landlock_private_write_confined":True,
         "real_ipv4_ipv6_socket_creation_denied":True,
         "real_unix_asyncio_self_pipe_allowed":True,
+        "real_unix_datagram_socket_creation_denied":True,
         "real_unix_connect_and_bind_denied":True,
         "actual_mail_send_calls":0,
         "original_scheduler_mail_account_tracking_knowledge_broker_verified":True,
