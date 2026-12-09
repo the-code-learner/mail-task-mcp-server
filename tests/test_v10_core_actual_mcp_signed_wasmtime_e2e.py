@@ -170,13 +170,19 @@ class OriginalMCPJWTToRealSignedWasmtimeTests(unittest.IsolatedAsyncioTestCase):
         # DISTINCT tasks despite sharing the same event loop. Therefore
         # run the original server lifespan in one separate, persistent
         # task and signal it to exit only after all HTTP calls/revocations.
-        self._mcp_started=asyncio.Event()
-        self._mcp_stop=asyncio.Event()
-        self._mcp_server_task=asyncio.create_task(
-            self._run_mcp_lifespan(),name="original-v10-one-live-mcp-server",
-        )
-        self.addAsyncCleanup(self._stop_mcp_lifespan)
-        await asyncio.wait_for(self._mcp_started.wait(),timeout=15)
+        # Only real HTTPS/Uvicorn owns this original MCP SDK ASGI lifespan
+        # on the joined TLS guest tests. The original six pure ASGI tests
+        # keep a separate SAME-TASK AnyIO server owner until teardown.
+        if getattr(self,"_v10_real_tls_test_owns_lifespan",False) is True:
+            self._mcp_server_task=None
+        else:
+            self._mcp_started=asyncio.Event()
+            self._mcp_stop=asyncio.Event()
+            self._mcp_server_task=asyncio.create_task(
+                self._run_mcp_lifespan(),name="original-v10-one-live-mcp-server",
+            )
+            self.addAsyncCleanup(self._stop_mcp_lifespan)
+            await asyncio.wait_for(self._mcp_started.wait(),timeout=15)
 
     async def _run_mcp_lifespan(self):
         async with self.app.router.lifespan_context(self.app):
