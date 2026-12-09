@@ -38,10 +38,13 @@ COPY --chown=65532:65532 tests/ /opt/postmaster/tests/
 COPY --chown=65532:65532 scripts/ /opt/postmaster/scripts/
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-plugin-runner /opt/postmaster/bin/postmaster-plugin-runner
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-v10-linux-fence /opt/postmaster/bin/postmaster-v10-linux-fence
+COPY --chown=65532:65532 --chmod=0500 bin/postmaster-v10-eight-service-kernel /opt/postmaster/bin/postmaster-v10-eight-service-kernel
 COPY --chown=65532:65532 ci/v10_container_boot_probe.py /opt/postmaster/ci/v10_container_boot_probe.py
 COPY --chown=65532:65532 ci/v10_container_migration_probe.py /opt/postmaster/ci/v10_container_migration_probe.py
 COPY --chown=65532:65532 ci/v10_container_supervisor_probe.py /opt/postmaster/ci/v10_container_supervisor_probe.py
 COPY --chown=65532:65532 ci/v10_container_supervised_child.py /opt/postmaster/ci/v10_container_supervised_child.py
+COPY --chown=65532:65532 ci/v10_container_kernel_supervisor_probe.py /opt/postmaster/ci/v10_container_kernel_supervisor_probe.py
+COPY --chown=65532:65532 ci/EIGHT_SERVICE_LAUNCHER.sha256 /opt/postmaster/ci/EIGHT_SERVICE_LAUNCHER.sha256
 COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock
 COPY --chown=65532:65532 SOURCE_COMMIT /opt/postmaster/ci/SOURCE_COMMIT
 
