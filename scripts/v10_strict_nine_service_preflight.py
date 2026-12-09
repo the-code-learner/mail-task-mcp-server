@@ -27,6 +27,9 @@ from postmaster.core_candidate_operational_probes_v10 import (
     FrozenOperationalStateDenied,
 )
 from v10_cutover_audit import V10DataAuditDenied
+from v10_original_smtp_replay_fence import (
+    V10OriginalSMTPReplayDenied,audit_original_smtp_replay_fence_v10,
+)
 from v10_strict_eight_store_preflight import (
     V10StrictEightStoreDenied,
     audit_strict_eight_store_v10_backup,
@@ -89,6 +92,16 @@ def audit_strict_nine_service_v10_backup(
             old=old_environment,new=candidate_environment,
             backup=backup,stage=stage,
         )
+        original_scheduler,staged_scheduler,scheduler_relative=_resolve(
+            key="SCHEDULER_DB_PATH",
+            old=old_environment,new=candidate_environment,
+            backup=backup,stage=stage,
+        )
+        # The previous original eight-store audit already ties this exact
+        # scheduler database to the trusted externally pinned v3 manifest.
+        _require_record(
+            index=index,relative=scheduler_relative,kind="sqlite",
+        )
         source_digest=_require_record(
             index=index,relative=relative,kind="sqlite",
         )
@@ -107,6 +120,26 @@ def audit_strict_nine_service_v10_backup(
             raise V10StrictNineServiceDenied(
                 "source-pinned original suppression and send-attempt semantics changed"
             )
+        # Reconcile the original queued scheduler SMTP job *against* its
+        # independent original shared analytics ReliabilityStore ledger.
+        # Neither the scheduled-job audit nor the standalone ReliabilityStore
+        # audit can prove this vital cross-database never-resend condition.
+        original_replay=audit_original_smtp_replay_fence_v10(
+            scheduler=original_scheduler,reliability=original,
+            max_rows=max_rows,max_db_bytes=max_db_bytes,
+        )
+        staged_replay=audit_original_smtp_replay_fence_v10(
+            scheduler=staged_scheduler,reliability=staged,
+            max_rows=max_rows,max_db_bytes=max_db_bytes,
+        )
+        if (
+            original_replay!=staged_replay
+            or original_replay.production_ready
+            or original_replay.live_cutover_authorized
+        ):
+            raise V10StrictNineServiceDenied(
+                "original queued SMTP cross-ledger source and stage differ"
+            )
         # Original entire tracking SQLite typed data already compared by
         # prior eight-store. This semantic root binds BOTH SOURCE and
         # staged snapshots, plus their fixed original V3 digest.
@@ -116,6 +149,7 @@ def audit_strict_nine_service_v10_backup(
         root.update(bytes.fromhex(source.evidence_sha256))
         root.update(bytes.fromhex(target.evidence_sha256))
         root.update(bytes.fromhex(source_digest))
+        root.update(bytes.fromhex(original_replay.replay_fence_evidence_sha256))
         counts=dict(source.record_counts)
         if any(type(value) is not int or value<0 for value in counts.values()):
             raise V10StrictNineServiceDenied("unbounded reliability source counters")
@@ -135,13 +169,24 @@ def audit_strict_nine_service_v10_backup(
             "original_inbound_conversation_history_events":
                 counts["conversation_events"],
             "original_reliability_semantic_sha256":root.hexdigest(),
+            "strict_original_smtp_replay_fence_source_pinned":True,
+            "original_smtp_replay_fence_evidence_sha256":
+                original_replay.replay_fence_evidence_sha256,
+            "original_pending_smtp_replay_safe_jobs":
+                original_replay.pending_scheduled_mail_jobs,
+            "original_pending_smtp_replay_safe_recipient_bindings":
+                original_replay.pending_mail_recipient_bindings,
+            "original_smtp_delivery_attempt_rows_cross_checked":
+                original_replay.original_smtp_delivery_attempt_rows,
+            "original_active_suppressions_cross_checked":
+                original_replay.active_original_recipient_suppressions,
             "requires_real_v10_runtime_test":True,
             "requires_mail_network_isolation_and_smtp_rollback":True,
             "live_cutover_authorized":False,
         }
     except (
         V10StrictEightStoreDenied,V10StrictFourStoreDenied,
-        FrozenOperationalStateDenied,
+        FrozenOperationalStateDenied,V10OriginalSMTPReplayDenied,
     ) as exc:
         raise V10StrictNineServiceDenied(
             "original v9 unsubscribed/blocked recipient or SMTP attempt ledger not preserved"

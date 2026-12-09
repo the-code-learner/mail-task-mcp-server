@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -257,6 +257,52 @@ def main():
              "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
              "real_rust_wasmtime_self_test":True,
              "nonroot":True,"python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-smtp-replay"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,"strict nonroot original SMTP replay CI UID required")
+        suite=unittest.TestSuite()
+        loader=unittest.TestLoader()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_original_smtp_replay_fence.OriginalV9DualSMTPReplayFenceTests"
+        ))
+        for method in (
+            "test_exact_pinned_ninth_service_original_suppression_history_and_all_eight_stores",
+            "test_unified_cli_requires_ninth_service_and_implies_every_prior_store",
+            "test_original_pending_smtp_sent_attempt_cannot_be_requeued_after_repin",
+            "test_original_pending_smtp_submitted_attempt_is_uncertain_not_requeued",
+            "test_original_pending_mail_new_unsubscribe_blocks_strict_migration",
+            "test_strict_original_cross_ledger_proof_never_exports_recipient_data",
+        ):
+            suite.addTests(loader.loadTestsFromName(
+                "test_v10_manifest_pinned_nine_service_preflight."
+                "FullyPinnedOriginalNineServiceMailPreflightTests."+method
+            ))
+        # Never echo any traceback, account, envelope recipient or staged
+        # source path. A single token-free bounded JSON receipt is enough.
+        sink=StringIO()
+        result=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        _require(
+            result.wasSuccessful() and result.testsRun==26
+            and not result.skipped and not result.expectedFailures,
+            "original SMTP scheduler/reliability replay gate denied or incomplete",
+        )
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-smtp-cross-ledger.v1",
+            "original_git_commit":source,
+            "original_v9_replay_cross_ledger_test_cases":result.testsRun,
+            "original_v9_replay_cross_ledger_skips":len(result.skipped),
+            "actual_original_reliability_store_and_scheduler_tested":True,
+            "source_pinned_v3_original_and_stage_verified":True,
+            "original_pending_smtp_attempt_and_sent_replays_denied":True,
+            "original_later_suppressions_block_pending_smtp":True,
+            "original_live_smtp_imap_calls":0,
+            "old_user_volume_mounted":False,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+            "real_rust_wasmtime_self_test":True,
+            "nonroot":True,"python":sys.version.split()[0],
+            "production_ready":False,"live_cutover_authorized":False,
         },sort_keys=True,ensure_ascii=True),flush=True)
         return
     if sys.argv[1:] == ["--ci-watchdog-real-https"]:
