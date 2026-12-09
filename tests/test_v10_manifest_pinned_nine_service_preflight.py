@@ -133,6 +133,15 @@ class FullyPinnedOriginalNineServiceMailPreflightTests(unittest.TestCase):
         self.assertEqual(report["original_already_sent_smtp_attempts"],1)
         self.assertEqual(report["original_inbound_conversation_history_events"],1)
         self.assertEqual(len(report["original_reliability_semantic_sha256"]),64)
+        self.assertTrue(report["strict_original_smtp_replay_fence_source_pinned"])
+        self.assertEqual(report["original_pending_smtp_replay_safe_jobs"],1)
+        self.assertGreaterEqual(
+            report["original_pending_smtp_replay_safe_recipient_bindings"],1,
+        )
+        self.assertEqual(
+            report["original_smtp_delivery_attempt_rows_cross_checked"],1,
+        )
+        self.assertEqual(len(report["original_smtp_replay_fence_evidence_sha256"]),64)
         self.assertFalse(report["live_cutover_authorized"])
         self.assertEqual(report,self.verify())
         self.assertNotIn("unsubscribed.person@example.test",repr(report))
@@ -153,12 +162,21 @@ class FullyPinnedOriginalNineServiceMailPreflightTests(unittest.TestCase):
         self.assertEqual(result["strict_nine_service_suppression_history_events"],3)
         self.assertEqual(result["strict_nine_service_already_sent_smtp_attempts"],1)
         self.assertEqual(len(result["strict_nine_service_original_reliability_sha256"]),64)
+        self.assertTrue(result["strict_original_smtp_replay_fence_source_pinned"])
+        self.assertFalse(
+            result["requires_strict_smtp_replay_reconciliation_or_legacy_adapter"]
+        )
+        self.assertEqual(result["original_pending_smtp_replay_safe_jobs"],1)
         self.assertFalse(result["live_cutover_authorized"])
 
     def test_plain_eight_store_does_not_claim_verified_recipient_suppression(self):
         report=self.upgrade(strict_eight_store=True)
         self.assertTrue(report["strict_eight_store_source_pinned"])
         self.assertFalse(report["strict_nine_service_source_pinned"])
+        self.assertFalse(report["strict_original_smtp_replay_fence_source_pinned"])
+        self.assertTrue(
+            report["requires_strict_smtp_replay_reconciliation_or_legacy_adapter"]
+        )
         self.assertTrue(report["requires_strict_nine_service_or_versioned_legacy_adapter"])
         self.assertEqual(report["strict_nine_service_active_suppressions"],0)
         self.assertEqual(report["strict_nine_service_already_sent_smtp_attempts"],0)
@@ -192,6 +210,73 @@ class FullyPinnedOriginalNineServiceMailPreflightTests(unittest.TestCase):
             str(self.root),
         ):
             self.assertNotIn(secret,output.getvalue())
+
+    def _original_pending_scheduler_job(self):
+        with closing(sqlite3.connect(self.data/"scheduler.db")) as db:
+            row=db.execute(
+                "SELECT id,payload_json FROM jobs "
+                "WHERE action_type='scheduled_email_send' AND status='scheduled'"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        return row[0],json.loads(row[1])
+
+    def test_original_pending_smtp_sent_attempt_cannot_be_requeued_after_repin(self):
+        # Both independent ORIGINAL services are semantically healthy and
+        # exact backup/target byte parity passes. ONLY the cross-ledger
+        # reconciliation can spot that scheduled has in fact been sent.
+        job,_=self._original_pending_scheduler_job()
+        self.reliability.record_attempt(
+            operation_id="original-scheduled-smtp-handoff",
+            delivery_id=self.delivery_id,
+            account_id=self.account_id,recipient=self.recipient,
+            attempt_number=1,state="sent",message_id="<original-cross@example.test>",
+            idempotency_key="scheduled-"+job,
+        )
+        self.repin("scheduled-already-sent-replay-source")
+        with self.assertRaises(V10StrictNineServiceDenied):
+            self.verify()
+        with self.assertRaises(V10StrictNineServiceDenied):
+            self.upgrade(strict_nine_service=True)
+
+    def test_original_pending_smtp_submitted_attempt_is_uncertain_not_requeued(self):
+        job,_=self._original_pending_scheduler_job()
+        self.reliability.record_attempt(
+            operation_id="original-smtp-in-flight",
+            delivery_id=self.delivery_id,
+            account_id=self.account_id,recipient=self.recipient,
+            attempt_number=1,state="submitted",message_id="",
+            idempotency_key="scheduled-"+job,
+        )
+        self.repin("scheduled-in-flight-replay-source")
+        with self.assertRaises(V10StrictNineServiceDenied):
+            self.verify()
+
+    def test_original_pending_mail_new_unsubscribe_blocks_strict_migration(self):
+        _,payload=self._original_pending_scheduler_job()
+        recipient=payload["message"]["to"][0]
+        self.reliability.suppress(
+            recipient,reason="unsubscribe",source="original-user-late-unsubscribe",
+        )
+        self.repin("scheduled-recipient-unsubscribed-source")
+        with self.assertRaises(V10StrictNineServiceDenied):
+            self.verify()
+        with self.assertRaises(V10StrictNineServiceDenied):
+            self.upgrade(strict_nine_service=True)
+
+    def test_strict_original_cross_ledger_proof_never_exports_recipient_data(self):
+        receipt=self.verify()
+        response=self.upgrade(strict_nine_service=True)
+        for record in (repr(receipt),repr(response)):
+            for secret in (
+                "unsubscribed.person@example.test",
+                "manual.person@example.test",
+                "original-committed-smtp-delivery",
+                "receiver@example.test",
+                "Private original v9 contact note",
+            ):
+                self.assertNotIn(secret,record)
+        self.assertFalse(receipt["live_cutover_authorized"])
+        self.assertFalse(response["live_cutover_authorized"])
 
     def test_reopened_original_v9_reliability_preserves_exclusion_after_restore(self):
         restored=self.root/"reopened-staged-reliability"

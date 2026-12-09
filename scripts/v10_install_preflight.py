@@ -177,6 +177,23 @@ def preflight_upgrade(
         "strict_nine_service_source_pinned":bool(
             strict_report and strict_report.get("strict_nine_service_source_pinned")
         ),
+        # Directly require original scheduled-job / SMTP attempt /
+        # recipient suppression reconciliation whenever the fully pinned
+        # original ReliabilityStore service is opted into the strict upgrade.
+        "strict_original_smtp_replay_fence_source_pinned":bool(
+            strict_report
+            and strict_report.get("strict_original_smtp_replay_fence_source_pinned")
+        ),
+        "original_pending_smtp_replay_safe_jobs":(
+            strict_report["original_pending_smtp_replay_safe_jobs"]
+            if strict_nine_service or strict_original_db_secret_inventory else 0
+        ),
+        "original_pending_smtp_replay_safe_recipient_bindings":(
+            strict_report["original_pending_smtp_replay_safe_recipient_bindings"]
+            if strict_nine_service or strict_original_db_secret_inventory else 0
+        ),
+        "requires_strict_smtp_replay_reconciliation_or_legacy_adapter":
+            not bool(strict_nine_service or strict_original_db_secret_inventory),
         "strict_original_db_secret_inventory_source_pinned":bool(
             strict_report
             and strict_report.get("strict_original_db_secret_inventory_source_pinned")
