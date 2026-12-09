@@ -58,7 +58,12 @@ from test_v10_signed_external_wasm_installer import (
 )
 
 
-def configure_bounded_provider(stack,*,generation:int,synthetic:bool):
+def configure_bounded_provider(stack,*,generation:int,synthetic:bool,host_caller=None):
+    # The original 125 cases use default A. A new source-verified JWT Core
+    # acceptance may explicitly bind an authenticated distinct principal.
+    approved_caller=A if host_caller is None else host_caller
+    if not isinstance(approved_caller,TrustedCaller) or approved_caller.tenant_id!="tenant-a":
+        raise TypeError("explicit verified tenant-a Core WIT caller required")
     stack.generation=generation
     for name in ("read_engagement","read_priority"):
         stack.services.retire_by_host("contacts",name)
@@ -105,9 +110,9 @@ def configure_bounded_provider(stack,*,generation:int,synthetic:bool):
         runner_generation=generation,
         host_session_for=lambda caller:stack.session,
         actor_may_read=lambda caller,resource,slot:
-            caller==A and resource=="contact_1" and slot in (0,1),
+            caller==approved_caller and resource=="contact_1" and slot in (0,1),
         actor_may_dispatch=lambda caller,entry,surface,resource:
-            caller==A and resource=="contact_1",
+            caller==approved_caller and resource=="contact_1",
         catalog=stack.catalog,
         provider_definition=stack.provider_definition,
     )
