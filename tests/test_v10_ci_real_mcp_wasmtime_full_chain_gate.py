@@ -14,6 +14,7 @@ _SOURCE=(_ROOT/"ci/v10_container_actual_mcp_signed_wasmtime_probe.py").read_text
 _BOOT=(_ROOT/"ci/v10_container_boot_probe.py").read_text()
 _DOCKER=(_ROOT/"ci/v10-python-runtime-candidate.Dockerfile").read_text()
 _WORKFLOW=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
+_BRIDGE=(_ROOT/"src/postmaster/core_mcp_signed_catalog_sdk_v10.py").read_text()
 _FOUR=(_ROOT/"tests/test_v10_core_reviewed_wit_dispatch.py").read_text()
 _THREE=(_ROOT/"tests/test_v10_signed_bounded_wit.py").read_text()
 
@@ -78,6 +79,10 @@ class ActualOriginalMCPToWasmtimeV10CIAdmission(unittest.TestCase):
         ):
             self.assertIn(needle,_FOUR)
         self.assertIn("host_caller=None",_FOUR)
+        self.assertIn(")->dict[str,Any]:",_BRIDGE)
+        self.assertIn('set(result)!={"contact_id","score","contact_revision",',_BRIDGE)
+        self.assertIn('"signed_contract_sha256","plugin_generation","note"}',_BRIDGE)
+        self.assertIn("original reviewed signed WIT result schema unavailable",_BRIDGE)
         self.assertIn("host_caller=None",_THREE)
 
     def test_positive_original_verified_guest_score_and_no_secrets(self):
