@@ -29,6 +29,19 @@ or accidentally malformed guest output can no longer be surfaced as an
 arbitrary SDK response. The original verified signed guest output remains
 identical; only its SDK serialization and result schema hardening change.
 
+### MCP SDK lifespan correctness
+
+A second real integration iteration established another important SDK
+contract: `StreamableHTTPSessionManager.run()` is **single-use per instance**.
+The first signed guest completed successfully, but repeatedly restarting
+the same MCP server's lifespan between sequential client requests raised
+`RuntimeError` before testing revocation. The integrated acceptance now
+starts the original Starlette + MCP session manager **once in asyncSetUp**,
+uses the same live server for discovery → invocation → authorization
+changes → revocation, then closes it through async cleanup before stopping
+the original nonroot Rust Runner. This matches the long-lived Core lifecycle
+and avoids artificially resetting MCP session state between operations.
+
 Six original `unittest.IsolatedAsyncioTestCase` cases require:
 
 1. Genuine signed SDK `tools/call postmaster_tool_search` and `postmaster_tool_describe` discover exact current signed package digest, 5 required capabilities, never the selected confidential resource values.
