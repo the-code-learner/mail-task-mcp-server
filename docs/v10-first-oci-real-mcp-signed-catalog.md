@@ -33,6 +33,22 @@ existing Core FileStore tool:
 | `postmaster_tool_describe` | Describe the exact Core-verified schema/digest, risk and dependencies of one currently authorized plugin export. |
 | `postmaster_tool_invoke` | Dispatch through the original review- and permission-aware WIT `ToolCatalog`; **never** grant capabilities, auto-install packages or pass untrusted actor/resource-owner headers to a plugin. |
 
+**Independent JSON hardening discovered in the real SDK:** the first full
+source-built CI execution revealed that MCP SDK v2.3.0 can silently discard
+unknown incoming arguments to a Python tool function. Although the JWT
+identity was never derived from those arguments, an attacker-supplied
+`principal_id`, `tenant_id` or `host_session_id` was accepted with
+HTTP 200 when it should have been rejected. The opt-in signed catalog is
+therefore additionally wrapped by `CoreSignedCatalogSDKArgsGuard`, which
+runs **after the existing signed Core Host/JWT request gate and before MCP
+SDK decoding**. It limits the POST body to 64 KiB / 64 ASGI frames, rejects
+duplicate JSON keys, nonfinite JSON values and noncanonical Content-Length,
+and strictly allowlists argument and required keys for these three catalog
+functions. Unknown identity or plugin-context fields now return a sanitized
+HTTP 403, not silently ignored success. New real MCP SDK tests exercise
+forged identity, duplicate JSON keys and overlarge payloads, and keep the
+strict, one-tool Core mode unmodified.
+
 All three methods use the official SDK-injected per-invocation
 `Context.headers` and re-verify the original Cloudflare RS256 JWT,
 issuer/audience, principal-to-tenant mapping and Core SQLite revocable
