@@ -156,6 +156,7 @@ jobs:
           install -d -m 0700 "$CTX" "$CTX/src" "$CTX/tests" "$CTX/scripts" "$CTX/bin" "$CTX/ci" "$CTX/wheelhouse" "$CTX/plugin-runner/src"
           cp -a src/postmaster "$CTX/src/"
           cp -a tests/. "$CTX/tests/"
+          install -m 0644 plugin-runner/src/main.rs "$CTX/plugin-runner/src/main.rs"
           cp -a scripts/v10_*.py "$CTX/scripts/"
           test -f "$CTX/scripts/v10_install_preflight.py"
           test -f "$CTX/scripts/v10_v9_restore_rehearsal.py"
