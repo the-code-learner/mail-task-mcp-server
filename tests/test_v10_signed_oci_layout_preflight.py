@@ -262,14 +262,19 @@ class SignedOfflineV10OCILayoutTests(unittest.TestCase):
 
     def test_actual_runner_binary_changed_after_signing_denied(self):
         target=self.executable_files["runner"]
-        # A pinned 0500 binary is nonwritable; simulate an attacker\n        # replacing the inode in a writable temp parent, not writing\n        # into the original read-only executable.\n        target.unlink()\n        target.write_bytes(b"#!/bin/sh\nexit 79\n")
+        # A pinned 0500 binary is nonwritable; simulate an attacker
+        # replacing the inode in a writable temp parent, not writing
+        # into the original read-only executable.
+        target.unlink()
+        target.write_bytes(b"#!/bin/sh\nexit 79\n")
         target.chmod(0o500)
         with self.assertRaises(V10SignedOCILayoutDenied):
             self.verify()
 
     def test_actual_native_launcher_binary_changed_after_signing_denied(self):
         target=self.executable_files["launcher"]
-        target.unlink()\n        target.write_bytes(b"#!/bin/sh\nexit 80\n")
+        target.unlink()
+        target.write_bytes(b"#!/bin/sh\nexit 80\n")
         target.chmod(0o500)
         with self.assertRaises(V10SignedOCILayoutDenied):
             self.verify()
