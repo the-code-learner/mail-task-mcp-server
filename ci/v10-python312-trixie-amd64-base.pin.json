@@ -1,0 +1,21 @@
+{
+  "kind": "postmaster.v10.preproduction.python-base-linux-amd64.v1",
+  "registry": "docker.io",
+  "name": "library/python",
+  "origin": "docker.io/library/python:3.12-slim-trixie",
+  "pinned_image": "docker.io/library/python@sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217",
+  "image_manifest_sha256": "4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217",
+  "upstream_multiarch_index_sha256": "5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+  "platform": "linux/amd64",
+  "python_version": "3.12.16",
+  "distribution": "debian",
+  "codename": "trixie",
+  "docker_library_source_revision": "3d7e95597e56a415d9e4abc0f15877e005d2cb2e",
+  "upstream_debian_base_digest_annotation": "ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d",
+  "source": "GitHub Actions immutable registry inspection on 2026-12-09; PR #330 preproduction only",
+  "base_image_digest_pinned": true,
+  "upstream_signing_and_slsa_verified": false,
+  "runtime_dependencies_fully_verified": false,
+  "production_ready": false,
+  "live_cutover_authorized": false
+}

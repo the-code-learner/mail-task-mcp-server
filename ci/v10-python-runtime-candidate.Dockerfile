@@ -1,0 +1,47 @@
+# v10 PREPRODUCTION CI-ONLY Python/Wasmtime container
+# Never deploy or publish this image. Builder must pass original reviewed sha256
+# manifest under BASE_REF and build --network=none with exact locked wheels.
+ARG BASE_REF
+FROM ${BASE_REF} AS wheel_install
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_INDEX=1 \
+    PIP_NO_CACHE_DIR=1
+COPY python-lock.txt /opt/v10/requirements.lock
+COPY wheelhouse/ /opt/v10/wheelhouse/
+RUN --network=none python -m venv --copies /opt/venv \
+    && /opt/venv/bin/python -m pip install \
+       --no-index --no-deps --require-hashes --only-binary=:all: \
+       --find-links=/opt/v10/wheelhouse \
+       -r /opt/v10/requirements.lock \
+    && /opt/venv/bin/python -m pip check
+
+FROM ${BASE_REF} AS candidate
+LABEL org.opencontainers.image.title="Postmaster v10 disposable offline CI candidate" \
+      com.postmaster.runtime.status="PREPRODUCTION-NOT-DEPLOYABLE" \
+      com.postmaster.runtime.cutover="DENIED" \
+      com.postmaster.runtime.network="DISABLED-IN-CI" \
+      com.postmaster.runtime.migration="NOT-PERFORMED"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_INDEX=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/opt/postmaster/src:/opt/postmaster/tests \
+    POSTMASTER_V10_RUNNER_BIN=/opt/postmaster/bin/postmaster-plugin-runner \
+    HOME=/tmp \
+    PATH=/opt/venv/bin:/usr/local/bin:/usr/bin:/bin
+COPY --from=wheel_install /opt/venv /opt/venv
+COPY --chown=65532:65532 src/postmaster/ /opt/postmaster/src/postmaster/
+COPY --chown=65532:65532 tests/ /opt/postmaster/tests/
+COPY --chown=65532:65532 --chmod=0500 bin/postmaster-plugin-runner /opt/postmaster/bin/postmaster-plugin-runner
+COPY --chown=65532:65532 --chmod=0500 bin/postmaster-v10-linux-fence /opt/postmaster/bin/postmaster-v10-linux-fence
+COPY --chown=65532:65532 ci/v10_container_boot_probe.py /opt/postmaster/ci/v10_container_boot_probe.py
+COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock
+COPY --chown=65532:65532 SOURCE_COMMIT /opt/postmaster/ci/SOURCE_COMMIT
+
+WORKDIR /opt/postmaster
+USER 65532:65532
+# No network ports exposed. Without explicit developer opt-in entrypoint
+# refuses start; this candidate is NOT a production service or installer.
+ENTRYPOINT ["/opt/venv/bin/python","/opt/postmaster/ci/v10_container_boot_probe.py"]

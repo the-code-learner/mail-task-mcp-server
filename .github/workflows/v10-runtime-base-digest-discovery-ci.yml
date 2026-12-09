@@ -1,0 +1,22 @@
+name: v10 runtime Python glibc base digest discovery (developer-only, no deployment)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-runtime-base-digest-discovery-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  untrusted-registry-identifier-discovery-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Resolve registry tag to digest for independent immutable source review, never publish or run
+        run: |
+          set -euo pipefail
+          echo 'DISCOVERY ONLY: not an independently authenticated image or release. No Docker run.'
+          docker buildx version
+          docker buildx imagetools inspect docker.io/library/python:3.12-slim-trixie

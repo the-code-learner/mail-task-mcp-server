@@ -1,0 +1,204 @@
+name: v10 pinned CPython offline OCI genuine Core/Wasmtime first CI boot (draft only)
+
+on:
+  pull_request:
+    paths:
+      - 'ci/v10-python312-trixie-amd64-base.pin.json'
+      - 'ci/v10-python-runtime-candidate.Dockerfile'
+      - 'ci/v10_container_boot_probe.py'
+      - 'scripts/v10_ci_python_base_pin.py'
+      - 'tests/test_v10_ci_python_base_pin.py'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'docs/v10-first-isolated-python-rust-oci-runtime.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-immutable-container-boot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  original-base-release-refusal:
+    name: 11 immutable Python OCI source pin, offline nonroot and no-production checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate canonical reviewed Python 3.12.16 source manifest digest
+        run: |
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py tests/test_v10_ci_python_base_pin.py
+          python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
+
+  build-and-run-only-in-disposable-gha:
+    needs: original-base-release-refusal
+    name: Actual original Wasmtime+Core Python 66-wheels offline image, nonroot network=none first boot
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C debuginfo=0'
+      DOCKER_BUILDKIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Review immutable amd64 Python rootfs pin; never use a mutable tag for build or run
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          from v10_ci_python_base_pin import audit_original_python_base_pin
+          result=audit_original_python_base_pin(
+              Path('ci/v10-python312-trixie-amd64-base.pin.json').read_bytes(),
+              explicit_development_opt_in=True)
+          assert result['base_digest_pinned'] is True
+          assert result['production_ready'] is False
+          print('Pinned reviewed base:',result['original_python_base_image'])
+          PY
+          V10_BASE_REF="$(python - <<'PY'
+          import json
+          print(json.load(open('ci/v10-python312-trixie-amd64-base.pin.json'))['pinned_image'])
+          PY
+          )"
+          case "$V10_BASE_REF" in
+            docker.io/library/python@sha256:*) ;;
+            *) echo 'Unreviewed mutable base image' >&2; exit 1 ;;
+          esac
+          echo "V10_BASE_REF=$V10_BASE_REF" >> "$GITHUB_ENV"
+          docker pull --platform=linux/amd64 "$V10_BASE_REF"
+          test "$(docker image inspect "$V10_BASE_REF" --format '{{.Os}}/{{.Architecture}}')" = 'linux/amd64'
+          docker image inspect "$V10_BASE_REF" --format '{{.Id}} {{.RepoDigests}}'
+      - name: Build original Wasmtime Component Model Runner from source pinned 128-crate Cargo.lock
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path plugin-runner/Cargo.toml
+          test -x plugin-runner/target/debug/postmaster-plugin-runner
+          install -m 0700 plugin-runner/target/debug/postmaster-plugin-runner /tmp/v10-real-wasmtime-runtime
+          strip --strip-unneeded /tmp/v10-real-wasmtime-runtime
+          chmod 0500 /tmp/v10-real-wasmtime-runtime
+      - name: Compile real original C seccomp-BPF plus Landlock syscall gate (not activated by synthetic Core)
+        run: |
+          set -euo pipefail
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 \
+            -o /tmp/v10-real-kernel-launcher ci/v10-core-no-network-launcher.c
+          chmod 0500 /tmp/v10-real-kernel-launcher
+          file /tmp/v10-real-wasmtime-runtime /tmp/v10-real-kernel-launcher
+          sha256sum /tmp/v10-real-wasmtime-runtime /tmp/v10-real-kernel-launcher
+      - name: Download all 66 ORIGINAL SHA256-pinned Linux cp312 wheels on CI host
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 -p /tmp/v10-ci-original-locked-wheels
+          python -m pip download --no-deps --require-hashes --only-binary=:all: \
+            --no-cache-dir --disable-pip-version-check --quiet \
+            -d /tmp/v10-ci-original-locked-wheels \
+            -r ci/v10-python-linux-cp312.lock
+          test "$(find /tmp/v10-ci-original-locked-wheels -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 66
+      - name: Independently reverify every original Git-locked wheel byte and build minimal disposable Docker context
+        run: |
+          set -euo pipefail
+          # Original wheel auditor requires packaging; install ONLY its original
+          # SHA-pinned ZIP from the already downloaded offline Git wheel lock.
+          grep '^packaging==' ci/v10-python-linux-cp312.lock > /tmp/v10-original-auditor-packaging.lock
+          python -m pip install --no-index --no-deps --require-hashes --only-binary=:all:             --find-links=/tmp/v10-ci-original-locked-wheels -r /tmp/v10-original-auditor-packaging.lock
+          python - <<'PY'
+          from pathlib import Path
+          from v10_python_wheel_lock_preflight import audit_actual_offline_wheelhouse
+          r=audit_actual_offline_wheelhouse(
+              wheelhouse=Path('/tmp/v10-ci-original-locked-wheels'),
+              original_requirements_bytes=Path('requirements.txt').read_bytes(),
+              original_lock_bytes=Path('ci/v10-python-linux-cp312.lock').read_bytes(),
+              explicit_development_opt_in=True)
+          assert r['locked_package_count']==66 and r['actual_wheel_bytes_sha256_verified'] is True
+          print('ALL 66 original wheel ZIP SHA256 independently validated')
+          PY
+          CTX=/tmp/v10-ci-offline-candidate-context
+          install -d -m 0700 "$CTX" "$CTX/src" "$CTX/tests" "$CTX/bin" "$CTX/ci" "$CTX/wheelhouse"
+          cp -a src/postmaster "$CTX/src/"
+          cp -a tests/. "$CTX/tests/"
+          cp -a /tmp/v10-ci-original-locked-wheels/. "$CTX/wheelhouse/"
+          install -m 0500 /tmp/v10-real-wasmtime-runtime "$CTX/bin/postmaster-plugin-runner"
+          install -m 0500 /tmp/v10-real-kernel-launcher "$CTX/bin/postmaster-v10-linux-fence"
+          install -m 0644 ci/v10_container_boot_probe.py "$CTX/ci/v10_container_boot_probe.py"
+          install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
+          git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
+          test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
+          if find "$CTX" -type l | grep -q .; then
+            echo 'Unexpected symlink in strictly staged OCI developer context' >&2
+            exit 1
+          fi
+          echo 'Only original Git Core/tests + two compiled originals + 66 locked wheels; no customer volumes or secrets'
+      - name: Build CPython 3.12 original Git Core + Wasmtime candidate with ZERO Docker build RUN network access
+        run: |
+          set -euo pipefail
+          docker build --network=none --pull=false --platform=linux/amd64 \
+            --build-arg "BASE_REF=$V10_BASE_REF" \
+            -f ci/v10-python-runtime-candidate.Dockerfile \
+            -t postmaster-v10-local-ci-only:smoke \
+            /tmp/v10-ci-offline-candidate-context
+          test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{.Config.User}}')" = '65532:65532'
+          test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
+      - name: Deny implicit startup when explicit developer opt-in is missing
+        run: |
+          set +e
+          docker run --rm --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true --pids-limit=128 \
+            postmaster-v10-local-ci-only:smoke --ci-synthetic-smoke
+          code=$?
+          set -e
+          test "$code" -eq 71
+      - name: ACTUALLY BOOT real original Core ASGI, MCP SDK, FileStore and Wasmtime Rust WIT+UDS in read-only networkless nonroot Linux container
+        run: |
+          set -euo pipefail
+          # Docker's minimal init becomes PID 1 so the actual Python Core
+          # stays a distinct nonroot parent process. Rust's trusted-parent
+          # kernel PID check must remain strict; never weaken it for Docker.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-disposable-ci-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-synthetic-smoke)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          docker start -a "$cid" || true
+          status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          test "$status" -eq 0
+          echo 'CI-only original Core & Wasmtime first OCI boot succeeded (not a daemon, not v9 migration or production)'
+      - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          src=Path('ci/v10_container_boot_probe.py').read_text()
+          docker=Path('ci/v10-python-runtime-candidate.Dockerfile').read_text()
+          for value in ('"full_v10_daemon_operational":False',
+                        '"v9_migration_tested":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in src,value
+          for forbidden in ('gh release create','docker push ','docker login ',
+                            'postmaster-mcp.yml','/data/','smtplib.SMTP('):
+              assert forbidden not in docker,forbidden
+          print('No image registry release, no v9 modification, no source-unsupported production claim')
+          PY
