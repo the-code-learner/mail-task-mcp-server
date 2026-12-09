@@ -41,6 +41,7 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
             "real_kernel_no_new_privileges":True,
             "actual_ipv4_ipv6_socket_syscalls_denied":True,
             "actual_unix_socketpair_for_asyncio_allowed":True,
+            "actual_unix_datagram_socket_denied":True,
             "actual_arbitrary_unix_connect_bind_denied":True,
             "actual_landlock_outside_private_tmpfs_write_denied":True,
             "actual_landlock_inside_private_tmpfs_write_allowed":True,
@@ -56,6 +57,7 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
             "real_kernel_no_new_privileges",
             "actual_ipv4_ipv6_socket_syscalls_denied",
             "actual_unix_socketpair_for_asyncio_allowed",
+            "actual_unix_datagram_socket_denied",
             "actual_arbitrary_unix_connect_bind_denied",
             "actual_landlock_outside_private_tmpfs_write_denied",
             "actual_landlock_inside_private_tmpfs_write_allowed",
@@ -128,6 +130,9 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
             "CHECK_UNIX_SOCKET(__NR_socket)",
             "CHECK_UNIX_SOCKET(__NR_socketpair)",
             "offsetof(struct seccomp_data,args[0])",
+            "offsetof(struct seccomp_data,args[1])",
+            "BPF_ALU|BPF_AND|BPF_K, SOCK_TYPE_MASK",
+            "BPF_JEQ|BPF_K, SOCK_STREAM",
             "BPF_JEQ|BPF_K, AF_UNIX",
             "SECCOMP_RET_ERRNO|(EPERM",
             "SECCOMP_RET_KILL_PROCESS",
@@ -200,6 +205,7 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
     def test_child_checks_real_kernel_ipv4_ipv6_and_local_stdio(self):
         for text in (
             "socket.AF_INET,socket.AF_INET6",
+            "socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)",
             "with socket.socketpair()",
             'getattr(local,action)',
             '"connect","bind"',
