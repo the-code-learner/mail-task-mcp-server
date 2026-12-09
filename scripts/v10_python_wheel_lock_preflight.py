@@ -266,8 +266,13 @@ def _resolve_wheelhouse(
                 or name not in records
                 or Version(records[name][0]) not in dep.specifier
             ):
+                # Only canonical PUBLIC dependency identifiers are
+                # surfaced: no source paths, metadata bytes, credentials.
                 raise V10PythonWheelDenied(
-                    "missing/invalid actual required transitive Python wheel"
+                    "unresolved required Python wheel "+
+                    parent+"->"+name+
+                    " (present="+str(name in records)+
+                    ", requested_extras="+str(bool(dep.extras))+")"
                 )
     return records,edges
 
