@@ -17,7 +17,7 @@ import sys
 import unittest
 
 _CLASS="test_v10_core_signed_catalog_real_sdk.OriginalSignedProgressiveSDKHTTPTests"
-_EXPECTED_CASES=10
+_EXPECTED_CASES=12
 _MODE="--ci-signed-catalog-mcp-sdk"
 
 
