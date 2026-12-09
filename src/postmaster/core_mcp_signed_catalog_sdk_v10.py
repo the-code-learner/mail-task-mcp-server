@@ -299,7 +299,7 @@ class CoreSignedCatalogSDKArgsGuard:
             ]
             if len(sizes)>1 or (sizes and (
                 type(sizes[0]) is not bytes
-                or not sizes[0].isascii() or not sizes[0].isdecimal()
+                or not sizes[0].isascii() or not sizes[0].isdigit()
                 or str(total).encode("ascii")!=sizes[0]
             )):
                 raise CoreSignedMcpSDKDenied("noncanonical MCP HTTP request length")
