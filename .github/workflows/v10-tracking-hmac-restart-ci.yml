@@ -40,7 +40,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           s=Path('src/postmaster/core_v10_tracking_hmac_restart_v10.py').read_text()
-          for p in ('raw.strip()','original_key_bytes.strip()','O_EXCL','O_NOFOLLOW','0o600','original_binary_bytes_preserved','production_ready: bool = False'):
+          for p in ('proposed.strip()','original_key_bytes.strip()','O_EXCL','O_NOFOLLOW','0o600','original_binary_bytes_preserved','production_ready: bool = False'):
               assert p in s,p
           for name in ('src/postmaster/email_analytics.py','src/postmaster/mail_bridge.py','src/postmaster/mail_v950.py'):
               assert 'core_v10_tracking_hmac_restart_v10' not in Path(name).read_text()
