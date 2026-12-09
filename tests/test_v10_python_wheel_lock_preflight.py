@@ -52,7 +52,7 @@ class PythonOriginalWheelLockTests(unittest.TestCase):
             self.write_wheel(name,version,deps)
         self.lock=self.generate()
 
-    def write_wheel(self,name,version,deps=(),*,tags="py3-none-any",metadata_name=None):
+    def write_wheel(self,name,version,deps=(),*,tags="py3-none-any",metadata_name=None,provides=()):
         filename=f"{name.replace('-','_')}-{version}-{tags}.whl"
         path=self.wheels/filename
         metadata=(
@@ -61,6 +61,7 @@ class PythonOriginalWheelLockTests(unittest.TestCase):
             +"Version: "+version+"\n"
             +"Summary: synthetic original v10 CI-only wheel\n"
             +"".join("Requires-Dist: "+dep+"\n" for dep in deps)
+            +"".join("Provides-Extra: "+extra+"\n" for extra in provides)
             +"\n"
         ).encode()
         with ZipFile(path,"w",compression=ZIP_DEFLATED) as z:
@@ -166,6 +167,45 @@ class PythonOriginalWheelLockTests(unittest.TestCase):
                 "other-1.0.dist-info/METADATA",
                 b"Metadata-Version: 2.3\nName: other\nVersion: 1.0\n",
             )
+        with self.assertRaises(V10PythonWheelDenied):
+            self.generate()
+
+    def test_real_mcp_pyjwt_crypto_optional_extra_follows_activated_transitive_wheels(self):
+        # Actual MCP dependency can require pyjwt[crypto]. Its extra
+        # activates Requires-Dist cryptography; validate the real
+        # Provides-Extra declaration and all resulting wheel names/SHA.
+        next(self.wheels.glob("mcp*.whl")).unlink()
+        self.write_wheel("mcp","2.0.0",["urllib3>=2","pyjwt[crypto]>=2.0"])
+        self.write_wheel(
+            "pyjwt","2.10.0",
+            ["cryptography>=45; extra == 'crypto'"],
+            provides=["crypto"],
+        )
+        locked=self.generate()
+        result=audit_actual_offline_wheelhouse(
+            wheelhouse=self.wheels,
+            original_requirements_bytes=self.requirements,
+            original_lock_bytes=locked,
+            explicit_development_opt_in=True,
+        )
+        self.assertEqual(result["locked_package_count"],19)
+        self.assertIn(b"pyjwt==2.10.0 --hash=sha256:",locked)
+
+    def test_requested_pyjwt_extra_without_provides_extra_denied(self):
+        next(self.wheels.glob("mcp*.whl")).unlink()
+        self.write_wheel("mcp","2.0.0",["urllib3>=2","pyjwt[crypto]>=2.0"])
+        self.write_wheel("pyjwt","2.10.0")
+        with self.assertRaises(V10PythonWheelDenied):
+            self.generate()
+
+    def test_requested_extra_with_missing_transitive_wheel_denied(self):
+        next(self.wheels.glob("mcp*.whl")).unlink()
+        self.write_wheel("mcp","2.0.0",["urllib3>=2","pyjwt[crypto]>=2.0"])
+        self.write_wheel(
+            "pyjwt","2.10.0",
+            ["unreviewed-extra>=1; extra == 'crypto'"],
+            provides=["crypto"],
+        )
         with self.assertRaises(V10PythonWheelDenied):
             self.generate()
 
