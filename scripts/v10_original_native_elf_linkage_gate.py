@@ -66,6 +66,9 @@ _REVIEWED_EXTERNAL=frozenset({
     "libc.so.6","libm.so.6","libgcc_s.so.1",
     "libpthread.so.0","libdl.so.2","librt.so.1",
     "libstdc++.so.6","libz.so.1",
+    # Real Rust PIE may explicitly link against the *same* GNU ld.so as
+    # PT_INTERP; only this exact loader SONAME is an allowed exception.
+    "ld-linux-x86-64.so.2",
 })
 _INTERP="/lib64/ld-linux-x86-64.so.2"
 _KIND="postmaster.v10.preproduction.original-native-linkage.v1"
@@ -171,7 +174,7 @@ def _soname(raw,strings_start,strings_size,offset):
         text=raw[start:end].decode("ascii")
     except UnicodeError as exc:
         raise V10NativeLinkageDenied("non-ASCII dynamic library") from exc
-    if not _SONAME.fullmatch(text):
+    if text!="ld-linux-x86-64.so.2" and not _SONAME.fullmatch(text):
         _deny("absolute-path or unsafe ELF dynamic dependency")
     return text
 
