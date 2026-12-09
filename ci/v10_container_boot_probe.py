@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -251,6 +251,28 @@ def main():
             and result["external_network_enabled"] is False
             and result["live_cutover_authorized"] is False,
             "original trusted real HTTPS MCP JWT to Rust Wasmtime guest unproven",
+        )
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,"python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-watchdog-real-https"]:
+        from v10_container_supervised_https_watchdog import (
+            run_original_watchdog_real_https,
+        )
+        result=run_original_watchdog_real_https()
+        _require(
+            result["real_distinct_original_core_processes"]==4
+            and result["real_parent_verified_https_mcp_rechecks"]==12
+            and result["original_watchdog_saw_real_sigkill_and_closed_listener"] is True
+            and result["synthetic_scheduler_corruption_fenced_actual_https_503"] is True
+            and result["real_mail_smtp_imap_calls"]==0
+            and result["production_ready"] is False
+            and result["live_cutover_authorized"] is False,
+            "original supervised real HTTPS Core crash/restart proof unavailable",
         )
         print(json.dumps({**result,
              "original_git_commit":source,
