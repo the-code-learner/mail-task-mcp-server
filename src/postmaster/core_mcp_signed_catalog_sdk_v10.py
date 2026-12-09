@@ -139,7 +139,7 @@ def attach_original_signed_wit_to_sdk_v10(
     async def postmaster_tool_invoke(
         tool_id:str,arguments:dict[str,Any],
         expected_schema_digest:str,ctx:Context,
-    )->Any:
+    )->dict[str,Any]:
         """Invoke reviewed WIT under original actor/owner rights, never self-grant."""
         original=require_current(ctx)
         # Guest and result are independently controlled by original source
@@ -148,6 +148,31 @@ def attach_original_signed_wit_to_sdk_v10(
         result=await catalog.invoke(
             original.caller,tool_id,arguments,expected_schema_digest,
         )
+        # The reviewed four-WIT source adapter produces one bounded,
+        # explicit result schema. MCP SDK v2 emits structuredContent ONLY
+        # for annotated dict-shaped outputs, not the original generic Any.
+        # Reject any unexpected guest output before returning public data.
+        if (
+            type(result) is not dict
+            or set(result)!={"contact_id","score","contact_revision",
+                              "signed_contract_sha256","plugin_generation","note"}
+            or type(result["contact_id"]) is not str
+            or not 1<=len(result["contact_id"])<=80
+            or type(result["score"]) is not int
+            or not 0<=result["score"]<=2_147_483_647
+            or type(result["contact_revision"]) is not int
+            or not 1<=result["contact_revision"]<=2_000_000_000
+            or type(result["plugin_generation"]) is not int
+            or result["plugin_generation"]<1
+            or type(result["signed_contract_sha256"]) is not str
+            or len(result["signed_contract_sha256"])!=64
+            or any(c not in "0123456789abcdef"
+                   for c in result["signed_contract_sha256"])
+            or result["note"]!="Core grants were checked at WIT execution and finalization"
+        ):
+            raise CoreSignedMcpSDKDenied(
+                "original reviewed signed WIT result schema unavailable"
+            )
         # Crucially, a signed JWT/session can be revoked while await runs.
         # Rechecking after the guest completes blocks the stale result.
         recheck_same(ctx,original)
