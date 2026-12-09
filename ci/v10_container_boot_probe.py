@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -141,6 +141,22 @@ def main():
                  and result["original_service_count"]==8
                  and result["isolated_child_processes"]==3,
                  "independent original Linux seccomp/Landlock Core proof failed")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "read_only_rootfs_required":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-signed-plugin-full-chain"]:
+        from v10_container_signed_plugin_full_chain import run_original_signed_plugin_full_chain
+        result=run_original_signed_plugin_full_chain()
+        _require(result["actual_cases_run"]==125
+                 and result["actual_cases_skipped"]==0
+                 and result["real_original_ed25519_signed_wasmtime_wit"] is True,
+                 "unmodified original 125-case signed Wasmtime/Core full chain unproven")
         print(json.dumps({**result,
              "original_git_commit":source,
              "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
