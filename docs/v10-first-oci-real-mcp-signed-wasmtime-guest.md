@@ -36,11 +36,17 @@ contract: `StreamableHTTPSessionManager.run()` is **single-use per instance**.
 The first signed guest completed successfully, but repeatedly restarting
 the same MCP server's lifespan between sequential client requests raised
 `RuntimeError` before testing revocation. The integrated acceptance now
-starts the original Starlette + MCP session manager **once in asyncSetUp**,
-uses the same live server for discovery → invocation → authorization
-changes → revocation, then closes it through async cleanup before stopping
-the original nonroot Rust Runner. This matches the long-lived Core lifecycle
-and avoids artificially resetting MCP session state between operations.
+launches the original Starlette + MCP session manager **once in a dedicated,
+persistent asyncio server task** during asyncSetUp. It uses that same live
+server for discovery → invocation → authorization changes → revocation,
+then signals shutdown and awaits the same server task to exit before
+stopping the original nonroot Rust Runner. This follows the real
+`anyio.CancelScope` rule: enter and exit must occur in the **same task**.
+Python's `unittest.IsolatedAsyncioTestCase` runs async setup, test methods
+and async cleanup in distinct tasks, even on one event loop, so directly
+entering the MCP lifecycle in setup and exiting it in a cleanup would
+otherwise raise a test-only cross-task cancellation-scope error. This matches
+the long-lived Core lifecycle instead of resetting MCP session state.
 
 Six original `unittest.IsolatedAsyncioTestCase` cases require:
 
