@@ -145,12 +145,48 @@ static int bounded_integer_fd(const char *text)
     return (int)parsed;
 }
 
+/* Parse host-pinned, private non-secret directory FDs. Never follow
+ * a runtime or candidate string path. Empty/repeated/broad IDs deny.
+ * At most six directory descriptors are inherited by the C bootstrap. */
+#define MAX_READ_ROOTS 6
+static int parse_private_read_fds(
+    const char *input, int out[MAX_READ_ROOTS], unsigned *count)
+{
+    size_t i = 0, len = 0, start = 0;
+    unsigned n = 0;
+    if (!input || !(len = strlen(input)) || len > 48)
+        return -1;
+    for (i = 0; i <= len; ++i) {
+        if (input[i] == ',' || input[i] == '\0') {
+            char number[16];
+            size_t span = i - start;
+            int parsed = -1;
+            unsigned j;
+            if (span == 0 || span >= sizeof(number) ||
+                n >= MAX_READ_ROOTS) return -1;
+            memcpy(number, input + start, span);
+            number[span] = '\0';
+            parsed = bounded_integer_fd(number);
+            if (parsed < 0) return -1;
+            for (j = 0; j < n; ++j)
+                if (out[j] == parsed) return -1;
+            out[n++] = parsed;
+            start = i + 1;
+        } else if (input[i] < '0' || input[i] > '9') {
+            return -1;
+        }
+    }
+    *count = n;
+    return n ? 0 : -1;
+}
+
 /* Landlock version 3+ is mandatory: older ABIs cannot cover file
  * truncation and cross-directory rename/link REFER. Real Linux syscalls,
  * not libc wrappers, apply the immutable ruleset before candidate exec.
  * The file-descriptor is pinned by the Core host to a private 0700,
  * nonsymlinked disposable workdir. No external path is ever allowed. */
-static int install_private_write_landlock(int workdir_fd)
+static int install_private_write_landlock(
+    int workdir_fd, const int read_roots[MAX_READ_ROOTS], unsigned read_count)
 {
     struct stat metadata;
     const unsigned long long basic =
@@ -167,6 +203,12 @@ static int install_private_write_landlock(int workdir_fd)
         LANDLOCK_ACCESS_FS_REFER |
         LANDLOCK_ACCESS_FS_TRUNCATE;
     unsigned long long handled = basic;
+    unsigned long long granted_private = basic;
+    const unsigned long long runtime_read =
+        LANDLOCK_ACCESS_FS_READ_FILE |
+        LANDLOCK_ACCESS_FS_READ_DIR |
+        LANDLOCK_ACCESS_FS_EXECUTE;
+    unsigned n = 0;
     struct landlock_ruleset_attr rules;
     struct landlock_path_beneath_attr beneath;
     int abi = -1;
@@ -175,6 +217,13 @@ static int install_private_write_landlock(int workdir_fd)
 
     if (getuid() == 0 || geteuid() == 0)
         return 132;
+    if (read_count > MAX_READ_ROOTS)
+        return 141;
+    if (read_count) {
+        handled |= runtime_read;
+        granted_private |= LANDLOCK_ACCESS_FS_READ_FILE |
+                           LANDLOCK_ACCESS_FS_READ_DIR;
+    }
     if (fstat(workdir_fd, &metadata) != 0 ||
         !S_ISDIR(metadata.st_mode) ||
         metadata.st_uid != geteuid() ||
@@ -195,13 +244,34 @@ static int install_private_write_landlock(int workdir_fd)
     if (policy_fd < 0)
         return 135;
     memset(&beneath, 0, sizeof(beneath));
-    beneath.allowed_access = handled;
+    beneath.allowed_access = granted_private;
     beneath.parent_fd = workdir_fd;
     rc = (int)syscall(__NR_landlock_add_rule, policy_fd,
                       LANDLOCK_RULE_PATH_BENEATH, &beneath, 0);
     if (rc != 0) {
         close(policy_fd);
         return 136;
+    }
+    /* Explicit source/runtime read roots only. Never grant writes,
+     * removal, directory creation, REFER or TRUNCATE under system paths.
+     * The original writable workspace does NOT receive EXECUTE here. */
+    for (n = 0; n < read_count; ++n) {
+        struct stat rootmeta;
+        if (read_roots[n] == workdir_fd ||
+            fstat(read_roots[n], &rootmeta) != 0 ||
+            !S_ISDIR(rootmeta.st_mode) ||
+            (rootmeta.st_mode & 0022) != 0) {
+            close(policy_fd);
+            return 142;
+        }
+        memset(&beneath, 0, sizeof(beneath));
+        beneath.allowed_access = runtime_read;
+        beneath.parent_fd = read_roots[n];
+        if (syscall(__NR_landlock_add_rule, policy_fd,
+                    LANDLOCK_RULE_PATH_BENEATH, &beneath, 0) != 0) {
+            close(policy_fd);
+            return 143;
+        }
     }
     rc = (int)syscall(__NR_landlock_restrict_self, policy_fd, 0);
     close(policy_fd);
@@ -223,6 +293,10 @@ int main(int argc, char **argv)
     const char *prepared = getenv("POSTMASTER_V10_CGROUP_PREPARED_FD");
     const char *release = getenv("POSTMASTER_V10_CGROUP_RELEASE_FD");
     const char *writable = getenv("POSTMASTER_V10_WRITABLE_ROOT_FD");
+    const char *readroots = getenv("POSTMASTER_V10_READ_ROOT_FDS");
+    int runtime_read_fds[MAX_READ_ROOTS] = {0};
+    unsigned runtime_read_count = 0;
+    unsigned n = 0;
     int target_fd = -1;
     int ready_fd = -1;
     int prepared_fd = -1;
@@ -244,6 +318,19 @@ int main(int argc, char **argv)
         if (writable_fd < 0 || writable_fd == target_fd ||
             writable_fd == ready_fd) return 138;
     }
+    if (readroots != NULL) {
+        if (writable_fd < 0 ||
+            parse_private_read_fds(readroots, runtime_read_fds,
+                                   &runtime_read_count) != 0)
+            return 144;
+        for (n = 0; n < runtime_read_count; ++n) {
+            if (runtime_read_fds[n] == writable_fd ||
+                runtime_read_fds[n] == target_fd ||
+                runtime_read_fds[n] == ready_fd ||
+                fcntl(runtime_read_fds[n], F_GETFD) < 0)
+                return 145;
+        }
+    }
     if ((prepared != NULL) != (release != NULL)) return 120;
     if (prepared != NULL) {
         prepared_fd = bounded_integer_fd(prepared);
@@ -258,6 +345,10 @@ int main(int argc, char **argv)
     if (ready_fd == target_fd) return 113;
     if (fcntl(target_fd, F_GETFD) < 0 || fcntl(ready_fd, F_GETFD) < 0)
         return 114;
+    for (n = 0; n < runtime_read_count; ++n) {
+        if (runtime_read_fds[n] == prepared_fd ||
+            runtime_read_fds[n] == release_fd) return 146;
+    }
     if (writable_fd >= 0 && fcntl(writable_fd, F_GETFD) < 0)
         return 139;
     if (prepared_fd >= 0 &&
@@ -273,9 +364,12 @@ int main(int argc, char **argv)
     /* The original nonroot private-root Landlock WRITE fence is installed
      * before seccomp and before any target code. Kernel failure exits. */
     if (writable_fd >= 0) {
-        ll_error = install_private_write_landlock(writable_fd);
+        ll_error = install_private_write_landlock(
+            writable_fd, runtime_read_fds, runtime_read_count);
         if (ll_error != 0) return ll_error;
         if (close(writable_fd) != 0) return 140;
+        for (n = 0; n < runtime_read_count; ++n)
+            if (close(runtime_read_fds[n]) != 0) return 147;
     }
     /* MUST be installed before the target program executes one syscall. */
     if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0)
