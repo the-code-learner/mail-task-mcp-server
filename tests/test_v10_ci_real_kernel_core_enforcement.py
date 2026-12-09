@@ -230,7 +230,9 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
         for text in (
             "socket.AF_INET,socket.AF_INET6",
             "socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)",
-            "with socket.socketpair()",
+            "left,right=socket.socketpair()",
+            "left.close()",
+            "right.close()",
             'getattr(local,action)',
             '"connect","bind"',
             "os.open(str(outside),os.O_WRONLY|os.O_CREAT|os.O_EXCL",
@@ -239,6 +241,10 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
             "actual_landlock_outside_private_tmpfs_write_denied",
             "kernel_fence_attached_to_live_service",
             "_real_kernel_fence_proof()",
+            '_kernel_stage("kernel-confirmed")',
+            '_kernel_stage("original-state-constructed")',
+            '_kernel_stage("core-lifespan-open")',
+            '_kernel_stage("authorized-mcp-passed")',
         ):
             self.assertIn(text,_GUEST)
 
