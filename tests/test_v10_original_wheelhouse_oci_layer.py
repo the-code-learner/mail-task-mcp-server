@@ -61,6 +61,23 @@ class FrozenOriginalWheelOCILayerUnitTests(unittest.TestCase):
                 self.assertEqual(m.mtime,0)
                 self.assertTrue(m.isfile())
 
+    def test_realistic_long_platform_wheel_filename_uses_deterministic_pax(self):
+        # Real CPython-manylinux wheel names may exceed USTAR's 100-byte
+        # component limit. Never shorten the original SHA-pinned filename.
+        filename="package_"+("a"*114)+"-1.0.0-py3-none-any.whl"
+        self.assertGreater(len(filename),100)
+        payload={
+            _WHEEL_PREFIX+filename:b"long original-name wheel bytes",
+            _WHEEL_INVENTORY:self.inventory,
+        }
+        tar=_canonical_layer(payload)
+        self.assertEqual(_unpack_wheels(tar),payload)
+        self.assertEqual(_canonical_layer(_unpack_wheels(tar)),tar)
+        with tarfile.open(fileobj=BytesIO(tar),mode="r:") as archive:
+            members=archive.getmembers()
+            self.assertEqual(len(members),2)
+            self.assertEqual(members[1].name,_WHEEL_PREFIX+filename)
+
     def test_untrusted_zip_slip_filename_refused(self):
         for bad in ("../demo.whl","./foo.whl","X/y.whl","/tmp/demo.whl",
                     "foo.whl/../bar.whl","x.whl\x00","-bad.whl",
