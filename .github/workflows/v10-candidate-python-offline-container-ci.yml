@@ -46,7 +46,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 107 immutable base, original signed catalog MCP SDK JWT, TLS Core, kernel, safe rollback gates
+    name: 108 immutable base, original signed catalog MCP SDK JWT, TLS Core, kernel, safe rollback gates
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -71,7 +71,7 @@ jobs:
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Real Core/Runner 6 + v9 rollback 70 + real signed WIT 125 + persistent OCI + TLS/MCP + 10 JWT catalog SDK
+    name: Real Core/Runner 6 + v9 rollback 70 + real signed WIT 125 + persistent OCI + TLS/MCP + 12 JWT catalog SDK
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -533,7 +533,7 @@ jobs:
           assert row["live_cutover_authorized"] is False
           PY
           echo 'Actual networkless original eight-service TLS/HTTPS Core Starlette/Uvicorn FastMCP verified: real CA+SNI, signed JWT 200, MCP read 200, delete/unsigned/wrong host 403, tamper 503, zero SMTP sends, closed all listeners'
-      - name: EXECUTE exact 10 original real MCP SDK v2 Context.headers signed JWT progressive WIT catalog authorization cases in an independent networkless OCI
+      - name: EXECUTE exact 12 original real MCP SDK v2 Context.headers signed JWT progressive WIT catalog authorization cases in an independent networkless OCI
         run: |
           set -euo pipefail
           # Actual upstream MCP v2 SDK Streamable HTTP, not FakeMCP.
@@ -574,7 +574,7 @@ jobs:
           assert len(lines)==1, "original SDK signed catalog evidence must be one bounded JSON"
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-authenticated-signed-progressive-mcp-sdk.v1"
-          assert row["real_original_mcp_sdk_test_cases"]==10
+          assert row["real_original_mcp_sdk_test_cases"]==12
           assert row["real_original_mcp_sdk_test_skips"]==0
           assert row["real_verified_cloudflare_rs256_jwt_each_mcp_tool_call"] is True
           assert row["original_revoked_access_session_denied"] is True
@@ -585,7 +585,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-          echo 'Real original SDK v2 authenticated progressive 3-tool signed WIT catalog passed ten tests, 0 skips; no unreviewed plugin/permissions, real Rust/WIT suite separately passed'
+          echo 'Real original SDK v2 authenticated progressive 3-tool signed WIT catalog passed twelve tests, 0 skips; no unreviewed plugin/permissions, real Rust/WIT suite separately passed'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
