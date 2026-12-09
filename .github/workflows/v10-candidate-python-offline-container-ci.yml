@@ -20,6 +20,10 @@ on:
       - 'tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py'
       - 'tests/test_v10_ci_real_tls_mcp_signed_wasmtime_gate.py'
       - 'ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py'
+      - 'ci/v10_container_supervised_https_child.py'
+      - 'ci/v10_container_supervised_https_watchdog.py'
+      - 'tests/test_v10_ci_supervised_real_https_restart_gate.py'
+      - 'docs/v10-first-oci-watchdog-https-crash-restart.md'
       - 'docs/v10-first-oci-real-tls-mcp-signed-wasmtime-guest.md'
       - 'tests/test_v10_ci_real_mcp_wasmtime_full_chain_gate.py'
       - 'tests/test_v10_core_reviewed_wit_dispatch.py'
@@ -56,7 +60,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 129 immutable base, real TLS MCP JWT to Rust Wasmtime guest and safe v9 rollback gates
+    name: 141 immutable base, real HTTPS Core watchdog, signed Rust guest and v9 rollback gates
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -69,7 +73,7 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py ci/v10_container_supervised_https_child.py ci/v10_container_supervised_https_watchdog.py tests/test_v10_ci_supervised_real_https_restart_gate.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
@@ -80,10 +84,11 @@ jobs:
           python -m unittest discover -s tests -p test_v10_ci_signed_catalog_sdk_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_real_mcp_wasmtime_full_chain_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_real_tls_mcp_signed_wasmtime_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_supervised_real_https_restart_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Real Core/Runner 6 + rollback 70 + signed WIT 125 + TLS + JWT SDK12 + MCP Wasmtime6 + REAL TLS MCP Rust3
+    name: Four live HTTPS watchdog Core PIDs + rollback70 + WIT125 + MCP SDK12 + signed Rust MCP6 + TLS Rust3
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -203,6 +208,8 @@ jobs:
           install -m 0644 ci/v10_container_signed_catalog_sdk_probe.py "$CTX/ci/v10_container_signed_catalog_sdk_probe.py"
           install -m 0644 ci/v10_container_actual_mcp_signed_wasmtime_probe.py "$CTX/ci/v10_container_actual_mcp_signed_wasmtime_probe.py"
           install -m 0644 ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py "$CTX/ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py"
+          install -m 0644 ci/v10_container_supervised_https_child.py "$CTX/ci/v10_container_supervised_https_child.py"
+          install -m 0644 ci/v10_container_supervised_https_watchdog.py "$CTX/ci/v10_container_supervised_https_watchdog.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -345,6 +352,67 @@ jobs:
           assert row["production_ready"] is False and row["live_cutover_authorized"] is False
           PY
           echo 'Real verified loopback TLS MCP JWT -> five grants -> signed Rust/Wasmtime -> 2297; cert, host, JWT, owner and logout fences passed'
+
+      - name: ORIGINAL parent watchdog proves four actual Uvicorn HTTPS eight-service Core subprocesses, real SIGKILL and post-tamper 503/restart (zero SMTP)
+        run: |
+          set -euo pipefail
+          # Actual independent parent creates disposable CA; child alone runs
+          # original eight-service Core and real SDK behind ephemeral TLS.
+          # Four distinct supervised PID lifecycles: clean, SIGKILL, tamper,
+          # fresh restart. Read-only source; no public ports/host mounts.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-watchdog-real-https-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-watchdog-real-https)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real v9 or host bind during watchdog HTTPS Core test' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse mounted user data for original HTTPS watchdog' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-watchdog-real-https-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original HTTPS watchdog must emit ONE token-free JSON receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-supervised-real-https-crash-restart.v1"
+          assert row["real_distinct_original_core_processes"]==4
+          assert row["real_parent_verified_https_mcp_rechecks"]==12
+          assert row["original_eight_service_graph_admitted"] is True
+          assert row["independent_parent_certificate_ca_and_hostname_verified"] is True
+          assert row["original_real_tls_browser_and_official_mcp_sdk"] is True
+          assert row["unsigned_jwt_spoofed_host_and_mcp_mutation_denied"] is True
+          assert row["original_watchdog_saw_real_sigkill_and_closed_listener"] is True
+          assert row["original_new_process_restarted_after_real_crash"] is True
+          assert row["synthetic_scheduler_corruption_fenced_actual_https_503"] is True
+          assert row["original_new_process_healthy_after_503_tamper"] is True
+          assert row["all_original_child_process_groups_stopped"] is True
+          assert row["external_network_enabled"] is False
+          assert row["docker_ports_published"] is False
+          assert row["real_mail_smtp_imap_calls"]==0
+          assert row["live_customer_v9_state_mounted"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Four original eight-service HTTPS Core child processes: independent signed MCP TLS probes, true SIGKILL, stale port denied, scheduler HTTP503, safe new PID, zero mail'
 
       - name: ACTUALLY BOOT real original Core ASGI, MCP SDK, FileStore and Wasmtime Rust WIT+UDS in read-only networkless nonroot Linux container
         run: |
