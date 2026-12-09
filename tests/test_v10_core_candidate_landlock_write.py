@@ -328,7 +328,7 @@ else: os._exit(202)
             popen.assert_not_called()
 
     def test_custom_path_symlink_private_root_refused(self):
-        alias=self.old.workdir.parent/"linked-candidate-root"
+        alias=self.old.workdir/"linked-candidate-root"
         alias.symlink_to(self.old.workdir)
         with self.assertRaises(CandidateLaunchDenied):
             _open_private_landlock_workdir_fd(str(alias))
