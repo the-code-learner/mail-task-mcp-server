@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -216,6 +216,24 @@ def main():
              "real_rust_wasmtime_self_test":True,
              "nonroot":True,
              "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-actual-mcp-signed-wasmtime"]:
+        from v10_container_actual_mcp_signed_wasmtime_probe import run_original_signed_mcp_through_real_wasmtime
+        result=run_original_signed_mcp_through_real_wasmtime()
+        _require(
+            result["actual_original_signed_mcp_rust_wasmtime_sdk_test_cases"]==6
+            and result["actual_original_signed_mcp_rust_wasmtime_sdk_skips"]==0
+            and result["exact_signed_jwt_actor_across_original_mcp_core_wit_and_rust"] is True
+            and result["actual_mcp_tool_invoke_returns_original_core_verified_guest_score"]==2297
+            and result["live_cutover_authorized"] is False,
+            "original SDK signed JWT to real Rust/Wasmtime guest integration failed",
+        )
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,"python":sys.version.split()[0],
         },sort_keys=True,ensure_ascii=True),flush=True)
         return
     _synthetic_core_lifespan_and_runner()
