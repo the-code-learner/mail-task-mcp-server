@@ -48,6 +48,12 @@ class ActualOriginalMCPToWasmtimeV10CIAdmission(unittest.TestCase):
         ):
             self.assertIn(needle,_TEST)
         self.assertNotIn("FakeMCP",_TEST)
+        # MCP SDK's original session manager is deliberately single use.
+        # Full multi-step browser consent/MCP revoke acceptance requires
+        # one lifespan for the WHOLE test, not one per JSON-RPC call.
+        self.assertIn("await self._mcp_lifespan.__aenter__()",_TEST)
+        self.assertIn("self.addAsyncCleanup(self._mcp_lifespan.__aexit__,None,None,None)",_TEST)
+        self.assertEqual(_TEST.count("self.app.router.lifespan_context(self.app)"),1)
 
     def test_original_browser_publisher_and_owner_independent_five_grants(self):
         for needle in (
