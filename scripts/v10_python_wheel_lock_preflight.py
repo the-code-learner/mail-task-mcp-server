@@ -176,7 +176,14 @@ def _metadata(wheel_bytes:bytes,filename:str)->tuple[str,str,list[Requirement]]:
             members=[f for f in archive.infolist()
                      if f.filename.endswith(".dist-info/METADATA")]
             if len(members)!=1 or members[0].file_size>512*1024:
-                raise V10PythonWheelDenied("missing/ambiguous wheel metadata")
+                # A canonical public distribution name is safe for CI
+                # diagnostics; never disclose filesystem paths, raw
+                # metadata or package credentials on refusal.
+                raise V10PythonWheelDenied(
+                    "missing/ambiguous wheel metadata for "+name+
+                    " (count="+str(len(members))+
+                    ", bytes="+str(members[0].file_size if members else 0)+")"
+                )
             if (
                 archive.getinfo(members[0].filename).compress_size>512*1024
                 or len(archive.infolist())>8000
