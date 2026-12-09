@@ -16,7 +16,7 @@ Next the CI creates a **brand-new Python 3.12 virtual environment**, invokes `pi
 
 ## Security and regression tests
 
-`tests/test_v10_python_wheel_lock_preflight.py` uses genuine compressed ZIP-wheel metadata and SHA, together with a separately initialized disposable Git repository. The 36 adversarial tests cover direct and transitive dependency satisfaction, incomplete wheelhouse, corrupt altered wheel byte, absent SHA in a pin, duplicate wheel, incompatible Python ABI wheel, forged Name metadata, unreviewed URL/VCS/editable package, arbitrary new dependency in the original spec, symlink/hardlink, nonprivate wheelhouse, rogue original key file mixed into wheelhouse, exact original Git host SHA pins, source commit drift, and positive default false production authority.
+`tests/test_v10_python_wheel_lock_preflight.py` uses genuine compressed ZIP-wheel metadata and SHA, together with a separately initialized disposable Git repository. The 39 adversarial tests cover direct and transitive dependency satisfaction, incomplete wheelhouse, corrupt altered wheel byte, absent SHA in a pin, duplicate wheel, incompatible Python ABI wheel, forged Name metadata, unreviewed URL/VCS/editable package, arbitrary new dependency in the original spec, symlink/hardlink, nonprivate wheelhouse, rogue original key file mixed into wheelhouse, exact original Git host SHA pins, source commit drift, and positive default false production authority.
 
 ## What this does not prove
 
