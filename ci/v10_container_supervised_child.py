@@ -71,6 +71,19 @@ def _safe_ci_child():
     return os.getppid()
 
 
+def _kernel_stage(stage:str)->None:
+    # Fixed first-party phase labels; no paths, JWTs, request bodies, SMTP
+    # credentials or dynamic exception messages enter the private stderr.
+    if os.getenv("POSTMASTER_V10_DEV_KERNEL_FENCE")=="1":
+        if stage not in (
+            "challenge-accepted","kernel-confirmed",
+            "original-state-constructed","core-lifespan-open",
+            "authorized-mcp-passed",
+        ):
+            _deny("unreviewed CI lifecycle phase")
+        os.write(2,("v10-kernel-stage: "+stage+"\n").encode("ascii"))
+
+
 def _real_kernel_fence_proof() -> dict:
     """Verify LIVE seccomp/Landlock effects in original eight-service process.
 
@@ -224,7 +237,9 @@ async def _run():
     nonce=match.group(1)
     if not re.fullmatch(r"[a-f0-9]{32}",nonce):
         _deny("invalid trusted parent nonce")
+    _kernel_stage("challenge-accepted")
     kernel_proof=_real_kernel_fence_proof()
+    _kernel_stage("kernel-confirmed")
     # Imports and constructors are deferred until after external pipe gate.
     # This module uses the *original* eight-service CI fixture, which creates
     # actual original SchedulerEngine/ScheduledEmailService (not started),
@@ -237,6 +252,7 @@ async def _run():
     )
     fixture.setUpClass()
     fixture.setUp()
+    _kernel_stage("original-state-constructed")
     started=time.monotonic()
     key_before={
         name:hashlib.sha256(path.read_bytes()).hexdigest()
@@ -249,12 +265,14 @@ async def _run():
     try:
         # Real original SDK task group and source-bound startup readiness.
         async with fixture.app.router.lifespan_context(fixture.app):
+            _kernel_stage("core-lifespan-open")
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=fixture.app),
                 base_url="https://core-v10.example.test",
                 trust_env=False,timeout=httpx.Timeout(30.0),
             ) as client:
                 await _read_only_live(fixture,client)
+                _kernel_stage("authorized-mcp-passed")
                 _out("ready",challenge=nonce,core_pid=os.getpid(),
                      trusted_parent_pid=parent_pid,service_count=8,
                      original_pending_smtp_bindings=1,
