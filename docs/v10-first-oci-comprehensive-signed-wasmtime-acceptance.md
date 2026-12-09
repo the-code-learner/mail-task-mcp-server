@@ -14,7 +14,8 @@ verify the numerous original separately implemented plugin subsystems
 together under the actual Python 3.12.16/66-locked-wheel/Wasmtime image.
 
 The next acceptance step runs **125 genuine original source tests** across
-**17 exact first-party unittest classes in 16 original modules** inside the
+**17 exact first-party unittest classes in 16 original modules**, each class
+in a **fresh separate Python interpreter**, inside the
 **same source-authenticated, immutable digest-pinned image**, with its original
 compiled 128-crate Rust Wasmtime Runner. The reviewed test selection is
 pinned by both source class identity and exact per-class test count.
