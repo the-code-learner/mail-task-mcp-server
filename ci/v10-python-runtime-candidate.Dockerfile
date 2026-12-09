@@ -44,6 +44,7 @@ COPY --chown=65532:65532 ci/v10_container_migration_probe.py /opt/postmaster/ci/
 COPY --chown=65532:65532 ci/v10_container_supervisor_probe.py /opt/postmaster/ci/v10_container_supervisor_probe.py
 COPY --chown=65532:65532 ci/v10_container_supervised_child.py /opt/postmaster/ci/v10_container_supervised_child.py
 COPY --chown=65532:65532 ci/v10_container_kernel_supervisor_probe.py /opt/postmaster/ci/v10_container_kernel_supervisor_probe.py
+COPY --chown=65532:65532 ci/v10_container_signed_plugin_full_chain.py /opt/postmaster/ci/v10_container_signed_plugin_full_chain.py
 COPY --chown=65532:65532 ci/EIGHT_SERVICE_LAUNCHER.sha256 /opt/postmaster/ci/EIGHT_SERVICE_LAUNCHER.sha256
 COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock
 COPY --chown=65532:65532 SOURCE_COMMIT /opt/postmaster/ci/SOURCE_COMMIT
