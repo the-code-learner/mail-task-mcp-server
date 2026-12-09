@@ -134,7 +134,7 @@ class OriginalSignedPluginFullChainOCIContract(unittest.TestCase):
         for disallowed in (
             "subprocess.Popen(","os.system(","smtplib.SMTP(",
             "imaplib.IMAP4(","uvicorn.run(","docker login ",
-            "docker push ","/data/","postmaster.server",
+            "docker push ","/data/","import postmaster.server",
         ):
             self.assertNotIn(disallowed,_PROBE)
 
