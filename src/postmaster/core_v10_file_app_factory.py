@@ -37,6 +37,10 @@ from .core_v10_live_readiness import (
 )
 from .plugin_access_jwt_v10 import CoreAccessSessionBridge
 from .plugin_signed_wit_access_gateway_v10 import CoreSignedWitAccessGateway
+from .plugin_reviewed_wit_progressive_tools_v10 import CoreReviewedWitProgressiveTools
+from .core_mcp_signed_catalog_sdk_v10 import (
+    attach_original_signed_wit_to_sdk_v10,CoreSignedCatalogSDKArgsGuard,
+)
 
 
 def create_v10_core_files_app(
@@ -46,6 +50,7 @@ def create_v10_core_files_app(
     public_host:str,
     deletion_authorized_by_host:DeleteApproval|None=None,
     verified_readiness_by_host:CoreV10LiveFileMcpReadiness|None=None,
+    reviewed_plugin_tools:CoreReviewedWitProgressiveTools|None=None,
     explicit_development_opt_in:bool=False,
 ) -> Starlette:
     """Trusted Core startup assembly, one process-local instance per host.
@@ -66,6 +71,14 @@ def create_v10_core_files_app(
         or signed_gateway._files._store is not file_store
         or type(public_host) is not str
         or signed_gateway._host!=public_host
+        or (
+            reviewed_plugin_tools is not None
+            and (
+                not isinstance(reviewed_plugin_tools,CoreReviewedWitProgressiveTools)
+                or reviewed_plugin_tools._wit._authority is not access_bridge._authority
+                or verified_readiness_by_host is not None
+            )
+        )
         or (
             verified_readiness_by_host is not None
             and (
@@ -103,6 +116,15 @@ def create_v10_core_files_app(
         original_request_headers_by_host=native.original_headers_from_current_request,
         sdk_transport_context_required=True,
     )
+    if reviewed_plugin_tools is not None:
+        # Only an unpromoted, explicit developer assembly may advertise
+        # 3 additional original signed WIT tools. The existing verified
+        # read-only Core deliberately pins EXACTLY one file tool and is
+        # never silently widened by this integration slice.
+        attach_original_signed_wit_to_sdk_v10(
+            mcp,reviewed=reviewed_plugin_tools,
+            bridge=access_bridge,explicit_development_opt_in=True,
+        )
     transport_security=TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=[public_host],
@@ -114,6 +136,13 @@ def create_v10_core_files_app(
         json_response=True,
         transport_security=transport_security,
     )
+    if reviewed_plugin_tools is not None:
+        # The official MCP SDK may silently ignore unknown JSON arguments.
+        # This bounded ASGI guard rejects forged caller/tenant/session fields
+        # before SDK decoding; verified strict one-tool mode remains unchanged.
+        mcp_subapp=CoreSignedCatalogSDKArgsGuard(
+            mcp_subapp,explicit_development_opt_in=True,
+        )
     browser=CoreV10SignedBrowserASGI(
         gateway=signed_gateway,bridge=access_bridge,store=file_store,
         public_host=public_host,explicit_development_opt_in=True,
@@ -151,6 +180,7 @@ def create_v10_core_files_app(
     # ASGI routes and never directly serialized to a client response.
     app.state.v10_core_mcp=mcp
     app.state.v10_core_files=core_files
+    app.state.v10_reviewed_plugin_tools=reviewed_plugin_tools
     app.state.v10_native_scope=native
     app.state.v10_signed_browser=browser
     # Core files-only staging: no fake claims about the other seven

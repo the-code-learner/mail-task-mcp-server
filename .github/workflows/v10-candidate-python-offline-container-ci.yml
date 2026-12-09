@@ -1,4 +1,4 @@
-name: v10 offline OCI first real TLS/HTTPS eight-service Core, signed Wasmtime WIT and persistent v9 rollback (draft only)
+name: v10 offline OCI real SDK authenticated 3-tool signed WIT catalog, HTTPS Core and safe v9 rollback (draft only)
 
 on:
   pull_request:
@@ -14,6 +14,12 @@ on:
       - 'ci/v10_container_signed_plugin_full_chain.py'
       - 'ci/v10_container_cross_restart_rehearsal.py'
       - 'ci/v10_container_real_loopback_tls_core.py'
+      - 'ci/v10_container_signed_catalog_sdk_probe.py'
+      - 'tests/test_v10_core_signed_catalog_real_sdk.py'
+      - 'tests/test_v10_ci_signed_catalog_sdk_gate.py'
+      - 'src/postmaster/core_mcp_signed_catalog_sdk_v10.py'
+      - 'src/postmaster/core_v10_file_app_factory.py'
+      - 'docs/v10-first-oci-real-mcp-signed-catalog.md'
       - 'tests/test_v10_ci_real_loopback_tls_core_gate.py'
       - 'docs/v10-first-oci-real-loopback-tls-mcp-core.md'
       - 'tests/test_v10_ci_cross_container_persistence_gate.py'
@@ -40,7 +46,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 94 immutable base, persistent v9 rollback, actual TLS Core, kernel, signed WIT and no-production gates
+    name: 108 immutable base, original signed catalog MCP SDK JWT, TLS Core, kernel, safe rollback gates
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -53,7 +59,7 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
@@ -61,10 +67,11 @@ jobs:
           python -m unittest discover -s tests -p test_v10_ci_signed_plugin_full_chain_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_cross_container_persistence_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_real_loopback_tls_core_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_signed_catalog_sdk_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Real Core/Runner 6 + original v9 70 + signed WIT 125 + 5 persistent OCI phases + actual localhost TLS/MCP
+    name: Real Core/Runner 6 + v9 rollback 70 + real signed WIT 125 + persistent OCI + TLS/MCP + 12 JWT catalog SDK
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -181,6 +188,7 @@ jobs:
           install -m 0644 ci/v10_container_signed_plugin_full_chain.py "$CTX/ci/v10_container_signed_plugin_full_chain.py"
           install -m 0644 ci/v10_container_cross_restart_rehearsal.py "$CTX/ci/v10_container_cross_restart_rehearsal.py"
           install -m 0644 ci/v10_container_real_loopback_tls_core.py "$CTX/ci/v10_container_real_loopback_tls_core.py"
+          install -m 0644 ci/v10_container_signed_catalog_sdk_probe.py "$CTX/ci/v10_container_signed_catalog_sdk_probe.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -525,6 +533,59 @@ jobs:
           assert row["live_cutover_authorized"] is False
           PY
           echo 'Actual networkless original eight-service TLS/HTTPS Core Starlette/Uvicorn FastMCP verified: real CA+SNI, signed JWT 200, MCP read 200, delete/unsigned/wrong host 403, tamper 503, zero SMTP sends, closed all listeners'
+      - name: EXECUTE exact 12 original real MCP SDK v2 Context.headers signed JWT progressive WIT catalog authorization cases in an independent networkless OCI
+        run: |
+          set -euo pipefail
+          # Actual upstream MCP v2 SDK Streamable HTTP, not FakeMCP.
+          # The Core and reviewed WIT share EXACT same AuthorityLedger.
+          # Three host tools are visible only after opt-in; zero plugins
+          # installed, zero grants created; unreviewed calls rejected.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-signed-catalog-sdk-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-signed-catalog-mcp-sdk)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for original signed Core/MCP SDK' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'original signed SDK requires zero user/host mounts' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-signed-progressive-sdk-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 120s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original SDK signed catalog evidence must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-authenticated-signed-progressive-mcp-sdk.v1"
+          assert row["real_original_mcp_sdk_test_cases"]==12
+          assert row["real_original_mcp_sdk_test_skips"]==0
+          assert row["real_verified_cloudflare_rs256_jwt_each_mcp_tool_call"] is True
+          assert row["original_revoked_access_session_denied"] is True
+          assert row["original_shared_core_authority_wit_and_access_verified"] is True
+          assert row["unreviewed_signed_plugin_not_autoinstalled"] is True
+          assert row["core_strict_readiness_single_tool_not_widened"] is True
+          assert row["actual_original_rust_wasmtime_signed_guest_invocations_in_this_gate"]==0
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Real original SDK v2 authenticated progressive 3-tool signed WIT catalog passed twelve tests, 0 skips; no unreviewed plugin/permissions, real Rust/WIT suite separately passed'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
@@ -537,6 +598,7 @@ jobs:
           signed=Path('ci/v10_container_signed_plugin_full_chain.py').read_text()
           persistent=Path('ci/v10_container_cross_restart_rehearsal.py').read_text()
           tls=Path('ci/v10_container_real_loopback_tls_core.py').read_text()
+          catalog=Path('ci/v10_container_signed_catalog_sdk_probe.py').read_text()
           for value in ('"full_v10_daemon_operational":False',
                         '"v9_migration_tested":False',
                         '"production_ready":False',
@@ -576,6 +638,11 @@ jobs:
                         '"production_ready":False',
                         '"live_cutover_authorized":False'):
               assert value in tls,value
+          for value in ('"actual_original_rust_wasmtime_signed_guest_invocations_in_this_gate":0',
+                        '"full_v10_daemon_operational":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in catalog,value
           for forbidden in ('gh release create','docker push ','docker login ',
                             'postmaster-mcp.yml','/data/','smtplib.SMTP('):
               assert forbidden not in docker,forbidden
