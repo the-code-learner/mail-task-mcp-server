@@ -70,6 +70,12 @@ def configure_four_slot_host(stack,*,generation:int,synthetic:bool,host_caller=N
     approved_caller=A if host_caller is None else host_caller
     if not isinstance(approved_caller,TrustedCaller) or approved_caller.tenant_id!="tenant-a":
         raise TypeError("explicit verified tenant-a Core WIT caller required")
+    # Test fixture only: a previously built original four-slot reviewed
+    # service must be able to follow a verified external JWT identity,
+    # without re-registering its implementation and invalidating signed
+    # review fingerprints. This reference is only advanced by an original
+    # signed Access bridge in the integrated MCP/Wasmtime acceptance.
+    stack._host_caller_ref=[approved_caller]
     # The existing two-service adapter registered the original handlers;
     # each must be explicitly replaced by one host-owned binding before
     # the new signer review captures its implementation identity.
@@ -87,9 +93,9 @@ def configure_four_slot_host(stack,*,generation:int,synthetic:bool,host_caller=N
         runner_generation=generation,
         host_session_for=lambda caller:stack.session,
         actor_may_read=lambda caller,resource,slot:
-            caller==approved_caller and resource=="contact_1" and slot in (0,1),
+            caller==stack._host_caller_ref[0] and resource=="contact_1" and slot in (0,1),
         actor_may_dispatch=lambda caller,entry,surface,resource:
-            caller==approved_caller and resource=="contact_1",
+            caller==stack._host_caller_ref[0] and resource=="contact_1",
         catalog=stack.catalog,
         policy=stack.policy,
         resource_for_slot=lambda caller,entry,contact_id,snapshot,slot:
@@ -103,7 +109,7 @@ def configure_four_slot_host(stack,*,generation:int,synthetic:bool,host_caller=N
     def read_masked(context:CoreInvocationContext)->CoreServiceRead:
         if (
             context.resource_id!="contact_1"
-            or context.caller!=approved_caller
+            or context.caller!=stack._host_caller_ref[0]
             or context.installation_generation!=generation
             or context.capability!="contacts.list_masked"
             or context.artifact!=stack.artifact
