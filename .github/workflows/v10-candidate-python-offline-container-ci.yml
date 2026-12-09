@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 54 immutable base, original v9 migration, eight-service watchdog and Linux seccomp+Landlock tests
+    name: 56 immutable base, original v9 migration, watchdog, real kernel and secret-redaction tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
