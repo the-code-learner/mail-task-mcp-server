@@ -1,4 +1,4 @@
-name: v10 offline OCI real Core+Runner original eight-service kernel seccomp/Landlock and v9 rollback (draft only)
+name: v10 offline OCI Core kernel + original signed Wasmtime WIT owner grants full-chain + v9 rollback (draft only)
 
 on:
   pull_request:
@@ -11,6 +11,9 @@ on:
       - 'ci/v10_container_supervised_child.py'
       - 'ci/v10-core-eight-service-kernel-launcher.c'
       - 'ci/v10_container_kernel_supervisor_probe.py'
+      - 'ci/v10_container_signed_plugin_full_chain.py'
+      - 'tests/test_v10_ci_signed_plugin_full_chain_gate.py'
+      - 'docs/v10-first-oci-comprehensive-signed-wasmtime-acceptance.md'
       - 'tests/test_v10_ci_real_kernel_core_enforcement.py'
       - 'docs/v10-first-oci-real-core-kernel-seccomp-landlock.md'
       - 'tests/test_v10_ci_supervised_operational_gate.py'
@@ -31,7 +34,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 56 immutable base, original v9 migration, watchdog, real kernel and secret-redaction tests
+    name: 68 immutable base, migration, live-kernel Core, signed guest WIT and secret-redaction checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -44,15 +47,16 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_real_kernel_core_enforcement.py -v
+          python -m unittest discover -s tests -p test_v10_ci_signed_plugin_full_chain_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Real Core/Runner 6 + original v9 migrate 70 + 3 eight-service Core lifecycles + 3 kernel-fenced lifecycles
+    name: Real Core/Runner 6 + v9 restore 70 + 8-service kernel + 125 genuine original signed Wasmtime/owner/WIT tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -165,6 +169,7 @@ jobs:
           install -m 0644 ci/v10_container_supervisor_probe.py "$CTX/ci/v10_container_supervisor_probe.py"
           install -m 0644 ci/v10_container_supervised_child.py "$CTX/ci/v10_container_supervised_child.py"
           install -m 0644 ci/v10_container_kernel_supervisor_probe.py "$CTX/ci/v10_container_kernel_supervisor_probe.py"
+          install -m 0644 ci/v10_container_signed_plugin_full_chain.py "$CTX/ci/v10_container_signed_plugin_full_chain.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -305,6 +310,41 @@ jobs:
           status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
           test "$status" -eq 0
           echo 'Real original eight-service Core under Linux seccomp+Landlock: three isolated children, no IP sockets, no off-root writes, actual MCP 200/403, tamper 503, zero SMTP sends'
+      - name: ACTUALLY EXECUTE all 125 original signed Rust/Wasmtime WIT, owner browser grants, JWT/MCP, publisher retirement and kernel seccomp tests in 5th offline OCI
+        run: |
+          set -euo pipefail
+          # Actual signed guest callbacks, real Wasmtime binary, real
+          # HMAC-SQLite Core and resource-owner consent cases. Synthetic
+          # TLS uses loopback-only self-issued CA. Every other interface
+          # and any outgoing external network connection is inaccessible.
+          # Original 17 TestCase classes / 16 modules / 125 methods are
+          # source-count pinned and ANY skipped or failed method rejects CI.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-source-signed-plugin-full-chain-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-signed-plugin-full-chain)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for original signed plugin Core/Runner e2e' >&2; exit 1 ;;
+          esac
+          set +e
+          timeout --signal=TERM --kill-after=10s 420s docker start -a "$cid"
+          exit_status="$?"
+          set -e
+          test "$exit_status" -eq 0
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          echo 'Original signed Ed25519 publisher + Rust Wasmtime WIT + owner browser grants + real MCP/JWT + revocation + seccomp; ALL 125 tests green, none skipped, NO live internet, SMTP or v9 state'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
@@ -314,6 +354,7 @@ jobs:
           migration=Path('ci/v10_container_migration_probe.py').read_text()
           supervisor=Path('ci/v10_container_supervisor_probe.py').read_text()
           kernel=Path('ci/v10_container_kernel_supervisor_probe.py').read_text()
+          signed=Path('ci/v10_container_signed_plugin_full_chain.py').read_text()
           for value in ('"full_v10_daemon_operational":False',
                         '"v9_migration_tested":False',
                         '"production_ready":False',
@@ -335,6 +376,12 @@ jobs:
                         '"production_ready":False',
                         '"live_cutover_authorized":False'):
               assert value in kernel,value
+          for value in ('"full_v10_daemon_operational":False',
+                        '"real_production_plugin_installations":0',
+                        '"upstream_oci_publisher_signature_verified":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in signed,value
           for forbidden in ('gh release create','docker push ','docker login ',
                             'postmaster-mcp.yml','/data/','smtplib.SMTP('):
               assert forbidden not in docker,forbidden
