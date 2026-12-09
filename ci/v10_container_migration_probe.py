@@ -66,7 +66,20 @@ def run_synthetic_original_v9_migration_rehearsal() -> dict:
     for name in _ORIGINAL_V9_TO_V10_MODULES:
         # Import checks exact module identity from committed, read-only tests.
         module=importlib.import_module(name)
-        selected=loader.loadTestsFromModule(module)
+        # unittest.loadTestsFromModule also discovers imported TestCase
+        # classes. This CI gate MUST only run classes actually *defined*
+        # by this original source module to avoid duplicate/foreign tests
+        # silently changing the planned application-state proof.
+        local_classes=[
+            obj for obj in vars(module).values()
+            if isinstance(obj,type) and issubclass(obj,unittest.TestCase)
+            and obj.__module__==name
+        ]
+        if len(local_classes)!=1:
+            raise V10SyntheticMigrationDenied(
+                "unexpected original application test class ownership"
+            )
+        selected=loader.loadTestsFromTestCase(local_classes[0])
         count=selected.countTestCases()
         if count!=_MODULE_CASES[name]:
             raise V10SyntheticMigrationDenied(
