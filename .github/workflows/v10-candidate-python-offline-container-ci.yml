@@ -1,4 +1,4 @@
-name: v10 offline OCI real SDK authenticated 3-tool signed WIT catalog, HTTPS Core and safe v9 rollback (draft only)
+name: v10 actual signed Wasmtime guest through authenticated MCP SDK and full offline v9 rollback (draft only)
 
 on:
   pull_request:
@@ -15,6 +15,12 @@ on:
       - 'ci/v10_container_cross_restart_rehearsal.py'
       - 'ci/v10_container_real_loopback_tls_core.py'
       - 'ci/v10_container_signed_catalog_sdk_probe.py'
+      - 'ci/v10_container_actual_mcp_signed_wasmtime_probe.py'
+      - 'tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py'
+      - 'tests/test_v10_ci_real_mcp_wasmtime_full_chain_gate.py'
+      - 'tests/test_v10_core_reviewed_wit_dispatch.py'
+      - 'tests/test_v10_signed_bounded_wit.py'
+      - 'docs/v10-first-oci-real-mcp-signed-wasmtime-guest.md'
       - 'tests/test_v10_core_signed_catalog_real_sdk.py'
       - 'tests/test_v10_ci_signed_catalog_sdk_gate.py'
       - 'src/postmaster/core_mcp_signed_catalog_sdk_v10.py'
@@ -46,7 +52,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 108 immutable base, original signed catalog MCP SDK JWT, TLS Core, kernel, safe rollback gates
+    name: 120 immutable base, actual signed MCP JWT to Rust Wasmtime guest, TLS Core and safe v9 rollback gates
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -59,7 +65,7 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
@@ -68,10 +74,11 @@ jobs:
           python -m unittest discover -s tests -p test_v10_ci_cross_container_persistence_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_real_loopback_tls_core_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_signed_catalog_sdk_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_mcp_wasmtime_full_chain_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Real Core/Runner 6 + v9 rollback 70 + real signed WIT 125 + persistent OCI + TLS/MCP + 12 JWT catalog SDK
+    name: Real Core/Runner 6 + rollback 70 + signed WIT 125 + TLS + JWT catalog SDK12 + ACTUAL MCP to Rust Wasmtime6
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -189,6 +196,7 @@ jobs:
           install -m 0644 ci/v10_container_cross_restart_rehearsal.py "$CTX/ci/v10_container_cross_restart_rehearsal.py"
           install -m 0644 ci/v10_container_real_loopback_tls_core.py "$CTX/ci/v10_container_real_loopback_tls_core.py"
           install -m 0644 ci/v10_container_signed_catalog_sdk_probe.py "$CTX/ci/v10_container_signed_catalog_sdk_probe.py"
+          install -m 0644 ci/v10_container_actual_mcp_signed_wasmtime_probe.py "$CTX/ci/v10_container_actual_mcp_signed_wasmtime_probe.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -586,6 +594,67 @@ jobs:
           assert row["live_cutover_authorized"] is False
           PY
           echo 'Real original SDK v2 authenticated progressive 3-tool signed WIT catalog passed twelve tests, 0 skips; no unreviewed plugin/permissions, real Rust/WIT suite separately passed'
+      - name: ACTUALLY INVOKE ORIGINAL signed four-WIT Rust Wasmtime component through real MCP v2 SDK JWT and five independent browser owner consents (6 zero-skip cases)
+        run: |
+          set -euo pipefail
+          # Whole-chain ORIGINAL signed customer-shaped SYNTHETIC contact:
+          # real MCP SDK v2 POST tools/call -> verified JWT/session -> Core
+          # signed policy -> owner five browser WSGI grants -> actual Rust
+          # Wasmtime component imported through original SO_PEERCRED UDS.
+          # The Core's provider HTTPS response is intentionally in-memory
+          # synthetic; no real outbound provider network or mail exists.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-mcp-signed-rust-guest-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-actual-mcp-signed-wasmtime)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.HostConfig.NetworkDisabled}}' "$cid")" = 'true' || \
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any actual customer/host bind in original MCP/Rust guest test' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'original signed MCP/Rust guest test must have ZERO mounts' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-mcp-signed-rust-wasmtime-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original full signed MCP/Wasmtime proof must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-actual-mcp-sdk-signed-wasmtime-full-chain.v1"
+          assert row["actual_original_signed_mcp_rust_wasmtime_sdk_test_cases"]==6
+          assert row["actual_original_signed_mcp_rust_wasmtime_sdk_skips"]==0
+          assert row["exact_signed_jwt_actor_across_original_mcp_core_wit_and_rust"] is True
+          assert row["actual_original_ed25519_signed_four_import_component_wasmtime"] is True
+          assert row["actual_authenticated_unix_ipc_wit_imports"] is True
+          assert row["actual_original_browser_5_independent_owner_permissions_checked"] is True
+          assert row["actual_mcp_tool_invoke_returns_original_core_verified_guest_score"]==2297
+          assert row["actual_cached_mcp_descriptor_revoked_original_owner_denied"] is True
+          assert row["actual_revoked_access_session_blocks_original_mcp"] is True
+          assert row["actual_nonowner_jwt_and_client_actor_spoofing_denied"] is True
+          assert row["actual_original_provider_connection"]=="mocked-in-process-HTTPS-only"
+          assert row["actual_customer_v9_data_loaded"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'ORIGINAL MCP SDK RS256 JWT -> original reviewed WIT -> 5 browser owner grants -> Rust Wasmtime four imported services -> SDK verified score 2297; six tests, zero skips, no customer data'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
@@ -599,6 +668,7 @@ jobs:
           persistent=Path('ci/v10_container_cross_restart_rehearsal.py').read_text()
           tls=Path('ci/v10_container_real_loopback_tls_core.py').read_text()
           catalog=Path('ci/v10_container_signed_catalog_sdk_probe.py').read_text()
+          wasm_sdk=Path('ci/v10_container_actual_mcp_signed_wasmtime_probe.py').read_text()
           for value in ('"full_v10_daemon_operational":False',
                         '"v9_migration_tested":False',
                         '"production_ready":False',
@@ -643,6 +713,12 @@ jobs:
                         '"production_ready":False',
                         '"live_cutover_authorized":False'):
               assert value in catalog,value
+          for value in ('"actual_customer_v9_data_loaded":False',
+                        '"upstream_oci_publisher_signature_verified":False',
+                        '"full_v10_daemon_operational":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in wasm_sdk,value
           for forbidden in ('gh release create','docker push ','docker login ',
                             'postmaster-mcp.yml','/data/','smtplib.SMTP('):
               assert forbidden not in docker,forbidden
