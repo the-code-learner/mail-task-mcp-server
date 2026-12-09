@@ -329,7 +329,11 @@ def main():
         asyncio.run(_run())
     except Exception as exc:
         # Never serialize actual JWTs, private keys or synthetic mail addresses.
-        print("v10 supervised CI child denied: "+type(exc).__name__,
+        # Only original in-source constant-denial text is displayed.
+        # Arbitrary exception messages, JWTs, mail/SQLite paths and traceback
+        # details remain redacted even for CI diagnostic failures.
+        reason=(": "+str(exc)) if isinstance(exc,SupervisedOriginalCoreDenied) else ""
+        print("v10 supervised CI child denied: "+type(exc).__name__+reason,
               file=sys.stderr,flush=True)
         sys.exit(71)
 
