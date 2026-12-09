@@ -52,8 +52,9 @@ class OriginalSignedPluginFullChainOCIContract(unittest.TestCase):
             "Path(module.__file__).resolve().parent",
             "loader.loadTestsFromTestCase(cls)",
             "cases.countTestCases()!=expected_count",
-            "suite.countTestCases()!=_EXACT_CASES",
-            "result.testsRun!=_EXACT_CASES",
+            "total!=_EXACT_CASES",
+            "total+=_run_isolated_class(i,digest)",
+            "result.testsRun!=expected_count",
         ):
             self.assertIn(text,_PROBE)
 
@@ -132,9 +133,28 @@ class OriginalSignedPluginFullChainOCIContract(unittest.TestCase):
         ):
             self.assertIn(flag,_PROBE)
 
+    def test_each_of_17_actual_source_test_classes_runs_in_new_private_python_child(self):
+        for required in (
+            "start_new_session=True",
+            "close_fds=True",
+            'stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE',
+            "child.communicate(timeout=90)",
+            "os.killpg(child.pid,signal.SIGKILL)",
+            '"--ci-plugin-case",str(index)',
+            'cls.__module__!=module_name',
+            '"POSTMASTER_V10_PLUGIN_PARENT_PID":str(os.getpid())',
+            '"POSTMASTER_V10_PLUGIN_EXPECTED_RUNNER_SHA256":digest',
+            "not hmac.compare_digest(digest,expected_digest)",
+            "result.skipped",
+            "actual_cases_skipped",
+            "independent_python_processes_verified",
+        ):
+            self.assertIn(required,_PROBE)
+        self.assertNotIn("import postmaster.runtime",_PROBE)
+
     def test_no_implicit_worker_start_or_live_migration_in_source_ci(self):
         for disallowed in (
-            "subprocess.Popen(","os.system(","smtplib.SMTP(",
+            "shell=True","os.system(","smtplib.SMTP(",
             "imaplib.IMAP4(","uvicorn.run(","docker login ",
             "docker push ","/data/","import postmaster.server",
         ):
