@@ -34,6 +34,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=wheel_install /opt/venv /opt/venv
 COPY --chown=65532:65532 src/postmaster/ /opt/postmaster/src/postmaster/
 COPY --chown=65532:65532 tests/ /opt/postmaster/tests/
+# Required by ORIGINAL Rust seccomp ordering test; first-party source only.
+COPY --chown=65532:65532 plugin-runner/src/main.rs /opt/postmaster/plugin-runner/src/main.rs
 # Only isolated offline preflight scripts are staged; no v9 startup or updater.
 COPY --chown=65532:65532 scripts/ /opt/postmaster/scripts/
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-plugin-runner /opt/postmaster/bin/postmaster-plugin-runner
@@ -44,6 +46,7 @@ COPY --chown=65532:65532 ci/v10_container_migration_probe.py /opt/postmaster/ci/
 COPY --chown=65532:65532 ci/v10_container_supervisor_probe.py /opt/postmaster/ci/v10_container_supervisor_probe.py
 COPY --chown=65532:65532 ci/v10_container_supervised_child.py /opt/postmaster/ci/v10_container_supervised_child.py
 COPY --chown=65532:65532 ci/v10_container_kernel_supervisor_probe.py /opt/postmaster/ci/v10_container_kernel_supervisor_probe.py
+COPY --chown=65532:65532 ci/v10_container_signed_plugin_full_chain.py /opt/postmaster/ci/v10_container_signed_plugin_full_chain.py
 COPY --chown=65532:65532 ci/EIGHT_SERVICE_LAUNCHER.sha256 /opt/postmaster/ci/EIGHT_SERVICE_LAUNCHER.sha256
 COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock
 COPY --chown=65532:65532 SOURCE_COMMIT /opt/postmaster/ci/SOURCE_COMMIT
