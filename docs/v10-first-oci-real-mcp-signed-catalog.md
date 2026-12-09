@@ -56,12 +56,12 @@ The original signed WIT source, original Access bridge and original
 first-party MCP ASGI SDK test fixture instantiate the exact same
 original SQLite authority ledger, original reviewer and JWT. New tests
 validate signed JWT tools/list/search, absent JWT and malformed JWT denied,
-bogus principal/tenant/tool JSON denied by official schema, local
+bogus principal/tenant/tool JSON denied by original pre-SDK strict input guard, local
 session revocation denied, foreign Core authority cannot attach, and
 zero plugin entries before user-approved WIT installation.
 
 The new isolated `--ci-signed-catalog-mcp-sdk` container runs
-**10 original SDK test methods (zero skips)**, under source-locked
+**12 original SDK test methods (zero skips)**, under source-locked
 Python3.12.16/66 wheel dependency image, UID65532,
 `--network=none --read-only --cap-drop=ALL
 --security-opt=no-new-privileges:true`, no host mounts or actual mail.
@@ -71,7 +71,7 @@ all earlier 94 static checks, 125 real signed Wasmtime/WIT cases,
 eight-service kernel tests, and 16 genuine HTTPS/TCP requests remain
 obligatory before the new gate.
 
-The **10 SDK tests do not themselves invoke a real signed Rust Wasmtime
+The **12 SDK tests do not themselves invoke a real signed Rust Wasmtime
 guest**: they prove that a new MCP transport can authenticate and expose
 the stable host catalog without bypassing the original source signed
 review. The separately mandatory 125-case real signed Rust guest suite
