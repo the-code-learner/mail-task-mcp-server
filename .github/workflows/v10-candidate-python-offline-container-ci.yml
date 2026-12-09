@@ -153,7 +153,7 @@ jobs:
           print('ALL 66 original wheel ZIP SHA256 independently validated')
           PY
           CTX=/tmp/v10-ci-offline-candidate-context
-          install -d -m 0700 "$CTX" "$CTX/src" "$CTX/tests" "$CTX/scripts" "$CTX/bin" "$CTX/ci" "$CTX/wheelhouse"
+          install -d -m 0700 "$CTX" "$CTX/src" "$CTX/tests" "$CTX/scripts" "$CTX/bin" "$CTX/ci" "$CTX/wheelhouse" "$CTX/plugin-runner/src"
           cp -a src/postmaster "$CTX/src/"
           cp -a tests/. "$CTX/tests/"
           cp -a scripts/v10_*.py "$CTX/scripts/"
