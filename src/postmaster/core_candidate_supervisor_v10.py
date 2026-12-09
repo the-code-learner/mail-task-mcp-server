@@ -158,25 +158,47 @@ def _private_workdir(root: Path) -> str:
 
 
 def _stop_process_group(process: subprocess.Popen) -> None:
-    """Stop only a child-created process session; never signal an existing Core."""
-    if process.poll() is None:
-        try:
-            os.killpg(process.pid,signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    try:
-        process.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        if process.poll() is None:
-            try:
-                os.killpg(process.pid,signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired as exc:
-            raise CandidateLaunchDenied("candidate group did not terminate") from exc
+    """Stop the complete original temporary process group, EVEN if its leader died.
 
+    A real parent PID can exit after READY while a grandchild remains in
+    the inherited session. Popen.poll() may then report 'exited', but that
+    is NOT proof that the original child process group is empty. The
+    old implementation skipped killpg entirely once the leader exited.
+
+    Never use a stored guest-supplied PGID. The host started this exact
+    child with start_new_session=True, making its verified original PID
+    the group ID. Both TERM and KILL are sent BEFORE reaping/waiting,
+    minimizing the reuse window for that group identity. This is still
+    development-only; a malicious grandchild can call setsid() and escape
+    a process group, so production demands an independently attested
+    cgroup v2 with kill/cgroup.events proof.
+    """
+    if not isinstance(process,subprocess.Popen) or type(process.pid) is not int:
+        raise CandidateLaunchDenied("original candidate process group not proven")
+    pid=process.pid
+    if pid<=1 or pid==os.getpid():
+        raise CandidateLaunchDenied("invalid isolated candidate group identity")
+    # DO NOT make either signal contingent on process.poll(): the session
+    # can still contain descendants when the process group leader exited.
+    try:
+        os.killpg(pid,signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except (OSError,ValueError) as exc:
+        raise CandidateLaunchDenied("candidate process group TERM failed") from exc
+    # Give cooperative children a short bounded grace period. No waiting
+    # on the already-dead leader first: waitpid could free its PID/PGID.
+    time.sleep(0.07)
+    try:
+        os.killpg(pid,signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except (OSError,ValueError) as exc:
+        raise CandidateLaunchDenied("candidate process group KILL failed") from exc
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired as exc:
+        raise CandidateLaunchDenied("candidate process group leader not reaped") from exc
 
 def _await_private_ready(
     process: subprocess.Popen, ready_read_fd: int, nonce: str, *, timeout: float,
