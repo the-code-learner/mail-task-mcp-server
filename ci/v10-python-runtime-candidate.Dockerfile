@@ -47,10 +47,14 @@ COPY --chown=65532:65532 ci/v10_container_supervisor_probe.py /opt/postmaster/ci
 COPY --chown=65532:65532 ci/v10_container_supervised_child.py /opt/postmaster/ci/v10_container_supervised_child.py
 COPY --chown=65532:65532 ci/v10_container_kernel_supervisor_probe.py /opt/postmaster/ci/v10_container_kernel_supervisor_probe.py
 COPY --chown=65532:65532 ci/v10_container_signed_plugin_full_chain.py /opt/postmaster/ci/v10_container_signed_plugin_full_chain.py
+COPY --chown=65532:65532 ci/v10_container_cross_restart_rehearsal.py /opt/postmaster/ci/v10_container_cross_restart_rehearsal.py
 COPY --chown=65532:65532 ci/EIGHT_SERVICE_LAUNCHER.sha256 /opt/postmaster/ci/EIGHT_SERVICE_LAUNCHER.sha256
 COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock
 COPY --chown=65532:65532 SOURCE_COMMIT /opt/postmaster/ci/SOURCE_COMMIT
 
+# Source image root ownership seeds an entirely EMPTY disposable Docker
+# named volume on first creation; never chmod or chown a real host volume.
+RUN --network=none install -d -o 65532 -g 65532 -m 0700 /mnt/postmaster-v10-fixture-state
 WORKDIR /opt/postmaster
 USER 65532:65532
 # No network ports exposed. Without explicit developer opt-in entrypoint
