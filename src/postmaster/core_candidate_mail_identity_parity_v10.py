@@ -35,6 +35,10 @@ from .core_candidate_file_store_probe_v10 import (
 from .core_candidate_operational_probes_v10 import (
     FrozenOperationalStateDenied,
 )
+from .core_v10_tracking_hmac_restart_v10 import (
+    TrackingHmacRestartContinuityDenied,
+    validate_original_tracking_hmac_v10,
+)
 
 _FOUR=("file_store","scheduler","tracking","mail_accounts")
 _KEY_NAMES=("mail_accounts","tracking")
@@ -274,6 +278,14 @@ def prove_frozen_four_store_mail_identity_parity_v10(
             staged_raw=_private_bytes(staged_keys[name],key_type=name)
             if not hmac.compare_digest(raw,staged_raw):
                 raise FrozenMailIdentityParityDenied("original encryption/tracking key bytes changed")
+            if name=="tracking":
+                # V9 generated random 32-byte keys unmodified but loaded
+                # existing keys via .strip(). Leading/trailing whitespace
+                # changes the effective historical HMAC at first restart.
+                # Never silently reinterpret or rewrite a migrated key.
+                validate_original_tracking_hmac_v10(
+                    raw,independently_pinned_original_sha256=expected,
+                )
             original_key_bytes[name]=raw
         account_old=_check_frozen(
             original["mail_accounts"],expected_original_database_sha256["mail_accounts"],
@@ -353,7 +365,8 @@ def prove_frozen_four_store_mail_identity_parity_v10(
         )
     except (
         FrozenMigrationParityDenied,FrozenFileStoreDenied,
-        FrozenOperationalStateDenied,sqlite3.Error
+        FrozenOperationalStateDenied,TrackingHmacRestartContinuityDenied,
+        sqlite3.Error
     ) as exc:
         raise FrozenMailIdentityParityDenied(
             "four-store original mail/key migration parity cannot be proven"
