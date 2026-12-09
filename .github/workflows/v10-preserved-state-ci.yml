@@ -15,12 +15,15 @@ on:
       - 'scripts/v10_strict_four_store_preflight.py'
       - 'scripts/v10_strict_five_store_preflight.py'
       - 'scripts/v10_strict_eight_store_preflight.py'
+      - 'scripts/v10_strict_nine_service_preflight.py'
+      - 'src/postmaster/core_candidate_reliability_probe_v10.py'
       - 'src/postmaster/core_v10_tracking_hmac_restart_v10.py'
       - 'src/postmaster/core_v10_live_knowledge_readiness.py'
       - 'tests/test_v10_install_preflight.py'
       - 'tests/test_v10_manifest_pinned_four_store_preflight.py'
       - 'tests/test_v10_manifest_pinned_five_store_preflight.py'
       - 'tests/test_v10_manifest_pinned_eight_store_preflight.py'
+      - 'tests/test_v10_manifest_pinned_nine_service_preflight.py'
       - 'tests/test_v10_tracking_hmac_restart_continuity.py'
       - 'scripts/v10_discover_volumes.py'
       - 'tests/test_v10_volume_discovery.py'
@@ -128,3 +131,7 @@ jobs:
           python -m py_compile scripts/v10_strict_eight_store_preflight.py scripts/v10_install_preflight.py
           python -m unittest discover -s tests -p 'test_v10_manifest_pinned_eight_store_preflight.py' -v
           python -m unittest discover -s tests -p 'test_v10_tracking_hmac_restart_continuity.py' -v
+      - name: Complete original eight-store plus recipient suppression, unsubscribe and SMTP at-most-once ninth service preflight
+        run: |
+          python -m py_compile scripts/v10_strict_nine_service_preflight.py src/postmaster/core_candidate_reliability_probe_v10.py
+          python -m unittest discover -s tests -p 'test_v10_manifest_pinned_nine_service_preflight.py' -v
