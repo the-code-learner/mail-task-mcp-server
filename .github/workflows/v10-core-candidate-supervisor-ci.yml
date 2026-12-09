@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'src/postmaster/core_candidate_supervisor_v10.py'
+      - 'ci/v10-core-no-network-launcher.c'
       - 'src/postmaster/core_candidate_health_v10.py'
       - 'src/postmaster/core_candidate_file_store_probe_v10.py'
       - 'src/postmaster/core_candidate_operational_probes_v10.py'
@@ -13,6 +14,7 @@ on:
       - 'src/postmaster/system_settings_restart_v10.py'
       - 'scripts/v10_settings_preflight.py'
       - 'tests/test_v10_core_candidate_supervisor.py'
+      - 'tests/test_v10_core_candidate_no_network_kernel.py'
       - 'tests/test_v10_core_candidate_host_health.py'
       - 'tests/test_v10_core_candidate_file_store_probe.py'
       - 'tests/test_v10_core_candidate_operational_probes.py'
@@ -28,6 +30,7 @@ on:
       - 'src/postmaster/file_store.py'
       - 'tests/test_v10_settings_restart_gate.py'
       - 'docs/v10-core-candidate-supervisor.md'
+      - 'docs/v10-core-candidate-kernel-no-network.md'
       - '.github/workflows/v10-core-candidate-supervisor-ci.yml'
   workflow_dispatch:
 permissions:
@@ -59,6 +62,7 @@ jobs:
             scripts/v10_strict_four_store_preflight.py \
             scripts/v10_install_preflight.py \
             tests/test_v10_core_candidate_supervisor.py \
+            tests/test_v10_core_candidate_no_network_kernel.py \
             tests/test_v10_core_candidate_host_health.py \
             tests/test_v10_core_candidate_file_store_probe.py \
             tests/test_v10_core_candidate_operational_probes.py \
@@ -70,6 +74,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'test_v10_settings_restart_gate.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_supervisor.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_no_network_kernel.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_host_health.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_file_store_probe.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_operational_probes.py' -v
