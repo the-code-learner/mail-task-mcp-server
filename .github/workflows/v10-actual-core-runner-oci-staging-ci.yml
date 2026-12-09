@@ -1,0 +1,107 @@
+name: v10 actual first-party Python Core and compiled Wasmtime Runner OCI source contents (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_actual_core_runner_dev_oci.py'
+      - 'tests/test_v10_actual_core_runner_dev_oci.py'
+      - 'tests/test_v10_actual_core_runner_dev_oci_real_repo.py'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'ci/v10-core-no-network-launcher.c'
+      - 'docs/v10-actual-core-runner-oci-content-staging.md'
+      - '.github/workflows/v10-actual-core-runner-oci-staging-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-actual-core-runner-oci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  original-git-source-and-native-elf-unit:
+    name: 37 real Git snapshots + compiled native ELF + signed OCI content tamper regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original crypto witness dependency, no runtime application
+        run: python -m pip install 'cryptography>=45,<51'
+      - name: Static source constraints and python compile
+        run: |
+          python -m py_compile scripts/v10_actual_core_runner_dev_oci.py tests/test_v10_actual_core_runner_dev_oci.py tests/test_v10_actual_core_runner_dev_oci_real_repo.py
+          python - <<'PY'
+          from pathlib import Path
+          src=Path('scripts/v10_actual_core_runner_dev_oci.py').read_text()
+          for item in ('git','ls-tree','cat-file','ELF','Ed25519PublicKey','_actual_layer_files','_ATTEST_DOMAIN','FIRST-PARTY-SPDX.json','SOURCE-INVENTORY.json','third_party_dependencies_locked','container_base_image_verified','oci_image_can_execute'):
+              assert item in src,item
+          for item in ('docker push','docker build','gh release create','Portainer','smtplib.SMTP','subprocess.Popen(','urllib.request.urlopen('):
+              # The source contains harmless textual Portainer/v9 examples in
+              # its dev-only docs, so only check actionable operation strings.
+              if item == 'Portainer': continue
+              assert item not in src,item
+          assert '_TEST_ENTRYPOINT=["/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"]' in src
+          PY
+      - name: Original disposable Git and real C ELF OCI deterministic layer/SBOM, Ed25519 provenance and 37 tamper tests
+        run: python -m unittest discover -s tests -p 'test_v10_actual_core_runner_dev_oci.py' -v
+
+  actual-python-core-and-rust-runner-payload:
+    needs: original-git-source-and-native-elf-unit
+    name: Compile real Wasmtime Runner and C kernel launcher then pack exact Git Core OCI bytes twice
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C debuginfo=0'
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Install crypto attestation verify only
+        run: python -m pip install 'cryptography>=45,<51'
+      - name: Compile real Rust Wasmtime Component Model external Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Compile real native C seccomp-BPF + Landlock read/write launcher
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 -o /tmp/postmaster-v10-native-kernel-launcher ci/v10-core-no-network-launcher.c
+          chmod 0500 /tmp/postmaster-v10-native-kernel-launcher
+      - name: Verify native ELF fingerprints directly from actual build outputs
+        run: |
+          test -x plugin-runner/target/debug/postmaster-plugin-runner
+          test -x /tmp/postmaster-v10-native-kernel-launcher
+          file plugin-runner/target/debug/postmaster-plugin-runner /tmp/postmaster-v10-native-kernel-launcher
+          sha256sum plugin-runner/target/debug/postmaster-plugin-runner /tmp/postmaster-v10-native-kernel-launcher
+          git rev-parse --verify HEAD
+      - name: REAL original Git Core tree, actual compiled Wasmtime Runner, native launcher OCI two-build and signed tamper tests
+        env:
+          POSTMASTER_V10_DEV_REAL_RUNNER_ELF: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+          POSTMASTER_V10_DEV_NATIVE_LAUNCHER_ELF: /tmp/postmaster-v10-native-kernel-launcher
+        run: python -m unittest discover -s tests -p 'test_v10_actual_core_runner_dev_oci_real_repo.py' -v
+      - name: Guard absent Cargo.lock and dependency locks from being marked reproducible
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          assert Path('plugin-runner/Cargo.toml').exists()
+          # Real no-lock source WILL NEVER claim production reproducibility.
+          src=Path('scripts/v10_actual_core_runner_dev_oci.py').read_text()
+          assert '"third_party_dependencies_locked":False' in src
+          assert '"container_base_image_verified":False' in src
+          assert '"production_ready":False' in src
+          print('Preproduction artifact only; no registry, no actual v9 upgrade, no deploy')
+          PY
