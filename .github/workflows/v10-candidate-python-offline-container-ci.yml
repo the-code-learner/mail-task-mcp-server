@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 68 immutable base, migration, live-kernel Core, signed guest WIT and secret-redaction checks
+    name: 69 immutable base, migration, live-kernel Core, source-isolated signed guest WIT and secret-redaction checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
