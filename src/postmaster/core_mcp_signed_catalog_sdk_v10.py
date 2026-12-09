@@ -29,7 +29,7 @@ from .plugin_access_jwt_v10 import (
     CoreRequestIdentity,
 )
 from .plugin_reviewed_wit_progressive_tools_v10 import CoreReviewedWitProgressiveTools
-from .plugin_tool_catalog_v10 import CatalogDenied,TrustedCaller
+from .plugin_tool_catalog_v10 import ToolCatalog,TrustedCaller
 
 
 class CoreSignedMcpSDKDenied(PermissionError):
@@ -61,6 +61,8 @@ def attach_original_signed_wit_to_sdk_v10(
         or not isinstance(mcp,MCPServer)
         or not isinstance(reviewed,CoreReviewedWitProgressiveTools)
         or not isinstance(bridge,CoreAccessSessionBridge)
+        or reviewed._wit._authority is not bridge._authority
+        or reviewed._wit._services._authority is not bridge._authority
         or (source_live_by_host is not None
             and not callable(source_live_by_host))
         or not hasattr(mcp,"_tool_manager")
@@ -79,7 +81,7 @@ def attach_original_signed_wit_to_sdk_v10(
     # The canonical original reviewed WIT catalog is source/instance pinned.
     # User-supplied catalog, guest callback or fake ToolCatalog cannot attach.
     catalog=reviewed.catalog
-    if catalog is None or catalog is not reviewed.catalog or not catalog.multi_tenant:
+    if not isinstance(catalog,ToolCatalog) or not catalog.multi_tenant:
         raise CoreSignedMcpSDKDenied("untrusted external tenant catalog")
 
     def require_current(ctx:Context)->CoreRequestIdentity:
