@@ -153,6 +153,28 @@ class OriginalV9TrackingRestartCompatibilityTests(unittest.TestCase):
             self.assertEqual(_check(raw).original_key_size,32)
             self.assertNotIn(repr(raw),repr(result))
 
+    def test_new_original_v9_compatible_analytics_store_reopens_with_exact_same_key(self):
+        from postmaster.email_analytics import EmailAnalyticsStore
+        with tempfile.TemporaryDirectory() as root:
+            directory=Path(root)
+            key=directory/"original-analytics.key"
+            created=create_disposable_fresh_tracking_key_v10(
+                path=key,explicit_development_opt_in=True,
+            )
+            first=EmailAnalyticsStore(
+                db_path=str(directory/"analytics.db"),key_path=str(key),
+            )
+            raw=key.read_bytes()
+            self.assertEqual(bytes(first._fingerprint_key),raw)
+            # Original v9's SECOND process-style constructor uses
+            # read_bytes().strip(), which now returns EXACTLY same bytes.
+            second=EmailAnalyticsStore(
+                db_path=str(directory/"analytics.db"),key_path=str(key),
+            )
+            self.assertEqual(bytes(second._fingerprint_key),raw)
+            self.assertEqual(key.read_bytes(),raw)
+            self.assertEqual(created.key_size,32)
+
     def test_fresh_regenerates_only_unsafe_random_candidate(self):
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/"analytics.key"
