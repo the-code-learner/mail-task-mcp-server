@@ -105,9 +105,10 @@ class FrozenOriginalWheelOCILayerUnitTests(unittest.TestCase):
 
     def test_missing_inventory_still_does_not_count_as_verified(self):
         raw=_canonical_layer(self.files)
-        self.assertEqual(_unpack_wheels(raw),self.files)
-        # Production audit independently compares the FULL metadata inventory.
-        self.assertNotIn(_WHEEL_INVENTORY,_unpack_wheels(raw))
+        # A standalone wheel blob without the canonical inventory is not an
+        # admissible OCI second layer even before any host signature checks.
+        with self.assertRaises(V10WheelLayerDenied):
+            _unpack_wheels(raw)
 
     def test_wheel_name_validation(self):
         self.assertEqual(_wheel_name(self.filename),("demo-example","1.0.0"))
