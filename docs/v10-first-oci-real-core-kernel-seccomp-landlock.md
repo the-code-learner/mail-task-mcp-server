@@ -20,7 +20,7 @@ launcher remains byte-for-byte unchanged.
 
 The independent **`ci/v10-core-eight-service-kernel-launcher.c`** is a
 **developer-only Core** profile: its kernel cBPF seccomp socket-family rules
-allow only AF_UNIX `socket` and `socketpair`; Linux blocks IPv4/IPv6
+allow only AF_UNIX **SOCK_STREAM** `socket` and `socketpair`; Linux blocks IPv4/IPv6
 `socket()` using a real syscall arg0 family check, blocks all
 `connect/bind/listen/accept/sendmsg/recvmsg` calls, and denies ptrace,
 process-vm reads, pidfd-getfd, userfaultfd, BPF and io_uring.
@@ -58,7 +58,9 @@ The genuine eight-service Core subprocess independently tests:
 
 - `socket(AF_INET)` and `socket(AF_INET6)` denied by the kernel with
   `EPERM` while a real `socketpair(AF_UNIX)` can send/receive a byte.
-- `connect()` and `bind()` on AF_UNIX are blocked with `EPERM`.
+- AF_UNIX **SOCK_DGRAM** creation is separately blocked with `EPERM`,
+  preventing datagram `sendto(path)` to an arbitrary local endpoint even
+  without connect. `connect()` and `bind()` on AF_UNIX are also blocked.
 - Actual file creation under the trusted private 0700 tmpfs root succeeds.
   The same write **directly under otherwise writable `/tmp`** is denied
   by Landlock with `EACCES/EPERM` (not silently by Docker read-only root).
