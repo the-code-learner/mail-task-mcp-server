@@ -5,9 +5,11 @@ on:
     paths:
       - 'src/postmaster/core_v10_live_operational_readiness.py'
       - 'src/postmaster/core_v10_tracking_hmac_restart_v10.py'
+      - 'src/postmaster/core_candidate_reliability_probe_v10.py'
       - 'src/postmaster/core_v10_live_readiness.py'
       - 'tests/test_v10_core_live_operational_readiness.py'
       - 'tests/test_v10_tracking_hmac_restart_continuity.py'
+      - 'tests/test_v10_core_live_reliability_readiness.py'
       - '.github/workflows/v10-real-operational-readiness-ci.yml'
       - 'docs/v10-real-operational-readiness.md'
   workflow_dispatch:
@@ -55,3 +57,4 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_core_candidate_mail_identity_parity.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_live_knowledge_readiness.py' -v
           python -m unittest discover -s tests -p 'test_v10_tracking_hmac_restart_continuity.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_live_reliability_readiness.py' -v
