@@ -113,10 +113,14 @@ def _real_kernel_fence_proof() -> dict:
     else:
         datagram.close()
         _deny("kernel permitted local datagram endpoint creation")
-    with socket.socketpair() as (left,right):
+    left,right=socket.socketpair()
+    try:
         left.sendall(b"K")
         if right.recv(1)!=b"K":
             _deny("asyncio AF_UNIX kernel exception unusable")
+    finally:
+        left.close()
+        right.close()
     for action in ("connect","bind"):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as local:
             try:
