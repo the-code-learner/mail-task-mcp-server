@@ -1,0 +1,125 @@
+name: v10 frozen original Wasmtime Cargo.lock graph and --locked native Runner (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/Cargo.toml'
+      - 'plugin-runner/Cargo.lock'
+      - 'scripts/v10_frozen_rust_dependency_preflight.py'
+      - 'tests/test_v10_frozen_rust_dependency_preflight.py'
+      - 'docs/v10-frozen-wasmtime-cargo-lock.md'
+      - '.github/workflows/v10-frozen-wasmtime-cargo-lock-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-frozen-wasmtime-lock-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frozen-original-rust-supply-chain:
+    name: 29 native Cargo Graph+Git attestations and original checked-in lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Syntax, version pins, and immutable false production flags
+        run: |
+          python -m py_compile scripts/v10_frozen_rust_dependency_preflight.py tests/test_v10_frozen_rust_dependency_preflight.py
+          python - <<'PY'
+          from pathlib import Path
+          source=Path('scripts/v10_frozen_rust_dependency_preflight.py').read_text()
+          for p in ('audit_original_committed_cargo_lock','audit_rust_runner_lock_contents','tomllib','wasmtime','48.0.11','Cargo.lock','checksum','registry+https://github.com/rust-lang/crates.io-index','cargo_locked_build_and_test_verified:bool=False','production_ready:bool=False','python_dependency_lock_verified:bool=False'):
+              assert p in source,p
+          assert 'smtplib.SMTP' not in source
+          assert 'subprocess.Popen' not in source
+          PY
+      - name: Strict original synthetic Git-pinned and fake checksum/substitute Cargo graph regressions
+        run: python -m unittest discover -s tests -p 'test_v10_frozen_rust_dependency_preflight.py' -v
+      - name: Generate original missing immutable Cargo.lock once in a PR-only ephemeral CI workspace
+        run: |
+          if [ ! -f plugin-runner/Cargo.lock ]; then
+            echo 'Real Cargo.lock absent from committed source; generating first pinned dependency graph in isolated CI only'
+            cargo generate-lockfile --manifest-path plugin-runner/Cargo.toml
+            python - <<'PY'
+          import base64,hashlib
+          from pathlib import Path
+          raw=Path('plugin-runner/Cargo.lock').read_bytes()
+          encoded=base64.b64encode(raw).decode('ascii')
+          stride=120
+          count=0
+          for start in range(0,len(encoded),stride):
+              print('V10CARGOLOCK_PART_%05d=%s'%(count,encoded[start:start+stride]))
+              count+=1
+          print('V10CARGOLOCK_SHA256='+hashlib.sha256(raw).hexdigest())
+          print('V10CARGOLOCK_BYTES='+str(len(raw)))
+          print('V10CARGOLOCK_PART_COUNT='+str(count))
+          PY
+            echo 'Cargo.lock must be committed to THIS DRAFT branch and independently validated; refusing missing-lock acceptance' >&2
+            exit 47
+          fi
+          test -s plugin-runner/Cargo.lock
+      - name: Verify actual source Git commit Cargo.lock and direct/transitive registry checksums
+        run: |
+          python - <<'PY'
+          import hashlib,subprocess
+          from pathlib import Path
+          from v10_frozen_rust_dependency_preflight import audit_original_committed_cargo_lock
+          root=Path.cwd()
+          original=(root/'plugin-runner/Cargo.toml').read_bytes()
+          lock=(root/'plugin-runner/Cargo.lock').read_bytes()
+          git_sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          report=audit_original_committed_cargo_lock(
+              repo=root,independent_source_commit=git_sha,
+              independent_manifest_sha256=hashlib.sha256(original).hexdigest(),
+              independent_lock_sha256=hashlib.sha256(lock).hexdigest(),
+              explicit_development_opt_in=True,
+          )
+          assert report.source_pinned_cargo_lock_verified
+          assert report.cargo_package_count>=64
+          assert report.pinned_wasmtime_version=='48.0.11'
+          assert not report.production_ready
+          print('Authenticated original Cargo v4 dependency closure entries:',report.cargo_package_count)
+          print('Original Cargo.lock SHA-256:',report.cargo_lock_sha256)
+          PY
+      - name: Refuse Cargo dependency-resolution drift during metadata inspection
+        run: cargo metadata --manifest-path plugin-runner/Cargo.toml --locked --format-version 1 --no-deps > /dev/null
+
+  real-locked-native-wasmtime:
+    needs: frozen-original-rust-supply-chain
+    name: Actual cargo test/build --locked Wasmtime 48 from immutable original source
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C debuginfo=0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Test ACTUAL original Rust Wasmtime Component Model runtime with immutable graph
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --locked --all-targets
+      - name: Build ACTUAL Rust Wasmtime Runner with immutable graph
+        run: cargo build --manifest-path plugin-runner/Cargo.toml --locked
+      - name: Confirm no implicit unsigned production Runner launch
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner > /tmp/wasmtime-bare-stdout.txt 2> /tmp/wasmtime-bare-stderr.txt
+          code=$?
+          set -e
+          test "$code" -ne 0
+          test ! -s /tmp/wasmtime-bare-stdout.txt
+          echo 'Original v10 Rust Wasmtime Runner rejects unapproved production startup'
