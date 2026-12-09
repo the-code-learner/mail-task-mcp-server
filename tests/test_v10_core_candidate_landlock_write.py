@@ -357,7 +357,7 @@ else:
         self.assertIn("LANDLOCK_ACCESS_FS_REFER",code)
         self.assertIn("PR_SET_NO_NEW_PRIVS",code)
         self.assertIn("POSTMASTER_V10_CGROUP_PREPARED_FD",code)
-        self.assertLess(code.index("install_private_write_landlock(writable_fd)"),
+        self.assertLess(code.index("ll_error = install_private_write_landlock("),
                         code.index("PR_SET_SECCOMP, SECCOMP_MODE_FILTER"))
         self.assertLess(code.index("PR_SET_SECCOMP, SECCOMP_MODE_FILTER"),
                         code.index("const char prepared_byte"))

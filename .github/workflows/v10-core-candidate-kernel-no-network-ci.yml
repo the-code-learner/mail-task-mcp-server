@@ -8,11 +8,13 @@ on:
       - 'tests/test_v10_core_candidate_no_network_kernel.py'
       - 'tests/test_v10_core_candidate_cgroup_preexec.py'
       - 'tests/test_v10_core_candidate_landlock_write.py'
+      - 'tests/test_v10_core_candidate_landlock_read.py'
       - 'src/postmaster/plugin_linux_cgroup_v10.py'
       - 'tests/test_v10_core_candidate_supervisor.py'
       - 'docs/v10-core-candidate-kernel-no-network.md'
       - 'docs/v10-core-candidate-cgroup-preexec.md'
       - 'docs/v10-core-candidate-landlock-write.md'
+      - 'docs/v10-core-candidate-landlock-read.md'
       - '.github/workflows/v10-core-candidate-kernel-no-network-ci.yml'
   workflow_dispatch:
 
@@ -41,7 +43,7 @@ jobs:
       - name: Build original kernel seccomp launcher, check source and compilation
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 -o /tmp/v10-core-no-network-test ci/v10-core-no-network-launcher.c
-          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py tests/test_v10_core_candidate_no_network_kernel.py tests/test_v10_core_candidate_cgroup_preexec.py tests/test_v10_core_candidate_landlock_write.py
+          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py tests/test_v10_core_candidate_no_network_kernel.py tests/test_v10_core_candidate_cgroup_preexec.py tests/test_v10_core_candidate_landlock_write.py tests/test_v10_core_candidate_landlock_read.py
           python - <<'PY'
           from pathlib import Path
           c=Path('ci/v10-core-no-network-launcher.c').read_text()
@@ -59,6 +61,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_core_candidate_no_network_kernel.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_cgroup_preexec.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_candidate_landlock_write.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_landlock_read.py' -v
       - name: Original pinned Core candidate restart, bad SHA, host health and cleanup regression
         run: |
           python -m unittest discover -s tests -p 'test_v10_core_candidate_supervisor.py' -v

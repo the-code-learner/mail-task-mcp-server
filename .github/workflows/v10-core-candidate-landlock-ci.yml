@@ -6,9 +6,11 @@ on:
       - 'ci/v10-core-no-network-launcher.c'
       - 'src/postmaster/core_candidate_supervisor_v10.py'
       - 'tests/test_v10_core_candidate_landlock_write.py'
+      - 'tests/test_v10_core_candidate_landlock_read.py'
       - 'tests/test_v10_core_candidate_no_network_kernel.py'
       - 'tests/test_v10_core_candidate_cgroup_preexec.py'
       - 'docs/v10-core-candidate-landlock-write.md'
+      - 'docs/v10-core-candidate-landlock-read.md'
       - '.github/workflows/v10-core-candidate-landlock-ci.yml'
   workflow_dispatch:
 
@@ -37,14 +39,14 @@ jobs:
       - name: Compile C Landlock with strict build flags and static source security checks
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 -o /tmp/v10-core-landlock-write ci/v10-core-no-network-launcher.c
-          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py tests/test_v10_core_candidate_landlock_write.py
+          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py tests/test_v10_core_candidate_landlock_write.py tests/test_v10_core_candidate_landlock_read.py
           python - <<'PY'
           from pathlib import Path
           c=Path('ci/v10-core-no-network-launcher.c').read_text()
           s=Path('src/postmaster/core_candidate_supervisor_v10.py').read_text()
           for p in ('__NR_landlock_create_ruleset','__NR_landlock_add_rule','__NR_landlock_restrict_self','LANDLOCK_ACCESS_FS_REFER','LANDLOCK_ACCESS_FS_TRUNCATE','LANDLOCK_ACCESS_FS_WRITE_FILE','LANDLOCK_RULE_PATH_BENEATH','POSTMASTER_V10_WRITABLE_ROOT_FD','PR_SET_NO_NEW_PRIVS','PR_SET_SECCOMP'):
               assert p in c,p
-          assert c.index('install_private_write_landlock(writable_fd)') < c.index('PR_SET_SECCOMP, SECCOMP_MODE_FILTER') < c.index('const char prepared_byte') < c.rindex('execv(argv[1]')
+          assert c.index('ll_error = install_private_write_landlock(') < c.index('PR_SET_SECCOMP, SECCOMP_MODE_FILTER') < c.index('const char prepared_byte') < c.rindex('execv(argv[1]')
           for p in ('require_kernel_private_writes','_host_private_write_landlock_abi','_open_private_landlock_workdir_fd','O_PATH','O_NOFOLLOW','landlock_root_fd','kernel_landlock_private_write_verified'):
               assert p in s,p
           assert 'preexec_fn=' not in s
@@ -63,7 +65,9 @@ jobs:
               print('Kernel Landlock available, ABI', abi, ': positive OS write-denial tests run')
           PY
       - name: Real Linux Landlock denial of original host file writes and inherited setsid grandchild
-        run: python -m unittest discover -s tests -p 'test_v10_core_candidate_landlock_write.py' -v
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_landlock_write.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_landlock_read.py' -v
       - name: Regression of actual seccomp socket isolation and actual cgroup pre-exec barrier
         run: |
           python -m unittest discover -s tests -p 'test_v10_core_candidate_no_network_kernel.py' -v

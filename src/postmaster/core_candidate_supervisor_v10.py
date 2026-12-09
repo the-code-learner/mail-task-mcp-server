@@ -42,7 +42,8 @@ _CANDIDATE_MARKER="POSTMASTER_V10_SYNTHETIC_CANDIDATE_ONLY"
 _CGROUP_PREPARED_FD="POSTMASTER_V10_CGROUP_PREPARED_FD"
 _CGROUP_RELEASE_FD="POSTMASTER_V10_CGROUP_RELEASE_FD"
 _WRITABLE_ROOT_FD="POSTMASTER_V10_WRITABLE_ROOT_FD"
-_RESERVED=frozenset({_READY_FD,_READY_NONCE,_CANDIDATE_MARKER,_CGROUP_PREPARED_FD,_CGROUP_RELEASE_FD,_WRITABLE_ROOT_FD})
+_READ_ROOT_FDS="POSTMASTER_V10_READ_ROOT_FDS"
+_RESERVED=frozenset({_READY_FD,_READY_NONCE,_CANDIDATE_MARKER,_CGROUP_PREPARED_FD,_CGROUP_RELEASE_FD,_WRITABLE_ROOT_FD,_READ_ROOT_FDS})
 # This dev-only child is intentionally *not* passed live Postmaster secrets,
 # model/API credentials, identity assertions, SMTP access, or private paths.
 # Full original Core environment handoff requires the independently attested
@@ -104,6 +105,8 @@ class StagedCoreCandidateV10:
     kernel_cgroup_descendant_termination_verified: bool = False
     kernel_landlock_private_write_verified: bool = False
     kernel_landlock_abi: int = 0
+    kernel_landlock_private_reads_verified: bool = False
+    kernel_landlock_runtime_read_roots: int = 0
 
 
 def _host_private_write_landlock_abi() -> int:
@@ -148,6 +151,50 @@ def _open_private_landlock_workdir_fd(root:str) -> int:
             raise
     except (OSError,ValueError) as exc:
         raise CandidateLaunchDenied("private writable Landlock root not pinnable") from exc
+
+
+def _open_pinned_readonly_runtime_root(root:Path) -> int:
+    """Host grants only vetted synthetic OS/Python runtime roots.
+
+    No candidate/plugin/HTTP input may name roots. Reject generic /
+    and all data, home, secrets, temporary and container mount roots.
+    An OCI release will need its OWN independently pinned image-root
+    allowlist, not reuse this development-only default.
+    """
+    if not isinstance(root,Path) or not root.is_absolute():
+        raise CandidateLaunchDenied("trusted absolute runtime library root required")
+    path=str(root)
+    if not (
+        path=="/usr"
+        or path.startswith("/usr/lib/")
+        or path.startswith("/usr/local/lib/")
+        or re.fullmatch(
+            r"/opt/hostedtoolcache/Python/[0-9]+\\.[0-9]+\\.[0-9]+/x64",
+            path,
+        )
+    ):
+        raise CandidateLaunchDenied(
+            "unreviewed runtime root could expose private v9/customer files"
+        )
+    try:
+        if root.resolve(strict=True)!=root or root.is_symlink():
+            raise CandidateLaunchDenied("linked or replaced runtime read root denied")
+        fd=os.open(path,os.O_PATH|os.O_DIRECTORY|os.O_NOFOLLOW
+                   |getattr(os,"O_CLOEXEC",0))
+        try:
+            meta=os.fstat(fd)
+            if (
+                not stat.S_ISDIR(meta.st_mode)
+                or meta.st_uid not in (0,os.geteuid())
+                or meta.st_mode & (stat.S_IWGRP|stat.S_IWOTH)
+            ):
+                raise CandidateLaunchDenied("writable or foreign runtime root denied")
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+    except (OSError,ValueError) as exc:
+        raise CandidateLaunchDenied("host runtime library root could not be pinned") from exc
 
 
 def _open_verified_executable(candidate: CoreCandidateCommandV10) -> int:
@@ -434,10 +481,15 @@ class LocalCoreCandidateSupervisorV10:
         explicit_development_opt_in: bool = False,
         no_network_launcher: CoreCandidateCommandV10 | None = None,
         delegated_cgroup: CoreLinuxCgroupV2Admission | None = None,
+        host_readonly_runtime_roots: tuple[Path,...] = (),
     ) -> None:
         if (
             not isinstance(restart_gate,SystemSettingsRestartGateV10)
             or explicit_development_opt_in is not True
+            or type(host_readonly_runtime_roots) is not tuple
+            or len(host_readonly_runtime_roots)>6
+            or any(not isinstance(root,Path) for root in host_readonly_runtime_roots)
+            or len(set(host_readonly_runtime_roots))!=len(host_readonly_runtime_roots)
             or (delegated_cgroup is not None
                 and not isinstance(delegated_cgroup,CoreLinuxCgroupV2Admission))
             or (
@@ -454,6 +506,7 @@ class LocalCoreCandidateSupervisorV10:
         self._workdir=_private_workdir(private_synthetic_workdir)
         self._no_network_launcher=no_network_launcher
         self._delegated_cgroup=delegated_cgroup
+        self._readonly_runtime_roots=host_readonly_runtime_roots
 
     @contextmanager
     def stage_and_probe(
@@ -466,6 +519,7 @@ class LocalCoreCandidateSupervisorV10:
         require_kernel_no_network: bool = False,
         require_kernel_cgroup: bool = False,
         require_kernel_private_writes: bool = False,
+        require_kernel_private_reads: bool = False,
     ) -> Iterator[StagedCoreCandidateV10]:
         if (
             authorized_by_host is not True
@@ -477,6 +531,14 @@ class LocalCoreCandidateSupervisorV10:
             or type(require_kernel_no_network) is not bool
             or type(require_kernel_cgroup) is not bool
             or type(require_kernel_private_writes) is not bool
+            or type(require_kernel_private_reads) is not bool
+            or (
+                require_kernel_private_reads
+                and (
+                    not require_kernel_private_writes
+                    or not self._readonly_runtime_roots
+                )
+            )
             or (
                 require_kernel_private_writes
                 and (not require_kernel_no_network or self._no_network_launcher is None)
@@ -494,6 +556,7 @@ class LocalCoreCandidateSupervisorV10:
         executable_fd=None
         launcher_fd=None
         landlock_root_fd=None
+        landlock_read_fds=[]
         landlock_abi=0
         ready_read_fd=None
         ready_write_fd=None
@@ -522,6 +585,11 @@ class LocalCoreCandidateSupervisorV10:
             if require_kernel_private_writes:
                 landlock_abi=_host_private_write_landlock_abi()
                 landlock_root_fd=_open_private_landlock_workdir_fd(self._workdir)
+                if require_kernel_private_reads:
+                    landlock_read_fds=[
+                        _open_pinned_readonly_runtime_root(root)
+                        for root in self._readonly_runtime_roots
+                    ]
             ready_read_fd,ready_write_fd=os.pipe()
             if require_kernel_cgroup:
                 # Separate one-byte C pre-exec barrier; the target program
@@ -552,6 +620,8 @@ class LocalCoreCandidateSupervisorV10:
                 env[_CANDIDATE_MARKER]="1"
                 if require_kernel_private_writes:
                     env[_WRITABLE_ROOT_FD]=str(landlock_root_fd)
+                if require_kernel_private_reads:
+                    env[_READ_ROOT_FDS]=",".join(str(fd) for fd in landlock_read_fds)
                 if require_kernel_cgroup:
                     env[_CGROUP_PREPARED_FD]=str(prepared_write_fd)
                     env[_CGROUP_RELEASE_FD]=str(release_read_fd)
@@ -573,6 +643,8 @@ class LocalCoreCandidateSupervisorV10:
                         preserved_fds=(*preserved_fds,launcher_fd)
                         if require_kernel_private_writes:
                             preserved_fds=(*preserved_fds,landlock_root_fd)
+                        if require_kernel_private_reads:
+                            preserved_fds=(*preserved_fds,*landlock_read_fds)
                         if require_kernel_cgroup:
                             preserved_fds=(*preserved_fds,prepared_write_fd,release_read_fd)
                     process=subprocess.Popen(
@@ -662,6 +734,10 @@ class LocalCoreCandidateSupervisorV10:
                 # still required, /proc does not expose ruleset bytes.
                 kernel_landlock_private_write_verified=require_kernel_private_writes,
                 kernel_landlock_abi=landlock_abi,
+                kernel_landlock_private_reads_verified=require_kernel_private_reads,
+                kernel_landlock_runtime_read_roots=(
+                    len(landlock_read_fds) if require_kernel_private_reads else 0
+                ),
             )
         finally:
             # Kernel cgroup.kill stops even a setsid() descendant escaping
@@ -701,6 +777,7 @@ class LocalCoreCandidateSupervisorV10:
                     ready_read_fd,ready_write_fd,prepared_read_fd,
                     prepared_write_fd,release_read_fd,release_write_fd,
                     executable_fd,launcher_fd,landlock_root_fd,
+                    *landlock_read_fds,
                 ):
                     if fd is not None:
                         # Linux O_PATH directory FDs cannot be wrapped in
