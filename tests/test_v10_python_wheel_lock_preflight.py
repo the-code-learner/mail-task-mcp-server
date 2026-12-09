@@ -136,6 +136,39 @@ class PythonOriginalWheelLockTests(unittest.TestCase):
         with self.assertRaises(V10PythonWheelDenied):
             self.audit()
 
+    def test_real_bleach_style_nested_vendored_dist_info_is_not_a_second_top_level_wheel(self):
+        # Actual Bleach distribution bundles a vendored library with
+        # its own nested *.dist-info/METADATA. Only the original root
+        # Bleach wheel's own top-level metadata is authoritative.
+        target=next(self.wheels.glob("bleach*.whl"))
+        with ZipFile(target,"a",compression=ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "bleach/_vendor/html5lib-1.1.dist-info/METADATA",
+                b"Metadata-Version: 2.3\nName: html5lib\nVersion: 1.1\n",
+            )
+        # The wheel bytes changed, so derive a new lock first;
+        # original hash still detects modifications afterward.
+        updated=self.generate()
+        result=audit_actual_offline_wheelhouse(
+            wheelhouse=self.wheels,
+            original_requirements_bytes=self.requirements,
+            original_lock_bytes=updated,
+            explicit_development_opt_in=True,
+        )
+        self.assertEqual(result["locked_package_count"],18)
+        with self.assertRaises(V10PythonWheelDenied):
+            self.audit()
+
+    def test_two_distinct_top_level_wheel_metadatas_are_denied(self):
+        target=next(self.wheels.glob("bleach*.whl"))
+        with ZipFile(target,"a",compression=ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "other-1.0.dist-info/METADATA",
+                b"Metadata-Version: 2.3\nName: other\nVersion: 1.0\n",
+            )
+        with self.assertRaises(V10PythonWheelDenied):
+            self.generate()
+
     def test_mismatched_metadata_name_denied(self):
         next(self.wheels.glob("mcp*.whl")).unlink()
         self.write_wheel("mcp","2.0.0",metadata_name="real-v9-mail")
