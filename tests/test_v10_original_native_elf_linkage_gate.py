@@ -168,10 +168,17 @@ class OfflineActualELF64NativeLinkageTests(unittest.TestCase):
     def test_non_elf_injected_program_header_denied(self):
         def patch(raw):
             mutable=bytearray(raw)
-            # Overwrite first ELF program header PT_* type with 0xffffffff.
-            offset=struct.unpack_from("<Q",mutable,32)[0]
-            struct.pack_into("<I",mutable,offset,0xffffffff)
-            return bytes(mutable)
+            # Remove the actual PT_INTERP program header; irrelevant PT_PHDR
+            # mutation must not be mistaken for a working denial test.
+            start=struct.unpack_from("<Q",mutable,32)[0]
+            width=struct.unpack_from("<H",mutable,54)[0]
+            count=struct.unpack_from("<H",mutable,56)[0]
+            for i in range(count):
+                pos=start+i*width
+                if struct.unpack_from("<I",mutable,pos)[0]==3:
+                    struct.pack_into("<I",mutable,pos,0xffffffff)
+                    return bytes(mutable)
+            raise AssertionError("compiler did not emit PT_INTERP")
         bad=self.change_bytes(patch)
         with self.assertRaises(V10NativeLinkageDenied):
             scan_original_native_elf(binary=bad)
