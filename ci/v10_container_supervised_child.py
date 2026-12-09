@@ -58,7 +58,15 @@ def _safe_ci_child():
         or "postmaster.runtime" in sys.modules
         or "postmaster.server" in sys.modules
         or Path("/data").exists() or Path("/var/run/docker.sock").exists()
-        or {n for _,n in __import__("socket").if_nameindex()}!={"lo"}
+        # Once the real kernel seccomp filter is attached, libc network
+        # interface enumeration may itself try socket(AF_INET, SOCK_DGRAM),
+        # which must return EPERM. Inspect kernel sysfs instead of opening
+        # a forbidden IP socket; then separately PROVE real EPERM below.
+        or (
+            {entry.name for entry in Path("/sys/class/net").iterdir()}!={"lo"}
+            if os.getenv("POSTMASTER_V10_DEV_KERNEL_FENCE")=="1"
+            else {n for _,n in socket.if_nameindex()}!={"lo"}
+        )
     ):
         _deny("child has no trusted isolated nonroot parent and private CI environment")
     if any(os.getenv(name) for name in (
