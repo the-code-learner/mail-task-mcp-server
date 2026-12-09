@@ -22,13 +22,18 @@ no user v9 source, Portainer, SMTP/IMAP or machine configuration.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import importlib
+import io
 import json
 import os
 from pathlib import Path
+import signal
 import socket
+import subprocess
 import stat
 import sys
+import time
 import unittest
 
 # Reviewed local classes and exact case counts from original committed repo;
@@ -66,9 +71,11 @@ def _deny(message:str):
     raise V10OriginalPluginFullChainDenied(message)
 
 
-def _require_original_ci_runtime()->str:
+def _require_original_ci_runtime(*,child_index:int | None=None)->str:
     if (
-        sys.argv[1:]!=["--ci-signed-plugin-full-chain"]
+        (sys.argv[1:]!=["--ci-signed-plugin-full-chain"]
+         if child_index is None
+         else sys.argv[1:]!=["--ci-plugin-case",str(child_index)])
         or os.name!="posix" or os.geteuid()!=65532
         or os.getenv("POSTMASTER_V10_DEV_ONLY")!="1"
         or os.getenv("POSTMASTER_V10_RUNNER_BIN")!=str(_ORIGINAL_RUNNER)
@@ -98,47 +105,162 @@ def _require_original_ci_runtime()->str:
     return digest
 
 
+def _class_by_source(index:int):
+    """Fixed first-party class only; do not honor caller test selectors."""
+    if type(index) is not int or not 0<=index<len(_ORIGINAL_SIGNED_CASES):
+        _deny("source-locked signed plugin class index unavailable")
+    module_name,class_name,expected_count=_ORIGINAL_SIGNED_CASES[index]
+    module=importlib.import_module(module_name)
+    cls=getattr(module,class_name,None)
+    if (
+        not isinstance(cls,type)
+        or not issubclass(cls,unittest.TestCase)
+        or cls.__module__!=module_name
+        or not module.__file__
+        or Path(module.__file__).resolve().parent
+           !=Path("/opt/postmaster/tests")
+    ):
+        _deny("unsigned, imported or foreign original test class")
+    loader=unittest.TestLoader()
+    cases=loader.loadTestsFromTestCase(cls)
+    if cases.countTestCases()!=expected_count:
+        _deny("original signed wasm feature regression test count changed")
+    if getattr(cls,"__unittest_skip__",False):
+        _deny("original source plugin class disabled through unittest skip")
+    return cases
+
+
+def _run_one_original_plugin_case(index:int)->dict:
+    # Each original TestCase CLASS must start with an independent Python
+    # interpreter. Shared global unittest mocks otherwise survive from a
+    # previous source class and can make actual TLS redirect tests falsely
+    # succeed under a stale FakeConnection instead of real ssl/HTTP.
+    digest=_require_original_ci_runtime(child_index=index)
+    parent_pid=os.environ.get("POSTMASTER_V10_PLUGIN_PARENT_PID","")
+    expected_digest=os.environ.get("POSTMASTER_V10_PLUGIN_EXPECTED_RUNNER_SHA256","")
+    if (
+        not parent_pid.isascii() or not parent_pid.isdecimal()
+        or int(parent_pid)<=1 or os.getppid()!=int(parent_pid)
+        or not expected_digest or len(expected_digest)!=64
+        or not hmac.compare_digest(digest,expected_digest)
+    ):
+        _deny("original signed plugin child has no pinned parent or Rust ELF identity")
+    cases=_class_by_source(index)
+    _,_,expected_count=_ORIGINAL_SIGNED_CASES[index]
+    # Contain potentially sensitive assertions/errors inside the subprocess.
+    # Parent sees only an allowlisted numeric result, not a JWT/key dump.
+    sink=io.StringIO()
+    result=unittest.TextTestRunner(
+        stream=sink,verbosity=0,failfast=True,
+    ).run(cases)
+    if (
+        not result.wasSuccessful()
+        or result.testsRun!=expected_count
+        or result.skipped
+        or result.expectedFailures
+        or result.unexpectedSuccesses
+        or "postmaster.runtime" in sys.modules
+        or "postmaster.server" in sys.modules
+    ):
+        _deny("original signed Wasmtime test class refused or incomplete")
+    return {
+        "kind":"postmaster.v10.preproduction.ci-only-signed-plugin-class.v1",
+        "original_class_index":index,
+        "actual_cases_run":result.testsRun,
+        "actual_cases_skipped":len(result.skipped),
+        "actual_cases_failed":len(result.failures)+len(result.errors),
+        "original_rust_runner_sha256":digest,
+        "production_ready":False,
+        "live_cutover_authorized":False,
+    }
+
+
+def _run_isolated_class(index:int,digest:str)->int:
+    module_name,class_name,count=_ORIGINAL_SIGNED_CASES[index]
+    env={
+        "PATH":"/opt/venv/bin:/usr/local/bin:/usr/bin:/bin",
+        "PYTHONPATH":"/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci",
+        "POSTMASTER_V10_DEV_ONLY":"1",
+        "POSTMASTER_V10_RUNNER_BIN":str(_ORIGINAL_RUNNER),
+        "POSTMASTER_V10_PLUGIN_PARENT_PID":str(os.getpid()),
+        "POSTMASTER_V10_PLUGIN_EXPECTED_RUNNER_SHA256":digest,
+        "PYTHONDONTWRITEBYTECODE":"1",
+        "PYTHONUNBUFFERED":"1",
+        "HOME":"/tmp",
+        "LANG":"C.UTF-8",
+    }
+    child=subprocess.Popen(
+        [sys.executable,str(Path(__file__).resolve()),
+         "--ci-plugin-case",str(index)],
+        stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+        env=env,cwd="/opt/postmaster",
+        start_new_session=True,close_fds=True,
+    )
+    try:
+        try:
+            stdout,stderr=child.communicate(timeout=90)
+        except subprocess.TimeoutExpired as exc:
+            raise V10OriginalPluginFullChainDenied(
+                "original signed plugin class deadline exceeded: "
+                +module_name+"."+class_name
+            ) from exc
+        if child.returncode!=0:
+            # Never include raw unittest stderr/tracebacks containing
+            # original passwords, JWTs, host keys, paths or WIT data.
+            _deny("original signed plugin class failed: "
+                  +module_name+"."+class_name)
+        if len(stdout)>4096 or stdout.count(b"\n")!=1:
+            _deny("original signed plugin child returned invalid bounded evidence")
+        try:
+            receipt=json.loads(stdout)
+        except (UnicodeError,ValueError) as exc:
+            raise V10OriginalPluginFullChainDenied(
+                "original plugin child evidence is not JSON"
+            ) from exc
+        if (
+            type(receipt) is not dict
+            or receipt.get("kind")!="postmaster.v10.preproduction.ci-only-signed-plugin-class.v1"
+            or receipt.get("original_class_index")!=index
+            or receipt.get("actual_cases_run")!=count
+            or receipt.get("actual_cases_skipped")!=0
+            or receipt.get("actual_cases_failed")!=0
+            or receipt.get("production_ready") is not False
+            or receipt.get("live_cutover_authorized") is not False
+            or not hmac.compare_digest(
+                receipt.get("original_rust_runner_sha256",""),digest,
+            )
+        ):
+            _deny("original signed guest receipt altered, skipped or not complete")
+        print("Original signed source acceptance class "
+              +str(index+1)+"/"+str(len(_ORIGINAL_SIGNED_CASES))
+              +" passed: "+str(count)+" cases",file=sys.stderr,flush=True)
+        return count
+    finally:
+        # Process groups can outlive their leader. Never rely on poll()==None
+        # to decide whether to reap any spawned Rust guest process.
+        try:
+            os.killpg(child.pid,signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        time.sleep(0.03)
+        try:
+            os.killpg(child.pid,signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait(timeout=3)
+
+
 def run_original_signed_plugin_full_chain()->dict:
     digest=_require_original_ci_runtime()
     if sum(count for _,_,count in _ORIGINAL_SIGNED_CASES)!=_EXACT_CASES:
         _deny("the complete original reviewed plugin suite changed")
     if len({(m,c) for m,c,_ in _ORIGINAL_SIGNED_CASES})!=len(_ORIGINAL_SIGNED_CASES):
         _deny("duplicate original signed Core/Runner case class")
-    loader=unittest.TestLoader()
-    suite=unittest.TestSuite()
-    selected_cases=[]
-    for module_name,class_name,expected_count in _ORIGINAL_SIGNED_CASES:
-        module=importlib.import_module(module_name)
-        cls=getattr(module,class_name,None)
-        if (
-            not isinstance(cls,type)
-            or not issubclass(cls,unittest.TestCase)
-            or cls.__module__!=module_name
-            or not module.__file__
-            or Path(module.__file__).resolve().parent
-               !=Path("/opt/postmaster/tests")
-        ):
-            _deny("unsigned, imported or foreign original test class")
-        cases=loader.loadTestsFromTestCase(cls)
-        if cases.countTestCases()!=expected_count:
-            _deny("original signed wasm feature regression test count changed")
-        # No class may be bypassed with a static skip marker. Runtime skips
-        # are also independently forbidden below after actual execution.
-        if getattr(cls,"__unittest_skip__",False):
-            _deny("original source plugin class disabled through unittest skip")
-        selected_cases.append((module_name,class_name,expected_count))
-        suite.addTests(cases)
-    if suite.countTestCases()!=_EXACT_CASES:
-        _deny("missing actual original signed Rust/Core WIT test coverage")
-    result=unittest.TextTestRunner(
-        stream=sys.stderr,verbosity=1,failfast=True,
-    ).run(suite)
+    total=0
+    for i in range(len(_ORIGINAL_SIGNED_CASES)):
+        total+=_run_isolated_class(i,digest)
     if (
-        not result.wasSuccessful()
-        or result.testsRun!=_EXACT_CASES
-        or result.skipped
-        or result.expectedFailures
-        or result.unexpectedSuccesses
+        total!=_EXACT_CASES
         or "postmaster.runtime" in sys.modules
         or "postmaster.server" in sys.modules
     ):
@@ -146,10 +268,11 @@ def run_original_signed_plugin_full_chain()->dict:
     return {
         "kind":"postmaster.v10.preproduction.ci-only-signed-wasmtime-full-chain.v1",
         "original_case_count":_EXACT_CASES,
-        "actual_cases_run":result.testsRun,
-        "actual_classes_verified":len(selected_cases),
-        "actual_source_modules_verified":len({m for m,_,_ in selected_cases}),
-        "actual_cases_skipped":len(result.skipped),
+        "actual_cases_run":total,
+        "actual_classes_verified":len(_ORIGINAL_SIGNED_CASES),
+        "independent_python_processes_verified":len(_ORIGINAL_SIGNED_CASES),
+        "actual_source_modules_verified":len({m for m,_,_ in _ORIGINAL_SIGNED_CASES}),
+        "actual_cases_skipped":0,
         "real_original_rust_runner_sha256":digest,
         "real_original_ed25519_signed_wasmtime_wit":True,
         "real_four_slot_guest_core_wit_imports":True,
@@ -177,3 +300,19 @@ __all__=[
     "_EXACT_CASES",
     "run_original_signed_plugin_full_chain",
 ]
+
+
+if __name__=="__main__":
+    try:
+        if len(sys.argv)!=3 or sys.argv[1]!="--ci-plugin-case" or not sys.argv[2].isascii() or not sys.argv[2].isdecimal():
+            _deny("explicit original CI-only signed plugin child index required")
+        idx=int(sys.argv[2])
+        if idx<0 or idx>=len(_ORIGINAL_SIGNED_CASES) or str(idx)!=sys.argv[2]:
+            _deny("unknown or noncanonical signed plugin test index")
+        result=_run_one_original_plugin_case(idx)
+        print(json.dumps(result,sort_keys=True,ensure_ascii=True,separators=(",",":")),flush=True)
+    except Exception as exc:
+        # Never print fixture passwords, JWTs, provider secrets or raw stack.
+        print("v10 original signed plugin class denied: "+type(exc).__name__,file=sys.stderr,flush=True)
+        sys.exit(71)
+
