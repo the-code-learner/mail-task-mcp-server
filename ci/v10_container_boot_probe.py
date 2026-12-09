@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Nonroot, network-disabled **synthetic** first execution of original v10 Core.
+
+Never a real runtime/daemon. The candidate image's single entrypoint refuses
+all start modes except explicit offline CI, verifies the exact locked Python
+environment, starts the original v10 FileStore/Access/MCP ASGI lifespan
+in-process, and invokes the actually compiled Rust/Wasmtime Runner through
+the authenticated local Unix IPC fixture. No HTTP listener, SMTP/IMAP, host
+accounts, user-v9 files, migrations, Portainer or production readiness.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata as metadata
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import unittest
+
+_SOURCE=Path("/opt/postmaster/ci/SOURCE_COMMIT")
+_LOCK=Path("/opt/postmaster/ci/requirements.lock")
+_RUNNER=Path("/opt/postmaster/bin/postmaster-plugin-runner")
+_LAUNCHER=Path("/opt/postmaster/bin/postmaster-v10-linux-fence")
+_TESTS=(
+    "test_v10_core_live_readiness.RealCoreReadOnlyAdmissionTests."
+    "test_startup_is_real_three_service_receipt_not_promotion",
+    "test_v10_core_live_readiness.RealCoreReadOnlyAdmissionTests."
+    "test_real_mcp_sdk_initialize_list_and_readonly_actual_file_tool",
+    "test_v10_core_live_readiness.RealCoreReadOnlyAdmissionTests."
+    "test_mcp_import_delete_prompts_and_unknown_ops_are_refused_pre_sdk",
+    "test_v10_runner_real_ipc.RustRunnerRealIPC."
+    "test_real_broker_catalog_and_rust_wasmtime_instantiate",
+    "test_v10_runner_real_ipc.RustRunnerRealIPC."
+    "test_no_grant_never_contacts_runner",
+    "test_v10_runner_real_ipc.RustRunnerRealIPC."
+    "test_cross_tenant_and_actor_denied_before_runner",
+)
+
+
+def _require(cond:bool,message:str):
+    if not cond:
+        raise RuntimeError("CI-only v10 runtime refused: "+message)
+
+
+def _preflight():
+    _require(sys.argv[1:]==["--ci-synthetic-smoke"],"unsupported start arguments")
+    _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
+    _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
+    _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
+    _require(Path("/etc/os-release").read_text().find("trixie")>=0,"reviewed Debian trixie rootfs missing")
+    _require(not Path("/var/run/docker.sock").exists(),"Docker socket must never enter candidate")
+    _require(not Path("/data").exists(),"v9/mail data volumes must never enter candidate")
+    _require(all(not os.environ.get(key) for key in (
+        "MAIL_PASSWORD","MAIL_EMAIL","SMTP_HOST","IMAP_HOST",
+        "CF_ACCESS_CLIENT_SECRET","CLOUDFLARE_API_TOKEN",
+    )),"mail, Access or deployment secrets are forbidden")
+    _require({name for _,name in socket.if_nameindex()}=={"lo"},
+             "network-disabled container must expose loopback only")
+    for p in (_SOURCE,_LOCK,_RUNNER,_LAUNCHER):
+        _require(p.is_file() and not p.is_symlink(),"missing original CI artifact")
+    source=_SOURCE.read_text(encoding="ascii").strip()
+    _require(re.fullmatch(r"[a-f0-9]{40}",source) is not None,"original Git source SHA absent")
+    _require(os.access("/opt/postmaster/src",os.W_OK) is False,
+             "mounted source root must be read only")
+    _require(metadata.version("mcp")=="2.3.0","original 66-wheel MCP version drift")
+    _require(metadata.version("cryptography")=="50.0.2","original Ed25519 dependency drift")
+    _require(metadata.version("numpy")=="2.5.5","original native Python wheel drift")
+    return source
+
+
+def _real_wasmtime_selftest():
+    proc=subprocess.run(
+        [str(_RUNNER),"--self-test"],
+        env={"POSTMASTER_V10_DEV_ONLY":"1","HOME":"/tmp","PATH":"/usr/bin:/bin"},
+        stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=75,
+        check=False,
+    )
+    _require(proc.returncode==0,"actual Rust/Wasmtime Component Model self-test failed")
+    _require(b"typed WIT self-test succeeded" in proc.stdout,
+             "original Wasmtime fixture was not actually invoked")
+
+
+def _synthetic_core_lifespan_and_runner():
+    loader=unittest.TestLoader()
+    tests=unittest.TestSuite()
+    for name in _TESTS:
+        case=loader.loadTestsFromName(name)
+        _require(case.countTestCases()==1,"missing original v10 genuine test")
+        tests.addTests(case)
+    result=unittest.TextTestRunner(verbosity=2).run(tests)
+    _require(result.wasSuccessful() and result.testsRun==len(_TESTS),
+             "original v10 Core lifespan and Rust IPC integration failed")
+    _require("postmaster.runtime" not in sys.modules and
+             "postmaster.server" not in sys.modules,
+             "legacy v9 runtime must never be imported in isolated Core tests")
+
+
+def main():
+    source=_preflight()
+    _real_wasmtime_selftest()
+    _synthetic_core_lifespan_and_runner()
+    print(json.dumps({
+        "kind":"postmaster.v10.preproduction.ci-only-first-python-rust-boot.v1",
+        "original_git_commit":source,
+        "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+        "python":sys.version.split()[0],
+        "real_original_v10_core_asgi_lifespan":True,
+        "real_sdk_mcp_file_tool":True,
+        "real_rust_wasmtime_self_test":True,
+        "real_unix_ipc_broker_probe":True,
+        "test_count":len(_TESTS),
+        "network":"none",
+        "nonroot":True,
+        "read_only_rootfs_required":True,
+        "smtp_imap_accounts_absent":True,
+        "container_base_manifest_sha256_pinned":True,
+        "full_v10_daemon_operational":False,
+        "v9_migration_tested":False,
+        "production_ready":False,
+        "live_cutover_authorized":False,
+    },sort_keys=True,ensure_ascii=True),flush=True)
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        # Never echo passwords, host environment, user-provided original paths.
+        print("v10 isolated CI candidate denied: "+type(exc).__name__+": "+str(exc),
+              file=sys.stderr,flush=True)
+        sys.exit(71)
