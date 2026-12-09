@@ -35,6 +35,19 @@ pinned by both source class identity and exact per-class test count.
 | The real original Rust guest seccomp kernel probe | `test_v10_signed_worker_seccomp`, 3 |
 | **Total** | **125 original cases, zero skips or expected failures allowed** |
 
+**Cross-class isolation is a mandatory security property:** original
+fixture classes replace the Core HTTPS transport temporarily for controlled
+unit tests. Running them serially within one process can retain an earlier
+`FakeConnection` patch, causing a later TLS redirect test to falsely
+accept a response without reaching genuine SSL/HTTP. A regression in the
+first combined CI run exposed precisely that risk. Every reviewed class
+now executes under its own new Python subprocess and receives an independent
+source/Runner hash check and exact-case, zero-skip result receipt. The
+supervisor never logs raw assertion tracebacks containing JWTs, signing
+keys, emails, provider responses or system paths. Every process group is
+terminated before the next class starts. This preserves the strict 125
+integration tests instead of weakening TLS policies to make a run green.
+
 The plugin suite does not use a mock Runner to claim signed WIT support:
 actual Ed25519-signed components are transferred to the original Rust ELF,
 then execute through original Unix peer credential WIT callback channels.
