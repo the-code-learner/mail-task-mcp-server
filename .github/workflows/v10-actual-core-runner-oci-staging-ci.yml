@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   original-git-source-and-native-elf-unit:
-    name: 37 real Git snapshots + compiled native ELF + signed OCI content tamper regressions
+    name: 38 real Git snapshots + compiled native ELF + signed OCI content tamper regressions
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -50,7 +50,7 @@ jobs:
               assert item not in src,item
           assert '_TEST_ENTRYPOINT=["/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"]' in src
           PY
-      - name: Original disposable Git and real C ELF OCI deterministic layer/SBOM, Ed25519 provenance and 37 tamper tests
+      - name: Original disposable Git and real C ELF OCI deterministic layer/SBOM, Ed25519 provenance and 38 tamper tests
         run: python -m unittest discover -s tests -p 'test_v10_actual_core_runner_dev_oci.py' -v
 
   actual-python-core-and-rust-runner-payload:
