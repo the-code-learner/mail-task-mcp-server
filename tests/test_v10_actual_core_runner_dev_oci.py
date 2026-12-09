@@ -45,8 +45,16 @@ class ActualCoreRunnerSourceOCIContentTests(unittest.TestCase):
                    b"# actual first party synthetic readiness only\n")
         self.write("src/postmaster/plugin_lifecycle_core_v10.py",
                    b"# source-bound original guest lifecycle\n")
-        self.write("plugin-runner/Cargo.toml",
-                   b'[package]\nname="postmaster-plugin-runner"\nversion="0.1.0"\n')
+        # Use the ACTUAL audited Wasmtime v4 and Python cp312 full
+        # dependency locks even in an independent disposable Git source
+        # fixture. No fake 3-package manifest can impersonate original
+        # build supply-chain provenance.
+        actual=Path(__file__).resolve().parents[1]
+        for original in (
+            "plugin-runner/Cargo.toml","plugin-runner/Cargo.lock",
+            "requirements.txt","ci/v10-python-linux-cp312.lock",
+        ):
+            self.write(original,(actual/original).read_bytes())
         self.write("ci/v10-core-no-network-launcher.c",
                    b"int main(void){return 78;}\n")
         self.git("init","-q")
@@ -386,6 +394,63 @@ class ActualCoreRunnerSourceOCIContentTests(unittest.TestCase):
         with self.assertRaises(V10ActualOCIDenied):
             self.verify()
 
+    def test_actual_reviewed_original_python_and_rust_lock_sources_in_oci(self):
+        report=self.verify()
+        self.assertTrue(report["reviewed_rust_cargo_source_lock_in_oci"])
+        self.assertTrue(report["reviewed_python_wheel_source_lock_in_oci"])
+        self.assertEqual(report["original_rust_locked_package_count"],128)
+        self.assertEqual(report["original_python_locked_wheel_count"],66)
+        self.assertFalse(report["registry_wheels_packaged_and_verified"])
+        files=self._tar_members()
+        for filename,attr in (
+            ("Cargo.lock","original_rust_cargo_lock_sha256"),
+            ("v10-python-linux-cp312.lock","original_python_wheel_lock_sha256"),
+        ):
+            original=files["opt/postmaster-v10-candidate/build/"+filename]
+            self.assertEqual(hashlib.sha256(original).hexdigest(),report[attr])
+
+    def test_validly_resigned_oci_cannot_substitute_fake_python_runtime_wheel_hash_lock(self):
+        files=self._tar_members()
+        source="opt/postmaster-v10-candidate/build/v10-python-linux-cp312.lock"
+        files[source]=files[source].replace(
+            b"model2vec==0.8.2",b"model2vec==0.9.9"
+        )
+        self.rebuild(files=files)
+        with self.assertRaises(V10ActualOCIDenied):
+            self.verify()
+
+    def test_validly_resigned_oci_cannot_substitute_fake_rust_cargo_lock(self):
+        files=self._tar_members()
+        source="opt/postmaster-v10-candidate/build/Cargo.lock"
+        files[source]=files[source].replace(b"version = 4",b"version = 3",1)
+        self.rebuild(files=files)
+        with self.assertRaises(V10ActualOCIDenied):
+            self.verify()
+
+    def test_original_git_commit_with_removed_python_lock_refuses_image_packaging(self):
+        (self.repo/"ci"/"v10-python-linux-cp312.lock").unlink()
+        self.git("add","-u")
+        self.git("-c","user.name=Postmaster Test",
+                 "-c","user.email=dev@example.test",
+                 "commit","-qm","remove mandatory original Python wheel lock")
+        self.commit=self.git("rev-parse","HEAD").decode().strip()
+        self.layout=self.root/"missing-wheel-lock-oci"
+        with self.assertRaises(V10ActualOCIDenied):
+            self.package()
+
+    def test_original_git_commit_with_broken_rust_lock_refuses_image_packaging(self):
+        original=(self.repo/"plugin-runner"/"Cargo.lock").read_bytes()
+        self.write("plugin-runner/Cargo.lock",
+                   original.replace(b"version = 4",b"version = 3",1))
+        self.git("add",".")
+        self.git("-c","user.name=Postmaster Test",
+                 "-c","user.email=dev@example.test",
+                 "commit","-qm","unreviewed Rust graph")
+        self.commit=self.git("rev-parse","HEAD").decode().strip()
+        self.layout=self.root/"broken-cargo-lock-oci"
+        with self.assertRaises(V10ActualOCIDenied):
+            self.package()
+
     def test_signed_actual_layer_cannot_forge_spdx_sbom_file_list(self):
         files=self._tar_members()
         path="opt/postmaster-v10-candidate/FIRST-PARTY-SPDX.json"
@@ -441,7 +506,7 @@ class ActualCoreRunnerSourceOCIContentTests(unittest.TestCase):
         report=self.verify()
         files=self._tar_members()
         sbom=files["opt/postmaster-v10-candidate/FIRST-PARTY-SPDX.json"]
-        self.assertEqual(report["spdx_first_party_file_count"],8)
+        self.assertEqual(report["spdx_first_party_file_count"],11)
         for word in (b"secret-value",b"MAIL_PASSWORD=FAKE",
                      b"ORIGINAL-v9-PRIVATE-CREDENTIALS"):
             self.assertNotIn(word,sbom)
