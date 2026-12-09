@@ -117,7 +117,7 @@ class OriginalV9TrackingRestartCompatibilityTests(unittest.TestCase):
                     _check(val)
 
     def test_secret_bytes_never_exposed_in_admission_exception(self):
-        raw=b" "+b"CONFIDENTIAL-TRACKING-KEY-XXXXXXX"
+        raw=b" "+b"CONFIDENTIAL-"+b"X"*18
         self.assertEqual(len(raw),32)
         try:
             _check(raw)
