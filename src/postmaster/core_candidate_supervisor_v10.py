@@ -14,6 +14,7 @@ atomic rollback before any release or live migration can occur.
 from __future__ import annotations
 
 from contextlib import contextmanager, closing
+import ctypes
 from dataclasses import dataclass
 import hashlib
 import os
@@ -40,7 +41,8 @@ _READY_NONCE="POSTMASTER_V10_CANDIDATE_READY_NONCE"
 _CANDIDATE_MARKER="POSTMASTER_V10_SYNTHETIC_CANDIDATE_ONLY"
 _CGROUP_PREPARED_FD="POSTMASTER_V10_CGROUP_PREPARED_FD"
 _CGROUP_RELEASE_FD="POSTMASTER_V10_CGROUP_RELEASE_FD"
-_RESERVED=frozenset({_READY_FD,_READY_NONCE,_CANDIDATE_MARKER,_CGROUP_PREPARED_FD,_CGROUP_RELEASE_FD})
+_WRITABLE_ROOT_FD="POSTMASTER_V10_WRITABLE_ROOT_FD"
+_RESERVED=frozenset({_READY_FD,_READY_NONCE,_CANDIDATE_MARKER,_CGROUP_PREPARED_FD,_CGROUP_RELEASE_FD,_WRITABLE_ROOT_FD})
 # This dev-only child is intentionally *not* passed live Postmaster secrets,
 # model/API credentials, identity assertions, SMTP access, or private paths.
 # Full original Core environment handoff requires the independently attested
@@ -100,6 +102,52 @@ class StagedCoreCandidateV10:
     kernel_cgroup_v2_membership_verified: bool = False
     kernel_cgroup_v2_controller_limits_verified: bool = False
     kernel_cgroup_descendant_termination_verified: bool = False
+    kernel_landlock_private_write_verified: bool = False
+    kernel_landlock_abi: int = 0
+
+
+def _host_private_write_landlock_abi() -> int:
+    """Probe actual Linux Landlock ABI >= 3, not a feature flag or file name."""
+    if os.name!="posix" or not hasattr(os,"uname") or (
+        os.uname().sysname!="Linux" or os.uname().machine!="x86_64"
+    ) or os.getuid()==0 or os.geteuid()==0:
+        raise CandidateLaunchDenied("nonroot Linux x86_64 Landlock required")
+    try:
+        # x86_64 Linux landlock_create_ruleset ABI query; no new
+        # privileges, filesystem change or special capability required.
+        native=ctypes.CDLL(None,use_errno=True)
+        native.syscall.restype=ctypes.c_long
+        result=int(native.syscall(ctypes.c_long(444),None,
+                                  ctypes.c_size_t(0),ctypes.c_uint(1)))
+        if result<3:
+            raise CandidateLaunchDenied(
+                "kernel Landlock v3+ WRITE/TRUNCATE/REFER isolation unavailable"
+            )
+        return result
+    except (OSError,ValueError,TypeError) as exc:
+        raise CandidateLaunchDenied("kernel Landlock ABI could not be verified") from exc
+
+
+def _open_private_landlock_workdir_fd(root:str) -> int:
+    """Pin the exact original Core-owned disposable 0700 subtree by inode."""
+    try:
+        fd=os.open(root,os.O_PATH|os.O_DIRECTORY|os.O_NOFOLLOW
+                   |getattr(os,"O_CLOEXEC",0))
+        try:
+            meta=os.fstat(fd)
+            if (
+                not stat.S_ISDIR(meta.st_mode)
+                or meta.st_uid!=os.geteuid()
+                or stat.S_IMODE(meta.st_mode)!=0o700
+                or Path(root).resolve(strict=True).as_posix()!=root
+            ):
+                raise CandidateLaunchDenied("trusted private Landlock root changed")
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+    except (OSError,ValueError) as exc:
+        raise CandidateLaunchDenied("private writable Landlock root not pinnable") from exc
 
 
 def _open_verified_executable(candidate: CoreCandidateCommandV10) -> int:
@@ -417,6 +465,7 @@ class LocalCoreCandidateSupervisorV10:
         host_health: CoreCandidateHostHealthV10 | None = None,
         require_kernel_no_network: bool = False,
         require_kernel_cgroup: bool = False,
+        require_kernel_private_writes: bool = False,
     ) -> Iterator[StagedCoreCandidateV10]:
         if (
             authorized_by_host is not True
@@ -427,6 +476,11 @@ class LocalCoreCandidateSupervisorV10:
                 and not isinstance(host_health,CoreCandidateHostHealthV10))
             or type(require_kernel_no_network) is not bool
             or type(require_kernel_cgroup) is not bool
+            or type(require_kernel_private_writes) is not bool
+            or (
+                require_kernel_private_writes
+                and (not require_kernel_no_network or self._no_network_launcher is None)
+            )
             or (require_kernel_cgroup and (
                 not require_kernel_no_network
                 or self._delegated_cgroup is None
@@ -439,6 +493,8 @@ class LocalCoreCandidateSupervisorV10:
             raise CandidateLaunchDenied("trusted Core staging authorization required")
         executable_fd=None
         launcher_fd=None
+        landlock_root_fd=None
+        landlock_abi=0
         ready_read_fd=None
         ready_write_fd=None
         prepared_read_fd=None
@@ -463,6 +519,9 @@ class LocalCoreCandidateSupervisorV10:
                     )
                 baseline_filters=_host_proc_seccomp_filter_count()
                 launcher_fd=_open_verified_executable(self._no_network_launcher)
+            if require_kernel_private_writes:
+                landlock_abi=_host_private_write_landlock_abi()
+                landlock_root_fd=_open_private_landlock_workdir_fd(self._workdir)
             ready_read_fd,ready_write_fd=os.pipe()
             if require_kernel_cgroup:
                 # Separate one-byte C pre-exec barrier; the target program
@@ -491,6 +550,8 @@ class LocalCoreCandidateSupervisorV10:
                 env[_READY_FD]=str(ready_write_fd)
                 env[_READY_NONCE]=nonce
                 env[_CANDIDATE_MARKER]="1"
+                if require_kernel_private_writes:
+                    env[_WRITABLE_ROOT_FD]=str(landlock_root_fd)
                 if require_kernel_cgroup:
                     env[_CGROUP_PREPARED_FD]=str(prepared_write_fd)
                     env[_CGROUP_RELEASE_FD]=str(release_read_fd)
@@ -510,6 +571,8 @@ class LocalCoreCandidateSupervisorV10:
                             actual_candidate_fd,*candidate.argv,
                         ]
                         preserved_fds=(*preserved_fds,launcher_fd)
+                        if require_kernel_private_writes:
+                            preserved_fds=(*preserved_fds,landlock_root_fd)
                         if require_kernel_cgroup:
                             preserved_fds=(*preserved_fds,prepared_write_fd,release_read_fd)
                     process=subprocess.Popen(
@@ -594,6 +657,11 @@ class LocalCoreCandidateSupervisorV10:
                 kernel_cgroup_v2_controller_limits_verified=require_kernel_cgroup,
                 # No teardown claim in a receipt emitted BEFORE scope exit.
                 kernel_cgroup_descendant_termination_verified=False,
+                # Actual pinned C installs Landlock before exec and
+                # fails if kernel refuses; positive syscall-denial CI
+                # still required, /proc does not expose ruleset bytes.
+                kernel_landlock_private_write_verified=require_kernel_private_writes,
+                kernel_landlock_abi=landlock_abi,
             )
         finally:
             # Kernel cgroup.kill stops even a setsid() descendant escaping
@@ -632,7 +700,7 @@ class LocalCoreCandidateSupervisorV10:
                 for fd in (
                     ready_read_fd,ready_write_fd,prepared_read_fd,
                     prepared_write_fd,release_read_fd,release_write_fd,
-                    executable_fd,launcher_fd,
+                    executable_fd,launcher_fd,landlock_root_fd,
                 ):
                     if fd is not None:
                         with closing(os.fdopen(fd,"rb",closefd=True)):
