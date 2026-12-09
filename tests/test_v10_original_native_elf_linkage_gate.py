@@ -72,9 +72,10 @@ class OfflineActualELF64NativeLinkageTests(unittest.TestCase):
                          hashlib.sha256(self.binary.read_bytes()).hexdigest())
 
     def test_script_and_truncated_elf_denied(self):
-        for body in (b"#!/bin/sh\nexit 0\n",b"\x7fELF",b"",b"\x7fELF"+b"\x00"*160):
+        for i,body in enumerate((b"#!/bin/sh\nexit 0\n",b"\x7fELF",b"",b"\x7fELF"+b"\x00"*160)):
             with self.subTest(body=body[:10]):
-                file=self.root/"bad"
+                # Each 0500 immutable fixture must be written only once.
+                file=self.root/("bad-"+str(i))
                 file.write_bytes(body)
                 file.chmod(0o500)
                 with self.assertRaises(V10NativeLinkageDenied):
