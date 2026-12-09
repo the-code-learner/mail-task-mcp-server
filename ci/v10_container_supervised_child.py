@@ -102,6 +102,17 @@ def _real_kernel_fence_proof() -> dict:
         else:
             candidate.close()
             _deny("kernel permitted network socket family")
+    # A datagram sendto(path) can target a local filesystem endpoint even
+    # without connect(). This Core-only profile therefore allows AF_UNIX
+    # SOCK_STREAM self-pipes but must deny Unix datagram creation as well.
+    try:
+        datagram=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)
+    except OSError as exc:
+        if exc.errno!=errno.EPERM:
+            _deny("Unix datagram socket returned unexpected kernel error")
+    else:
+        datagram.close()
+        _deny("kernel permitted local datagram endpoint creation")
     with socket.socketpair() as (left,right):
         left.sendall(b"K")
         if right.recv(1)!=b"K":
@@ -148,6 +159,7 @@ def _real_kernel_fence_proof() -> dict:
         "real_kernel_no_new_privileges":True,
         "actual_ipv4_ipv6_socket_syscalls_denied":True,
         "actual_unix_socketpair_for_asyncio_allowed":True,
+        "actual_unix_datagram_socket_denied":True,
         "actual_arbitrary_unix_connect_bind_denied":True,
         "actual_landlock_outside_private_tmpfs_write_denied":True,
         "actual_landlock_inside_private_tmpfs_write_allowed":True,
