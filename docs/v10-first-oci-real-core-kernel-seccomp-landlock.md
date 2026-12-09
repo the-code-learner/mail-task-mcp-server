@@ -75,7 +75,7 @@ The genuine eight-service Core subprocess independently tests:
 - The previous CI-only Docker-isolated #332 test, #331 **70 actual v9
   app-store migration tests** and #330 original Rust/Wasmtime/IPC tests
   remain unchanged, run first and must stay green.
-- 20 new fail-closed unit/structural tests verify original guest launcher
+- 22 new fail-closed unit/structural tests (including redacted startup diagnostics) verify original guest launcher
   has not been weakened, mandatory kernel syscalls/ordering, spoofed child
   attestations, forged lifecycle events, and release gates.
 
