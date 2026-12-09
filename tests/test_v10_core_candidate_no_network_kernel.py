@@ -11,6 +11,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 import errno
+import signal
+import time
+from unittest.mock import call
 import hashlib
 import os
 from pathlib import Path
@@ -26,6 +29,7 @@ from postmaster.core_candidate_supervisor_v10 import (
     CandidateLaunchDenied,CoreCandidateCommandV10,
     LocalCoreCandidateSupervisorV10,
     _host_proc_seccomp_filter_count,
+    _stop_process_group,
 )
 import test_v10_core_candidate_supervisor as original
 
@@ -385,6 +389,177 @@ class RealLinuxNoNetworkCoreCandidateTests(unittest.TestCase):
             self.assertFalse(receipt.host_health_verified)
             self.assertEqual(receipt.host_services_verified,0)
             self.assertNotIn("MAIL_PASSWORD",repr(receipt))
+
+    @staticmethod
+    def _running_kernel_process(pid:int)->bool:
+        try:
+            raw=(Path("/proc")/str(pid)/"status").read_text()
+        except (OSError,ValueError):
+            return False
+        state=[x.split(":",1)[1].strip() for x in raw.splitlines()
+               if x.startswith("State:")]
+        return bool(state and not state[0].startswith(("Z","X","x")))
+
+    @staticmethod
+    def _orphan_source(*,mode:str="ready")->str:
+        # The target can leave a grandchild alive in its original
+        # start_new_session process group after the leader dies.
+        lines=[
+            "import os,subprocess,time",
+            "worker=subprocess.Popen([os.readlink('/proc/self/exe'),'-c',"
+            "'import time;time.sleep(20)'],stdin=subprocess.DEVNULL,"
+            "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,"
+            "close_fds=True)",
+            "with open('grandchild.pid','w') as f: f.write(str(worker.pid))",
+            "fd=int(os.environ['POSTMASTER_V10_CANDIDATE_READY_FD'])",
+        ]
+        if mode=="ready":
+            lines+=(
+                "os.write(fd,('POSTMASTER_V10_READY:'"
+                "+os.environ['POSTMASTER_V10_CANDIDATE_READY_NONCE']"
+                "+'\\n').encode())",
+                "time.sleep(0.38)",
+                "os._exit(0)",
+            )
+        elif mode=="wrong":
+            lines+=(
+                "os.write(fd,b'POSTMASTER_V10_READY:wrong\\n')",
+                "os._exit(0)",
+            )
+        elif mode=="closed":
+            lines+=(
+                "os.close(fd)",
+                "os._exit(0)",
+            )
+        else:
+            raise AssertionError("unapproved test fixture mode")
+        return "\n".join(lines)
+
+    def _orphan_pid(self)->int:
+        pid_file=self.old.workdir/"grandchild.pid"
+        deadline=time.monotonic()+1.5
+        while not pid_file.exists() and time.monotonic()<deadline:
+            time.sleep(0.01)
+        self.assertTrue(pid_file.exists(),"original grandchild never spawned")
+        pid=int(pid_file.read_text())
+        self.assertGreater(pid,1)
+        return pid
+
+    def _assert_orphan_terminated(self,pid:int)->None:
+        # The CI host init may not immediately reap an orphan zombie.
+        # The safety claim is that it is no longer RUNNING any code.
+        for _ in range(40):
+            if not self._running_kernel_process(pid):
+                break
+            time.sleep(0.05)
+        try:
+            self.assertFalse(
+                self._running_kernel_process(pid),
+                "orphan grandchild remained executable after group stop",
+            )
+        finally:
+            # Even a failed negative fixture cannot leak test processes.
+            if self._running_kernel_process(pid):
+                try:
+                    os.kill(pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_real_network_fenced_grandchild_reaped_when_core_leader_exits_after_ready(self):
+        # This used to fail: Popen.poll() returned exited, so the
+        # original supervisor skipped os.killpg entirely.
+        pid=None
+        try:
+            with self.staged(self._orphan_source()) as receipt:
+                pid=self._orphan_pid()
+                self.assertNotEqual(pid,receipt.pid)
+                self.assertTrue(self._running_kernel_process(pid))
+                time.sleep(0.55)
+                self.assertTrue(self._running_kernel_process(pid))
+            self._assert_orphan_terminated(pid)
+        finally:
+            if pid is not None and self._running_kernel_process(pid):
+                os.kill(pid,signal.SIGKILL)
+
+    def test_real_orphan_reaped_when_core_sends_bad_ready_packet(self):
+        pid=None
+        try:
+            with self.assertRaises(CandidateLaunchDenied):
+                with self.staged(self._orphan_source(mode="wrong")):
+                    pass
+            pid=self._orphan_pid()
+            self._assert_orphan_terminated(pid)
+        finally:
+            if pid is not None and self._running_kernel_process(pid):
+                os.kill(pid,signal.SIGKILL)
+
+    def test_real_orphan_reaped_when_core_closes_ready_pipe(self):
+        pid=None
+        try:
+            with self.assertRaises(CandidateLaunchDenied):
+                with self.staged(self._orphan_source(mode="closed")):
+                    pass
+            pid=self._orphan_pid()
+            self._assert_orphan_terminated(pid)
+        finally:
+            if pid is not None and self._running_kernel_process(pid):
+                os.kill(pid,signal.SIGKILL)
+
+    def test_stop_group_must_signal_pinned_child_pgid_even_if_leader_reaped(self):
+        with subprocess.Popen(
+            [os.readlink("/proc/self/exe"),"-c","pass"],
+            close_fds=True,start_new_session=True,
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            process.wait(timeout=2)
+            with patch(
+                "postmaster.core_candidate_supervisor_v10.os.killpg"
+            ) as signal_group,patch(
+                "postmaster.core_candidate_supervisor_v10.time.sleep"
+            ) as sleep:
+                _stop_process_group(process)
+            self.assertEqual(signal_group.call_args_list,[
+                call(process.pid,signal.SIGTERM),
+                call(process.pid,signal.SIGKILL),
+            ])
+            sleep.assert_called_once()
+
+    def test_stop_group_missing_group_is_noop_but_waits_for_child(self):
+        with subprocess.Popen(
+            [os.readlink("/proc/self/exe"),"-c","pass"],
+            close_fds=True,start_new_session=True,
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            process.wait(timeout=2)
+            with patch(
+                "postmaster.core_candidate_supervisor_v10.os.killpg",
+                side_effect=ProcessLookupError,
+            ) as signal_group:
+                _stop_process_group(process)
+            self.assertEqual(signal_group.call_count,2)
+
+    def test_stop_group_permission_error_denies_instead_of_claiming_reaped(self):
+        with subprocess.Popen(
+            [os.readlink("/proc/self/exe"),"-c","pass"],
+            close_fds=True,start_new_session=True,
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            process.wait(timeout=2)
+            with patch(
+                "postmaster.core_candidate_supervisor_v10.os.killpg",
+                side_effect=PermissionError("group not owned"),
+            ):
+                with self.assertRaisesRegex(CandidateLaunchDenied,"TERM failed"):
+                    _stop_process_group(process)
+
+    def test_no_network_candidate_still_uses_its_own_host_created_pgid(self):
+        with self.staged() as receipt:
+            self.assertEqual(os.getpgid(receipt.pid),receipt.pid)
+            self.assertNotEqual(os.getpgrp(),receipt.pid)
+            self.assertTrue(receipt.kernel_no_network_launcher_verified)
 
     def test_no_network_does_not_consume_ticket_on_failed_launcher_pin(self):
         corrupted=replace(self.command,sha256="f"*64)
