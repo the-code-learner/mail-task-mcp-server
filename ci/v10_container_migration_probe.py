@@ -26,7 +26,17 @@ _ORIGINAL_V9_TO_V10_MODULES=(
     "test_v10_install_preflight",
     "test_v10_original_db_secret_inventory_gate",
 )
-_MIN_CASES=34
+_MODULE_CASES={
+    "test_v10_full_real_app_upgrade_pipeline":11,
+    "test_v10_real_v9_services_roundtrip":2,
+    "test_v10_state_transition":10,
+    "test_v10_v9_restore_rehearsal":5,
+    "test_v10_legacy_v7_v8_app_migrations":3,
+    "test_v10_scheduled_mail_cutover_audit":10,
+    "test_v10_install_preflight":6,
+    "test_v10_original_db_secret_inventory_gate":23,
+}
+_MIN_CASES=70
 
 
 class V10SyntheticMigrationDenied(RuntimeError):
@@ -58,7 +68,7 @@ def run_synthetic_original_v9_migration_rehearsal() -> dict:
         module=importlib.import_module(name)
         selected=loader.loadTestsFromModule(module)
         count=selected.countTestCases()
-        if count<1 or count>125:
+        if count!=_MODULE_CASES[name]:
             raise V10SyntheticMigrationDenied(
                 "incomplete or unexpected first-party v9 upgrade fixture"
             )
