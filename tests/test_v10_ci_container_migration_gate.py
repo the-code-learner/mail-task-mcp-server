@@ -39,7 +39,9 @@ class ImmutableOCISyntheticMigrationContract(unittest.TestCase):
 
     def test_original_migration_runner_cannot_select_unreviewed_tests(self):
         self.assertIn('module=importlib.import_module(name)',_MIGRATION)
-        self.assertIn("loader.loadTestsFromModule(module)",_MIGRATION)
+        self.assertIn("loader.loadTestsFromTestCase(local_classes[0])",_MIGRATION)
+        self.assertIn("obj.__module__==name",_MIGRATION)
+        self.assertIn("len(local_classes)!=1",_MIGRATION)
         self.assertIn("total != sum(counts.values())",_MIGRATION)
         self.assertIn("result.testsRun!=total",_MIGRATION)
         self.assertIn("failfast=True",_MIGRATION)
