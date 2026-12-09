@@ -103,6 +103,21 @@ class ExactImmutablePythonBasePreflight(unittest.TestCase):
         ):
             self.assertNotIn(forbidden,source)
 
+    def test_ci_sandbox_keeps_rust_trusted_parent_pid_guard_and_drops_privileges(self):
+        workflow=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
+        for value in (
+            "docker create --init", "HostConfig.Init",
+            "--network=none --read-only --cap-drop=ALL",
+            "--security-opt=no-new-privileges:true",
+            "--pids-limit=256 --memory=3g --cpus=2",
+            "--tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777",
+            "docker build --network=none --pull=false",
+            "--env POSTMASTER_V10_DEV_ONLY=1",
+        ):
+            self.assertIn(value,workflow)
+        for forbidden in ("--privileged", "--network=host", "docker push ", "docker login "):
+            self.assertNotIn(forbidden,workflow)
+
     def test_actual_core_and_wasmtime_test_entrypoint_is_opt_in_only(self):
         source=_BOOT.read_text()
         for expected in (
