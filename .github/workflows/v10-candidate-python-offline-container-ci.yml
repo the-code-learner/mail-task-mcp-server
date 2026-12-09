@@ -165,7 +165,10 @@ jobs:
       - name: ACTUALLY BOOT real original Core ASGI, MCP SDK, FileStore and Wasmtime Rust WIT+UDS in read-only networkless nonroot Linux container
         run: |
           set -euo pipefail
-          cid="$(docker create \
+          # Docker's minimal init becomes PID 1 so the actual Python Core
+          # stays a distinct nonroot parent process. Rust's trusted-parent
+          # kernel PID check must remain strict; never weaken it for Docker.
+          cid="$(docker create --init \
             --network=none --read-only --cap-drop=ALL \
             --security-opt=no-new-privileges:true \
             --pids-limit=256 --memory=3g --cpus=2 \
@@ -178,6 +181,7 @@ jobs:
           test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
           test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
           test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
           docker start -a "$cid" || true
           status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
           test "$status" -eq 0
