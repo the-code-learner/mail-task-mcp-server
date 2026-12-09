@@ -109,6 +109,8 @@ jobs:
           test -x /tmp/postmaster-v10-wasmtime-stripped-oci
           test -x /tmp/postmaster-v10-native-kernel-launcher
           file /tmp/postmaster-v10-wasmtime-stripped-oci /tmp/postmaster-v10-native-kernel-launcher
+          readelf -W -d /tmp/postmaster-v10-wasmtime-stripped-oci | grep 'Shared library:'
+          readelf -W -d /tmp/postmaster-v10-native-kernel-launcher | grep 'Shared library:'
           sha256sum /tmp/postmaster-v10-wasmtime-stripped-oci /tmp/postmaster-v10-native-kernel-launcher
           git rev-parse --verify HEAD
       - name: REAL original Git Core tree, actual compiled Wasmtime Runner, native launcher OCI two-build and signed tamper tests
