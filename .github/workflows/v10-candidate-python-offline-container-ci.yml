@@ -1,4 +1,4 @@
-name: v10 pinned CPython offline OCI Core/Runner plus synthetic v9 fresh-upgrade-rollback (draft only)
+name: v10 source-pinned offline OCI Core/Runner, v9 rollback and supervised 8-service read-only process (draft only)
 
 on:
   pull_request:
@@ -7,6 +7,10 @@ on:
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'ci/v10_container_boot_probe.py'
       - 'ci/v10_container_migration_probe.py'
+      - 'ci/v10_container_supervisor_probe.py'
+      - 'ci/v10_container_supervised_child.py'
+      - 'tests/test_v10_ci_supervised_operational_gate.py'
+      - 'docs/v10-first-oci-supervised-readonly-operational-core.md'
       - 'tests/test_v10_ci_container_migration_gate.py'
       - 'scripts/v10_ci_python_base_pin.py'
       - 'tests/test_v10_ci_python_base_pin.py'
@@ -23,7 +27,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 19 immutable Python OCI base, migration, offline nonroot and no-production security checks
+    name: 34 immutable Python OCI base, migration, supervisor and no-production security checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -36,13 +40,14 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Actual pinned v10 Core/Wasmtime OCI boot and 8 original v9 apps fresh/upgrade/rollback suites under network=none
+    name: Real Core/Runner 6 + v9 migration 70 + supervised original 8-service watchdog all inside same pinned offline OCI
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -142,6 +147,8 @@ jobs:
           install -m 0500 /tmp/v10-real-kernel-launcher "$CTX/bin/postmaster-v10-linux-fence"
           install -m 0644 ci/v10_container_boot_probe.py "$CTX/ci/v10_container_boot_probe.py"
           install -m 0644 ci/v10_container_migration_probe.py "$CTX/ci/v10_container_migration_probe.py"
+          install -m 0644 ci/v10_container_supervisor_probe.py "$CTX/ci/v10_container_supervisor_probe.py"
+          install -m 0644 ci/v10_container_supervised_child.py "$CTX/ci/v10_container_supervised_child.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -223,6 +230,35 @@ jobs:
           status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
           test "$status" -eq 0
           echo 'CI-only eight original v9 application migration/rollback test modules finished; NO live cutover or real user data'
+      - name: SUPERVISE actual original eight-service Core JWT/MCP/knowledge/broker/scheduler/tracking/mail without workers or network and prove graceful stop and tamper fail-close
+        run: |
+          set -euo pipefail
+          # Each cycle builds real eight-service first-party fixtures in
+          # separate original Python child processes under a parent watchdog.
+          # Three lifecycle instances; the third deliberately corrupts
+          # synthetic scheduler state and must receive Core HTTP 503.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-eight-service-watchdog-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-supervised-services)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for eight-service watchdog' >&2; exit 1 ;;
+          esac
+          docker start -a "$cid" || true
+          status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          test "$status" -eq 0
+          echo 'Genuine read-only original eight-service Core supervised three child lifecycles; mail/scheduler workers fenced, NO production cutover'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
@@ -230,6 +266,7 @@ jobs:
           src=Path('ci/v10_container_boot_probe.py').read_text()
           docker=Path('ci/v10-python-runtime-candidate.Dockerfile').read_text()
           migration=Path('ci/v10_container_migration_probe.py').read_text()
+          supervisor=Path('ci/v10_container_supervisor_probe.py').read_text()
           for value in ('"full_v10_daemon_operational":False',
                         '"v9_migration_tested":False',
                         '"production_ready":False',
@@ -240,6 +277,11 @@ jobs:
                         '"production_ready":False',
                         '"live_cutover_authorized":False'):
               assert value in migration,value
+          for value in ('"full_v10_daemon_operational":False',
+                        '"kernel_fence_attached_to_live_service":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in supervisor,value
           for forbidden in ('gh release create','docker push ','docker login ',
                             'postmaster-mcp.yml','/data/','smtplib.SMTP('):
               assert forbidden not in docker,forbidden
