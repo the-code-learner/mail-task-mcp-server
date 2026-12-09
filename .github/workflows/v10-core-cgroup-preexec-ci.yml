@@ -7,8 +7,10 @@ on:
       - 'src/postmaster/core_candidate_supervisor_v10.py'
       - 'src/postmaster/plugin_linux_cgroup_v10.py'
       - 'tests/test_v10_core_candidate_cgroup_preexec.py'
+      - 'tests/test_v10_core_candidate_landlock_write.py'
       - 'tests/test_v10_core_candidate_no_network_kernel.py'
       - 'docs/v10-core-candidate-cgroup-preexec.md'
+      - 'docs/v10-core-candidate-landlock-write.md'
       - '.github/workflows/v10-core-cgroup-preexec-ci.yml'
   workflow_dispatch:
 
@@ -37,7 +39,7 @@ jobs:
       - name: Compile real x86_64 Linux C seccomp launcher and Core cgroup integration
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 -o /tmp/v10-core-preexec-probe ci/v10-core-no-network-launcher.c
-          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py src/postmaster/plugin_linux_cgroup_v10.py tests/test_v10_core_candidate_cgroup_preexec.py
+          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py src/postmaster/plugin_linux_cgroup_v10.py tests/test_v10_core_candidate_cgroup_preexec.py tests/test_v10_core_candidate_landlock_write.py
           python - <<'PY'
           from pathlib import Path
           c=Path('ci/v10-core-no-network-launcher.c').read_text()
@@ -52,7 +54,9 @@ jobs:
               assert 'core_candidate_cgroup_preexec' not in Path(production).read_text()
           PY
       - name: ACTUAL Linux C kernel seccomp pre-exec private pipe and fail-closed fake cgroup tests
-        run: python -m unittest discover -s tests -p 'test_v10_core_candidate_cgroup_preexec.py' -v
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_cgroup_preexec.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_landlock_write.py' -v
       - name: ACTUAL Linux kernel socket and inherited-grandchild denial plus bounded cleanup
         run: python -m unittest discover -s tests -p 'test_v10_core_candidate_no_network_kernel.py' -v
       - name: Original Runner cgroup v2 host-admission and lifecycle tests
