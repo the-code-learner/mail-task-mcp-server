@@ -59,7 +59,7 @@ _MAX_HEADERS=256
 _MAX_DYNAMIC=4096
 _MAX_STRTAB=1024*1024
 _MAX_SONAMES=128
-_SONAME=re.compile(r"lib[A-Za-z0-9][A-Za-z0-9_.+-]{1,120}\.so(?:\.[0-9]+)*\Z")
+_SONAME=re.compile(r"lib[A-Za-z0-9][A-Za-z0-9_.+-]{0,120}\.so(?:\.[0-9]+)*\Z")
 # Conservative external loader contract for the development Rust/C binaries.
 # DOES NOT by itself verify any of the libraries in the future rootfs.
 _REVIEWED_EXTERNAL=frozenset({
@@ -127,12 +127,12 @@ def _headers(raw:bytes):
         ident[:4]!=b"\x7fELF" or ident[4]!=2 or ident[5]!=1
         or ident[6]!=1 or ident[7] not in (0,3)
         or e[1] not in (2,3) or e[2]!=62 or e[3]!=1
-        or e[9]!=_ELF_HEADER.size or e[10]!=_PROGRAM.size
-        or not 1<=e[11]<=_MAX_HEADERS or e[12]==0xffff
+        or e[8]!=_ELF_HEADER.size or e[9]!=_PROGRAM.size
+        or not 1<=e[10]<=_MAX_HEADERS or e[13]==0xffff
     ):
         _deny("unsupported native ELF64 AMD64 ABI")
     offset=e[5]
-    count=e[11]
+    count=e[10]
     _range(raw,offset,count*_PROGRAM.size)
     ph=[]
     for i in range(count):
