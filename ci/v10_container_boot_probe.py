@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -178,6 +178,22 @@ def main():
                  and result["live_cutover_authorized"] is False
                  and result["actual_customer_v9_data_loaded"] is False,
                  "new OCI cross-container synthetic state proof cannot enable production")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-real-loopback-https"]:
+        from v10_container_real_loopback_tls_core import run_original_real_loopback_tls_core
+        result=run_original_real_loopback_tls_core()
+        _require(result["actual_independent_https_listener_lifecycles"]==3
+                 and result["original_mcp_read_authorized_200"] is True
+                 and result["original_scheduler_tamper_network_http_503"] is True
+                 and result["actual_smtp_send_calls"]==0,
+                 "genuine source original eight-service HTTPS/MCP integration unproven")
         print(json.dumps({**result,
              "original_git_commit":source,
              "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
