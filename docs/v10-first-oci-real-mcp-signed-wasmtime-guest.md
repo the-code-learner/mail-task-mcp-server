@@ -14,6 +14,21 @@ New `tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py` creates the **actual
 
 A real `CoreSignedWitAccessGateway` is mounted with original admin two-stage resource selection and owner assignment, original owner five independent explicit browser consent workflows, original FileStore and original Core System Settings. It shares the **same first-party CoreAuthorityLedger and signed package review** with `CoreReviewedWitProgressiveTools`, which is explicitly bound by the trusted Core host and mounted as exactly three dynamic SDK tools in `create_v10_core_files_app` (plus original first-party FileStore tool).
 
+### Real SDK output contract hardened
+
+The first actual signed Wasmtime guest completed and returned a source-verified
+score of 2297 through real MCP HTTP, but official SDK v2.3.0 serialized
+`postmaster_tool_invoke` as a text `content` block because its original
+Python return annotation was generic `Any`. Unlike `search` and
+`describe`, this did not expose machine-readable `structuredContent`.
+This PR corrects that source bridge to `dict[str,Any]`, with a fail-closed
+exact six-field host receipt (contact, score, revision, signed contract
+SHA-256, plugin generation and fixed audit note), tight scalar types/bounds
+and revalidation of the JWT/session after guest completion. A malicious
+or accidentally malformed guest output can no longer be surfaced as an
+arbitrary SDK response. The original verified signed guest output remains
+identical; only its SDK serialization and result schema hardening change.
+
 Six original `unittest.IsolatedAsyncioTestCase` cases require:
 
 1. Genuine signed SDK `tools/call postmaster_tool_search` and `postmaster_tool_describe` discover exact current signed package digest, 5 required capabilities, never the selected confidential resource values.
