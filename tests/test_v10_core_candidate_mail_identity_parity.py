@@ -195,13 +195,17 @@ class FourStoreOriginalAccountAndKeys(unittest.TestCase):
         with self.assertRaisesRegex(FrozenMailIdentityParityDenied,"key bytes changed"):
             self.check()
 
-    def test_binary_tracking_key_with_boundary_whitespace_preserved_without_strip(self):
+    def test_binary_tracking_key_with_boundary_whitespace_requires_restart_adapter(self):
         key=b"\t"+b"Q"*30+b"\n"
         self.assertEqual(len(key),32)
         self.original_keys["tracking"].write_bytes(key)
         self.staged_keys["tracking"].write_bytes(key)
         self.refresh_key_pin("tracking")
-        self.assertTrue(self.check().tracking_original_hmac_bytes_preserved)
+        # Raw bytes are preserved, but the original v9 first-start
+        # and later .strip() reload differ. Byte parity is NOT enough
+        # to authorize migration of historical tracking HMACs.
+        with self.assertRaises(FrozenMailIdentityParityDenied):
+            self.check()
 
     def test_original_tracking_hmac_key_truncated_requires_operator_review(self):
         self.original_keys["tracking"].write_bytes(b"too-short")
