@@ -386,17 +386,27 @@ def audit_original_locked_wheels_oci(
         if small("oci-layout",1024)!={"imageLayoutVersion":"1.0.0"}:
             _deny("invalid staged OCI layout")
         index=small("index.json",8192)
-        cfg,expected_manifest,expected_index=None,None,None
-        if index!={"schemaVersion":2,"manifests":[{
-            "mediaType":_OCI_MANIFEST_MEDIA,
-            "digest":"sha256:"+expected_composite_manifest,
-            "size":index.get("manifests",[{}])[0].get("size",0),
-            "annotations":{"org.opencontainers.image.ref.name":
-                           "v10-inert-full-wheelhouse-do-not-run"},
-        }]}:
+        if (
+            set(index)!={"schemaVersion","manifests"}
+            or index["schemaVersion"]!=2
+            or type(index["manifests"]) is not list
+            or len(index["manifests"])!=1
+            or type(index["manifests"][0]) is not dict
+        ):
+            _deny("noncanonical second layer OCI index")
+        head=index["manifests"][0]
+        if (
+            set(head)!={"mediaType","digest","size","annotations"}
+            or head["mediaType"]!=_OCI_MANIFEST_MEDIA
+            or head["digest"]!="sha256:"+expected_composite_manifest
+            or type(head["size"]) is not int
+            or not 0<head["size"]<=65536
+            or head["annotations"]!={"org.opencontainers.image.ref.name":
+                                    "v10-inert-full-wheelhouse-do-not-run"}
+        ):
             _deny("noncanonical second layer OCI index")
         raw_manifest=_read_blob(layout,expected_composite_manifest,65536)
-        if len(raw_manifest)!=index["manifests"][0]["size"]:
+        if len(raw_manifest)!=head["size"]:
             _deny("manifest OCI size not authenticated")
         image=_decode(raw_manifest)
         if (
@@ -405,11 +415,18 @@ def audit_original_locked_wheels_oci(
             or image["mediaType"]!=_OCI_MANIFEST_MEDIA
             or type(image["layers"]) is not list or len(image["layers"])!=2
             or image["layers"][0]!=first_desc
-            or image["layers"][1] != {
-                "mediaType":_OCI_LAYER_MEDIA,
-                "digest":"sha256:"+att["wheel_layer_sha256"],
-                "size":image["layers"][1].get("size",0),
-            }
+            or type(image["layers"][1]) is not dict
+            or set(image["layers"][1])!={"mediaType","digest","size"}
+            or image["layers"][1]["mediaType"]!=_OCI_LAYER_MEDIA
+            or image["layers"][1]["digest"]!="sha256:"+att["wheel_layer_sha256"]
+            or type(image["config"]) is not dict
+            or set(image["config"])!={"mediaType","digest","size"}
+            or image["config"]["mediaType"]!=_OCI_CONFIG_MEDIA
+            or type(image["config"]["digest"]) is not str
+            or not image["config"]["digest"].startswith("sha256:")
+            or not _require_sha(image["config"]["digest"][7:])
+            or type(image["config"]["size"]) is not int
+            or not 0<image["config"]["size"]<=32768
         ):
             _deny("wheel OCI manifest does not compose source-trusted layer")
         wheel_desc=image["layers"][1]
@@ -421,8 +438,6 @@ def audit_original_locked_wheels_oci(
         wheel_raw=_read_blob(layout,att["wheel_layer_sha256"],_LIMIT_BUNDLE)
         if len(wheel_raw)!=wheel_desc["size"]:
             _deny("wheel OCI descriptor size mismatch")
-        if not _require_sha(image["config"]["digest"][7:]) or image["config"]["mediaType"]!=_OCI_CONFIG_MEDIA:
-            _deny("untrusted OCI config descriptor")
         config_raw=_read_blob(layout,image["config"]["digest"][7:],32768)
         if len(config_raw)!=image["config"]["size"]:
             _deny("OCI config size mismatch")
@@ -431,6 +446,24 @@ def audit_original_locked_wheels_oci(
             _deny("staged second-layer OCI not deterministic")
         if _read_blob(layout,first_desc["digest"][7:],160*1024*1024)!=first_raw:
             _deny("original first-party layer replaced")
+        expected_names={
+            "oci-layout","index.json",
+            "blobs","blobs/sha256",
+            "blobs/sha256/"+_digest(first_raw),
+            "blobs/sha256/"+_digest(wheel_raw),
+            "blobs/sha256/"+_digest(cfg),
+            "blobs/sha256/"+_digest(raw_manifest),
+        }
+        try:
+            actual_names={p.relative_to(layout).as_posix() for p in layout.rglob("*")}
+            for rel in ("blobs","blobs/sha256"):
+                sub=layout/rel
+                if sub.is_symlink() or not stat.S_ISDIR(sub.lstat().st_mode):
+                    _deny("unsafe OCI blob directory")
+            if actual_names!=expected_names:
+                _deny("unexpected unverified OCI layout member")
+        except OSError as exc:
+            raise V10WheelLayerDenied("unbounded OCI layout") from exc
         files=_unpack_wheels(wheel_raw)
         inventory=files.pop(_WHEEL_INVENTORY,None)
         if inventory!=_inventory(files,lock,source_commit,baseline_manifest):
