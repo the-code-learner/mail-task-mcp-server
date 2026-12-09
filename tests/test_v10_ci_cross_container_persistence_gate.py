@@ -138,7 +138,7 @@ class OriginalRealStoreCrossContainerContract(unittest.TestCase):
         for text in (
             "docker volume create",
             "docker volume rm",
-            "--mount type=volume",
+            '--mount "type=volume',
             "HostConfig.Binds",
             "Mounts",
             "--network=none --read-only --cap-drop=ALL",
