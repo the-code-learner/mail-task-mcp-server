@@ -167,8 +167,8 @@ class CoreCandidatePreexecCgroupBarrierTests(unittest.TestCase):
         with self.raw_pinned_c_barrier() as (proc,prepared,release,ready,nonce):
             self.assertEqual(self._byte(prepared),b"P")
             os.close(release)
-            # raw_pinned_c_barrier owns fd; prevent double-close
-            os.dup2(os.open("/dev/null",os.O_RDONLY),release)
+            # The context manager will ignore EBADF when disposing its
+            # original, now-closed descriptor. No new FDs are allocated.
             proc.wait(timeout=2)
             self.assertEqual(proc.returncode,125)
             self.assertFalse(self.marker.exists())
