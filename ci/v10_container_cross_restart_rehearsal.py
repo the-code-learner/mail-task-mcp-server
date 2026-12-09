@@ -29,7 +29,8 @@ import stat
 import sys
 import tempfile
 
-from v10_migration_safety import verify_backup
+from v10_migration_safety import MigrationSafetyError,verify_backup
+from v10_cutover_audit import V10DataAuditDenied
 from v10_state_transition import (
     V10StageDenied,prepare_fresh,stage_verified_upgrade,verify_upgrade_stage,
 )
@@ -409,7 +410,7 @@ def _tamper(seed:dict)->dict:
     rejected=False
     try:
         _expect_full_preflight(seed)
-    except (V10StageDenied,ValueError,PermissionError) as exc:
+    except (V10StageDenied,V10DataAuditDenied,MigrationSafetyError):
         # Original v10 admission rejection, not a bypassing test stub.
         rejected=True
     if not rejected:
@@ -443,9 +444,7 @@ def _fresh(seed:dict)->dict:
         "SCHEDULER_DB_PATH":"/data/scheduler.db",
     }
     env_file=_STATE/"fresh-env.private"
-    _write_private_receipt(env_file,{})
     # Environment preflight accepts original reviewed key=value file, not JSON.
-    env_file.unlink()
     fd=os.open(str(env_file),os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
         payload="".join(k+"="+v+"\n" for k,v in sorted(config.items()))
