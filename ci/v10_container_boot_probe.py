@@ -205,7 +205,7 @@ def main():
     if sys.argv[1:] == ["--ci-signed-catalog-mcp-sdk"]:
         from v10_container_signed_catalog_sdk_probe import run_original_real_progressive_mcp_sdk
         result=run_original_real_progressive_mcp_sdk()
-        _require(result["real_original_mcp_sdk_test_cases"]==10
+        _require(result["real_original_mcp_sdk_test_cases"]==12
                  and result["real_original_mcp_sdk_test_skips"]==0
                  and result["original_revoked_access_session_denied"] is True
                  and result["actual_original_rust_wasmtime_signed_guest_invocations_in_this_gate"]==0,
