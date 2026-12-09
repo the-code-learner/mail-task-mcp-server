@@ -38,7 +38,9 @@ from .core_v10_live_readiness import (
 from .plugin_access_jwt_v10 import CoreAccessSessionBridge
 from .plugin_signed_wit_access_gateway_v10 import CoreSignedWitAccessGateway
 from .plugin_reviewed_wit_progressive_tools_v10 import CoreReviewedWitProgressiveTools
-from .core_mcp_signed_catalog_sdk_v10 import attach_original_signed_wit_to_sdk_v10
+from .core_mcp_signed_catalog_sdk_v10 import (
+    attach_original_signed_wit_to_sdk_v10,CoreSignedCatalogSDKArgsGuard,
+)
 
 
 def create_v10_core_files_app(
@@ -134,6 +136,13 @@ def create_v10_core_files_app(
         json_response=True,
         transport_security=transport_security,
     )
+    if reviewed_plugin_tools is not None:
+        # The official MCP SDK may silently ignore unknown JSON arguments.
+        # This bounded ASGI guard rejects forged caller/tenant/session fields
+        # before SDK decoding; verified strict one-tool mode remains unchanged.
+        mcp_subapp=CoreSignedCatalogSDKArgsGuard(
+            mcp_subapp,explicit_development_opt_in=True,
+        )
     browser=CoreV10SignedBrowserASGI(
         gateway=signed_gateway,bridge=access_bridge,store=file_store,
         public_host=public_host,explicit_development_opt_in=True,
