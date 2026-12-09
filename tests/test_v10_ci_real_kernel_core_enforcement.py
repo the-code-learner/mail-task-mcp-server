@@ -8,13 +8,14 @@ authenticated host PID/status receipt and independent original Core health.
 from __future__ import annotations
 
 import hashlib
+import io
 from pathlib import Path
 import tempfile
 import unittest
 
 from v10_container_kernel_supervisor_probe import (
     V10SupervisedServicesDenied,_assert_kernel_witness,
-    _signed_dev_input,
+    _signed_dev_input,_redacted_child_failure,
 )
 
 _ROOT=Path(__file__).resolve().parents[1]
@@ -47,6 +48,29 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
             "actual_landlock_inside_private_tmpfs_write_allowed":True,
             "kernel_fence_attached_to_live_service":True,
         }
+
+    def test_kernel_failure_diagnostics_are_redacted_and_first_party_only(self):
+        class Exited:
+            stderr=io.BytesIO(
+                b"secret-jwt-private-fixture-SHOULD-NOT-LEAK\\n"
+                b"v10 supervised CI child denied: SupervisedOriginalCoreDenied: "
+                b"outside Landlock write was not kernel denied\\n"
+            )
+            def poll(self):
+                return 71
+        value=_redacted_child_failure(Exited())
+        self.assertIn("outside-Landlock-write",value)
+        self.assertNotIn("secret",value)
+        self.assertNotIn("jwt",value)
+        self.assertNotIn("private-fixture",value)
+
+    def test_untrusted_or_unclassified_child_error_never_echoes_stderr(self):
+        class Exited:
+            stderr=io.BytesIO(b"password=never-echo-me\\n")
+            def poll(self):
+                return 77
+        self.assertEqual(_redacted_child_failure(Exited()),
+                         "nonzero-child-exit-77")
 
     def test_exact_kernel_witness_valid_only_for_real_eight_service_core(self):
         _assert_kernel_witness(self.witness(),"ready",_NONCE)
