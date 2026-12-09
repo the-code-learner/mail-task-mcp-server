@@ -480,8 +480,16 @@ jobs:
           test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
           test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
           test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
-          test "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" = 'null'
-          test "$(docker inspect -f '{{json .NetworkSettings.Ports}}' "$cid")" = '{}'
+          # Docker versions vary: an absent PortBindings/Ports map may
+          # serialize as either null or {} before the container starts.
+          # Both mean ZERO published ports; a nonempty map always denies.
+          for field in HostConfig.PortBindings NetworkSettings.Ports; do
+            value="$(docker inspect -f "{{json .$field}}" "$cid")"
+            case "$value" in
+              null|'{}') ;;
+              *) echo "refusing published or exposed original HTTPS Core ports: $field" >&2; exit 1 ;;
+            esac
+          done
           case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
             null|'[]') ;;
             *) echo 'refusing any host bind mount for original HTTPS Core' >&2; exit 1 ;;
