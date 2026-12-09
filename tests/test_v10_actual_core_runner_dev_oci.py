@@ -97,12 +97,13 @@ class ActualCoreRunnerSourceOCIContentTests(unittest.TestCase):
         return hashlib.sha256(blob).hexdigest()
 
     def package(self,**kwargs):
-        return package_actual_core_runner_dev_oci(
+        self.result=package_actual_core_runner_dev_oci(
             repo=self.repo,source_commit=self.commit,
             runner_elf=self.runner,launcher_elf=self.launcher,
             output=self.layout,explicit_development_opt_in=True,
             **kwargs,
         )
+        return self.result
 
     def sign(self):
         self.attestation=_json({
