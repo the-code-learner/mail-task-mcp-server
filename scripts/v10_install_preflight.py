@@ -309,6 +309,12 @@ def preflight_upgrade(
         # and a genuine owner-authenticated in-doubt reconciliation is proven.
         "requires_durable_original_smtp_journal_before_mail_egress":True,
         "requires_original_smtp_operator_reconciliation_on_v9_rollback":True,
+        # A passing offline source preflight MUST NOT start the prior v9
+        # autonomous mail thread after restoring a pre-v10 scheduler DB:
+        # it may still call "scheduled" an SMTP send already accepted or
+        # left in_doubt by the v10 durable handoff journal.
+        "v9_autonomous_scheduler_restart_authorized":False,
+        "requires_source_bound_durable_mail_rollback_quarantine":True,
         "durable_smtp_journal_bound_to_real_migrated_runtime":False,
         "requires_portainer_cutover_and_rollback_proof":True,
         "offline_v9_rollback_rehearsal_verified":bool(

@@ -504,6 +504,31 @@ class DurableSMTPHandoffJournalV10:
         except sqlite3.Error as exc:
             raise V10SMTPHandoffDenied("durable SMTP operator hold denied") from exc
 
+    def lookup_original(
+        self,*,original_job_id:str,
+    )->SMTPHandoffReceiptV10|None:
+        """Read an existing original job without creating a new mail claim.
+
+        Absent operation is only a fact for a separately sourced rollback
+        audit: it does NOT make the original job safe to auto-send.
+        """
+        if not _identity(original_job_id):
+            _deny("original historical SMTP identity invalid")
+        try:
+            with self._connect() as db:
+                salt=db.execute(
+                    "SELECT salt FROM journal_meta WHERE id=1"
+                ).fetchone()["salt"]
+                op=self._hash(salt,"original-v9-scheduled-job",original_job_id)
+                row=db.execute(
+                    "SELECT 1 FROM smtp_handoffs WHERE op_hash=?",(op,)
+                ).fetchone()
+                return self._receipt(db,op) if row is not None else None
+        except sqlite3.Error as exc:
+            raise V10SMTPHandoffDenied(
+                "original SMTP journal lookup unavailable"
+            ) from exc
+
     def read_original(self,*,original_job_id:str)->SMTPHandoffReceiptV10:
         if not _identity(original_job_id):
             _deny("original SMTP identity unavailable")

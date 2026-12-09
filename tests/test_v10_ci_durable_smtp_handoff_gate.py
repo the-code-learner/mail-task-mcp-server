@@ -162,7 +162,7 @@ class OriginalDurableSMTPWALPretransportAdmission(unittest.TestCase):
             '["--ci-smtp-journal-reopen"]',
             '["--ci-smtp-journal-review"]',
             '["--ci-smtp-journal-final"]',
-            'run.testsRun==28',
+            'run.testsRun==38',
             'not run.skipped',
             'real_smtp_imap_transport_calls',
         ):
