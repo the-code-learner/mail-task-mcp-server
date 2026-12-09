@@ -59,9 +59,13 @@ workflow. Before building, GitHub Actions:
 GitHub Actions creates a disposable container with **network=none**,
 `--read-only`, no Docker socket, all capabilities dropped,
 `no-new-privileges`, bounded CPU/memory/PIDs and only a private `/tmp`
-tmpfs. It checks kernel-reported network interfaces and rejects secrets
-or `/data` at entry. Neither the old `postmaster.runtime` nor the old
-`postmaster.server` is imported.
+tmpfs. Docker's **`--init`** supplies a minimal PID 1 reaper so the
+original Python Core has a separate nonzero trusted parent PID for the Rust
+Runner. This is required by the existing Rust parent-identity guard: the
+guard is not weakened or bypassed. The workflow independently verifies
+`HostConfig.Init=true`. The process checks kernel-reported network
+interfaces and rejects secrets or `/data` at entry. Neither the old
+`postmaster.runtime` nor the old `postmaster.server` is imported.
 
 The candidate really executes the compiled original Rust Wasmtime
 `--self-test`, then starts the original **v10 Core** FileStore/Access
