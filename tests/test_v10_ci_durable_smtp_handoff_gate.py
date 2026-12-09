@@ -183,7 +183,7 @@ class OriginalDurableSMTPWALPretransportAdmission(unittest.TestCase):
             'test_v10_ci_durable_smtp_handoff_gate.py',
             'test_v10_durable_smtp_original_nine_source.py',
             '--ci-durable-smtp-tests',
-            '--ci-smtp-journal-kill',
+            '"--ci-smtp-journal-$phase"',
             'network=none --read-only --cap-drop=ALL',
             '--security-opt=no-new-privileges:true',
             'docker volume create',
