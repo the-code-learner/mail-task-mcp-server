@@ -16,6 +16,7 @@ on:
       - 'scripts/v10_strict_five_store_preflight.py'
       - 'scripts/v10_strict_eight_store_preflight.py'
       - 'scripts/v10_strict_nine_service_preflight.py'
+      - 'scripts/v10_original_db_secret_inventory_gate.py'
       - 'src/postmaster/core_candidate_reliability_probe_v10.py'
       - 'src/postmaster/core_v10_tracking_hmac_restart_v10.py'
       - 'src/postmaster/core_v10_live_knowledge_readiness.py'
@@ -24,6 +25,7 @@ on:
       - 'tests/test_v10_manifest_pinned_five_store_preflight.py'
       - 'tests/test_v10_manifest_pinned_eight_store_preflight.py'
       - 'tests/test_v10_manifest_pinned_nine_service_preflight.py'
+      - 'tests/test_v10_original_db_secret_inventory_gate.py'
       - 'tests/test_v10_tracking_hmac_restart_continuity.py'
       - 'scripts/v10_discover_volumes.py'
       - 'tests/test_v10_volume_discovery.py'
@@ -135,3 +137,7 @@ jobs:
         run: |
           python -m py_compile scripts/v10_strict_nine_service_preflight.py src/postmaster/core_candidate_reliability_probe_v10.py
           python -m unittest discover -s tests -p 'test_v10_manifest_pinned_nine_service_preflight.py' -v
+      - name: Complete original v9 code/data manifest inventory sentinel for unadapted plugin SQLite and secret containers
+        run: |
+          python -m py_compile scripts/v10_original_db_secret_inventory_gate.py scripts/v10_install_preflight.py
+          python -m unittest discover -s tests -p 'test_v10_original_db_secret_inventory_gate.py' -v
