@@ -173,8 +173,16 @@ def _metadata(wheel_bytes:bytes,filename:str)->tuple[str,str,list[Requirement]]:
         if not (tags & set(sys_tags())):
             raise V10PythonWheelDenied("wheel does not match pinned Python/Linux ABI")
         with zipfile.ZipFile(__import__("io").BytesIO(wheel_bytes)) as archive:
-            members=[f for f in archive.infolist()
-                     if f.filename.endswith(".dist-info/METADATA")]
+            # Only the TOP-LEVEL wheel distribution metadata counts.
+            # Real bleach wheels can bundle vendored packages with
+            # nested .dist-info/METADATA; those are not second original
+            # wheel manifests. Multiple TOP-LEVEL manifests still deny.
+            members=[
+                info for info in archive.infolist()
+                if len(info.filename.split("/"))==2
+                and info.filename.split("/")[0].endswith(".dist-info")
+                and info.filename.split("/")[1]=="METADATA"
+            ]
             if len(members)!=1 or members[0].file_size>512*1024:
                 # A canonical public distribution name is safe for CI
                 # diagnostics; never disclose filesystem paths, raw
