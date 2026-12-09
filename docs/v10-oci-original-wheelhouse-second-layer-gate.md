@@ -53,7 +53,7 @@ A source-pinned SHA does not establish that an upstream wheel is safe.
 ### CI evidence required
 
 The existing two-job original-content CI first runs the preexisting 43 Git
-source/BPF/Rust/cryptographic regression cases and 15 standalone wheel layer
+source/BPF/Rust/cryptographic regression cases and 16 standalone wheel layer
 boundary tests. It then compiles the **real** Wasmtime Runner using
 `cargo build --locked` and the real native Linux C seccomp/Landlock
 launcher, stages the first source-authenticated OCI content, downloads all
