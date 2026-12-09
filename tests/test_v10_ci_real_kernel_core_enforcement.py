@@ -228,6 +228,8 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
 
     def test_child_checks_real_kernel_ipv4_ipv6_and_local_stdio(self):
         for text in (
+            'Path("/sys/class/net").iterdir()',
+            'os.getenv("POSTMASTER_V10_DEV_KERNEL_FENCE")=="1"',
             "socket.AF_INET,socket.AF_INET6",
             "socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)",
             "left,right=socket.socketpair()",
