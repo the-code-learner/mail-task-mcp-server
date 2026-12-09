@@ -205,7 +205,10 @@ def _redacted_child_failure(child:subprocess.Popen)->str:
     """
     code=child.poll()
     if code is None:
-        return "child-still-running-without-evidence"
+        try:
+            code=child.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            return "child-still-running-without-evidence"
     try:
         raw=(child.stderr.read(8192) if child.stderr is not None else b"")
         raw=raw.decode("utf-8",errors="replace")
