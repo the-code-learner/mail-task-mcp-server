@@ -35,6 +35,10 @@ from postmaster.core_v10_live_operational_readiness import (
 
 import test_v10_core_candidate_mail_identity_parity as legacy_original
 import test_v10_core_live_operational_readiness as actual_live
+import test_v10_manifest_pinned_eight_store_preflight as legacy_eight
+from v10_migration_safety import create_offline_backup
+from v10_state_transition import stage_verified_upgrade
+from v10_strict_eight_store_preflight import V10StrictEightStoreDenied
 
 
 def _check(raw:bytes, pin:str|None=None):
@@ -276,6 +280,39 @@ class OriginalV9TrackingRestartCompatibilityTests(unittest.TestCase):
         original.refresh_key_pin("tracking")
         with self.assertRaises(FrozenMailIdentityParityDenied):
             original.check()
+
+    @unittest.skipIf(not hasattr(os,"getuid") or os.getuid()==0,
+                     "v3 archive source/manifest verification needs nonroot POSIX")
+    def test_independently_pinned_v3_full_eight_store_rejects_true_original_key_ambiguity(self):
+        full=legacy_eight.ActualEightStoreMailAndContactUpgradeTests(
+            "test_exact_v3_source_eight_stores_preserves_all_original_mail_and_secrets"
+        )
+        full.setUp()
+        self.addCleanup(full.doCleanups)
+        # Reconstruct a NEW valid full V3 backup from the ORIGINAL live
+        # fixture AFTER replacing its original file with a valid-size
+        # but historically AMBIGUOUS 32-byte random key. The new
+        # manifest pin is independent of the proposed target snapshot.
+        live=full.data/"analytics.key"
+        live.write_bytes(b" "+b"K"*31)
+        live.chmod(0o600)
+        full.backup=full.root/"original-ambiguous-hmac-v3-archive"
+        full.stage=full.root/"stage-from-ambiguous-hmac-v3"
+        create_offline_backup(
+            {"data":full.data,"code":full.code},
+            full.backup,stopped_confirmed=True,
+        )
+        manifest=full.backup/"postmaster-v9-backup-manifest.json"
+        full.pin=hashlib.sha256(manifest.read_bytes()).hexdigest()
+        stage_verified_upgrade(
+            full.backup,full.stage,
+            expected_manifest_sha256=full.pin,
+            protected=(full.data,full.code),
+        )
+        # All original message/permission rows and the entire source
+        # manifest are correct. HMAC restart ambiguity ALONE blocks.
+        with self.assertRaises(V10StrictEightStoreDenied):
+            full.audit()
 
     def test_real_eight_group_core_rejects_ambiguous_original_with_coherent_runtime_key(self):
         original=actual_live.RealSevenOrEightServiceCoreOperationalTests(
