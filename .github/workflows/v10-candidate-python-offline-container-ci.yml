@@ -224,6 +224,65 @@ jobs:
           code=$?
           set -e
           test "$code" -eq 71
+      - name: ACTUALLY INVOKE ORIGINAL signed four-WIT Rust Wasmtime component through real MCP v2 SDK JWT and five independent browser owner consents (6 zero-skip cases)
+        run: |
+          set -euo pipefail
+          # Whole-chain ORIGINAL signed customer-shaped SYNTHETIC contact:
+          # real MCP SDK v2 POST tools/call -> verified JWT/session -> Core
+          # signed policy -> owner five browser WSGI grants -> actual Rust
+          # Wasmtime component imported through original SO_PEERCRED UDS.
+          # The Core's provider HTTPS response is intentionally in-memory
+          # synthetic; no real outbound provider network or mail exists.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-mcp-signed-rust-guest-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-actual-mcp-signed-wasmtime)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any actual customer/host bind in original MCP/Rust guest test' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'original signed MCP/Rust guest test must have ZERO mounts' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-mcp-signed-rust-wasmtime-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original full signed MCP/Wasmtime proof must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-actual-mcp-sdk-signed-wasmtime-full-chain.v1"
+          assert row["actual_original_signed_mcp_rust_wasmtime_sdk_test_cases"]==6
+          assert row["actual_original_signed_mcp_rust_wasmtime_sdk_skips"]==0
+          assert row["exact_signed_jwt_actor_across_original_mcp_core_wit_and_rust"] is True
+          assert row["actual_original_ed25519_signed_four_import_component_wasmtime"] is True
+          assert row["actual_authenticated_unix_ipc_wit_imports"] is True
+          assert row["actual_original_browser_5_independent_owner_permissions_checked"] is True
+          assert row["actual_mcp_tool_invoke_returns_original_core_verified_guest_score"]==2297
+          assert row["actual_cached_mcp_descriptor_revoked_original_owner_denied"] is True
+          assert row["actual_revoked_access_session_blocks_original_mcp"] is True
+          assert row["actual_nonowner_jwt_and_client_actor_spoofing_denied"] is True
+          assert row["actual_original_provider_connection"]=="mocked-in-process-HTTPS-only"
+          assert row["actual_customer_v9_data_loaded"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'ORIGINAL MCP SDK RS256 JWT -> original reviewed WIT -> 5 browser owner grants -> Rust Wasmtime four imported services -> SDK verified score 2297; six tests, zero skips, no customer data'
       - name: ACTUALLY BOOT real original Core ASGI, MCP SDK, FileStore and Wasmtime Rust WIT+UDS in read-only networkless nonroot Linux container
         run: |
           set -euo pipefail
@@ -594,67 +653,6 @@ jobs:
           assert row["live_cutover_authorized"] is False
           PY
           echo 'Real original SDK v2 authenticated progressive 3-tool signed WIT catalog passed twelve tests, 0 skips; no unreviewed plugin/permissions, real Rust/WIT suite separately passed'
-      - name: ACTUALLY INVOKE ORIGINAL signed four-WIT Rust Wasmtime component through real MCP v2 SDK JWT and five independent browser owner consents (6 zero-skip cases)
-        run: |
-          set -euo pipefail
-          # Whole-chain ORIGINAL signed customer-shaped SYNTHETIC contact:
-          # real MCP SDK v2 POST tools/call -> verified JWT/session -> Core
-          # signed policy -> owner five browser WSGI grants -> actual Rust
-          # Wasmtime component imported through original SO_PEERCRED UDS.
-          # The Core's provider HTTPS response is intentionally in-memory
-          # synthetic; no real outbound provider network or mail exists.
-          cid="$(docker create --init \
-            --network=none --read-only --cap-drop=ALL \
-            --security-opt=no-new-privileges:true \
-            --pids-limit=256 --memory=3g --cpus=2 \
-            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
-            --env POSTMASTER_V10_DEV_ONLY=1 \
-            --name "v10-original-mcp-signed-rust-guest-$GITHUB_RUN_ID" \
-            postmaster-v10-local-ci-only:smoke --ci-actual-mcp-signed-wasmtime)"
-          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
-          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
-          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
-          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
-          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
-          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
-          test "$(docker inspect -f '{{.HostConfig.NetworkDisabled}}' "$cid")" = 'true' || \
-            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
-          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
-            null|'[]') ;;
-            *) echo 'refusing any actual customer/host bind in original MCP/Rust guest test' >&2; exit 1 ;;
-          esac
-          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
-            null|'[]') ;;
-            *) echo 'original signed MCP/Rust guest test must have ZERO mounts' >&2; exit 1 ;;
-          esac
-          report="/tmp/v10-original-mcp-signed-rust-wasmtime-$GITHUB_RUN_ID.json"
-          timeout --signal=TERM --kill-after=10s 240s \
-            docker start -a "$cid" | tee "$report"
-          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
-          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
-          python - "$report" <<'PY'
-          import json,sys
-          from pathlib import Path
-          lines=Path(sys.argv[1]).read_text().splitlines()
-          assert len(lines)==1, "original full signed MCP/Wasmtime proof must be one bounded JSON"
-          row=json.loads(lines[0])
-          assert row["kind"]=="postmaster.v10.preproduction.ci-only-actual-mcp-sdk-signed-wasmtime-full-chain.v1"
-          assert row["actual_original_signed_mcp_rust_wasmtime_sdk_test_cases"]==6
-          assert row["actual_original_signed_mcp_rust_wasmtime_sdk_skips"]==0
-          assert row["exact_signed_jwt_actor_across_original_mcp_core_wit_and_rust"] is True
-          assert row["actual_original_ed25519_signed_four_import_component_wasmtime"] is True
-          assert row["actual_authenticated_unix_ipc_wit_imports"] is True
-          assert row["actual_original_browser_5_independent_owner_permissions_checked"] is True
-          assert row["actual_mcp_tool_invoke_returns_original_core_verified_guest_score"]==2297
-          assert row["actual_cached_mcp_descriptor_revoked_original_owner_denied"] is True
-          assert row["actual_revoked_access_session_blocks_original_mcp"] is True
-          assert row["actual_nonowner_jwt_and_client_actor_spoofing_denied"] is True
-          assert row["actual_original_provider_connection"]=="mocked-in-process-HTTPS-only"
-          assert row["actual_customer_v9_data_loaded"] is False
-          assert row["production_ready"] is False
-          assert row["live_cutover_authorized"] is False
-          PY
-          echo 'ORIGINAL MCP SDK RS256 JWT -> original reviewed WIT -> 5 browser owner grants -> Rust Wasmtime four imported services -> SDK verified score 2297; six tests, zero skips, no customer data'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
