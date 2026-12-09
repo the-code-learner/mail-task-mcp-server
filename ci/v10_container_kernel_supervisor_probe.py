@@ -214,25 +214,32 @@ def _redacted_child_failure(child:subprocess.Popen)->str:
         raw=raw.decode("utf-8",errors="replace")
     except (OSError,ValueError):
         return "child-stderr-unavailable"
+    phases=re.findall(r"v10-kernel-stage: ([a-z0-9-]{1,48})",raw)
+    phase=("after-"+phases[-1]+"-") if phases else ""
     match=re.search(
         r"v10 supervised CI child denied: SupervisedOriginalCoreDenied: "
         r"([a-zA-Z0-9 ._:/-]{1,120})",raw,
     )
     if match is not None:
-        return "first-party-" + match.group(1).strip().replace(" ","-")
+        return phase+"first-party-" + match.group(1).strip().replace(" ","-")
     missing=re.search(
         r"ModuleNotFoundError: No module named '([a-zA-Z0-9_.]{1,80})'",
         raw,
     )
     if missing is not None:
-        return "missing-runtime-module-"+missing.group(1)
+        return phase+"missing-runtime-module-"+missing.group(1)
+    caught=re.search(
+        r"v10 supervised CI child denied: ([A-Za-z0-9_]{1,80})",raw,
+    )
+    if caught is not None:
+        return phase+"first-party-exception-type-"+caught.group(1)
     if "PermissionError:" in raw:
-        return "python-start-permission-denied"
+        return phase+"python-start-permission-denied"
     if "ImportError:" in raw:
-        return "python-start-import-failed"
+        return phase+"python-start-import-failed"
     if "Fatal Python error:" in raw:
-        return "python-start-fatal"
-    return "nonzero-child-exit-"+str(code)
+        return phase+"python-start-fatal"
+    return phase+"nonzero-child-exit-"+str(code)
 
 
 def _assert_kernel_witness(frame:dict,event:str,nonce:str):
