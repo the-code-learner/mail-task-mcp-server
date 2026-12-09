@@ -17,6 +17,7 @@ on:
       - 'src/postmaster/core_v10_live_broker_readiness.py'
       - 'src/postmaster/core_v10_live_knowledge_readiness.py'
       - 'src/postmaster/core_v10_live_operational_readiness.py'
+      - 'src/postmaster/core_v10_tracking_hmac_restart_v10.py'
       - 'src/postmaster/file_store.py'
       - 'src/postmaster/file_handoff.py'
       - 'src/postmaster/plugin_signed_wit_access_gateway_v10.py'
@@ -32,6 +33,7 @@ on:
       - 'tests/test_v10_core_live_broker_readiness.py'
       - 'tests/test_v10_core_live_knowledge_readiness.py'
       - 'tests/test_v10_core_live_operational_readiness.py'
+      - 'tests/test_v10_tracking_hmac_restart_continuity.py'
       - 'tests/test_v10_file_stream_tls.py'
       - 'tests/test_v10_settings_preflight.py'
       - 'scripts/v10_settings_preflight.py'
@@ -81,6 +83,7 @@ jobs:
             src/postmaster/core_v10_live_broker_readiness.py \
             src/postmaster/core_v10_live_knowledge_readiness.py \
             src/postmaster/core_v10_live_operational_readiness.py \
+            src/postmaster/core_v10_tracking_hmac_restart_v10.py \
             src/postmaster/file_store.py \
             src/postmaster/file_handoff.py \
             src/postmaster/plugin_signed_wit_access_gateway_v10.py \
@@ -96,6 +99,7 @@ jobs:
             tests/test_v10_core_live_broker_readiness.py \
             tests/test_v10_core_live_knowledge_readiness.py \
             tests/test_v10_core_live_operational_readiness.py \
+            tests/test_v10_tracking_hmac_restart_continuity.py \
             tests/test_v10_file_stream_tls.py \
             tests/test_v10_settings_preflight.py \
             scripts/v10_settings_preflight.py \
@@ -118,6 +122,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_core_live_broker_readiness.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_live_knowledge_readiness.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_live_operational_readiness.py' -v
+          python -m unittest discover -s tests -p 'test_v10_tracking_hmac_restart_continuity.py' -v
           python -m unittest discover -s tests -p 'test_v10_system_settings_file_store.py' -v
           python -m unittest discover -s tests -p 'test_v10_settings_preflight.py' -v
           python -m unittest discover -s tests -p 'test_v10_cutover_audit.py' -v
