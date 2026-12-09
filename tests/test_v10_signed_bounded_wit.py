@@ -48,7 +48,7 @@ from postmaster.plugin_signed_bounded_wit_v10 import (
 from postmaster.plugin_signed_wasm_package_v10 import (
     canonical_wit_bytes, SignedWasmPackageDenied,
 )
-from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+from postmaster.plugin_tool_catalog_v10 import TrustedCaller,VerifiedArtifact
 from test_v10_core_pinned_https import FakeConnection,FakeResponse,dns
 from test_v10_wit_typed_multiservice import (
     A,PLUGIN,INSTALL,SetupMixin,
