@@ -1,7 +1,7 @@
 # Postmaster v10 — actual source-pinned Python wheels as second inert OCI layer
 
 **Development / isolation only.** This stacked step follows #326. It does NOT
-run or publish an OCI image, deploy v10, merge into \`main\`, change a running v9
+run or publish an OCI image, deploy v10, merge into `main`, change a running v9
 process, touch Portainer, /data, mail accounts, SMTP, IMAP, real user backup
 volumes, live plugins, or grant permission to start a migration.
 
@@ -13,15 +13,15 @@ first-party OCI scratch layout. It did **not** put the actual third-party
 wheel ZIPs into OCI. A later builder might otherwise use a different wheel
 artifact from the one authenticated in CI.
 
-\`scripts/v10_original_wheelhouse_oci_layer.py\` now:
+`scripts/v10_original_wheelhouse_oci_layer.py` now:
 
 1. Independently re-verifies the original first-party manifest, original
    Git source commit, actual compiled Rust Wasmtime Runner and native
    seccomp/Landlock ELF SHA, original signed host Ed25519 witness, signer
    public key and its host SHA, anti-replay epoch, and original v9 backup
    manifest identity (or the explicit *fresh-install* sentinel).
-2. Reads original \`requirements.txt\` and
-   \`ci/v10-python-linux-cp312.lock\` through the immutable original Git
+2. Reads original `requirements.txt` and
+   `ci/v10-python-linux-cp312.lock` through the immutable original Git
    objects; audits the original Python PEP 508 closure, 66 original SHA-256
    hashes and 17 direct dependencies.
 3. Requires precisely one original platform-compatible binary wheel per
@@ -35,7 +35,7 @@ artifact from the one authenticated in CI.
    byte-for-byte unchanged and is the first layer.
 5. Generates an amended two-layer OCI image config with *both real layer*
    digests and keeps the deliberately nonexistent first-party ENTRYPOINT
-   \`/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN\`.
+   `/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN`.
 6. Independently verifies an **additional domain-separated Ed25519
    attestation**, created by the original host/test signer and *not
    imported from inside the image*, that binds the resulting composed OCI
@@ -55,7 +55,7 @@ A source-pinned SHA does not establish that an upstream wheel is safe.
 The existing two-job original-content CI first runs the preexisting 43 Git
 source/BPF/Rust/cryptographic regression cases and 15 standalone wheel layer
 boundary tests. It then compiles the **real** Wasmtime Runner using
-\`cargo build --locked\` and the real native Linux C seccomp/Landlock
+`cargo build --locked` and the real native Linux C seccomp/Landlock
 launcher, stages the first source-authenticated OCI content, downloads all
 66 SHA-pinned prebuilt CPython 3.12 Linux wheels into a private disposable
 GitHub Actions directory, and runs an additional five actual repository
@@ -80,7 +80,7 @@ image.
   adapters still require complete pre-deployment checks. No real machine
   trial is authorized.
 
-\`actual_original_wheel_bytes_in_oci=true\` is a narrow supply-chain
-artifact claim. \`oci_image_can_execute=false\`,
-\`container_base_image_verified=false\`, \`production_ready=false\`, and
-\`live_cutover_authorized=false\` remain explicit.
+`actual_original_wheel_bytes_in_oci=true` is a narrow supply-chain
+artifact claim. `oci_image_can_execute=false`,
+`container_base_image_verified=false`, `production_ready=false`, and
+`live_cutover_authorized=false` remain explicit.
