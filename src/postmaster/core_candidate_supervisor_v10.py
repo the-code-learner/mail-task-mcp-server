@@ -90,6 +90,9 @@ class StagedCoreCandidateV10:
     host_health_verified: bool = False
     host_health_root_sha256: str | None = None
     host_services_verified: int = 0
+    kernel_no_network_launcher_verified: bool = False
+    kernel_seccomp_mode: int = 0
+    kernel_no_new_privileges: bool = False
 
 
 def _open_verified_executable(candidate: CoreCandidateCommandV10) -> int:
@@ -210,6 +213,68 @@ def _await_private_ready(
             return
 
 
+def _host_proc_seccomp_filter_count() -> int:
+    """Actual kernel filter baseline, not a mere in-process policy flag."""
+    try:
+        if os.name!="posix" or not Path("/proc/self/status").is_file():
+            raise CandidateLaunchDenied("Linux kernel process audit unavailable")
+        raw=Path("/proc/self/status").read_text(encoding="ascii")
+        entries=[line.partition(":")[2].strip() for line in raw.splitlines()
+                 if line.startswith("Seccomp_filters:")]
+        if len(entries)!=1 or not entries[0].isdecimal():
+            raise CandidateLaunchDenied("Linux seccomp filter kernel counter unavailable")
+        return int(entries[0])
+    except (OSError,ValueError,UnicodeError) as exc:
+        raise CandidateLaunchDenied("cannot inspect host kernel security baseline") from exc
+
+
+def _attest_dev_no_network_kernel(
+    pid: int, *,host_pid:int,baseline_filters:int,
+) -> None:
+    """Independent post-READY kernel process identity, NNP and seccomp check.
+
+    The exact network-denial BPF *contents* are pinned through an
+    independently verified executable SHA, and tested by actual socket()
+    denial in CI. /proc exposes filter count, NOT BPF policy bytes.
+    """
+    if (
+        type(pid) is not int or pid<=1
+        or type(host_pid) is not int or host_pid<=1
+        or type(baseline_filters) is not int or baseline_filters<0
+    ):
+        raise CandidateLaunchDenied("Linux Core candidate identity unavailable")
+    try:
+        raw=(Path("/proc")/str(pid)/"status").read_text(encoding="ascii")
+        seen={}
+        for line in raw.splitlines():
+            field,sep,payload=line.partition(":")
+            if sep and field in {
+                "PPid","Uid","Gid","NoNewPrivs","Seccomp","Seccomp_filters"
+            }:
+                if field in seen:
+                    raise CandidateLaunchDenied("ambiguous candidate kernel status")
+                seen[field]=payload.strip().split()
+        if seen.keys() != {
+            "PPid","Uid","Gid","NoNewPrivs","Seccomp","Seccomp_filters"
+        }:
+            raise CandidateLaunchDenied("candidate missing required kernel status")
+        if (
+            seen["PPid"]!=[str(host_pid)]
+            or seen["NoNewPrivs"]!=["1"]
+            or seen["Seccomp"]!=["2"]
+            or len(seen["Seccomp_filters"])!=1
+            or not seen["Seccomp_filters"][0].isdecimal()
+            or int(seen["Seccomp_filters"][0])<=baseline_filters
+            or seen["Uid"]!=[str(os.getuid())]*4
+            or seen["Gid"]!=[str(os.getgid())]*4
+        ):
+            raise CandidateLaunchDenied(
+                "candidate did not inherit independently pinned kernel socket fence"
+            )
+    except (OSError,ValueError,UnicodeError) as exc:
+        raise CandidateLaunchDenied("cannot attest candidate kernel socket fence") from exc
+
+
 class LocalCoreCandidateSupervisorV10:
     """Real side-by-side synthetic candidate spawn with rollback-by-stop only.
 
@@ -221,14 +286,24 @@ class LocalCoreCandidateSupervisorV10:
         self, *, restart_gate: SystemSettingsRestartGateV10,
         private_synthetic_workdir: Path,
         explicit_development_opt_in: bool = False,
+        no_network_launcher: CoreCandidateCommandV10 | None = None,
     ) -> None:
         if (
             not isinstance(restart_gate,SystemSettingsRestartGateV10)
             or explicit_development_opt_in is not True
+            or (
+                no_network_launcher is not None
+                and (
+                    not isinstance(no_network_launcher,CoreCandidateCommandV10)
+                    or no_network_launcher.argv!=()
+                    or no_network_launcher.executable.as_posix()=="/"
+                )
+            )
         ):
             raise CandidateLaunchDenied("isolated v10 candidate opt-in required")
         self._gate=restart_gate
         self._workdir=_private_workdir(private_synthetic_workdir)
+        self._no_network_launcher=no_network_launcher
 
     @contextmanager
     def stage_and_probe(
@@ -238,6 +313,7 @@ class LocalCoreCandidateSupervisorV10:
         authorized_by_host: bool=False,
         ready_timeout_seconds: float=4.0,
         host_health: CoreCandidateHostHealthV10 | None = None,
+        require_kernel_no_network: bool = False,
     ) -> Iterator[StagedCoreCandidateV10]:
         if (
             authorized_by_host is not True
@@ -246,16 +322,33 @@ class LocalCoreCandidateSupervisorV10:
             or not 0.1 <= ready_timeout_seconds <= 30.0
             or (host_health is not None
                 and not isinstance(host_health,CoreCandidateHostHealthV10))
+            or type(require_kernel_no_network) is not bool
+            or (
+                require_kernel_no_network
+                and self._no_network_launcher is None
+            )
         ):
             raise CandidateLaunchDenied("trusted Core staging authorization required")
         executable_fd=None
+        launcher_fd=None
         ready_read_fd=None
         ready_write_fd=None
         process=None
+        baseline_filters=None
         try:
             # Executable verification occurs before admission. Re-check the
             # actual fd immediately before spawn rather than a path lookup.
             executable_fd=_open_verified_executable(candidate)
+            if require_kernel_no_network:
+                # The separate pinned Linux x86_64 launcher installs the
+                # actual seccomp socket syscall fence BEFORE candidate
+                # exec(). Never replace it with a Python-only sandbox.
+                if os.name!="posix" or os.uname().machine!="x86_64":
+                    raise CandidateLaunchDenied(
+                        "kernel socketless Core probe requires Linux x86_64"
+                    )
+                baseline_filters=_host_proc_seccomp_filter_count()
+                launcher_fd=_open_verified_executable(self._no_network_launcher)
             ready_read_fd,ready_write_fd=os.pipe()
             nonce=secrets.token_hex(24)
             with self._gate.admit(
@@ -279,14 +372,29 @@ class LocalCoreCandidateSupervisorV10:
                 env[_READY_NONCE]=nonce
                 env[_CANDIDATE_MARKER]="1"
                 try:
+                    actual_candidate_fd=f"/proc/self/fd/{executable_fd}"
+                    exec_path=actual_candidate_fd
+                    command=[str(candidate.executable),*candidate.argv]
+                    preserved_fds=(executable_fd,ready_write_fd)
+                    if require_kernel_no_network:
+                        # Two independently pinned binary FDs. The launcher
+                        # seccomp-filtered execs the *original* target FD.
+                        # No Python preexec_fn or shell; a malicious
+                        # swapped path cannot select an unpinned process.
+                        exec_path=f"/proc/self/fd/{launcher_fd}"
+                        command=[
+                            str(self._no_network_launcher.executable),
+                            actual_candidate_fd,*candidate.argv,
+                        ]
+                        preserved_fds=(*preserved_fds,launcher_fd)
                     process=subprocess.Popen(
-                        [str(candidate.executable),*candidate.argv],
-                        executable=f"/proc/self/fd/{executable_fd}",
+                        command,
+                        executable=exec_path,
                         cwd=self._workdir,env=env,
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
-                        pass_fds=(executable_fd,ready_write_fd),
+                        pass_fds=preserved_fds,
                         close_fds=True,start_new_session=True,
                     )
                 except (OSError,ValueError,subprocess.SubprocessError) as exc:
@@ -300,6 +408,15 @@ class LocalCoreCandidateSupervisorV10:
             )
             if process.poll() is not None:
                 raise CandidateLaunchDenied("candidate did not remain alive")
+            if require_kernel_no_network:
+                _attest_dev_no_network_kernel(
+                    process.pid,host_pid=os.getpid(),
+                    baseline_filters=baseline_filters,
+                )
+                if process.poll() is not None:
+                    raise CandidateLaunchDenied(
+                        "socketless Core candidate exited after kernel attestation"
+                    )
             # A private nonce READY packet means only that the subprocess is
             # running. Host service health is a separate, independently
             # measured and policy-pinned step; absent probes stay unverified.
@@ -317,6 +434,9 @@ class LocalCoreCandidateSupervisorV10:
                     receipt.evidence_root_sha256 if receipt else None
                 ),
                 host_services_verified=(receipt.service_count if receipt else 0),
+                kernel_no_network_launcher_verified=require_kernel_no_network,
+                kernel_seccomp_mode=2 if require_kernel_no_network else 0,
+                kernel_no_new_privileges=require_kernel_no_network,
             )
         finally:
             # No promotion path: successful and failed candidates both stop.
@@ -325,7 +445,7 @@ class LocalCoreCandidateSupervisorV10:
                 if process is not None:
                     _stop_process_group(process)
             finally:
-                for fd in (ready_read_fd,ready_write_fd,executable_fd):
+                for fd in (ready_read_fd,ready_write_fd,executable_fd,launcher_fd):
                     if fd is not None:
                         with closing(os.fdopen(fd,"rb",closefd=True)):
                             pass
