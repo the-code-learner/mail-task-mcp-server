@@ -63,7 +63,12 @@ child="import errno,socket,sys\\n" + (
     "try:\\n socket.socket(socket.AF_INET,socket.SOCK_STREAM)\\n"
     "except OSError as e:\\n sys.exit(0 if e.errno==errno.EPERM else 40)\\n"
     "else:\\n sys.exit(41)\\n")
-p=subprocess.run([sys.executable,"-c",child],check=False,
+# The launcher uses /proc/self/fd/N as argv[0]; sys.executable may
+# therefore refer to a descriptor that Popen(close_fds=True) will close.
+# Resolve the REAL kernel exe inode, while the inherited seccomp policy
+# remains fully enforced across this independent grandchild exec.
+kernel_executable=os.readlink("/proc/self/exe")
+p=subprocess.run([kernel_executable,"-c",child],check=False,
                  stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                  stderr=subprocess.DEVNULL)
 if p.returncode!=0: os._exit(204)
