@@ -154,7 +154,7 @@ class ActualCoreRunnerSourceOCIContentTests(unittest.TestCase):
         receipt=self.verify()
         self.assertEqual(receipt["original_source_commit"],self.commit)
         self.assertEqual(receipt["original_core_python_files"],4)
-        self.assertEqual(receipt["spdx_first_party_file_count"],8)
+        self.assertEqual(receipt["spdx_first_party_file_count"],11)
         self.assertTrue(receipt["actual_first_party_source_content_verified"])
         self.assertTrue(receipt["dev_signer_ed25519_verified"])
         self.assertTrue(receipt["independent_original_v9_backup_identity_verified"])
