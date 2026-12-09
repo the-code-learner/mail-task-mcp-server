@@ -153,7 +153,10 @@ class RealLinuxNoNetworkCoreCandidateTests(unittest.TestCase):
         return self.supervisor.stage_and_probe(
             ticket=self.old.ticket(),
             trusted_base_environment=self.old.env,
-            candidate=self.old.candidate(script),
+            # Existing host command admission correctly rejects literal
+            # newline in argv. Encode the trusted test script as an
+            # immutable ONE-LINE repr; candidate execs its own source.
+            candidate=self.old.candidate("exec("+repr(script)+")"),
             authorized_by_host=True,
             require_kernel_no_network=True,
             **kwargs,
@@ -191,17 +194,17 @@ class RealLinuxNoNetworkCoreCandidateTests(unittest.TestCase):
             listener.settimeout(0.1)
             host,port=listener.getsockname()
             attack_script=(
-                "import errno,os,socket,time\\n"
-                "try:\\n"
+                "import errno,os,socket,time\n"
+                "try:\n"
                 " s=socket.create_connection(("+
-                repr(host)+","+repr(port)+"),timeout=1)\\n"
-                " s.sendall(b'NO-WAY');os._exit(201)\\n"
-                "except OSError as exc:\\n"
-                " if exc.errno!=errno.EPERM: os._exit(202)\\n"
-                "fd=int(os.environ['POSTMASTER_V10_CANDIDATE_READY_FD'])\\n"
+                repr(host)+","+repr(port)+"),timeout=1)\n"
+                " s.sendall(b'NO-WAY');os._exit(201)\n"
+                "except OSError as exc:\n"
+                " if exc.errno!=errno.EPERM: os._exit(202)\n"
+                "fd=int(os.environ['POSTMASTER_V10_CANDIDATE_READY_FD'])\n"
                 "os.write(fd,('POSTMASTER_V10_READY:'+"+
-                "os.environ['POSTMASTER_V10_CANDIDATE_READY_NONCE']+'\\\\n').encode())\\n"
-                "time.sleep(6)\\n"
+                "os.environ['POSTMASTER_V10_CANDIDATE_READY_NONCE']+'\\n').encode())\n"
+                "time.sleep(6)\n"
             )
             with self.staged(attack_script):
                 with self.assertRaises(socket.timeout):
