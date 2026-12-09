@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -125,6 +125,22 @@ def main():
         result=run_original_eight_service_supervision()
         _require(result["original_service_count"]==8 and result["isolated_child_processes"]==3,
                  "independent original eight-service supervisor unproven")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "read_only_rootfs_required":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-supervised-kernel"]:
+        from v10_container_kernel_supervisor_probe import run_original_kernel_fenced_eight_service_core
+        result=run_original_kernel_fenced_eight_service_core()
+        _require(result["kernel_fence_attached_to_live_service"] is True
+                 and result["original_service_count"]==8
+                 and result["isolated_child_processes"]==3,
+                 "independent original Linux seccomp/Landlock Core proof failed")
         print(json.dumps({**result,
              "original_git_commit":source,
              "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
