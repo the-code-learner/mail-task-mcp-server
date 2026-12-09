@@ -45,6 +45,10 @@ from .generic_tracking_v983 import GenericTrackedLinkStoreV983
 from .link_tracking import LinkTrackingStore
 from .scheduled_email_v98919 import ScheduledEmailService
 from .scheduler_engine import SchedulerEngine
+from .core_v10_tracking_hmac_restart_v10 import (
+    TrackingHmacRestartContinuityDenied,
+    validate_original_tracking_hmac_v10,
+)
 
 _NAMES=("scheduler","tracking","mail_accounts")
 _KEY_NAMES=("tracking","mail_accounts")
@@ -236,16 +240,18 @@ class CoreV10LiveOperationalReadiness:
                     raise CoreV10OperationalReadinessDenied(
                         "actual live email/tracking key differs from original"
                     )
+                if name=="tracking":
+                    validate_original_tracking_hmac_v10(
+                        key,independently_pinned_original_sha256=expected,
+                    )
                 raw_keys[name]=key
-            # The actual original EmailAnalyticsStore loads a *stripped*
-            # effective key; the raw historical key file is still required
-            # to remain literally byte-identical across the migration.
-            if (
-                len(raw_keys["tracking"].strip())<32
-                or not hmac.compare_digest(
-                    bytes(self._analytics._fingerprint_key),
-                    raw_keys["tracking"].strip(),
-                )
+            # A historical v9 key with stripped boundary bytes is
+            # ambiguous: original first start and a restarted instance
+            # would use different HMACs. Above we require exact raw
+            # restart equivalence before comparing in-memory state.
+            if not hmac.compare_digest(
+                bytes(self._analytics._fingerprint_key),
+                raw_keys["tracking"],
             ):
                 raise CoreV10OperationalReadinessDenied(
                     "actual runtime tracking HMAC key disagrees with original"
@@ -253,7 +259,8 @@ class CoreV10LiveOperationalReadiness:
             return raw_keys
         except (
             FrozenMigrationParityDenied,FrozenFileStoreDenied,
-            FrozenMailIdentityParityDenied,OSError,AttributeError,TypeError,
+            FrozenMailIdentityParityDenied,TrackingHmacRestartContinuityDenied,
+            OSError,AttributeError,TypeError,
         ) as exc:
             raise CoreV10OperationalReadinessDenied(
                 "original scheduler/tracking/mail baseline unavailable"
