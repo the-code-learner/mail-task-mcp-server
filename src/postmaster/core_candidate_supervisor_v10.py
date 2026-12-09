@@ -441,6 +441,12 @@ class LocalCoreCandidateSupervisorV10:
         launcher_fd=None
         ready_read_fd=None
         ready_write_fd=None
+        prepared_read_fd=None
+        prepared_write_fd=None
+        release_read_fd=None
+        release_write_fd=None
+        cgroup_token=None
+        cgroup_directory=None
         process=None
         baseline_filters=None
         try:
@@ -458,6 +464,12 @@ class LocalCoreCandidateSupervisorV10:
                 baseline_filters=_host_proc_seccomp_filter_count()
                 launcher_fd=_open_verified_executable(self._no_network_launcher)
             ready_read_fd,ready_write_fd=os.pipe()
+            if require_kernel_cgroup:
+                # Separate one-byte C pre-exec barrier; the target program
+                # cannot run before independently delegated kernel placement.
+                prepared_read_fd,prepared_write_fd=os.pipe()
+                release_read_fd,release_write_fd=os.pipe()
+                cgroup_token=secrets.token_hex(12)
             nonce=secrets.token_hex(24)
             with self._gate.admit(
                 ticket,trusted_base_environment,authorized_by_host=True,
@@ -479,6 +491,9 @@ class LocalCoreCandidateSupervisorV10:
                 env[_READY_FD]=str(ready_write_fd)
                 env[_READY_NONCE]=nonce
                 env[_CANDIDATE_MARKER]="1"
+                if require_kernel_cgroup:
+                    env[_CGROUP_PREPARED_FD]=str(prepared_write_fd)
+                    env[_CGROUP_RELEASE_FD]=str(release_read_fd)
                 try:
                     actual_candidate_fd=f"/proc/self/fd/{executable_fd}"
                     exec_path=actual_candidate_fd
@@ -495,6 +510,8 @@ class LocalCoreCandidateSupervisorV10:
                             actual_candidate_fd,*candidate.argv,
                         ]
                         preserved_fds=(*preserved_fds,launcher_fd)
+                        if require_kernel_cgroup:
+                            preserved_fds=(*preserved_fds,prepared_write_fd,release_read_fd)
                     process=subprocess.Popen(
                         command,
                         executable=exec_path,
@@ -511,11 +528,39 @@ class LocalCoreCandidateSupervisorV10:
                 # nonce; original settings writes stay locked only until here.
             os.close(ready_write_fd)
             ready_write_fd=None
+            if require_kernel_cgroup:
+                os.close(prepared_write_fd)
+                prepared_write_fd=None
+                os.close(release_read_fd)
+                release_read_fd=None
+                _await_private_preexec_barrier(
+                    process,prepared_read_fd,timeout=float(ready_timeout_seconds),
+                )
+                # Only this trusted, SHA-pinned C bootstrap has run.
+                # All user/candidate Python code is still blocked.
+                try:
+                    cgroup_directory=self._delegated_cgroup.admit_before_wasm(
+                        child_pid=process.pid,token=cgroup_token,
+                    )
+                    _attest_exact_cgroup_member(
+                        self._delegated_cgroup,cgroup_directory,process.pid,
+                    )
+                except SignedWasmPackageDenied as exc:
+                    raise CandidateLaunchDenied(
+                        "original Core not admitted into real delegated cgroup"
+                    ) from exc
+                os.write(release_write_fd,b"G")
+                os.close(release_write_fd)
+                release_write_fd=None
             _await_private_ready(
                 process,ready_read_fd,nonce,timeout=float(ready_timeout_seconds),
             )
             if process.poll() is not None:
                 raise CandidateLaunchDenied("candidate did not remain alive")
+            if require_kernel_cgroup:
+                _attest_exact_cgroup_member(
+                    self._delegated_cgroup,cgroup_directory,process.pid,
+                )
             if require_kernel_no_network:
                 _attest_dev_no_network_kernel(
                     process.pid,host_pid=os.getpid(),
@@ -545,6 +590,10 @@ class LocalCoreCandidateSupervisorV10:
                 kernel_no_network_launcher_verified=require_kernel_no_network,
                 kernel_seccomp_mode=2 if require_kernel_no_network else 0,
                 kernel_no_new_privileges=require_kernel_no_network,
+                kernel_cgroup_v2_membership_verified=require_kernel_cgroup,
+                kernel_cgroup_v2_controller_limits_verified=require_kernel_cgroup,
+                # No teardown claim in a receipt emitted BEFORE scope exit.
+                kernel_cgroup_descendant_termination_verified=False,
             )
         finally:
             # No promotion path: successful and failed candidates both stop.
