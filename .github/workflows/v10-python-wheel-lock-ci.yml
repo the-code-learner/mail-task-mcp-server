@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   private-original-python-lock-tests:
-    name: 34 genuine ZIP wheel PEP508 hashes and original independent Git source regression
+    name: 36 genuine ZIP wheel PEP508 hashes and original independent Git source regression
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -46,7 +46,7 @@ jobs:
           assert 'production_ready:bool=False' in c
           assert 'live_cutover_authorized:bool=False' in c
           PY
-      - name: Real ZIP wheelhouse + immutable v9-safe source SHA 34 adversarial tests
+      - name: Real ZIP wheelhouse + immutable v9-safe source SHA 36 adversarial tests
         run: python -m unittest discover -s tests -p 'test_v10_python_wheel_lock_preflight.py' -v
 
   actual-python-wheelhouse-and-offline-fresh-venv:
