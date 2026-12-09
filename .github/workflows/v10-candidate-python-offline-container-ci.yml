@@ -17,6 +17,10 @@ on:
       - 'ci/v10_container_signed_catalog_sdk_probe.py'
       - 'ci/v10_container_actual_mcp_signed_wasmtime_probe.py'
       - 'tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py'
+      - 'tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py'
+      - 'tests/test_v10_ci_real_tls_mcp_signed_wasmtime_gate.py'
+      - 'ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py'
+      - 'docs/v10-first-oci-real-tls-mcp-signed-wasmtime-guest.md'
       - 'tests/test_v10_ci_real_mcp_wasmtime_full_chain_gate.py'
       - 'tests/test_v10_core_reviewed_wit_dispatch.py'
       - 'tests/test_v10_signed_bounded_wit.py'
@@ -52,7 +56,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 120 immutable base, actual signed MCP JWT to Rust Wasmtime guest, TLS Core and safe v9 rollback gates
+    name: 129 immutable base, real TLS MCP JWT to Rust Wasmtime guest and safe v9 rollback gates
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -65,7 +69,7 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
@@ -75,10 +79,11 @@ jobs:
           python -m unittest discover -s tests -p test_v10_ci_real_loopback_tls_core_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_signed_catalog_sdk_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_real_mcp_wasmtime_full_chain_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_tls_mcp_signed_wasmtime_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Real Core/Runner 6 + rollback 70 + signed WIT 125 + TLS + JWT catalog SDK12 + ACTUAL MCP to Rust Wasmtime6
+    name: Real Core/Runner 6 + rollback 70 + signed WIT 125 + TLS + JWT SDK12 + MCP Wasmtime6 + REAL TLS MCP Rust3
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -197,6 +202,7 @@ jobs:
           install -m 0644 ci/v10_container_real_loopback_tls_core.py "$CTX/ci/v10_container_real_loopback_tls_core.py"
           install -m 0644 ci/v10_container_signed_catalog_sdk_probe.py "$CTX/ci/v10_container_signed_catalog_sdk_probe.py"
           install -m 0644 ci/v10_container_actual_mcp_signed_wasmtime_probe.py "$CTX/ci/v10_container_actual_mcp_signed_wasmtime_probe.py"
+          install -m 0644 ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py "$CTX/ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -283,6 +289,63 @@ jobs:
           assert row["live_cutover_authorized"] is False
           PY
           echo 'ORIGINAL MCP SDK RS256 JWT -> original reviewed WIT -> 5 browser owner grants -> Rust Wasmtime four imported services -> SDK verified score 2297; six tests, zero skips, no customer data'
+      - name: REAL trusted TLS TCP -> signed MCP JWT -> five owner browser consents -> original four-slot Rust Wasmtime (3 tests, zero skips)
+        run: |
+          set -euo pipefail
+          # Actual cert-verified ephemeral 127.0.0.1 HTTPS listener and
+          # official MCP SDK; real signed Wasmtime guest and owner ACL.
+          # Docker network=none, no host ports, no ingress, no user data.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-real-tls-signed-mcp-rust-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-real-tls-mcp-signed-wasmtime)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any v9 or host bind for actual TLS MCP signed guest' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any mounts for actual TLS MCP signed guest' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-real-tls-mcp-rust-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "trusted TLS signed guest must yield one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-real-tls-mcp-signed-wasmtime.v1"
+          assert row["real_tls_signed_mcp_rust_guest_test_cases"]==3
+          assert row["real_tls_signed_mcp_rust_guest_skips"]==0
+          assert row["actual_loopback_https_tcp_and_uvicorn_lifespan"] is True
+          assert row["verified_ephemeral_x509_ca_and_ipv4_server_hostname"] is True
+          assert row["untrusted_certificate_rejected"] is True
+          assert row["wrong_http_host_and_missing_signed_jwt_denied"] is True
+          assert row["actual_ed25519_signed_four_import_rust_wasmtime_guest"] is True
+          assert row["actual_tls_mcp_signed_guest_score"]==2297
+          assert row["cached_mcp_descriptor_rejected_after_owner_revocation"] is True
+          assert row["original_jwt_logout_rejected_over_real_tls"] is True
+          assert row["original_provider_response"]=="synthetic-in-process-HTTPS-only"
+          assert row["external_network_enabled"] is False
+          assert row["actual_customer_v9_data_loaded"] is False
+          assert row["production_ready"] is False and row["live_cutover_authorized"] is False
+          PY
+          echo 'Real verified loopback TLS MCP JWT -> five grants -> signed Rust/Wasmtime -> 2297; cert, host, JWT, owner and logout fences passed'
+
       - name: ACTUALLY BOOT real original Core ASGI, MCP SDK, FileStore and Wasmtime Rust WIT+UDS in read-only networkless nonroot Linux container
         run: |
           set -euo pipefail

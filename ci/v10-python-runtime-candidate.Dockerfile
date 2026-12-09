@@ -51,6 +51,7 @@ COPY --chown=65532:65532 ci/v10_container_cross_restart_rehearsal.py /opt/postma
 COPY --chown=65532:65532 ci/v10_container_real_loopback_tls_core.py /opt/postmaster/ci/v10_container_real_loopback_tls_core.py
 COPY --chown=65532:65532 ci/v10_container_signed_catalog_sdk_probe.py /opt/postmaster/ci/v10_container_signed_catalog_sdk_probe.py
 COPY --chown=65532:65532 ci/v10_container_actual_mcp_signed_wasmtime_probe.py /opt/postmaster/ci/v10_container_actual_mcp_signed_wasmtime_probe.py
+COPY --chown=65532:65532 ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py /opt/postmaster/ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py
 COPY --chown=65532:65532 ci/EIGHT_SERVICE_LAUNCHER.sha256 /opt/postmaster/ci/EIGHT_SERVICE_LAUNCHER.sha256
 COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock
 COPY --chown=65532:65532 SOURCE_COMMIT /opt/postmaster/ci/SOURCE_COMMIT
