@@ -6,7 +6,9 @@ all start modes except explicit offline CI, verifies the exact locked Python
 environment, starts the original v10 FileStore/Access/MCP ASGI lifespan
 in-process, and invokes the actually compiled Rust/Wasmtime Runner through
 the authenticated local Unix IPC fixture. No HTTP listener, SMTP/IMAP, host
-accounts, user-v9 files, migrations, Portainer or production readiness.
+accounts, real user-v9 migrations, Portainer or production readiness.
+The separately opt-in synthetic migration mode exercises original store
+fixtures in a disposable private container, never any user installation.
 """
 from __future__ import annotations
 
