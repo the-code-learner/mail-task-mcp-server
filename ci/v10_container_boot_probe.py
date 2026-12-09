@@ -105,7 +105,7 @@ def main():
     if sys.argv[1:] == ["--ci-synthetic-migration"]:
         from v10_container_migration_probe import run_synthetic_original_v9_migration_rehearsal
         result=run_synthetic_original_v9_migration_rehearsal()
-        _require(result["original_test_cases_run"]>=34,"original v9 migration gate unproven")
+        _require(result["original_test_cases_run"]>=70,"original v9 migration gate unproven")
         report={
             **result,
             "original_git_commit":source,
