@@ -163,6 +163,15 @@ class OriginalMCPJWTToRealSignedWasmtimeTests(unittest.IsolatedAsyncioTestCase):
              "postmaster_tool_describe","postmaster_tool_invoke"],
         )
         self.assertEqual(FakeConnection.events,[])
+        # REAL MCP SDK StreamableHTTPSessionManager is intentionally
+        # single-lifespan per MCPServer instance. Reopening its lifespan
+        # for every HTTP POST is invalid and would hide valid revocation
+        # tests behind RuntimeError("run() can only be called once").
+        # Keep ONE original Core session-manager alive for every request
+        # in this test, then stop BEFORE the signed Runner fixture.
+        self._mcp_lifespan=self.app.router.lifespan_context(self.app)
+        await self._mcp_lifespan.__aenter__()
+        self.addAsyncCleanup(self._mcp_lifespan.__aexit__,None,None,None)
 
     async def rpc(self,method,params=None,*,headers=None,ident=5):
         body={"jsonrpc":"2.0","id":ident,"method":method}
@@ -179,10 +188,10 @@ class OriginalMCPJWTToRealSignedWasmtimeTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def run_rpc(self,method,params=None,*,headers=None,ident=5):
-        # The real SDK requires the parent ASGI lifespan; never mock or
-        # manually call a ToolCatalog entry as a replacement for MCP SDK.
-        async with self.app.router.lifespan_context(self.app):
-            return await self.rpc(method,params,headers=headers,ident=ident)
+        # Genuine Starlette/MCP session manager started exactly once in
+        # asyncSetUp; real tools/list/call POST requests reuse that same
+        # active managed app, including owner and JWT session revocations.
+        return await self.rpc(method,params,headers=headers,ident=ident)
 
     async def invoke(self,*,arguments=None,tool_id=None,schema=None,token=None):
         headers=self.headers if token is None else {
@@ -291,28 +300,27 @@ class OriginalMCPJWTToRealSignedWasmtimeTests(unittest.IsolatedAsyncioTestCase):
         denied=await self.invoke(token=self.original.owner_jwt)
         self.assertEqual(denied.status_code,200)
         self.assertTrue(self.content(denied).get("isError",False))
-        async with self.app.router.lifespan_context(self.app):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=self.app),
-                base_url=ORIGIN,trust_env=False,
-                timeout=httpx.Timeout(30.0),
-            ) as client:
-                wire=await client.post(
-                    "/mcp",headers=self.headers,
-                    json={
-                        "jsonrpc":"2.0","id":90,"method":"tools/call",
-                        "params":{
-                            "name":"postmaster_tool_invoke",
-                            "arguments":{
-                                "tool_id":self.tool_id,
-                                "arguments":{"contact_id":"contact_1"},
-                                "expected_schema_digest":self.descriptor["schema_digest"],
-                                "principal_id":self.original.owner_principal,
-                                "tenant_id":"tenant-b",
-                            },
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url=ORIGIN,trust_env=False,
+            timeout=httpx.Timeout(30.0),
+        ) as client:
+            wire=await client.post(
+                "/mcp",headers=self.headers,
+                json={
+                    "jsonrpc":"2.0","id":90,"method":"tools/call",
+                    "params":{
+                        "name":"postmaster_tool_invoke",
+                        "arguments":{
+                            "tool_id":self.tool_id,
+                            "arguments":{"contact_id":"contact_1"},
+                            "expected_schema_digest":self.descriptor["schema_digest"],
+                            "principal_id":self.original.owner_principal,
+                            "tenant_id":"tenant-b",
                         },
                     },
-                )
+                },
+            )
         self.assertEqual(wire.status_code,403)
         self.assertEqual(FakeConnection.events,[])
         self.assertEqual(self.base.services._leases,{})
