@@ -202,10 +202,11 @@ child=(
  " sys.exit(0 if exc.errno in (errno.EACCES,errno.EPERM) else 41)\\n"
  "else:\\n sys.exit(42)\\n"
 )
+# The parent already has safe original DEVNULL stdio descriptors.
+# Landlock deliberately denies opening a NEW writable /dev/null FD
+# outside the private workspace. Reuse 0/1/2 without re-opening it.
 p=subprocess.run([os.readlink('/proc/self/exe'),'-c',child],
-                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
-                 stderr=subprocess.DEVNULL,close_fds=True,
-                 start_new_session=True)
+                 close_fds=True,start_new_session=True)
 if p.returncode!=0: os._exit(220)
 """
         with self._staged(body) as receipt:
