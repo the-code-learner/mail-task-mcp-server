@@ -1,4 +1,4 @@
-name: v10 offline OCI Core + signed Wasmtime WIT + cross-container durable v9 rollback (draft only)
+name: v10 offline OCI first real TLS/HTTPS eight-service Core, signed Wasmtime WIT and persistent v9 rollback (draft only)
 
 on:
   pull_request:
@@ -13,6 +13,9 @@ on:
       - 'ci/v10_container_kernel_supervisor_probe.py'
       - 'ci/v10_container_signed_plugin_full_chain.py'
       - 'ci/v10_container_cross_restart_rehearsal.py'
+      - 'ci/v10_container_real_loopback_tls_core.py'
+      - 'tests/test_v10_ci_real_loopback_tls_core_gate.py'
+      - 'docs/v10-first-oci-real-loopback-tls-mcp-core.md'
       - 'tests/test_v10_ci_cross_container_persistence_gate.py'
       - 'docs/v10-first-oci-cross-container-durable-upgrade-rehearsal.md'
       - 'tests/test_v10_ci_signed_plugin_full_chain_gate.py'
@@ -37,7 +40,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 81 immutable Python base, persistent v9 rollback, kernel Core, signed guest WIT and security checks
+    name: 94 immutable base, persistent v9 rollback, actual TLS Core, kernel, signed WIT and no-production gates
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -50,17 +53,18 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_real_kernel_core_enforcement.py -v
           python -m unittest discover -s tests -p test_v10_ci_signed_plugin_full_chain_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_cross_container_persistence_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_loopback_tls_core_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Real Core/Runner 6 + v9 restore 70 + kernel Core + signed Wasmtime WIT 125 + 5 persistent-state container phases
+    name: Real Core/Runner 6 + original v9 70 + signed WIT 125 + 5 persistent OCI phases + actual localhost TLS/MCP
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -176,6 +180,7 @@ jobs:
           install -m 0644 ci/v10_container_kernel_supervisor_probe.py "$CTX/ci/v10_container_kernel_supervisor_probe.py"
           install -m 0644 ci/v10_container_signed_plugin_full_chain.py "$CTX/ci/v10_container_signed_plugin_full_chain.py"
           install -m 0644 ci/v10_container_cross_restart_rehearsal.py "$CTX/ci/v10_container_cross_restart_rehearsal.py"
+          install -m 0644 ci/v10_container_real_loopback_tls_core.py "$CTX/ci/v10_container_real_loopback_tls_core.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -455,6 +460,71 @@ jobs:
           test -z "$cid"
           docker volume inspect "$vol" --format '{{index .Labels "com.postmaster.v10.ci_only"}}' | grep -Fx true
           echo 'ALL FIVE independent original synthetic v9 backup/upgrade/rollback/reopen/tamper/fresh containers succeeded on private disposable Docker named volume; NO live data touched'
+      - name: START real original eight-service HTTPS Uvicorn + signed JWT and first-party MCP across real TLS/TCP in final isolated no-network OCI
+        run: |
+          set -euo pipefail
+          # Actual network bytes only over 127.0.0.1 inside Docker
+          # network=none namespace; ephemeral x509 root/leaf, no published
+          # ports, no external DNS/HTTP, no customer data or SMTP workers.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-real-loopback-https-core-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-real-loopback-https)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          # Docker versions vary: an absent PortBindings/Ports map may
+          # serialize as either null or {} before the container starts.
+          # Both mean ZERO published ports; a nonempty map always denies.
+          for field in HostConfig.PortBindings NetworkSettings.Ports; do
+            value="$(docker inspect -f "{{json .$field}}" "$cid")"
+            case "$value" in
+              null|'{}') ;;
+              *) echo "refusing published or exposed original HTTPS Core ports: $field" >&2; exit 1 ;;
+            esac
+          done
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for original HTTPS Core' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'real original HTTPS Core must not mount ANY host/user volume' >&2; exit 1 ;;
+          esac
+          log="/tmp/v10-real-original-https-core-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 120s \
+            docker start -a "$cid" | tee "$log"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$log" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Uvicorn Core report must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-real-loopback-tls-core.v1"
+          assert row["actual_independent_https_listener_lifecycles"]==3
+          assert row["real_tls_authenticated_http_requests"]==16
+          assert row["original_eight_service_jwt_mcp_broker_scheduler_tracking_knowledge"] is True
+          assert row["original_mcp_read_authorized_200"] is True
+          assert row["original_mcp_mutation_denied_403"] is True
+          assert row["original_missing_jwt_denied_403"] is True
+          assert row["original_spoofed_host_denied_403"] is True
+          assert row["original_scheduler_tamper_network_http_503"] is True
+          assert row["all_listener_processes_and_resources_stopped"] is True
+          assert row["actual_smtp_send_calls"]==0
+          assert row["external_network_enabled"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Actual networkless original eight-service TLS/HTTPS Core Starlette/Uvicorn FastMCP verified: real CA+SNI, signed JWT 200, MCP read 200, delete/unsigned/wrong host 403, tamper 503, zero SMTP sends, closed all listeners'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
@@ -466,6 +536,7 @@ jobs:
           kernel=Path('ci/v10_container_kernel_supervisor_probe.py').read_text()
           signed=Path('ci/v10_container_signed_plugin_full_chain.py').read_text()
           persistent=Path('ci/v10_container_cross_restart_rehearsal.py').read_text()
+          tls=Path('ci/v10_container_real_loopback_tls_core.py').read_text()
           for value in ('"full_v10_daemon_operational":False',
                         '"v9_migration_tested":False',
                         '"production_ready":False',
@@ -499,6 +570,12 @@ jobs:
                         '"production_ready":False',
                         '"live_cutover_authorized":False'):
               assert value in persistent,value
+          for value in ('"tls_ingress_for_public_production_hostname_verified":False',
+                        '"full_v10_daemon_operational":False',
+                        '"external_smtp_imap_verified":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in tls,value
           for forbidden in ('gh release create','docker push ','docker login ',
                             'postmaster-mcp.yml','/data/','smtplib.SMTP('):
               assert forbidden not in docker,forbidden
