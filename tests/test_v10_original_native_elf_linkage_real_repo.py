@@ -88,8 +88,10 @@ class RealOriginalRustNativeELFLinkageIntegration(unittest.TestCase):
     def verify(cls,**overrides):
         params=cls.inputs()
         params.update(overrides)
+        signed=params.pop("signed_receipt",cls.receipt)
+        signature=params.pop("signature",cls.signature)
         return audit_original_native_linkage_receipt(
-            signed_receipt=cls.receipt,signature=cls.signature,
+            signed_receipt=signed,signature=signature,
             **params)
 
     def test_actual_rust_wasmtime_and_kernel_launcher_original_sonames(self):
