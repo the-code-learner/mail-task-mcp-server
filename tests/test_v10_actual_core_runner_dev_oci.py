@@ -174,6 +174,27 @@ class ActualCoreRunnerSourceOCIContentTests(unittest.TestCase):
                          first["first_party_spdx_sha256"])
         self.assertTrue(original_layout.exists())
 
+    def test_real_git_empty_python_init_is_preserved_as_zero_byte_sha_pinned_source(self):
+        # The actual original v10 source tree contains empty Python
+        # namespace markers: these are valid Git blob sha256(epsilon),
+        # not missing or corrupt original source files.
+        self.write("src/postmaster/__init__.py",b"")
+        self.git("add","src/postmaster/__init__.py")
+        self.git("-c","user.name=Postmaster Test",
+                 "-c","user.email=dev@example.test",
+                 "commit","-qm","valid empty Git-tracked Python package marker")
+        self.commit=self.git("rev-parse","HEAD").decode().strip()
+        self.layout=self.root/"empty-init-layout"
+        self.package()
+        self.sign()
+        result=self.verify()
+        self.assertEqual(result["original_core_python_files"],4)
+        members=self._tar_members()
+        self.assertEqual(
+            members["opt/postmaster-v10-candidate/src/postmaster/__init__.py"],
+            b"",
+        )
+
     def test_git_mutated_worktree_not_accidentally_packed(self):
         self.write("src/postmaster/core_v10_live_readiness.py",
                    b"REMOTE-UNTRUSTED-WORKTREE-CHANGE")
