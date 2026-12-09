@@ -54,6 +54,7 @@ COPY --chown=65532:65532 ci/v10_container_actual_mcp_signed_wasmtime_probe.py /o
 COPY --chown=65532:65532 ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py /opt/postmaster/ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py
 COPY --chown=65532:65532 ci/v10_container_supervised_https_child.py /opt/postmaster/ci/v10_container_supervised_https_child.py
 COPY --chown=65532:65532 ci/v10_container_supervised_https_watchdog.py /opt/postmaster/ci/v10_container_supervised_https_watchdog.py
+COPY --chown=65532:65532 ci/v10_container_durable_smtp_handoff_probe.py /opt/postmaster/ci/v10_container_durable_smtp_handoff_probe.py
 COPY --chown=65532:65532 ci/EIGHT_SERVICE_LAUNCHER.sha256 /opt/postmaster/ci/EIGHT_SERVICE_LAUNCHER.sha256
 COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock
 COPY --chown=65532:65532 SOURCE_COMMIT /opt/postmaster/ci/SOURCE_COMMIT

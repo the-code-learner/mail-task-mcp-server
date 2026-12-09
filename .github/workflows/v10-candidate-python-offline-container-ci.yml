@@ -31,6 +31,12 @@ on:
       - 'tests/test_v10_manifest_pinned_nine_service_preflight.py'
       - 'tests/test_v10_ci_smtp_replay_cross_ledger_gate.py'
       - 'docs/v10-original-smtp-cross-ledger-replay-fence.md'
+      - 'src/postmaster/core_v10_smtp_handoff_journal.py'
+      - 'ci/v10_container_durable_smtp_handoff_probe.py'
+      - 'tests/test_v10_core_durable_smtp_handoff_journal.py'
+      - 'tests/test_v10_durable_smtp_original_nine_source.py'
+      - 'tests/test_v10_ci_durable_smtp_handoff_gate.py'
+      - 'docs/v10-durable-smtp-pretransport-journal-five-oci-crash.md'
       - 'docs/v10-first-oci-real-tls-mcp-signed-wasmtime-guest.md'
       - 'tests/test_v10_ci_real_mcp_wasmtime_full_chain_gate.py'
       - 'tests/test_v10_core_reviewed_wit_dispatch.py'
@@ -67,7 +73,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 151 source gates plus 26 original SMTP replay and nine-service cross-ledger tests
+    name: 167 source gates plus 28 real durable SMTP WAL and five OCI restart checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -80,7 +86,7 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py ci/v10_container_supervised_https_child.py ci/v10_container_supervised_https_watchdog.py tests/test_v10_ci_supervised_real_https_restart_gate.py tests/test_v10_ci_smtp_replay_cross_ledger_gate.py tests/test_v10_original_smtp_replay_fence.py tests/test_v10_manifest_pinned_nine_service_preflight.py scripts/v10_original_smtp_replay_fence.py scripts/v10_strict_nine_service_preflight.py scripts/v10_install_preflight.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py ci/v10_container_supervised_https_child.py ci/v10_container_supervised_https_watchdog.py ci/v10_container_durable_smtp_handoff_probe.py src/postmaster/core_v10_smtp_handoff_journal.py tests/test_v10_core_durable_smtp_handoff_journal.py tests/test_v10_durable_smtp_original_nine_source.py tests/test_v10_ci_durable_smtp_handoff_gate.py tests/test_v10_ci_supervised_real_https_restart_gate.py tests/test_v10_ci_smtp_replay_cross_ledger_gate.py tests/test_v10_original_smtp_replay_fence.py tests/test_v10_manifest_pinned_nine_service_preflight.py scripts/v10_original_smtp_replay_fence.py scripts/v10_strict_nine_service_preflight.py scripts/v10_install_preflight.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
@@ -93,10 +99,11 @@ jobs:
           python -m unittest discover -s tests -p test_v10_ci_real_tls_mcp_signed_wasmtime_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_real_https_restart_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_smtp_replay_cross_ledger_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_durable_smtp_handoff_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: REAL 26 SMTP replay + HTTPS watchdog4 + rollback70 + WIT125 + SDK12 + Rust MCP6 + TLS3
+    name: Durable SMTP WAL 28 + five crash/restart OCI + watchdog4 + rollback70 + WIT125 + signed MCP
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -218,6 +225,7 @@ jobs:
           install -m 0644 ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py "$CTX/ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py"
           install -m 0644 ci/v10_container_supervised_https_child.py "$CTX/ci/v10_container_supervised_https_child.py"
           install -m 0644 ci/v10_container_supervised_https_watchdog.py "$CTX/ci/v10_container_supervised_https_watchdog.py"
+          install -m 0644 ci/v10_container_durable_smtp_handoff_probe.py "$CTX/ci/v10_container_durable_smtp_handoff_probe.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -412,6 +420,125 @@ jobs:
           assert row["live_cutover_authorized"] is False
           PY
           echo 'Original v9: no-replay scheduled SMTP, late unsubscribe, source-pinned nine-service + 26 no-skip offline CI cases; no real user data'
+
+      - name: Actual nonroot original v9 durable SQLite SMTP WAL 28 process and SIGKILL tests
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true --pids-limit=256 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            postmaster-v10-local-ci-only:smoke --ci-durable-smtp-tests)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in null|'[]') ;; *) exit 1 ;; esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in null|'[]') ;; *) exit 1 ;; esac
+          report="/tmp/v10-durable-wal-cases-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1
+          v=json.loads(lines[0])
+          assert v["kind"]=="postmaster.v10.preproduction.ci-only-durable-smtp-tests.v1"
+          assert v["durable_smtp_original_nine_service_test_cases"]==28
+          assert v["durable_smtp_original_nine_service_skips"]==0
+          assert v["real_cross_process_sqlite_wal_competition_verified"] is True
+          assert v["real_sigkill_after_durable_commit_verified"] is True
+          assert v["source_pinned_original_v9_reliability_verified"] is True
+          assert v["real_smtp_imap_transport_calls"]==0
+          assert v["old_user_volume_mounted"] is False
+          assert v["production_ready"] is False
+          assert v["live_cutover_authorized"] is False
+          PY
+
+      - name: FIVE real separate OCI startups preserve original SMTP WAL across Linux SIGKILL and no-replay rollback hold
+        run: |
+          set -euo pipefail
+          vol="v10-smtp-crash-$GITHUB_RUN_ID"
+          docker volume create "$vol" >/dev/null
+          cid=""
+          trap 'test -z "$cid" || docker rm -f "$cid" >/dev/null 2>&1 || true; docker volume rm -f "$vol" >/dev/null 2>&1 || true' EXIT
+          pin=""
+          for phase in seed kill reopen review final; do
+            case "$phase" in
+              seed) state=held; events=1; exitcode=0 ;;
+              kill) state=in_doubt; events=2; exitcode=137 ;;
+              reopen) state=in_doubt; events=2; exitcode=0 ;;
+              review) state=operator_review; events=3; exitcode=0 ;;
+              final) state=operator_review; events=3; exitcode=0 ;;
+            esac
+            cid="$(docker create --init --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true --pids-limit=256 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+              --mount "type=volume,source=$vol,target=/mnt/postmaster-v10-fixture-state" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env "POSTMASTER_V10_CI_ORIGINAL_MANIFEST_PIN=$pin" \
+              postmaster-v10-local-ci-only:smoke "--ci-smtp-journal-$phase")"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+            test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+            test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+            test "$(docker inspect -f '{{range .Mounts}}{{.Type}}:{{.Name}}{{end}}' "$cid")" = "volume:$vol"
+            case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in null|'[]') ;; *) exit 1 ;; esac
+            case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in null|'{}') ;; *) exit 1 ;; esac
+            report="/tmp/v10-smtp-real-$phase-$GITHUB_RUN_ID.json"
+            set +e
+            timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" > "$report"
+            command_exit=$?
+            set -e
+            test "$command_exit" -ne 124
+            test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+            test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq "$exitcode"
+            python - "$report" "$phase" "$state" "$events" "$pin" <<'PY'
+          import json,sys
+          from pathlib import Path
+          path,phase,state,events,pin=sys.argv[1:]
+          lines=Path(path).read_text().splitlines()
+          assert len(lines)==1
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-durable-original-smtp-handoff.v1"
+          assert row["phase"]==phase and row["journal_state"]==state
+          assert row["journal_event_count"]==int(events)
+          assert row["journal_operation_count"]==1
+          assert row["durable_journal_real_sqlite_full_sync_wal"] is True
+          assert row["source_pinned_original_v9_pending_smtp_cross_ledger"] is True
+          assert row["original_v9_source_databases_unchanged"] is True
+          assert row["real_smtp_imap_calls"]==0
+          assert row["production_ready"] is False and row["live_cutover_authorized"] is False
+          assert len(row["journal_event_chain_sha256"])==64
+          assert len(row["original_v9_nine_service_source_manifest_sha256"])==64
+          if pin:
+              assert row["original_v9_nine_service_source_manifest_sha256"]==pin
+          if phase=="kill":
+              assert row["injected_sigkill_after_durable_commit"] is True
+              assert row["transport_opened_before_sigkill"] is False
+          if phase=="reopen":
+              assert row["new_container_rejected_auto_replay_after_kill"] is True
+          if phase=="review":
+              assert row["operator_review_is_nonretriable"] is True
+          if phase=="final":
+              assert row["new_container_rejects_even_old_generation_and_source_repin"] is True
+          PY
+            if [ "$phase" = seed ]; then
+              pin="$(python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          print(json.loads(Path(sys.argv[1]).read_text())["original_v9_nine_service_source_manifest_sha256"])
+          PY
+              )"
+              test "$(printf '%s' "$pin" | wc -c)" -eq 64
+            fi
+            docker rm "$cid" >/dev/null
+            cid=""
+          done
+          echo 'Five source-pinned original v9 nine-service SMTP durable WAL OCI starts: SIGKILL 137, cold restart, irreversible nonreplay review, zero SMTP/IMAP'
 
       - name: ORIGINAL parent watchdog proves four actual Uvicorn HTTPS eight-service Core subprocesses, real SIGKILL and post-tamper 503/restart (zero SMTP)
         run: |

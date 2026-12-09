@@ -303,6 +303,13 @@ def preflight_upgrade(
         "requires_external_secret_mount_audit":True,
         "requires_real_v10_runtime_test":True,
         "requires_scheduler_send_idempotency_test":True,
+        # A cross-ledger source+stage audit is only the first step. Even
+        # after it passes, NO provider or rollback worker may send until a
+        # source-bound v10 durable pretransport journal has been attached
+        # and a genuine owner-authenticated in-doubt reconciliation is proven.
+        "requires_durable_original_smtp_journal_before_mail_egress":True,
+        "requires_original_smtp_operator_reconciliation_on_v9_rollback":True,
+        "durable_smtp_journal_bound_to_real_migrated_runtime":False,
         "requires_portainer_cutover_and_rollback_proof":True,
         "offline_v9_rollback_rehearsal_verified":bool(
             rollback and rollback["offline_recovery_files_verified"]
