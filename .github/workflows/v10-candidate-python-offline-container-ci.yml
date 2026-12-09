@@ -1,4 +1,4 @@
-name: v10 source-pinned offline OCI Core/Runner, v9 rollback and supervised 8-service read-only process (draft only)
+name: v10 offline OCI real Core+Runner original eight-service kernel seccomp/Landlock and v9 rollback (draft only)
 
 on:
   pull_request:
@@ -9,6 +9,10 @@ on:
       - 'ci/v10_container_migration_probe.py'
       - 'ci/v10_container_supervisor_probe.py'
       - 'ci/v10_container_supervised_child.py'
+      - 'ci/v10-core-eight-service-kernel-launcher.c'
+      - 'ci/v10_container_kernel_supervisor_probe.py'
+      - 'tests/test_v10_ci_real_kernel_core_enforcement.py'
+      - 'docs/v10-first-oci-real-core-kernel-seccomp-landlock.md'
       - 'tests/test_v10_ci_supervised_operational_gate.py'
       - 'docs/v10-first-oci-supervised-readonly-operational-core.md'
       - 'tests/test_v10_ci_container_migration_gate.py'
@@ -27,7 +31,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 34 immutable Python OCI base, migration, supervisor and no-production security checks
+    name: 56 immutable base, original v9 migration, watchdog, real kernel and secret-redaction tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -40,14 +44,15 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_kernel_core_enforcement.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Real Core/Runner 6 + v9 migration 70 + supervised original 8-service watchdog all inside same pinned offline OCI
+    name: Real Core/Runner 6 + original v9 migrate 70 + 3 eight-service Core lifecycles + 3 kernel-fenced lifecycles
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -100,14 +105,22 @@ jobs:
           install -m 0700 plugin-runner/target/debug/postmaster-plugin-runner /tmp/v10-real-wasmtime-runtime
           strip --strip-unneeded /tmp/v10-real-wasmtime-runtime
           chmod 0500 /tmp/v10-real-wasmtime-runtime
-      - name: Compile real original C seccomp-BPF plus Landlock syscall gate (not activated by synthetic Core)
+      - name: Compile original socketless C launcher and separate kernel seccomp IPv4/IPv6 + Landlock-enabled live Core profile
         run: |
           set -euo pipefail
           cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 \
             -o /tmp/v10-real-kernel-launcher ci/v10-core-no-network-launcher.c
           chmod 0500 /tmp/v10-real-kernel-launcher
-          file /tmp/v10-real-wasmtime-runtime /tmp/v10-real-kernel-launcher
-          sha256sum /tmp/v10-real-wasmtime-runtime /tmp/v10-real-kernel-launcher
+          # DO NOT relax the original socketless C launcher. A separate
+          # original Git source profile permits AF_UNIX asyncio self-pipes
+          # while denying IPv4/IPv6, local connect/bind and off-root writes.
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 \
+            -o /tmp/v10-real-eight-service-kernel ci/v10-core-eight-service-kernel-launcher.c
+          chmod 0500 /tmp/v10-real-eight-service-kernel
+          sha256sum /tmp/v10-real-eight-service-kernel | cut -d' ' -f1 > /tmp/v10-eight-service-compiled.sha256
+          test "$(wc -c </tmp/v10-eight-service-compiled.sha256)" -eq 65
+          file /tmp/v10-real-wasmtime-runtime /tmp/v10-real-kernel-launcher /tmp/v10-real-eight-service-kernel
+          sha256sum /tmp/v10-real-wasmtime-runtime /tmp/v10-real-kernel-launcher /tmp/v10-real-eight-service-kernel
       - name: Download all 66 ORIGINAL SHA256-pinned Linux cp312 wheels on CI host
         run: |
           set -euo pipefail
@@ -145,10 +158,13 @@ jobs:
           cp -a /tmp/v10-ci-original-locked-wheels/. "$CTX/wheelhouse/"
           install -m 0500 /tmp/v10-real-wasmtime-runtime "$CTX/bin/postmaster-plugin-runner"
           install -m 0500 /tmp/v10-real-kernel-launcher "$CTX/bin/postmaster-v10-linux-fence"
+          install -m 0500 /tmp/v10-real-eight-service-kernel "$CTX/bin/postmaster-v10-eight-service-kernel"
+          install -m 0644 /tmp/v10-eight-service-compiled.sha256 "$CTX/ci/EIGHT_SERVICE_LAUNCHER.sha256"
           install -m 0644 ci/v10_container_boot_probe.py "$CTX/ci/v10_container_boot_probe.py"
           install -m 0644 ci/v10_container_migration_probe.py "$CTX/ci/v10_container_migration_probe.py"
           install -m 0644 ci/v10_container_supervisor_probe.py "$CTX/ci/v10_container_supervisor_probe.py"
           install -m 0644 ci/v10_container_supervised_child.py "$CTX/ci/v10_container_supervised_child.py"
+          install -m 0644 ci/v10_container_kernel_supervisor_probe.py "$CTX/ci/v10_container_kernel_supervisor_probe.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -259,6 +275,36 @@ jobs:
           status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
           test "$status" -eq 0
           echo 'Genuine read-only original eight-service Core supervised three child lifecycles; mail/scheduler workers fenced, NO production cutover'
+      - name: REAL original eight-service Core under inherited Linux seccomp+Landlock with 3 verified lifecycle and IP/write-denial syscall probes
+        run: |
+          set -euo pipefail
+          # Actual C source kernel launcher and exact Python ELF execute
+          # before constructing any original Core app state. The profile
+          # permits AF_UNIX socketpair for asyncio, denies IPv4/IPv6 and
+          # arbitrary local connect/bind at the syscall layer; Landlock >=3
+          # denies writes outside host-opened 0700 /tmp. No host mounts.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-kernel-fenced-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-supervised-kernel)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for original Core kernel profile' >&2; exit 1 ;;
+          esac
+          docker start -a "$cid" || true
+          status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          test "$status" -eq 0
+          echo 'Real original eight-service Core under Linux seccomp+Landlock: three isolated children, no IP sockets, no off-root writes, actual MCP 200/403, tamper 503, zero SMTP sends'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
@@ -267,6 +313,7 @@ jobs:
           docker=Path('ci/v10-python-runtime-candidate.Dockerfile').read_text()
           migration=Path('ci/v10_container_migration_probe.py').read_text()
           supervisor=Path('ci/v10_container_supervisor_probe.py').read_text()
+          kernel=Path('ci/v10_container_kernel_supervisor_probe.py').read_text()
           for value in ('"full_v10_daemon_operational":False',
                         '"v9_migration_tested":False',
                         '"production_ready":False',
@@ -282,6 +329,12 @@ jobs:
                         '"production_ready":False',
                         '"live_cutover_authorized":False'):
               assert value in supervisor,value
+          for value in ('"full_v10_daemon_operational":False',
+                        '"upstream_oci_publisher_signature_verified":False',
+                        '"untrusted_guest_runner_under_same_kernel_fence_verified":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in kernel,value
           for forbidden in ('gh release create','docker push ','docker login ',
                             'postmaster-mcp.yml','/data/','smtplib.SMTP('):
               assert forbidden not in docker,forbidden
