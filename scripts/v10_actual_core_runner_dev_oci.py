@@ -150,7 +150,12 @@ def _source(repo:Path,commit:str)->dict[str,bytes]:
         else:
             raise V10ActualOCIDenied("unreviewed original source file")
         data=_git(repo,"cat-file","blob",blobid)
-        if not data or len(data)>_MAX_FILE:
+        # Real Python packages legitimately contain empty __init__.py
+        # files. Git already SHA-pins those zero-byte original objects;
+        # only compiler input declarations require nonempty content.
+        if len(data)>_MAX_FILE or (
+            not data and path in _SOURCE_PATHS
+        ):
             raise V10ActualOCIDenied("original source exceeds bound")
         entries[path]=(image_name,data)
     python_count=sum(name.startswith("src/postmaster/") for name in entries)
