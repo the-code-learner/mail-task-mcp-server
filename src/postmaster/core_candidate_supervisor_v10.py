@@ -596,16 +596,49 @@ class LocalCoreCandidateSupervisorV10:
                 kernel_cgroup_descendant_termination_verified=False,
             )
         finally:
-            # No promotion path: successful and failed candidates both stop.
-            # No v9 process, external group, volume or ingress is touched.
+            # Kernel cgroup.kill stops even a setsid() descendant escaping
+            # the original process group; never signal a foreign cgroup.
+            # Pending admission records stay tracked by the original gate
+            # for failed/partial placement as well as successful launch.
+            cleanup_error=None
             try:
+                if cgroup_directory is not None:
+                    try:
+                        self._delegated_cgroup.kill_by_host(cgroup_directory)
+                    except (SignedWasmPackageDenied,OSError) as exc:
+                        cleanup_error=CandidateLaunchDenied(
+                            "kernel cgroup descendant termination not proven"
+                        )
                 if process is not None:
-                    _stop_process_group(process)
+                    try:
+                        _stop_process_group(process)
+                    except (CandidateLaunchDenied,OSError) as exc:
+                        cleanup_error=CandidateLaunchDenied(
+                            "original candidate process group cleanup failed"
+                        )
+                if cgroup_token is not None:
+                    try:
+                        if not self._delegated_cgroup.abort_admission_by_host(
+                            token=cgroup_token,
+                        ):
+                            cleanup_error=CandidateLaunchDenied(
+                                "kernel cgroup still holds candidate descendants"
+                            )
+                    except (SignedWasmPackageDenied,OSError) as exc:
+                        cleanup_error=CandidateLaunchDenied(
+                            "kernel cgroup cleanup unavailable"
+                        )
             finally:
-                for fd in (ready_read_fd,ready_write_fd,executable_fd,launcher_fd):
+                for fd in (
+                    ready_read_fd,ready_write_fd,prepared_read_fd,
+                    prepared_write_fd,release_read_fd,release_write_fd,
+                    executable_fd,launcher_fd,
+                ):
                     if fd is not None:
                         with closing(os.fdopen(fd,"rb",closefd=True)):
                             pass
+            if cleanup_error is not None:
+                raise cleanup_error
 
 
 __all__=[
