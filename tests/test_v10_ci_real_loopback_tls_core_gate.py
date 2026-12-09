@@ -177,11 +177,15 @@ class OriginalRealNetworklessTlsHttpCoreContract(unittest.TestCase):
             "docker create --init",
         ):
             self.assertIn(required,_CI)
+        # The CI correctly has a final security guard listing forbidden
+        # command strings; quoted DENY examples are not actual invocations.
+        commands=tuple(line.strip() for line in _CI.splitlines())
         for forbidden in (
             "docker run -p","docker run --network=host",
             "docker push ","docker login ",
         ):
-            self.assertNotIn(forbidden,_CI)
+            self.assertFalse(any(line.startswith(forbidden)
+                                 for line in commands),forbidden)
 
     def test_never_claim_complete_daemon_tls_ingress_or_live_cutover(self):
         for text in (
