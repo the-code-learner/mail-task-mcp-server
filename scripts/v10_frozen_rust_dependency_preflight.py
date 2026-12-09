@@ -89,11 +89,11 @@ def audit_rust_runner_lock_contents(
         or package.get("version")!="0.1.0"
         or set(dependencies)!=_REGISTRY_NAMES
         or any(name in cargo for name in ("replace","patch","workspace"))
-        or dependencies.get("wasmtime")!={{
+        or dependencies.get("wasmtime")!={
             "version":"=48.0.11",
             "default-features":False,
             "features":["anyhow","std","runtime","cranelift","component-model"],
-        }}
+        }
     ):
         raise V10FrozenCargoDenied("original Wasmtime crate declaration not reviewed")
     for value in dependencies.values():
