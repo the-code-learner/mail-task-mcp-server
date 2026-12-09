@@ -368,7 +368,7 @@ def audit_signed_v10_dev_oci_layout(
         set(config)!={"architecture","os","config","rootfs"}
         or config["architecture"]!="amd64"
         or config["os"]!="linux"
-        or config["config"]!={{
+        or config["config"]!={
             "User":"10001:10001",
             "WorkingDir":"/opt/postmaster-v10-candidate",
             "Entrypoint":_TEST_ENTRYPOINT,
@@ -378,10 +378,10 @@ def audit_signed_v10_dev_oci_layout(
                 "postmaster.v10.synthetic_only":"true",
                 "postmaster.v10.live_cutover_authorized":"false",
             },
-        }}
-        or config["rootfs"]!={{
+        }
+        or config["rootfs"]!={
             "type":"layers","diff_ids":["sha256:"+layer_sha]
-        }}
+        }
     ):
         raise V10SignedOCILayoutDenied(
             "OCI executable/user/env/config must be inert nonroot and secret-free"
