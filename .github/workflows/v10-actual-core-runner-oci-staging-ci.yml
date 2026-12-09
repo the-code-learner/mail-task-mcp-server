@@ -1,4 +1,4 @@
-name: v10 actual first-party Python Core and compiled Wasmtime Runner OCI source contents (draft)
+name: v10 actual Git Core and locked Python wheels inert OCI two-layer signed source staging (draft)
 
 on:
   pull_request:
@@ -6,6 +6,9 @@ on:
       - 'scripts/v10_actual_core_runner_dev_oci.py'
       - 'tests/test_v10_actual_core_runner_dev_oci.py'
       - 'tests/test_v10_actual_core_runner_dev_oci_real_repo.py'
+      - 'scripts/v10_original_wheelhouse_oci_layer.py'
+      - 'tests/test_v10_original_wheelhouse_oci_layer.py'
+      - 'tests/test_v10_original_wheelhouse_oci_layer_real_repo.py'
       - 'src/postmaster/**'
       - 'plugin-runner/**'
       - 'ci/v10-core-no-network-launcher.c'
@@ -26,7 +29,7 @@ concurrency:
 
 jobs:
   original-git-source-and-native-elf-unit:
-    name: 43 real Git snapshots + compiled native ELF + both real dependency lock OCI tamper regressions
+    name: 43 original Git source regressions and 16 second-wheel-layer canonical tamper tests
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -41,7 +44,7 @@ jobs:
         run: python -m pip install 'cryptography>=45,<51' 'packaging>=24,<27'
       - name: Static source constraints and python compile
         run: |
-          python -m py_compile scripts/v10_actual_core_runner_dev_oci.py tests/test_v10_actual_core_runner_dev_oci.py tests/test_v10_actual_core_runner_dev_oci_real_repo.py
+          python -m py_compile scripts/v10_actual_core_runner_dev_oci.py tests/test_v10_actual_core_runner_dev_oci.py tests/test_v10_actual_core_runner_dev_oci_real_repo.py scripts/v10_original_wheelhouse_oci_layer.py tests/test_v10_original_wheelhouse_oci_layer.py tests/test_v10_original_wheelhouse_oci_layer_real_repo.py
           python - <<'PY'
           from pathlib import Path
           src=Path('scripts/v10_actual_core_runner_dev_oci.py').read_text()
@@ -56,12 +59,14 @@ jobs:
           PY
       - name: Original disposable Git and real C ELF OCI with 43 dual Rust/Python lock/Ed25519 tamper tests
         run: python -m unittest discover -s tests -p 'test_v10_actual_core_runner_dev_oci.py' -v
+      - name: Offline 16 adversarial second wheel OCI TAR canonical and lock digest tests
+        run: python -m unittest discover -s tests -p 'test_v10_original_wheelhouse_oci_layer.py' -v
 
   actual-python-core-and-rust-runner-payload:
     needs: original-git-source-and-native-elf-unit
     name: Compile real Wasmtime Runner and C kernel launcher then pack exact Git Core OCI bytes twice
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
@@ -105,6 +110,28 @@ jobs:
           POSTMASTER_V10_DEV_REAL_RUNNER_ELF: /tmp/postmaster-v10-wasmtime-stripped-oci
           POSTMASTER_V10_DEV_NATIVE_LAUNCHER_ELF: /tmp/postmaster-v10-native-kernel-launcher
         run: python -m unittest discover -s tests -p 'test_v10_actual_core_runner_dev_oci_real_repo.py' -v
+      - name: Download exact ORIGINAL 66 pinned binary-only CPython3.12 Linux wheels for isolated OCI staging
+        run: |
+          mkdir -m 0700 /tmp/postmaster-v10-original-wheels-for-oci
+          python -m pip download --no-deps --require-hashes --only-binary=:all: --no-cache-dir --disable-pip-version-check --quiet --dest /tmp/postmaster-v10-original-wheels-for-oci -r ci/v10-python-linux-cp312.lock
+          test "$(find /tmp/postmaster-v10-original-wheels-for-oci -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 66
+      - name: ACTUAL 66 SHA-locked wheel bytes packaged as second signed OCI layer with real Git Core and compiled Rust/C
+        env:
+          POSTMASTER_V10_DEV_REAL_RUNNER_ELF: /tmp/postmaster-v10-wasmtime-stripped-oci
+          POSTMASTER_V10_DEV_NATIVE_LAUNCHER_ELF: /tmp/postmaster-v10-native-kernel-launcher
+          POSTMASTER_V10_DEV_REAL_HASHED_WHEELHOUSE: /tmp/postmaster-v10-original-wheels-for-oci
+        run: python -m unittest discover -s tests -p 'test_v10_original_wheelhouse_oci_layer_real_repo.py' -v
+      - name: Verify real hosted app remains unreachable by any staged OCI wheel artifact
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('scripts/v10_original_wheelhouse_oci_layer.py').read_text()
+          for value in ('oci_image_can_execute":False', '"production_ready":False', '"live_cutover_authorized":False', '_TEST_ENTRYPOINT', 'audit_actual_offline_wheelhouse','original_python_lock_sha256','_DOMAIN'):
+              assert value in code,value
+          for forbidden in ('docker push','docker run','docker build','gh release create','smtplib.SMTP','requests.post(','subprocess.Popen('):
+              assert forbidden not in code,forbidden
+          print('Signed dev-only, no execution, v9 machine untouched')
+          PY
       - name: Guard absent Cargo.lock and dependency locks from being marked reproducible
         run: |
           python - <<'PY'
