@@ -112,6 +112,10 @@ jobs:
       - name: Independently reverify every original Git-locked wheel byte and build minimal disposable Docker context
         run: |
           set -euo pipefail
+          # Original wheel auditor requires packaging; install ONLY its original
+          # SHA-pinned ZIP from the already downloaded offline Git wheel lock.
+          grep '^packaging==' ci/v10-python-linux-cp312.lock > /tmp/v10-original-auditor-packaging.lock
+          python -m pip install --no-index --no-deps --require-hashes --only-binary=:all:             --find-links=/tmp/v10-ci-original-locked-wheels -r /tmp/v10-original-auditor-packaging.lock
           python - <<'PY'
           from pathlib import Path
           from v10_python_wheel_lock_preflight import audit_actual_offline_wheelhouse
