@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 10 immutable Python OCI source pin, offline nonroot and no-production checks
+    name: 11 immutable Python OCI source pin, offline nonroot and no-production checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
