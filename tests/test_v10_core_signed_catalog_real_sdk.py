@@ -148,9 +148,33 @@ class OriginalSignedProgressiveSDKHTTPTests(unittest.TestCase):
                 "tenant_id":"tenant-b","host_session_id":"fake",
             },
         })
-        self.assertEqual(request.status_code,200)
-        result=request.json()["result"]
-        self.assertTrue(result.get("isError",False),result)
+        # Upstream MCP v2 silently drops unknown arguments by default.
+        # Our extra original Core pre-SDK guard MUST refuse the request.
+        self.assertEqual(request.status_code,403)
+        self.assertEqual(self.tools._bound,{})
+
+    def test_duplicate_json_keys_are_rejected_before_upstream_sdk_decoder(self):
+        async def run(client):
+            return await client.post(
+                "/mcp",headers=self.base.headers,
+                content=(
+                    b'{"jsonrpc":"2.0","id":53,"method":"tools/call",'
+                    b'"params":{"name":"postmaster_tool_search",'
+                    b'"arguments":{"query":"allowed","query":"forged"}}}'
+                ),
+            )
+        wire=self.base.run_http(run)
+        self.assertEqual(wire.status_code,403)
+        self.assertEqual(self.tools._bound,{})
+
+    def test_oversized_plugin_mcp_rpc_is_rejected_before_sdk_dispatch(self):
+        async def run(client):
+            return await client.post(
+                "/mcp",headers=self.base.headers,
+                content=b" "*65537,
+            )
+        wire=self.base.run_http(run)
+        self.assertEqual(wire.status_code,403)
         self.assertEqual(self.tools._bound,{})
 
     def test_original_core_signed_session_revocation_stops_later_mcp_calls(self):
