@@ -34,7 +34,6 @@ from postmaster.core_v10_live_operational_readiness import (
 )
 
 import test_v10_core_candidate_mail_identity_parity as legacy_original
-import test_v10_core_live_operational_readiness as actual_live
 import test_v10_manifest_pinned_eight_store_preflight as legacy_eight
 from v10_migration_safety import create_offline_backup
 from v10_state_transition import stage_verified_upgrade
@@ -118,7 +117,7 @@ class OriginalV9TrackingRestartCompatibilityTests(unittest.TestCase):
                     b"K"*31,b"K"*4097,"K"*32,None):
             with self.subTest(kind=type(val).__name__):
                 with self.assertRaises(TrackingHmacRestartContinuityDenied):
-                    _check(val)
+                    _check(val,pin=hashlib.sha256(b"K"*32).hexdigest())
 
     def test_secret_bytes_never_exposed_in_admission_exception(self):
         raw=b" "+b"CONFIDENTIAL-"+b"X"*18
@@ -315,6 +314,16 @@ class OriginalV9TrackingRestartCompatibilityTests(unittest.TestCase):
             full.audit()
 
     def test_real_eight_group_core_rejects_ambiguous_original_with_coherent_runtime_key(self):
+        # Preserved-state CI intentionally installs no FastMCP dependency;
+        # that workflow verifies offline backups. The dedicated Core
+        # integration CI installs the real SDK and exercises this test.
+        try:
+            import test_v10_core_live_operational_readiness as actual_live
+        except ModuleNotFoundError as exc:
+            if exc.name=="mcp":
+                self.skipTest("original FastMCP SDK not present in offline-only CI")
+            raise
+        actual_live.RealSevenOrEightServiceCoreOperationalTests.setUpClass()
         original=actual_live.RealSevenOrEightServiceCoreOperationalTests(
             "test_exact_eight_service_actual_core_and_readonly_mcp"
         )
