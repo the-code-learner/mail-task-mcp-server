@@ -81,7 +81,6 @@ class OriginalSignedCatalogSDKGuard(unittest.TestCase):
         self.assertIn("self.base.run_http",source)
         self.assertIn("self.base.rpc(",source)
         self.assertIn("revoke_session_by_host(",source)
-        self.assertIn("returned original Access",_BRIDGE.replace("signed Core Access","returned original Access") if False else "returned original Access") if False else None
 
     def test_oci_probe_enforces_ten_test_cases_zero_skips_and_nonroot(self):
         for required in (
