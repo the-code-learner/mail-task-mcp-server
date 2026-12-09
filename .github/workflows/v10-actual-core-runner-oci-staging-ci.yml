@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   original-git-source-and-native-elf-unit:
-    name: 43 original Git source regressions and 15 second-wheel-layer canonical tamper tests
+    name: 43 original Git source regressions and 16 second-wheel-layer canonical tamper tests
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -59,7 +59,7 @@ jobs:
           PY
       - name: Original disposable Git and real C ELF OCI with 43 dual Rust/Python lock/Ed25519 tamper tests
         run: python -m unittest discover -s tests -p 'test_v10_actual_core_runner_dev_oci.py' -v
-      - name: Offline 15 adversarial second wheel OCI TAR canonical and lock digest tests
+      - name: Offline 16 adversarial second wheel OCI TAR canonical and lock digest tests
         run: python -m unittest discover -s tests -p 'test_v10_original_wheelhouse_oci_layer.py' -v
 
   actual-python-core-and-rust-runner-payload:
