@@ -227,9 +227,16 @@ def scan_original_elf_abi_versions(*,binary:Path,expected_soname:str|None=None):
     if len(needed)>_MAX_SONAMES:
         _deny("oversized ELF dependency list")
     if expected_soname is not None:
-        # A library is not an executable and may not select a second loader.
-        if e[1]!=3 or any(s[0]==_PT_INTERP for s in segments):
-            _deny("native shared library includes executable interpreter")
+        # GNU libc.so.6 can itself be invoked as a program and legitimately
+        # has PT_INTERP. Only its exact original GNU loader is accepted here;
+        # arbitrary native shared libraries cannot select their own loader.
+        interpreters=[s for s in segments if s[0]==_PT_INTERP]
+        if e[1]!=3 or len(interpreters)>1:
+            _deny("ambiguous native shared library ABI or interpreter")
+        if interpreters:
+            p=interpreters[0]
+            if expected_soname!="libc.so.6" or raw[p[2]:p[2]+p[4]]!=_INTERP.encode()+b"\x00":
+                _deny("unexpected libc shared library interpreter")
         value=_one(tags,_DT_SONAME,required=True)
         try:
             actual=_soname(raw,strings,size,value)
