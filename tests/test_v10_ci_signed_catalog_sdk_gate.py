@@ -114,6 +114,28 @@ class OriginalSignedCatalogSDKGuard(unittest.TestCase):
         ):
             self.assertIn(required,_WORKFLOW)
 
+    def test_pre_sdk_json_wrapper_rejects_silently_ignored_identity_fields_and_framing(self):
+        for text in (
+            "class CoreSignedCatalogSDKArgsGuard:",
+            "_MAX_SDK_JSON=65_536",
+            "_MAX_FRAMES=64",
+            "_unique_rpc_pairs",
+            'object_pairs_hook=_unique_rpc_pairs',
+            '_check_exact_original_catalog_rpc(body)',
+            "or set(args)-_SDK_CATALOG_ALLOWED[tool]",
+            'len(sizes)>1',
+            '"type":"http.response.start","status":403',
+            'original_sdk_receive',
+        ):
+            self.assertIn(text,_BRIDGE)
+        self.assertIn("CoreSignedCatalogSDKArgsGuard(",_FACTORY)
+        self.assertIn("mcp_subapp,explicit_development_opt_in=True",_FACTORY)
+        source=(_ROOT/"tests/test_v10_core_signed_catalog_real_sdk.py").read_text()
+        self.assertIn("test_duplicate_json_keys_are_rejected_before_upstream_sdk_decoder",source)
+        self.assertIn("test_oversized_plugin_mcp_rpc_is_rejected_before_sdk_dispatch",source)
+        self.assertIn("test_spoofed_principal_actor_tenant_arguments_rejected_by_real_sdk_schema",source)
+        self.assertIn("self.assertEqual(request.status_code,403)",source)
+
     def test_existing_real_wasmtime_guest_and_tls_migration_gates_not_dropped(self):
         for required in (
             "--ci-signed-plugin-full-chain",
