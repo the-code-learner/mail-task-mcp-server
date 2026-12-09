@@ -95,6 +95,7 @@ def run_synthetic_original_v9_migration_rehearsal() -> dict:
     ).run(suite)
     if (
         not result.wasSuccessful() or result.testsRun!=total
+        or result.skipped
         or any(name in sys.modules for name in
                ("postmaster.runtime","postmaster.server"))
     ):
