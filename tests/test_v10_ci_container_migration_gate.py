@@ -24,7 +24,7 @@ class ImmutableOCISyntheticMigrationContract(unittest.TestCase):
 
     def test_eight_first_party_unittest_modules_cover_actual_original_state(self):
         self.assertEqual(len(_ORIGINAL_V9_TO_V10_MODULES),8)
-        self.assertGreaterEqual(_MIN_CASES,34)
+        self.assertEqual(_MIN_CASES,70)
         for expected in (
             "test_v10_full_real_app_upgrade_pipeline",
             "test_v10_real_v9_services_roundtrip",
