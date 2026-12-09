@@ -50,7 +50,7 @@ class ImmutableOCISyntheticMigrationContract(unittest.TestCase):
         self.assertNotIn("subprocess.Popen(",_MIGRATION)
 
     def test_test_only_entrypoint_rejects_all_unreviewed_runtime_modes(self):
-        self.assertIn('["--ci-synthetic-smoke"],["--ci-synthetic-migration"]',_BOOT)
+        self.assertIn('["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"]',_BOOT)
         self.assertIn('os.getenv("POSTMASTER_V10_DEV_ONLY")=="1"',_BOOT)
         self.assertIn('"postmaster.runtime" not in sys.modules',_BOOT)
         self.assertIn('not Path("/data").exists()',_BOOT)
