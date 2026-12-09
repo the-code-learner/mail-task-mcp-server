@@ -166,7 +166,7 @@ def _kernel_spawn(workroot:Path):
         }
         child=subprocess.Popen(
             [str(_LAUNCHER),f"/proc/self/fd/{exe_fd}",str(_CHILD),_MODE],
-            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             env=env,cwd=str(workroot),start_new_session=True,
             close_fds=True,pass_fds=(exe_fd,work_fd,read_fd,proof_write),
             text=False,bufsize=0,
@@ -195,6 +195,41 @@ def _kernel_spawn(workroot:Path):
         for fd in (exe_fd,work_fd,read_fd,proof_read,proof_write):
             if fd>=0:
                 os.close(fd)
+
+
+def _redacted_child_failure(child:subprocess.Popen)->str:
+    """Only a narrowly allowlisted first-party error category can be logged.
+
+    Never dump raw stderr or fixture/JWT/DB contents from original Core.
+    Startup evidence intentionally has no user/source paths in its output.
+    """
+    code=child.poll()
+    if code is None:
+        return "child-still-running-without-evidence"
+    try:
+        raw=(child.stderr.read(8192) if child.stderr is not None else b"")
+        raw=raw.decode("utf-8",errors="replace")
+    except (OSError,ValueError):
+        return "child-stderr-unavailable"
+    match=re.search(
+        r"v10 supervised CI child denied: SupervisedOriginalCoreDenied: "
+        r"([a-zA-Z0-9 ._:/-]{1,120})",raw,
+    )
+    if match is not None:
+        return "first-party-" + match.group(1).strip().replace(" ","-")
+    missing=re.search(
+        r"ModuleNotFoundError: No module named '([a-zA-Z0-9_.]{1,80})'",
+        raw,
+    )
+    if missing is not None:
+        return "missing-runtime-module-"+missing.group(1)
+    if "PermissionError:" in raw:
+        return "python-start-permission-denied"
+    if "ImportError:" in raw:
+        return "python-start-import-failed"
+    if "Fatal Python error:" in raw:
+        return "python-start-fatal"
+    return "nonzero-child-exit-"+str(code)
 
 
 def _assert_kernel_witness(frame:dict,event:str,nonce:str):
@@ -228,7 +263,13 @@ def _one_kernel_lifecycle(*,corrupt_scheduler:bool=False):
         checks=0
         try:
             _send(child,"HELLO "+challenge)
-            frame=_read_frame(child,85)
+            try:
+                frame=_read_frame(child,85)
+            except V10SupervisedServicesDenied as exc:
+                diagnostic=_redacted_child_failure(child)
+                raise V10SupervisedServicesDenied(
+                    "real kernel original Core emitted no READY: "+diagnostic
+                ) from exc
             _assert_kernel_witness(frame,"ready",challenge)
             if frame.get("core_pid")!=child.pid or frame.get("trusted_parent_pid")!=os.getpid():
                 _deny("original Core kernel process PID spoofing")
@@ -260,6 +301,8 @@ def _one_kernel_lifecycle(*,corrupt_scheduler:bool=False):
             }
         finally:
             _stop_all(child)
+            if child.stderr is not None:
+                child.stderr.close()
 
 
 def run_original_kernel_fenced_eight_service_core()->dict:
