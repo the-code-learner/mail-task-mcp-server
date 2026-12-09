@@ -37,7 +37,7 @@ from postmaster.plugin_permissions_v10 import (
 from postmaster.plugin_runner_flex_ipc_v10 import RunnerFlexibleServiceClient
 from postmaster.plugin_scoped_permissions_v10 import ScopedInstallation
 from postmaster.plugin_signed_wasm_package_v10 import canonical_wit_bytes
-from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+from postmaster.plugin_tool_catalog_v10 import TrustedCaller,VerifiedArtifact
 from postmaster.plugin_wit_permission_review_v10 import (
     CoreSignedWitPermissionReviewer,
 )
