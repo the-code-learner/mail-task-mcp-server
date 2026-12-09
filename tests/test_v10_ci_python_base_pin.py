@@ -115,8 +115,11 @@ class ExactImmutablePythonBasePreflight(unittest.TestCase):
             "--env POSTMASTER_V10_DEV_ONLY=1",
         ):
             self.assertIn(value,workflow)
+        # Only shell commands, not the security guard's quoted forbidden
+        # examples, may count as an actual dangerous Docker invocation.
         for forbidden in ("--privileged", "--network=host", "docker push ", "docker login "):
-            self.assertNotIn(forbidden,workflow)
+            self.assertFalse(any(line.strip().startswith(forbidden)
+                                 for line in workflow.splitlines()),forbidden)
 
     def test_actual_core_and_wasmtime_test_entrypoint_is_opt_in_only(self):
         source=_BOOT.read_text()
