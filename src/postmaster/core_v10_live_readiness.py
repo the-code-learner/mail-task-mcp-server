@@ -85,6 +85,10 @@ class CoreV10LiveReadinessReceipt:
     original_mail_accounts: int = 0
     original_pending_smtp_send_bindings: int = 0
     original_operational_evidence_sha256: str | None = None
+    real_delivery_reliability_verified: bool = False
+    original_active_recipient_suppressions: int = 0
+    original_suppression_history_events: int = 0
+    original_sent_attempt_rows: int = 0
     synthetic_disposable_only: bool = True
     production_ready: bool = False
     smtp_or_plugin_execution_verified: bool = False
@@ -392,6 +396,22 @@ class CoreV10LiveFileMcpReadiness:
             original_operational_evidence_sha256=(
                 operational_evidence.trusted_evidence_sha256
                 if operational_evidence is not None else None
+            ),
+            real_delivery_reliability_verified=bool(
+                operational_evidence
+                and operational_evidence.real_delivery_reliability_verified
+            ),
+            original_active_recipient_suppressions=(
+                operational_evidence.original_active_recipient_suppressions
+                if operational_evidence is not None else 0
+            ),
+            original_suppression_history_events=(
+                operational_evidence.original_suppression_history_events
+                if operational_evidence is not None else 0
+            ),
+            original_sent_attempt_rows=(
+                operational_evidence.original_sent_attempt_rows
+                if operational_evidence is not None else 0
             ),
         )
 

@@ -45,6 +45,10 @@ from .generic_tracking_v983 import GenericTrackedLinkStoreV983
 from .link_tracking import LinkTrackingStore
 from .scheduled_email_v98919 import ScheduledEmailService
 from .scheduler_engine import SchedulerEngine
+from .delivery_reliability import ReliabilityStore
+from .core_candidate_reliability_probe_v10 import (
+    audit_original_frozen_reliability_v10,
+)
 from .core_v10_tracking_hmac_restart_v10 import (
     TrackingHmacRestartContinuityDenied,
     validate_original_tracking_hmac_v10,
@@ -76,6 +80,10 @@ class CoreV10OperationalReadinessReceipt:
     production_ready: bool = False
     source_pinned_offline_only: bool = True
     trusted_evidence_sha256: str = ""
+    real_delivery_reliability_verified: bool = False
+    original_active_recipient_suppressions: int = 0
+    original_suppression_history_events: int = 0
+    original_sent_attempt_rows: int = 0
 
 
 def _safe_temp_path(path:Path, *,directory:bool=False)->Path:
@@ -146,6 +154,7 @@ class CoreV10LiveOperationalReadiness:
         expected_original_database_sha256:Mapping[str,str],
         original_keys:Mapping[str,Path],
         expected_original_key_sha256:Mapping[str,str],
+        reliability:ReliabilityStore|None=None,
         max_rows:int=_MAX_ROWS,max_db_bytes:int=_MAX_BYTES,
         explicit_development_opt_in:bool=False,
     ) -> None:
@@ -161,6 +170,12 @@ class CoreV10LiveOperationalReadiness:
             or not isinstance(generic_tracking,GenericTrackedLinkStoreV983)
             or generic_tracking.analytics is not analytics
             or not isinstance(mail_accounts,MailAccountStore)
+            or (
+                reliability is not None and (
+                    not isinstance(reliability,ReliabilityStore)
+                    or Path(reliability.db_path)!=Path(analytics.db_path)
+                )
+            )
             or not isinstance(original_databases,Mapping)
             or set(original_databases)!=set(_NAMES)
             or not isinstance(expected_original_database_sha256,Mapping)
@@ -181,6 +196,7 @@ class CoreV10LiveOperationalReadiness:
         self._links=link_tracking
         self._generic=generic_tracking
         self._mail=mail_accounts
+        self._reliability=reliability
         self._original=dict(original_databases)
         self._db_pins=dict(expected_original_database_sha256)
         self._keys=dict(original_keys)
@@ -279,6 +295,10 @@ class CoreV10LiveOperationalReadiness:
             or Path(self._mail.db_path)!=self._paths["mail_accounts"]
             or Path(self._analytics.key_path)!=self._live_keys["tracking"]
             or Path(self._mail.key_path)!=self._live_keys["mail_accounts"]
+            or (
+                self._reliability is not None
+                and Path(self._reliability.db_path)!=self._paths["tracking"]
+            )
         ):
             raise CoreV10OperationalReadinessDenied(
                 "real original operational service binding changed"
@@ -316,6 +336,26 @@ class CoreV10LiveOperationalReadiness:
                     database=staged["tracking"],
                     max_db_bytes=self._max_bytes,max_rows=self._max_rows,
                 )
+                reliability_evidence=None
+                if self._reliability is not None:
+                    # An optional NINTH actual in-process service group:
+                    # ReliabilityStore shares the analytics SQLite file.
+                    # Its ORIGINAL v9 suppression, retry and reply ledger
+                    # must be complete, semantically self-consistent and
+                    # SOURCE-PINNED, in addition to the prior exact rows.
+                    source_rel=audit_original_frozen_reliability_v10(
+                        database=self._original["tracking"],
+                        max_db_bytes=self._max_bytes,max_rows=self._max_rows,
+                    )
+                    target_rel=audit_original_frozen_reliability_v10(
+                        database=staged["tracking"],
+                        max_db_bytes=self._max_bytes,max_rows=self._max_rows,
+                    )
+                    if source_rel.record_counts!=target_rel.record_counts:
+                        raise CoreV10OperationalReadinessDenied(
+                            "original recipient suppression/retry ledger rows changed"
+                        )
+                    reliability_evidence=(source_rel,target_rel)
                 accounts,defaults,tokens=_mail_database(
                     staged["mail_accounts"],key_bytes["mail_accounts"],
                     max_accounts=self._max_rows,
@@ -397,8 +437,15 @@ class CoreV10LiveOperationalReadiness:
                 root_digest.update(bytes.fromhex(scheduler.evidence_sha256))
                 root_digest.update(bytes.fromhex(tracking.evidence_sha256))
                 root_digest.update(str(pending_new).encode("ascii"))
+                if reliability_evidence is not None:
+                    for observed in reliability_evidence:
+                        root_digest.update(bytes.fromhex(observed.evidence_sha256))
+                reliability_counts=(
+                    dict(reliability_evidence[0].record_counts)
+                    if reliability_evidence is not None else {}
+                )
                 snapshot=CoreV10OperationalReadinessReceipt(
-                    verified_services=3,
+                    verified_services=3+int(reliability_evidence is not None),
                     original_scheduler_jobs=dict(scheduler.record_counts)["jobs"],
                     original_tracking_deliveries=dict(tracking.record_counts)["tracking_deliveries"],
                     original_mail_accounts=accounts,
@@ -408,6 +455,16 @@ class CoreV10LiveOperationalReadiness:
                     read_only_scheduler_registry=True,
                     tracking_http_callbacks_not_exercised=True,
                     trusted_evidence_sha256=root_digest.hexdigest(),
+                    real_delivery_reliability_verified=reliability_evidence is not None,
+                    original_active_recipient_suppressions=(
+                        reliability_counts.get("active_recipient_suppressions",0)
+                    ),
+                    original_suppression_history_events=(
+                        reliability_counts.get("suppression_events",0)
+                    ),
+                    original_sent_attempt_rows=(
+                        reliability_counts.get("original_sent_attempts",0)
+                    ),
                 )
             except (
                 FrozenOperationalStateDenied,FrozenMigrationParityDenied,
