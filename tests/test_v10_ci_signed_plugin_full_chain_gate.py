@@ -102,6 +102,8 @@ class OriginalSignedPluginFullChainOCIContract(unittest.TestCase):
     def test_compiled_offline_source_image_contains_actual_runner_and_tests(self):
         self.assertIn("v10_container_signed_plugin_full_chain.py",_DOCKER)
         self.assertIn("COPY --chown=65532:65532 tests/",_DOCKER)
+        self.assertIn("plugin-runner/src/main.rs /opt/postmaster/plugin-runner/src/main.rs",_DOCKER)
+        self.assertIn("plugin-runner/src/main.rs",_WORKFLOW)
         self.assertIn("COPY --chown=65532:65532 src/postmaster/",_DOCKER)
         self.assertIn("COPY --chown=65532:65532 --chmod=0500 bin/postmaster-plugin-runner",_DOCKER)
         self.assertIn("USER 65532:65532",_DOCKER)
