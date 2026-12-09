@@ -133,7 +133,10 @@ def _canonical_layer(files):
     if not files or len(files)>_MAX_WHEELS+1:
         _deny("empty or oversized wheel archive")
     output=BytesIO()
-    with tarfile.open(fileobj=output,mode="w",format=tarfile.USTAR_FORMAT) as tar:
+    # PAX is required by real CPython platform wheel filenames longer
+    # than USTAR's 100-byte basename limit. Canonical verification below
+    # reserializes the exact same sorted entries and compares *all* bytes.
+    with tarfile.open(fileobj=output,mode="w",format=tarfile.PAX_FORMAT) as tar:
         for path,raw in sorted(files.items()):
             if (
                 type(path) is not str
