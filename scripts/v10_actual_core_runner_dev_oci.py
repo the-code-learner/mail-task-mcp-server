@@ -10,10 +10,13 @@ images, uses Docker, reads /data or copies host secrets. No SMTP or plugins run.
 
 The optional developer verifier checks exact OCI tar bytes against the
 independently selected Git commit and actual binaries and separately pinned
-Ed25519 host signature. Because Cargo.lock and base/dependency lock material
-are missing, full third-party closure and production readiness MUST remain
-false even when all first-party checks pass. No production trust decision
-may consume this test-only bundle without a new full-image review.
+Ed25519 host signature. Original real Cargo.lock (128 crates) and the
+Python cp312/linux x86_64 SHA256 lock (66 wheels) are now included and
+source-semantically audited. Their THIRD-PARTY PACKAGED WHEELS, immutable
+base image, verified compiler toolchain and production container runtime
+are deliberately absent, so full image reproducibility and production
+readiness MUST remain false. No production trust decision may consume this
+test-only bundle without a new full-image review.
 """
 from __future__ import annotations
 
