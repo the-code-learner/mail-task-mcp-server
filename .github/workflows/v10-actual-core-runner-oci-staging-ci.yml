@@ -77,20 +77,28 @@ jobs:
         run: python -m pip install 'cryptography>=45,<51'
       - name: Compile real Rust Wasmtime Component Model external Runner
         run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Preserve actual original Wasmtime debug binary and build a bounded deploy-INERT stripped candidate
+        run: |
+          test -x plugin-runner/target/debug/postmaster-plugin-runner
+          stat -c 'original real Rust Wasmtime ELF bytes=%s hardlinks=%h mode=%a' plugin-runner/target/debug/postmaster-plugin-runner
+          install -m 0700 plugin-runner/target/debug/postmaster-plugin-runner /tmp/postmaster-v10-wasmtime-stripped-oci
+          strip --strip-unneeded /tmp/postmaster-v10-wasmtime-stripped-oci
+          chmod 0500 /tmp/postmaster-v10-wasmtime-stripped-oci
+          stat -c 'actual bounded stripped Rust Wasmtime ELF bytes=%s hardlinks=%h mode=%a' /tmp/postmaster-v10-wasmtime-stripped-oci
       - name: Compile real native C seccomp-BPF + Landlock read/write launcher
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 -o /tmp/postmaster-v10-native-kernel-launcher ci/v10-core-no-network-launcher.c
           chmod 0500 /tmp/postmaster-v10-native-kernel-launcher
       - name: Verify native ELF fingerprints directly from actual build outputs
         run: |
-          test -x plugin-runner/target/debug/postmaster-plugin-runner
+          test -x /tmp/postmaster-v10-wasmtime-stripped-oci
           test -x /tmp/postmaster-v10-native-kernel-launcher
-          file plugin-runner/target/debug/postmaster-plugin-runner /tmp/postmaster-v10-native-kernel-launcher
-          sha256sum plugin-runner/target/debug/postmaster-plugin-runner /tmp/postmaster-v10-native-kernel-launcher
+          file /tmp/postmaster-v10-wasmtime-stripped-oci /tmp/postmaster-v10-native-kernel-launcher
+          sha256sum /tmp/postmaster-v10-wasmtime-stripped-oci /tmp/postmaster-v10-native-kernel-launcher
           git rev-parse --verify HEAD
       - name: REAL original Git Core tree, actual compiled Wasmtime Runner, native launcher OCI two-build and signed tamper tests
         env:
-          POSTMASTER_V10_DEV_REAL_RUNNER_ELF: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+          POSTMASTER_V10_DEV_REAL_RUNNER_ELF: /tmp/postmaster-v10-wasmtime-stripped-oci
           POSTMASTER_V10_DEV_NATIVE_LAUNCHER_ELF: /tmp/postmaster-v10-native-kernel-launcher
         run: python -m unittest discover -s tests -p 'test_v10_actual_core_runner_dev_oci_real_repo.py' -v
       - name: Guard absent Cargo.lock and dependency locks from being marked reproducible
