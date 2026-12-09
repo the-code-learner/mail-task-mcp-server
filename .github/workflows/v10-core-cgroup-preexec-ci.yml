@@ -1,0 +1,62 @@
+name: v10 real Core candidate cgroup v2 pre-exec kernel barrier (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'ci/v10-core-no-network-launcher.c'
+      - 'src/postmaster/core_candidate_supervisor_v10.py'
+      - 'src/postmaster/plugin_linux_cgroup_v10.py'
+      - 'tests/test_v10_core_candidate_cgroup_preexec.py'
+      - 'tests/test_v10_core_candidate_no_network_kernel.py'
+      - 'docs/v10-core-candidate-cgroup-preexec.md'
+      - '.github/workflows/v10-core-cgroup-preexec-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-core-cgroup-preexec-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-preexec-and-fail-closed:
+    name: Actual seccomp-loaded C pre-exec hold / go, unverified host delegation rejection
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original Core/signed Runner dependencies
+        run: python -m pip install 'croniter>=2,<7' 'cryptography>=45,<51'
+      - name: Compile real x86_64 Linux C seccomp launcher and Core cgroup integration
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 -o /tmp/v10-core-preexec-probe ci/v10-core-no-network-launcher.c
+          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py src/postmaster/plugin_linux_cgroup_v10.py tests/test_v10_core_candidate_cgroup_preexec.py
+          python - <<'PY'
+          from pathlib import Path
+          c=Path('ci/v10-core-no-network-launcher.c').read_text()
+          s=Path('src/postmaster/core_candidate_supervisor_v10.py').read_text()
+          for p in ('PR_SET_SECCOMP','PR_SET_NO_NEW_PRIVS','POSTMASTER_V10_CGROUP_PREPARED_FD','POSTMASTER_V10_CGROUP_RELEASE_FD','prepared_byte','allow !=','execv(argv[1]'):
+              assert p in c,p
+          assert c.index('PR_SET_SECCOMP')<c.rindex('prepared_byte')<c.rindex('execv(argv[1]')
+          for p in ('require_kernel_cgroup','_await_private_preexec_barrier','_attest_exact_cgroup_member','CoreLinuxCgroupV2Admission','admit_before_wasm','abort_admission_by_host','kill_by_host','cgroup.events','cgroup.procs','kernel_cgroup_v2_membership_verified'):
+              assert p in s,p
+          assert s.index('_await_private_preexec_barrier(')<s.index('admit_before_wasm(')<s.index('os.write(release_write_fd,b"G")')
+          for production in ('src/postmaster/runtime.py','src/postmaster/server.py','src/postmaster/mail_bridge.py'):
+              assert 'core_candidate_cgroup_preexec' not in Path(production).read_text()
+          PY
+      - name: ACTUAL Linux C kernel seccomp pre-exec private pipe and fail-closed fake cgroup tests
+        run: python -m unittest discover -s tests -p 'test_v10_core_candidate_cgroup_preexec.py' -v
+      - name: ACTUAL Linux kernel socket and inherited-grandchild denial plus bounded cleanup
+        run: python -m unittest discover -s tests -p 'test_v10_core_candidate_no_network_kernel.py' -v
+      - name: Original Runner cgroup v2 host-admission and lifecycle tests
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_linux_cgroup_admission.py' -v
+          python -m unittest discover -s tests -p 'test_v10_cgroup_stage_abort.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_supervisor.py' -v

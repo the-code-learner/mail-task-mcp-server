@@ -32,11 +32,15 @@ from .system_settings_restart_v10 import (
     RestartAdmissionDenied, RestartTicketV10, SystemSettingsRestartGateV10,
 )
 from .core_candidate_health_v10 import CoreCandidateHostHealthV10
+from .plugin_linux_cgroup_v10 import CoreLinuxCgroupV2Admission
+from .plugin_signed_wasm_package_v10 import SignedWasmPackageDenied
 
 _READY_FD="POSTMASTER_V10_CANDIDATE_READY_FD"
 _READY_NONCE="POSTMASTER_V10_CANDIDATE_READY_NONCE"
 _CANDIDATE_MARKER="POSTMASTER_V10_SYNTHETIC_CANDIDATE_ONLY"
-_RESERVED=frozenset({_READY_FD,_READY_NONCE,_CANDIDATE_MARKER})
+_CGROUP_PREPARED_FD="POSTMASTER_V10_CGROUP_PREPARED_FD"
+_CGROUP_RELEASE_FD="POSTMASTER_V10_CGROUP_RELEASE_FD"
+_RESERVED=frozenset({_READY_FD,_READY_NONCE,_CANDIDATE_MARKER,_CGROUP_PREPARED_FD,_CGROUP_RELEASE_FD})
 # This dev-only child is intentionally *not* passed live Postmaster secrets,
 # model/API credentials, identity assertions, SMTP access, or private paths.
 # Full original Core environment handoff requires the independently attested
@@ -93,6 +97,9 @@ class StagedCoreCandidateV10:
     kernel_no_network_launcher_verified: bool = False
     kernel_seccomp_mode: int = 0
     kernel_no_new_privileges: bool = False
+    kernel_cgroup_v2_membership_verified: bool = False
+    kernel_cgroup_v2_controller_limits_verified: bool = False
+    kernel_cgroup_descendant_termination_verified: bool = False
 
 
 def _open_verified_executable(candidate: CoreCandidateCommandV10) -> int:
@@ -297,6 +304,75 @@ def _attest_dev_no_network_kernel(
         raise CandidateLaunchDenied("cannot attest candidate kernel socket fence") from exc
 
 
+def _await_private_preexec_barrier(
+    process: subprocess.Popen, ready_read_fd: int, *, timeout: float,
+) -> None:
+    """Trusted C launcher blocks all target code until real cgroup placement."""
+    deadline=time.monotonic()+timeout
+    while True:
+        if process.poll() is not None:
+            raise CandidateLaunchDenied("kernel Core launcher exited before cgroup admission")
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise CandidateLaunchDenied("Core launcher did not reach pre-exec cgroup barrier")
+        try:
+            readable,_,_=select.select([ready_read_fd],[],[],min(remaining,0.2))
+            if not readable:
+                continue
+            payload=os.read(ready_read_fd,2)
+        except (OSError,ValueError) as exc:
+            raise CandidateLaunchDenied("private cgroup pre-exec pipe unavailable") from exc
+        if payload!=b"P":
+            raise CandidateLaunchDenied("kernel Core cgroup prepared proof invalid")
+        return
+
+
+def _attest_exact_cgroup_member(
+    admission:CoreLinuxCgroupV2Admission, directory:Path, pid:int,
+) -> None:
+    """Attest original host-created PID in real delegated cgroup v2 mount."""
+    if (
+        not isinstance(admission,CoreLinuxCgroupV2Admission)
+        or not isinstance(directory,Path)
+        or directory.parent!=admission.root
+        or not re.fullmatch(r"signed-[a-f0-9]{24}",directory.name)
+        or type(pid) is not int or pid<=1
+    ):
+        raise CandidateLaunchDenied("invalid host-provisioned Core cgroup identity")
+    try:
+        # This shared Runner verifier rejects fake temp directories:
+        # actual cgroup2 mount + nonroot delegation of cpu/memory/pids.
+        admission._verify_root()
+        members=(directory/"cgroup.procs").read_text().split()
+        if str(pid) not in members:
+            raise CandidateLaunchDenied("kernel Core cgroup did not contain exact PID")
+        events={}
+        for entry in (directory/"cgroup.events").read_text().splitlines():
+            fields=entry.split()
+            if len(fields)==2:
+                events[fields[0]]=fields[1]
+        if events.get("populated")!="1":
+            raise CandidateLaunchDenied("candidate cgroup is not kernel populated")
+        paths=(Path("/proc")/str(pid)/"cgroup").read_text().splitlines()
+        if not any(
+            row.startswith("0::")
+            and row[3:].rstrip("/").endswith("/"+directory.name)
+            for row in paths
+        ):
+            raise CandidateLaunchDenied("candidate /proc cgroup identity mismatch")
+        if not (
+            (directory/"memory.max").read_text().strip()
+                ==str(admission.budget.memory_max_bytes)
+            and (directory/"pids.max").read_text().strip()
+                ==str(admission.budget.pids_max)
+            and (directory/"cpu.max").read_text().strip()
+                ==f"{admission.budget.cpu_quota_us} {admission.budget.cpu_period_us}"
+        ):
+            raise CandidateLaunchDenied("Core cgroup resource bounds were changed")
+    except (OSError,ValueError,TypeError,SignedWasmPackageDenied) as exc:
+        raise CandidateLaunchDenied("Core cgroup kernel identity unverifiable") from exc
+
+
 class LocalCoreCandidateSupervisorV10:
     """Real side-by-side synthetic candidate spawn with rollback-by-stop only.
 
@@ -309,10 +385,13 @@ class LocalCoreCandidateSupervisorV10:
         private_synthetic_workdir: Path,
         explicit_development_opt_in: bool = False,
         no_network_launcher: CoreCandidateCommandV10 | None = None,
+        delegated_cgroup: CoreLinuxCgroupV2Admission | None = None,
     ) -> None:
         if (
             not isinstance(restart_gate,SystemSettingsRestartGateV10)
             or explicit_development_opt_in is not True
+            or (delegated_cgroup is not None
+                and not isinstance(delegated_cgroup,CoreLinuxCgroupV2Admission))
             or (
                 no_network_launcher is not None
                 and (
@@ -326,6 +405,7 @@ class LocalCoreCandidateSupervisorV10:
         self._gate=restart_gate
         self._workdir=_private_workdir(private_synthetic_workdir)
         self._no_network_launcher=no_network_launcher
+        self._delegated_cgroup=delegated_cgroup
 
     @contextmanager
     def stage_and_probe(
@@ -336,6 +416,7 @@ class LocalCoreCandidateSupervisorV10:
         ready_timeout_seconds: float=4.0,
         host_health: CoreCandidateHostHealthV10 | None = None,
         require_kernel_no_network: bool = False,
+        require_kernel_cgroup: bool = False,
     ) -> Iterator[StagedCoreCandidateV10]:
         if (
             authorized_by_host is not True
@@ -345,6 +426,11 @@ class LocalCoreCandidateSupervisorV10:
             or (host_health is not None
                 and not isinstance(host_health,CoreCandidateHostHealthV10))
             or type(require_kernel_no_network) is not bool
+            or type(require_kernel_cgroup) is not bool
+            or (require_kernel_cgroup and (
+                not require_kernel_no_network
+                or self._delegated_cgroup is None
+            ))
             or (
                 require_kernel_no_network
                 and self._no_network_launcher is None
@@ -355,6 +441,12 @@ class LocalCoreCandidateSupervisorV10:
         launcher_fd=None
         ready_read_fd=None
         ready_write_fd=None
+        prepared_read_fd=None
+        prepared_write_fd=None
+        release_read_fd=None
+        release_write_fd=None
+        cgroup_token=None
+        cgroup_directory=None
         process=None
         baseline_filters=None
         try:
@@ -372,6 +464,12 @@ class LocalCoreCandidateSupervisorV10:
                 baseline_filters=_host_proc_seccomp_filter_count()
                 launcher_fd=_open_verified_executable(self._no_network_launcher)
             ready_read_fd,ready_write_fd=os.pipe()
+            if require_kernel_cgroup:
+                # Separate one-byte C pre-exec barrier; the target program
+                # cannot run before independently delegated kernel placement.
+                prepared_read_fd,prepared_write_fd=os.pipe()
+                release_read_fd,release_write_fd=os.pipe()
+                cgroup_token=secrets.token_hex(12)
             nonce=secrets.token_hex(24)
             with self._gate.admit(
                 ticket,trusted_base_environment,authorized_by_host=True,
@@ -393,6 +491,9 @@ class LocalCoreCandidateSupervisorV10:
                 env[_READY_FD]=str(ready_write_fd)
                 env[_READY_NONCE]=nonce
                 env[_CANDIDATE_MARKER]="1"
+                if require_kernel_cgroup:
+                    env[_CGROUP_PREPARED_FD]=str(prepared_write_fd)
+                    env[_CGROUP_RELEASE_FD]=str(release_read_fd)
                 try:
                     actual_candidate_fd=f"/proc/self/fd/{executable_fd}"
                     exec_path=actual_candidate_fd
@@ -409,6 +510,8 @@ class LocalCoreCandidateSupervisorV10:
                             actual_candidate_fd,*candidate.argv,
                         ]
                         preserved_fds=(*preserved_fds,launcher_fd)
+                        if require_kernel_cgroup:
+                            preserved_fds=(*preserved_fds,prepared_write_fd,release_read_fd)
                     process=subprocess.Popen(
                         command,
                         executable=exec_path,
@@ -425,11 +528,39 @@ class LocalCoreCandidateSupervisorV10:
                 # nonce; original settings writes stay locked only until here.
             os.close(ready_write_fd)
             ready_write_fd=None
+            if require_kernel_cgroup:
+                os.close(prepared_write_fd)
+                prepared_write_fd=None
+                os.close(release_read_fd)
+                release_read_fd=None
+                _await_private_preexec_barrier(
+                    process,prepared_read_fd,timeout=float(ready_timeout_seconds),
+                )
+                # Only this trusted, SHA-pinned C bootstrap has run.
+                # All user/candidate Python code is still blocked.
+                try:
+                    cgroup_directory=self._delegated_cgroup.admit_before_wasm(
+                        child_pid=process.pid,token=cgroup_token,
+                    )
+                    _attest_exact_cgroup_member(
+                        self._delegated_cgroup,cgroup_directory,process.pid,
+                    )
+                except SignedWasmPackageDenied as exc:
+                    raise CandidateLaunchDenied(
+                        "original Core not admitted into real delegated cgroup"
+                    ) from exc
+                os.write(release_write_fd,b"G")
+                os.close(release_write_fd)
+                release_write_fd=None
             _await_private_ready(
                 process,ready_read_fd,nonce,timeout=float(ready_timeout_seconds),
             )
             if process.poll() is not None:
                 raise CandidateLaunchDenied("candidate did not remain alive")
+            if require_kernel_cgroup:
+                _attest_exact_cgroup_member(
+                    self._delegated_cgroup,cgroup_directory,process.pid,
+                )
             if require_kernel_no_network:
                 _attest_dev_no_network_kernel(
                     process.pid,host_pid=os.getpid(),
@@ -459,18 +590,55 @@ class LocalCoreCandidateSupervisorV10:
                 kernel_no_network_launcher_verified=require_kernel_no_network,
                 kernel_seccomp_mode=2 if require_kernel_no_network else 0,
                 kernel_no_new_privileges=require_kernel_no_network,
+                kernel_cgroup_v2_membership_verified=require_kernel_cgroup,
+                kernel_cgroup_v2_controller_limits_verified=require_kernel_cgroup,
+                # No teardown claim in a receipt emitted BEFORE scope exit.
+                kernel_cgroup_descendant_termination_verified=False,
             )
         finally:
-            # No promotion path: successful and failed candidates both stop.
-            # No v9 process, external group, volume or ingress is touched.
+            # Kernel cgroup.kill stops even a setsid() descendant escaping
+            # the original process group; never signal a foreign cgroup.
+            # Pending admission records stay tracked by the original gate
+            # for failed/partial placement as well as successful launch.
+            cleanup_error=None
             try:
+                if cgroup_directory is not None:
+                    try:
+                        self._delegated_cgroup.kill_by_host(cgroup_directory)
+                    except (SignedWasmPackageDenied,OSError) as exc:
+                        cleanup_error=CandidateLaunchDenied(
+                            "kernel cgroup descendant termination not proven"
+                        )
                 if process is not None:
-                    _stop_process_group(process)
+                    try:
+                        _stop_process_group(process)
+                    except (CandidateLaunchDenied,OSError) as exc:
+                        cleanup_error=CandidateLaunchDenied(
+                            "original candidate process group cleanup failed"
+                        )
+                if cgroup_token is not None:
+                    try:
+                        if not self._delegated_cgroup.abort_admission_by_host(
+                            token=cgroup_token,
+                        ):
+                            cleanup_error=CandidateLaunchDenied(
+                                "kernel cgroup still holds candidate descendants"
+                            )
+                    except (SignedWasmPackageDenied,OSError) as exc:
+                        cleanup_error=CandidateLaunchDenied(
+                            "kernel cgroup cleanup unavailable"
+                        )
             finally:
-                for fd in (ready_read_fd,ready_write_fd,executable_fd,launcher_fd):
+                for fd in (
+                    ready_read_fd,ready_write_fd,prepared_read_fd,
+                    prepared_write_fd,release_read_fd,release_write_fd,
+                    executable_fd,launcher_fd,
+                ):
                     if fd is not None:
                         with closing(os.fdopen(fd,"rb",closefd=True)):
                             pass
+            if cleanup_error is not None:
+                raise cleanup_error
 
 
 __all__=[

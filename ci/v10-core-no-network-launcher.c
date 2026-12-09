@@ -124,6 +124,18 @@ static int bounded_fd_path(const char *arg)
     return fd >= 3U ? (int)fd : -1;
 }
 
+static int bounded_integer_fd(const char *text)
+{
+    char *end = NULL;
+    long parsed = -1;
+    if (!text || !*text) return -1;
+    errno = 0;
+    parsed = strtol(text, &end, 10);
+    if (errno || !end || *end || parsed < 3 || parsed > 1048576)
+        return -1;
+    return (int)parsed;
+}
+
 int main(int argc, char **argv)
 {
     struct rlimit zero = {0, 0};
@@ -134,10 +146,12 @@ int main(int argc, char **argv)
     const char *dev = getenv("POSTMASTER_V10_SYNTHETIC_CANDIDATE_ONLY");
     const char *nonce = getenv("POSTMASTER_V10_CANDIDATE_READY_NONCE");
     const char *ready = getenv("POSTMASTER_V10_CANDIDATE_READY_FD");
+    const char *prepared = getenv("POSTMASTER_V10_CGROUP_PREPARED_FD");
+    const char *release = getenv("POSTMASTER_V10_CGROUP_RELEASE_FD");
     int target_fd = -1;
     int ready_fd = -1;
-    char *end = NULL;
-    long parsed = -1;
+    int prepared_fd = -1;
+    int release_fd = -1;
 
     if (argc < 2 || !argv[1] ||
         !dev || strcmp(dev, "1") != 0 ||
@@ -146,14 +160,25 @@ int main(int argc, char **argv)
     /* The parent is the only party allowed to provide the target FD. */
     target_fd = bounded_fd_path(argv[1]);
     if (target_fd < 0) return 111;
-    errno = 0;
-    parsed = strtol(ready, &end, 10);
-    if (errno || !end || *end || parsed < 3 || parsed > 1048576)
-        return 112;
-    ready_fd = (int)parsed;
+    ready_fd = bounded_integer_fd(ready);
+    if (ready_fd < 0) return 112;
+    if ((prepared != NULL) != (release != NULL)) return 120;
+    if (prepared != NULL) {
+        prepared_fd = bounded_integer_fd(prepared);
+        release_fd = bounded_integer_fd(release);
+        if (prepared_fd < 0 || release_fd < 0 ||
+            prepared_fd == release_fd ||
+            prepared_fd == ready_fd || release_fd == ready_fd ||
+            prepared_fd == target_fd || release_fd == target_fd)
+            return 121;
+    }
     if (ready_fd == target_fd) return 113;
     if (fcntl(target_fd, F_GETFD) < 0 || fcntl(ready_fd, F_GETFD) < 0)
         return 114;
+    if (prepared_fd >= 0 &&
+        (fcntl(prepared_fd, F_GETFD) < 0 ||
+         fcntl(release_fd, F_GETFD) < 0))
+        return 122;
     if (setrlimit(RLIMIT_CORE, &zero) != 0)
         return 115;
     if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
@@ -163,6 +188,28 @@ int main(int argc, char **argv)
     /* MUST be installed before the target program executes one syscall. */
     if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0)
         return 118;
+    /* OPTIONAL pre-exec cgroup admission barrier. The trusted kernel-
+     * pinned launcher is the ONLY executable code before the host moves
+     * the PID into its previously delegated cgroup v2 directory. No
+     * target Python opcode is allowed before receiving an EXACT GO byte.
+     * If the parent closes the pipe or placement fails, exit without
+     * running the target. This does not grant filesystem access. */
+    if (prepared_fd >= 0) {
+        const char prepared_byte = 'P';
+        char allow = 0;
+        ssize_t got = 0;
+        if (write(prepared_fd, &prepared_byte, 1) != 1)
+            return 123;
+        if (close(prepared_fd) != 0)
+            return 124;
+        do {
+            got = read(release_fd, &allow, 1);
+        } while (got < 0 && errno == EINTR);
+        if (got != 1 || allow != 'G')
+            return 125;
+        if (close(release_fd) != 0)
+            return 126;
+    }
     /* A synthetic candidate can exec itself, but every child process
      * inherits the installed socketless seccomp/NNP policy. */
     execv(argv[1], &argv[1]);
