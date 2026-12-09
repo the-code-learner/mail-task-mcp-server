@@ -44,6 +44,7 @@ class ImmutableOCISyntheticMigrationContract(unittest.TestCase):
         self.assertIn("len(local_classes)!=1",_MIGRATION)
         self.assertIn("total != sum(counts.values())",_MIGRATION)
         self.assertIn("result.testsRun!=total",_MIGRATION)
+        self.assertIn("or result.skipped",_MIGRATION)
         self.assertIn("failfast=True",_MIGRATION)
         self.assertNotIn("eval(",_MIGRATION)
         self.assertNotIn("subprocess.Popen(",_MIGRATION)
