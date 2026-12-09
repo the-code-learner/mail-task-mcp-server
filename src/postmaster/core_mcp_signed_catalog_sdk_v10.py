@@ -19,6 +19,7 @@ grant capabilities or authorize unreviewed WASM artifacts.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 from typing import Any,Callable
 
 from mcp.server import MCPServer
@@ -160,7 +161,180 @@ def attach_original_signed_wit_to_sdk_v10(
         mcp.add_tool(func,name=func.__name__)
 
 
+# The official MCP SDK can IGNORE unknown supplied function arguments when
+# decoding JSON-RPC tools/call. In a sensitive permission broker that must
+# NEVER silently accept an attempted actor/tenant/session override, even
+# though trusted Context.headers would prevent it from being authoritative.
+# This strict, bounded input guard sits directly BEFORE the SDK ASGI app.
+_MAX_SDK_JSON=65_536
+_MAX_FRAMES=64
+_SDK_CATALOG_ALLOWED={
+    "postmaster_tool_search":frozenset({
+        "query","category","plugin_id","limit","cursor",
+    }),
+    "postmaster_tool_describe":frozenset({"tool_id"}),
+    "postmaster_tool_invoke":frozenset({
+        "tool_id","arguments","expected_schema_digest",
+    }),
+}
+_SDK_CATALOG_REQUIRED={
+    "postmaster_tool_search":frozenset(),
+    "postmaster_tool_describe":frozenset({"tool_id"}),
+    "postmaster_tool_invoke":frozenset({
+        "tool_id","arguments","expected_schema_digest",
+    }),
+}
+
+
+def _unique_rpc_pairs(pairs:list[tuple[str,Any]])->dict[str,Any]:
+    value={}
+    for key,item in pairs:
+        if key in value:
+            raise CoreSignedMcpSDKDenied("duplicate external MCP JSON key")
+        value[key]=item
+    return value
+
+
+def _check_exact_original_catalog_rpc(body:bytes)->None:
+    """Only ORIGINAL three plugin SDK host tools get strict argument schema.
+
+    No raw JWT, arbitrary untrusted principal or plugin data is copied into
+    validation errors. The downstream official SDK still performs its own
+    JSON-RPC and Pydantic type checks on all accepted requests.
+    """
+    if not body or len(body)>_MAX_SDK_JSON:
+        raise CoreSignedMcpSDKDenied("invalid bounded original SDK JSON")
+    try:
+        rpc=json.loads(
+            body.decode("utf-8"),
+            object_pairs_hook=_unique_rpc_pairs,
+            parse_constant=lambda value:(_ for _ in ()).throw(
+                CoreSignedMcpSDKDenied("nonfinite original MCP JSON rejected")
+            ),
+        )
+    except (UnicodeError,TypeError,ValueError,RecursionError) as exc:
+        raise CoreSignedMcpSDKDenied(
+            "malformed or duplicate original MCP JSON"
+        ) from exc
+    if type(rpc) is not dict:
+        raise CoreSignedMcpSDKDenied("original MCP JSON must be a single object")
+    if rpc.get("method")!="tools/call":
+        return
+    params=rpc.get("params")
+    if type(params) is not dict:
+        raise CoreSignedMcpSDKDenied("original MCP call params missing")
+    tool=params.get("name")
+    if type(tool) is not str:
+        raise CoreSignedMcpSDKDenied("original MCP tool name unavailable")
+    if tool not in _SDK_CATALOG_ALLOWED:
+        return
+    if set(params)!={"name","arguments"}:
+        raise CoreSignedMcpSDKDenied(
+            "only exact signed catalog tool name and arguments are allowed"
+        )
+    args=params["arguments"]
+    if (
+        type(args) is not dict
+        or set(args)-_SDK_CATALOG_ALLOWED[tool]
+        or not _SDK_CATALOG_REQUIRED[tool].issubset(args)
+    ):
+        raise CoreSignedMcpSDKDenied(
+            "unknown/missing original signed catalog arguments; caller/tenant fields forbidden"
+        )
+
+
+class CoreSignedCatalogSDKArgsGuard:
+    """Bounded external ASGI envelope before official SDK tool decoding.
+
+    The original CoreV10ASGIAssembly performs HTTPS Host, Access JWT and
+    original native request provenance checks before invoking this wrapper.
+    The extra guard is ONLY installed when reviewed WIT tools are explicitly
+    attached; default FileStore/Core readiness remains unchanged.
+    """
+
+    def __init__(
+        self,app:Callable,*,
+        explicit_development_opt_in:bool=False,
+    )->None:
+        if not callable(app) or explicit_development_opt_in is not True:
+            raise CoreSignedMcpSDKDenied(
+                "explicit original signed catalog SDK ASGI wrapper required"
+            )
+        self._app=app
+
+    async def __call__(self,scope,receive,send):
+        if (
+            scope.get("type")!="http"
+            or scope.get("method")!="POST"
+            or scope.get("path") not in {"/mcp","/mcp/"}
+        ):
+            await self._app(scope,receive,send)
+            return
+        chunks=[]
+        total=0
+        try:
+            for index in range(_MAX_FRAMES):
+                msg=await receive()
+                if not isinstance(msg,dict) or msg.get("type")!="http.request":
+                    raise CoreSignedMcpSDKDenied(
+                        "partial or disconnected SDK tool input refused"
+                    )
+                frame=msg.get("body",b"")
+                if type(frame) is not bytes:
+                    raise CoreSignedMcpSDKDenied("invalid SDK request body frame")
+                total+=len(frame)
+                if total>_MAX_SDK_JSON:
+                    raise CoreSignedMcpSDKDenied("oversized original SDK tool RPC")
+                chunks.append(frame)
+                if msg.get("more_body",False) is False:
+                    break
+            else:
+                raise CoreSignedMcpSDKDenied("excessive fragmented MCP tool frames")
+            body=b"".join(chunks)
+            # Mismatched or duplicated Content-Length is rejected before
+            # SDK parsing to prevent a proxy/ASGI framing ambiguity.
+            sizes=[
+                value for key,value in scope.get("headers",())
+                if type(key) is bytes and key.lower()==b"content-length"
+            ]
+            if len(sizes)>1 or (sizes and (
+                type(sizes[0]) is not bytes
+                or not sizes[0].isascii() or not sizes[0].isdecimal()
+                or str(total).encode("ascii")!=sizes[0]
+            )):
+                raise CoreSignedMcpSDKDenied("noncanonical MCP HTTP request length")
+            _check_exact_original_catalog_rpc(body)
+        except (CoreSignedMcpSDKDenied,ValueError,TypeError):
+            data=b"Forbidden"
+            await send({
+                "type":"http.response.start","status":403,
+                "headers":[
+                    (b"content-type",b"text/plain; charset=utf-8"),
+                    (b"content-length",b"9"),
+                    (b"cache-control",b"no-store"),
+                    (b"x-content-type-options",b"nosniff"),
+                ],
+            })
+            await send({
+                "type":"http.response.body","body":data,"more_body":False,
+            })
+            return
+        delivered=False
+
+        async def original_sdk_receive():
+            nonlocal delivered
+            if not delivered:
+                delivered=True
+                return {
+                    "type":"http.request","body":body,"more_body":False,
+                }
+            return await receive()
+
+        await self._app(scope,original_sdk_receive,send)
+
+
 __all__=[
     "CoreSignedMcpSDKDenied","SDK_SIGNED_CATALOG_TOOLS",
     "attach_original_signed_wit_to_sdk_v10",
+    "CoreSignedCatalogSDKArgsGuard",
 ]
