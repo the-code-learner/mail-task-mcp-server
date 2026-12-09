@@ -99,6 +99,19 @@ class RealGitSourceAndRealRunnerActualOCITests(unittest.TestCase):
         self.assertEqual(result["original_core_python_files"],
                          self.artifact["core_source_count"])
         self.assertTrue(result["actual_first_party_source_content_verified"])
+        self.assertTrue(result["reviewed_rust_cargo_source_lock_in_oci"])
+        self.assertTrue(result["reviewed_python_wheel_source_lock_in_oci"])
+        self.assertEqual(result["original_rust_locked_package_count"],128)
+        self.assertEqual(result["original_python_locked_wheel_count"],66)
+        self.assertFalse(result["registry_wheels_packaged_and_verified"])
+        self.assertEqual(
+            result["original_rust_cargo_lock_sha256"],
+            self.sha((self.repo/"plugin-runner/Cargo.lock").read_bytes()),
+        )
+        self.assertEqual(
+            result["original_python_wheel_lock_sha256"],
+            self.sha((self.repo/"ci/v10-python-linux-cp312.lock").read_bytes()),
+        )
         self.assertTrue(result["dev_signer_ed25519_verified"])
         self.assertFalse(result["independent_original_v9_backup_identity_verified"])
         self.assertEqual(
