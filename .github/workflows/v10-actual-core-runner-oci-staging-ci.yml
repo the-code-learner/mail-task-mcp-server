@@ -9,6 +9,10 @@ on:
       - 'src/postmaster/**'
       - 'plugin-runner/**'
       - 'ci/v10-core-no-network-launcher.c'
+      - 'ci/v10-python-linux-cp312.lock'
+      - 'requirements.txt'
+      - 'scripts/v10_frozen_rust_dependency_preflight.py'
+      - 'scripts/v10_python_wheel_lock_preflight.py'
       - 'docs/v10-actual-core-runner-oci-content-staging.md'
       - '.github/workflows/v10-actual-core-runner-oci-staging-ci.yml'
   workflow_dispatch:
@@ -22,7 +26,7 @@ concurrency:
 
 jobs:
   original-git-source-and-native-elf-unit:
-    name: 38 real Git snapshots + compiled native ELF + signed OCI content tamper regressions
+    name: 43 real Git snapshots + compiled native ELF + both real dependency lock OCI tamper regressions
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -34,14 +38,14 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install original crypto witness dependency, no runtime application
-        run: python -m pip install 'cryptography>=45,<51'
+        run: python -m pip install 'cryptography>=45,<51' 'packaging>=24,<27'
       - name: Static source constraints and python compile
         run: |
           python -m py_compile scripts/v10_actual_core_runner_dev_oci.py tests/test_v10_actual_core_runner_dev_oci.py tests/test_v10_actual_core_runner_dev_oci_real_repo.py
           python - <<'PY'
           from pathlib import Path
           src=Path('scripts/v10_actual_core_runner_dev_oci.py').read_text()
-          for item in ('git','ls-tree','cat-file','ELF','Ed25519PublicKey','_actual_layer_files','_ATTEST_DOMAIN','FIRST-PARTY-SPDX.json','SOURCE-INVENTORY.json','third_party_dependencies_locked','container_base_image_verified','oci_image_can_execute'):
+          for item in ('git','ls-tree','cat-file','ELF','Ed25519PublicKey','_actual_layer_files','_ATTEST_DOMAIN','FIRST-PARTY-SPDX.json','SOURCE-INVENTORY.json','third_party_dependencies_locked','container_base_image_verified','oci_image_can_execute','Cargo.lock','v10-python-linux-cp312.lock','_review_independent_dependency_lock_sources','audit_rust_runner_lock_contents','audit_python_lock_contents'):
               assert item in src,item
           for item in ('docker push','docker build','gh release create','Portainer','smtplib.SMTP','subprocess.Popen(','urllib.request.urlopen('):
               # The source contains harmless textual Portainer/v9 examples in
@@ -50,7 +54,7 @@ jobs:
               assert item not in src,item
           assert '_TEST_ENTRYPOINT=["/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"]' in src
           PY
-      - name: Original disposable Git and real C ELF OCI deterministic layer/SBOM, Ed25519 provenance and 38 tamper tests
+      - name: Original disposable Git and real C ELF OCI with 43 dual Rust/Python lock/Ed25519 tamper tests
         run: python -m unittest discover -s tests -p 'test_v10_actual_core_runner_dev_oci.py' -v
 
   actual-python-core-and-rust-runner-payload:
@@ -74,9 +78,9 @@ jobs:
         with:
           workspaces: plugin-runner
       - name: Install crypto attestation verify only
-        run: python -m pip install 'cryptography>=45,<51'
+        run: python -m pip install 'cryptography>=45,<51' 'packaging>=24,<27'
       - name: Compile real Rust Wasmtime Component Model external Runner
-        run: cargo build --manifest-path plugin-runner/Cargo.toml
+        run: cargo build --manifest-path plugin-runner/Cargo.toml --locked
       - name: Preserve actual original Wasmtime debug binary and build a bounded deploy-INERT stripped candidate
         run: |
           test -x plugin-runner/target/debug/postmaster-plugin-runner
