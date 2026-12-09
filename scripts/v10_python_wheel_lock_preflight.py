@@ -166,7 +166,7 @@ def _file_bytes(path:Path,max_bytes:int)->bytes:
         raise V10PythonWheelDenied("original wheel or manifest source unavailable") from exc
 
 
-def _metadata(wheel_bytes:bytes,filename:str)->tuple[str,str,list[Requirement]]:
+def _metadata(wheel_bytes:bytes,filename:str)->tuple[str,str,list[Requirement],set[str]]:
     """Read strictly bounded wheel metadata, not imported arbitrary code."""
     try:
         name,version,build,tags=parse_wheel_filename(filename)
@@ -204,12 +204,22 @@ def _metadata(wheel_bytes:bytes,filename:str)->tuple[str,str,list[Requirement]]:
             or Version(meta.get("Version",""))!=version
         ):
             raise V10PythonWheelDenied("wheel filename does not match signed metadata")
+        provides=set()
+        for value in meta.get_all("Provides-Extra",[]):
+            normalized=canonicalize_name(value)
+            if (
+                len(value)>80 or
+                normalized in provides or
+                not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*",normalized)
+            ):
+                raise V10PythonWheelDenied("ambiguous public Python package extra")
+            provides.add(normalized)
         edges=[]
         for value in meta.get_all("Requires-Dist",[]):
             if len(value)>_MAX_DEPENDENCY_LENGTH:
                 raise V10PythonWheelDenied("unbounded transitive Python dependency")
             edges.append(Requirement(value))
-        return name,str(version),edges
+        return name,str(version),edges,provides
     except (zipfile.BadZipFile,ValueError,TypeError,KeyError,RuntimeError) as exc:
         raise V10PythonWheelDenied("corrupt or unreviewed binary wheel metadata") from exc
 
@@ -236,6 +246,7 @@ def _resolve_wheelhouse(
         raise V10PythonWheelDenied("incomplete or unbounded wheelhouse")
     records={}
     edges={}
+    provides={}
     for path in entries:
         if (
             not path.name.endswith(".whl")
@@ -244,36 +255,58 @@ def _resolve_wheelhouse(
         ):
             raise V10PythonWheelDenied("unapproved nonwheel artifact in wheelhouse")
         raw=_file_bytes(path,_MAX_WHEEL_BYTES)
-        name,version,dependencies=_metadata(raw,path.name)
+        name,version,dependencies,advertised_extras=_metadata(raw,path.name)
         if name in records:
             # One selected binary per name: no ambiguous architecture
             # or platform wheel alternative may silently be installed.
             raise V10PythonWheelDenied("duplicate/ambiguous wheel distribution")
         records[name]=(version,_digest(raw))
         edges[name]=dependencies
+        provides[name]=advertised_extras
     for name,obj in direct.items():
         if name not in records or Version(records[name][0]) not in obj.specifier:
             raise V10PythonWheelDenied("downloaded wheel violates original direct requirement")
-    for parent,deps in edges.items():
-        for dep in deps:
-            # Evaluate default runtime only, no unrequested optional extras.
-            if dep.marker and not dep.marker.evaluate({"extra":""}):
+    # A dependency like mcp -> pyjwt[crypto] means we must inspect
+    # BOTH pyjwt's default Requirements-Dist and every requirement
+    # activated by Provides-Extra: crypto. Default checks for all
+    # downloaded distributions also reject stray unresolved wheels.
+    # This fixed-point closure is bounded by the wheel/extras count
+    # and NEVER executes any package code or imports guest plugins.
+    todo=[(name,"") for name in records]
+    visited=set()
+    while todo:
+        parent,active_extra=todo.pop()
+        if (parent,active_extra) in visited:
+            continue
+        visited.add((parent,active_extra))
+        if len(visited)>_MAX_WHEELS*40:
+            raise V10PythonWheelDenied("unbounded optional Python dependency graph")
+        if active_extra and active_extra not in provides[parent]:
+            raise V10PythonWheelDenied(
+                "undeclared required Python extra "+parent
+            )
+        for dep in edges[parent]:
+            if dep.marker and not dep.marker.evaluate({"extra":active_extra}):
                 continue
             name=canonicalize_name(dep.name)
             if (
                 dep.url is not None
-                or dep.extras
                 or name not in records
                 or Version(records[name][0]) not in dep.specifier
             ):
-                # Only canonical PUBLIC dependency identifiers are
-                # surfaced: no source paths, metadata bytes, credentials.
                 raise V10PythonWheelDenied(
                     "unresolved required Python wheel "+
                     parent+"->"+name+
-                    " (present="+str(name in records)+
-                    ", requested_extras="+str(bool(dep.extras))+")"
+                    " (present="+str(name in records)+")"
                 )
+            for extra in dep.extras:
+                opt=canonicalize_name(extra)
+                if opt not in provides[name]:
+                    raise V10PythonWheelDenied(
+                        "required Python wheel does not advertise requested extra "+
+                        name
+                    )
+                todo.append((name,opt))
     return records,edges
 
 
