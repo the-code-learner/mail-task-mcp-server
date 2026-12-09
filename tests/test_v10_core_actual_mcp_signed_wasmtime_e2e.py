@@ -270,6 +270,8 @@ class OriginalMCPJWTToRealSignedWasmtimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_mcp_signed_guest_denied_after_actual_browser_owner_acl_revocation(self):
         grants=self.user_approve_five_independent_browser_rights()
         initial=self.content(await self.invoke())
+        self.assertFalse(initial.get("isError",False),initial)
+        self.assertIn("structuredContent",initial,initial)
         self.assertEqual(initial["structuredContent"]["score"],2297)
         count=len([event for event in FakeConnection.events if event[0]=="send"])
         self.assertEqual(count,1)
@@ -318,6 +320,8 @@ class OriginalMCPJWTToRealSignedWasmtimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_mcp_admin_jwt_logout_cannot_resurrect_signed_wit_cached_catalog(self):
         self.user_approve_five_independent_browser_rights()
         initial=self.content(await self.invoke())
+        self.assertFalse(initial.get("isError",False),initial)
+        self.assertIn("structuredContent",initial,initial)
         self.assertEqual(initial["structuredContent"]["score"],2297)
         self.base.authority.revoke_session_by_host(
             self.original.admin_identity.host_session_id,
