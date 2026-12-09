@@ -1,6 +1,6 @@
 """Static CI security admission for original JWT/owner Core MCP progressive catalog.
 
-The 10 original real MCP SDK tests must ALSO run in the locked Python OCI
+The 12 original real MCP SDK tests must ALSO run in the locked Python OCI
 and keep the genuine signed Wasmtime 125-case separate CI gate.
 """
 from __future__ import annotations
@@ -74,17 +74,17 @@ class OriginalSignedCatalogSDKGuard(unittest.TestCase):
                       "SMTP(","IMAP4(","socket.create_connection("):
             self.assertNotIn(value,_BRIDGE)
 
-    def test_real_sdk_source_fixture_has_ten_independent_actual_http_cases(self):
+    def test_real_sdk_source_fixture_has_twelve_independent_actual_http_cases(self):
         source=(_ROOT/"tests/test_v10_core_signed_catalog_real_sdk.py").read_text()
-        self.assertEqual(source.count("    def test_"),10)
+        self.assertEqual(source.count("    def test_"),12)
         self.assertIn("RealSDKCoreFileASGIAssemblyTests",source)
         self.assertIn("self.base.run_http",source)
         self.assertIn("self.base.rpc(",source)
         self.assertIn("revoke_session_by_host(",source)
 
-    def test_oci_probe_enforces_ten_test_cases_zero_skips_and_nonroot(self):
+    def test_oci_probe_enforces_twelve_test_cases_zero_skips_and_nonroot(self):
         for required in (
-            "_EXPECTED_CASES=10",
+            "_EXPECTED_CASES=12",
             "result.testsRun!=_EXPECTED_CASES",
             "result.skipped or result.expectedFailures",
             "not result.wasSuccessful()",
