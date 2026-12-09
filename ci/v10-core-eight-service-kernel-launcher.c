@@ -6,7 +6,7 @@
  * it is fully socketless and suitable for socket-free guests, but cannot run
  * Python asyncio, which needs AF_UNIX socketpair for local event-loop wakeup.
  *
- * This independent CI-only profile allows AF_UNIX socket/socketpair ONLY.
+ * This independent CI-only profile allows AF_UNIX SOCK_STREAM socket/socketpair ONLY.
  * It DENIES connect/bind/listen/accept/sendmsg/recvmsg, IP sockets, and
  * hostile introspection syscalls before exec of the exact host-opened Python
  * ELF. sendto/recvfrom are retained solely for local socketpair self-pipes:
@@ -57,10 +57,18 @@
 
 /* Check the socket family as a *kernel syscall argument*, never via a
  * userland Python string. A new IPv4/IPv6 socket cannot be created. */
-#define CHECK_UNIX_SOCKET(nr) \
-    BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, (nr), 0, 4), \
+#ifndef SOCK_TYPE_MASK
+#define SOCK_TYPE_MASK 0x0f
+#endif
+
+#define CHECK_UNIX_SOCKET(syscall_number) \
+    BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, (syscall_number), 0, 8), \
     BPF_STMT(BPF_LD|BPF_W|BPF_ABS, offsetof(struct seccomp_data,args[0])), \
     BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, AF_UNIX, 1, 0), \
+    BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ERRNO|(EPERM & SECCOMP_RET_DATA)), \
+    BPF_STMT(BPF_LD|BPF_W|BPF_ABS, offsetof(struct seccomp_data,args[1])), \
+    BPF_STMT(BPF_ALU|BPF_AND|BPF_K, SOCK_TYPE_MASK), \
+    BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, SOCK_STREAM, 1, 0), \
     BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ERRNO|(EPERM & SECCOMP_RET_DATA)), \
     BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ALLOW), \
     BPF_STMT(BPF_LD|BPF_W|BPF_ABS, offsetof(struct seccomp_data,nr))
