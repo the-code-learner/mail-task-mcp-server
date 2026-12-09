@@ -120,6 +120,11 @@ def audit_strict_original_db_secret_inventory_v10(
             )
         approved_db={("data",name) for name in _FIXED_DB_FILES}
         approved_keys=set()
+        _,_,blobs_root=_resolve(
+            key="FILE_STORE_ROOT",old=old_environment,
+            new=candidate_environment,backup=backup,stage=stage,
+        )
+        stored_blob_prefix=blobs_root.rstrip("/")+"/blobs/"
         for key in _DB_KEYS:
             _,_,relative=_resolve(
                 key=key,old=old_environment,new=candidate_environment,
@@ -175,6 +180,26 @@ def audit_strict_original_db_secret_inventory_v10(
             original_file_count+=1
             if kind=="sqlite":
                 all_db.add(identity)
+            elif (
+                kind=="file"
+                and not (scope=="data" and relative.startswith(stored_blob_prefix))
+            ):
+                # A plugin may store a REAL SQLite database under .cache,
+                # .dat, .bin etc. The V3 inventory classifies SQLite by
+                # suffix only. Inspect exactly 16 source bytes to avoid
+                # silently treating a disguised live database as an
+                # inert opaque file. User-uploaded stored-file blobs are
+                # already fully SHA/size checked by the FileStore proof
+                # and must NOT be confused with an active plugin DB.
+                try:
+                    path=backup/scope/relative
+                    with path.open("rb") as source_file:
+                        if source_file.read(16)==b"SQLite format 3\x00":
+                            all_db.add(identity)
+                except OSError as exc:
+                    raise V10OriginalInventoryDenied(
+                        "original persistent state header could not be inspected"
+                    ) from exc
             if (
                 kind in ("file","sqlite","symlink")
                 and _is_secret_like(relative)
