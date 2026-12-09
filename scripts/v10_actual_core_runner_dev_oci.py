@@ -10,10 +10,13 @@ images, uses Docker, reads /data or copies host secrets. No SMTP or plugins run.
 
 The optional developer verifier checks exact OCI tar bytes against the
 independently selected Git commit and actual binaries and separately pinned
-Ed25519 host signature. Because Cargo.lock and base/dependency lock material
-are missing, full third-party closure and production readiness MUST remain
-false even when all first-party checks pass. No production trust decision
-may consume this test-only bundle without a new full-image review.
+Ed25519 host signature. Original real Cargo.lock (128 crates) and the
+Python cp312/linux x86_64 SHA256 lock (66 wheels) are now included and
+source-semantically audited. Their THIRD-PARTY PACKAGED WHEELS, immutable
+base image, verified compiler toolchain and production container runtime
+are deliberately absent, so full image reproducibility and production
+readiness MUST remain false. No production trust decision may consume this
+test-only bundle without a new full-image review.
 """
 from __future__ import annotations
 
@@ -32,6 +35,12 @@ from typing import Mapping
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from v10_frozen_rust_dependency_preflight import (
+    V10FrozenCargoDenied,audit_rust_runner_lock_contents,
+)
+from v10_python_wheel_lock_preflight import (
+    V10PythonWheelDenied,audit_python_lock_contents,
+)
 
 _SHA=re.compile(r"[0-9a-f]{64}\Z")
 _COMMIT=re.compile(r"[0-9a-f]{40}\Z")
@@ -46,6 +55,9 @@ _RUNNER_NAME=_PREFIX+"bin/postmaster-plugin-runner"
 _LAUNCHER_NAME=_PREFIX+"bin/postmaster-v10-linux-fence"
 _CORE_PREFIX=_PREFIX+"src/postmaster/"
 _CARGO_NAME=_PREFIX+"build/Cargo.toml"
+_CARGO_LOCK_NAME=_PREFIX+"build/Cargo.lock"
+_PYTHON_REQ_NAME=_PREFIX+"build/requirements.txt"
+_PYTHON_LOCK_NAME=_PREFIX+"build/v10-python-linux-cp312.lock"
 _NATIVE_NAME=_PREFIX+"build/v10-core-no-network-launcher.c"
 _INVENTORY_NAME=_PREFIX+"SOURCE-INVENTORY.json"
 _SBOM_NAME=_PREFIX+"FIRST-PARTY-SPDX.json"
@@ -57,6 +69,9 @@ _KIND="postmaster.v10.preproduction.actual-first-party-sources.v1"
 _TEST_ENTRYPOINT=["/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"]
 _SOURCE_PATHS={
     "plugin-runner/Cargo.toml":_CARGO_NAME,
+    "plugin-runner/Cargo.lock":_CARGO_LOCK_NAME,
+    "requirements.txt":_PYTHON_REQ_NAME,
+    "ci/v10-python-linux-cp312.lock":_PYTHON_LOCK_NAME,
     "ci/v10-core-no-network-launcher.c":_NATIVE_NAME,
 }
 _MIN_CORE={
@@ -115,6 +130,8 @@ def _source(repo:Path,commit:str)->dict[str,bytes]:
         raise V10ActualOCIDenied("current repository HEAD contradicts pinned source")
     tree=_git(repo,"ls-tree","-r","-z",commit,"--",
               "src/postmaster","plugin-runner/Cargo.toml",
+              "plugin-runner/Cargo.lock","requirements.txt",
+              "ci/v10-python-linux-cp312.lock",
               "ci/v10-core-no-network-launcher.c")
     entries={}
     for item in tree.split(b"\x00"):
@@ -166,6 +183,52 @@ def _source(repo:Path,commit:str)->dict[str,bytes]:
     ):
         raise V10ActualOCIDenied("incomplete real v10 Core/Runner source tree")
     return entries
+
+
+def _review_independent_dependency_lock_sources(
+    originals: Mapping[str,tuple[str,bytes]],
+) -> dict:
+    """Enforce real original Git Rust+Python manifest/lock semantic closure.
+
+    The genuine registry wheels have been checked in PR #325's separate
+    CI. Here only the byte-identical Git source lock manifests enter OCI;
+    we must NEVER claim an OCI containing dependency wheels or a fully
+    auditable toolchain without an independent image-stage build.
+    """
+    required=(
+        "plugin-runner/Cargo.toml","plugin-runner/Cargo.lock",
+        "requirements.txt","ci/v10-python-linux-cp312.lock",
+    )
+    if any(key not in originals for key in required):
+        raise V10ActualOCIDenied("original source dependency closure missing")
+    try:
+        rust=audit_rust_runner_lock_contents(
+            cargo_manifest_bytes=originals["plugin-runner/Cargo.toml"][1],
+            cargo_lock_bytes=originals["plugin-runner/Cargo.lock"][1],
+        )
+        python=audit_python_lock_contents(
+            original_requirements_bytes=originals["requirements.txt"][1],
+            lock_bytes=originals["ci/v10-python-linux-cp312.lock"][1],
+        )
+    except (V10PythonWheelDenied,V10FrozenCargoDenied) as exc:
+        raise V10ActualOCIDenied(
+            "original Python/Rust dependency source lock not reviewed"
+        ) from exc
+    if (
+        rust["cargo_package_count"]<64
+        or python["locked_count"]<17
+        or python["direct_count"]!=17
+    ):
+        raise V10ActualOCIDenied("missing complete Python/Rust original lock")
+    return {
+        "original_rust_cargo_lock_sha256":rust["cargo_lock_sha256"],
+        "original_python_wheel_lock_sha256":python["lock_sha256"],
+        "original_rust_locked_package_count":rust["cargo_package_count"],
+        "original_python_locked_wheel_count":python["locked_count"],
+        "reviewed_rust_cargo_source_lock_in_oci":True,
+        "reviewed_python_wheel_source_lock_in_oci":True,
+        "registry_wheels_packaged_and_verified":False,
+    }
 
 
 def _binary(path:Path)->bytes:
@@ -314,6 +377,7 @@ def package_actual_core_runner_dev_oci(
     ):
         raise V10ActualOCIDenied("explicit isolated nonexistent development output required")
     originals=_source(repo,source_commit)
+    reviewed_locks=_review_independent_dependency_lock_sources(originals)
     assets={
         dest:data for _,(dest,data) in originals.items()
     }
@@ -379,6 +443,7 @@ def package_actual_core_runner_dev_oci(
             "runner_sha256":_digest(assets[_RUNNER_NAME]),
             "launcher_sha256":_digest(assets[_LAUNCHER_NAME]),
             "first_party_spdx_sha256":_digest(sbom),
+            **reviewed_locks,
             "third_party_dependencies_locked":False,
             "container_base_image_verified":False,
             "oci_image_can_execute":False,
@@ -597,6 +662,7 @@ def audit_actual_core_runner_dev_oci(
         raise V10ActualOCIDenied("OCI first-party scratch entrypoint/config not inert")
     packaged=_actual_layer_files(tar)
     originals=_source(repo,independent_source_commit)
+    reviewed_locks=_review_independent_dependency_lock_sources(originals)
     expected={
         dest:data for _,(dest,data) in originals.items()
     }
@@ -625,6 +691,7 @@ def audit_actual_core_runner_dev_oci(
         "original_actual_runner_sha256":signed["runner_sha256"],
         "original_actual_launcher_sha256":signed["launcher_sha256"],
         "spdx_first_party_file_count":len(expected),
+        **reviewed_locks,
         "actual_first_party_source_content_verified":True,
         "dev_signer_ed25519_verified":True,
         "independent_original_v9_backup_identity_verified":
