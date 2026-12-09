@@ -34,6 +34,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=wheel_install /opt/venv /opt/venv
 COPY --chown=65532:65532 src/postmaster/ /opt/postmaster/src/postmaster/
 COPY --chown=65532:65532 tests/ /opt/postmaster/tests/
+# Required by ORIGINAL Rust seccomp ordering test; first-party source only.
+COPY --chown=65532:65532 plugin-runner/src/main.rs /opt/postmaster/plugin-runner/src/main.rs
 # Only isolated offline preflight scripts are staged; no v9 startup or updater.
 COPY --chown=65532:65532 scripts/ /opt/postmaster/scripts/
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-plugin-runner /opt/postmaster/bin/postmaster-plugin-runner
