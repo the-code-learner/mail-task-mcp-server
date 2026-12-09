@@ -155,11 +155,12 @@ def create_disposable_fresh_tracking_key_v10(
                    |getattr(os,"O_NOFOLLOW",0)
                    |getattr(os,"O_CLOEXEC",0),0o600)
         try:
-            with os.fdopen(fd,"wb",closefd=True) as sink:
+            sink=os.fdopen(fd,"wb",closefd=True)
+            fd=-1  # ownership transferred; context manager closes fd
+            with sink:
                 sink.write(raw)
                 sink.flush()
                 os.fsync(sink.fileno())
-            fd=-1
             record=path.stat()
             if (
                 not stat.S_ISREG(record.st_mode) or record.st_nlink!=1
