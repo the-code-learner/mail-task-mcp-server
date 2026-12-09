@@ -133,8 +133,16 @@ class OriginalScheduledSMTPReplayAdmission(unittest.TestCase):
             'PERSIST actual original synthetic v9 encrypted accounts',
         ):
             self.assertIn(needle,_CI)
-        for dangerous in ("docker push ","smtplib.SMTP(", "imaplib.IMAP4(", "client.send_email(", "ScheduledEmailService("):
+        # Documents and source comments MUST describe original SMTP,
+        # without those references being misdiagnosed as executable sends.
+        # Check actual code lines, not narrative references to old APIs.
+        for dangerous in ("docker push ","smtplib.SMTP(", "imaplib.IMAP4("):
             self.assertNotIn(dangerous,_REPLAY)
+        for line in _REPLAY.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            self.assertNotIn("client.send_email(",line)
+            self.assertNotIn("ScheduledEmailService(",line)
 
 
 if __name__=="__main__":
