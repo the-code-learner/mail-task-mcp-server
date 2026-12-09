@@ -703,8 +703,10 @@ class LocalCoreCandidateSupervisorV10:
                     executable_fd,launcher_fd,landlock_root_fd,
                 ):
                     if fd is not None:
-                        with closing(os.fdopen(fd,"rb",closefd=True)):
-                            pass
+                        # Linux O_PATH directory FDs cannot be wrapped in
+                        # fdopen('rb'): read(2) is unavailable. close(2)
+                        # works on all original opaque/pinned descriptors.
+                        os.close(fd)
             if cleanup_error is not None:
                 raise cleanup_error
 
