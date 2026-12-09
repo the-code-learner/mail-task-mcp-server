@@ -27,16 +27,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_INDEX=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONPATH=/opt/postmaster/src:/opt/postmaster/tests \
+    PYTHONPATH=/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
     POSTMASTER_V10_RUNNER_BIN=/opt/postmaster/bin/postmaster-plugin-runner \
     HOME=/tmp \
     PATH=/opt/venv/bin:/usr/local/bin:/usr/bin:/bin
 COPY --from=wheel_install /opt/venv /opt/venv
 COPY --chown=65532:65532 src/postmaster/ /opt/postmaster/src/postmaster/
 COPY --chown=65532:65532 tests/ /opt/postmaster/tests/
+# Only isolated offline preflight scripts are staged; no v9 startup or updater.
+COPY --chown=65532:65532 scripts/ /opt/postmaster/scripts/
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-plugin-runner /opt/postmaster/bin/postmaster-plugin-runner
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-v10-linux-fence /opt/postmaster/bin/postmaster-v10-linux-fence
 COPY --chown=65532:65532 ci/v10_container_boot_probe.py /opt/postmaster/ci/v10_container_boot_probe.py
+COPY --chown=65532:65532 ci/v10_container_migration_probe.py /opt/postmaster/ci/v10_container_migration_probe.py
 COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock
 COPY --chown=65532:65532 SOURCE_COMMIT /opt/postmaster/ci/SOURCE_COMMIT
 

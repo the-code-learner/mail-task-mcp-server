@@ -6,7 +6,9 @@ all start modes except explicit offline CI, verifies the exact locked Python
 environment, starts the original v10 FileStore/Access/MCP ASGI lifespan
 in-process, and invokes the actually compiled Rust/Wasmtime Runner through
 the authenticated local Unix IPC fixture. No HTTP listener, SMTP/IMAP, host
-accounts, user-v9 files, migrations, Portainer or production readiness.
+accounts, real user-v9 migrations, Portainer or production readiness.
+The separately opt-in synthetic migration mode exercises original store
+fixtures in a disposable private container, never any user installation.
 """
 from __future__ import annotations
 
@@ -47,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:]==["--ci-synthetic-smoke"],"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -102,6 +104,22 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-synthetic-migration"]:
+        from v10_container_migration_probe import run_synthetic_original_v9_migration_rehearsal
+        result=run_synthetic_original_v9_migration_rehearsal()
+        _require(result["original_test_cases_run"]>=70,"original v9 migration gate unproven")
+        report={
+            **result,
+            "original_git_commit":source,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+            "network":"none",
+            "nonroot":True,
+            "read_only_rootfs_required":True,
+            "real_rust_wasmtime_self_test":True,
+            "python":sys.version.split()[0],
+        }
+        print(json.dumps(report,sort_keys=True,ensure_ascii=True),flush=True)
+        return
     _synthetic_core_lifespan_and_runner()
     print(json.dumps({
         "kind":"postmaster.v10.preproduction.ci-only-first-python-rust-boot.v1",

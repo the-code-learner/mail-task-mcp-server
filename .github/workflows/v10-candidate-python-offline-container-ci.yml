@@ -1,4 +1,4 @@
-name: v10 pinned CPython offline OCI genuine Core/Wasmtime first CI boot (draft only)
+name: v10 pinned CPython offline OCI Core/Runner plus synthetic v9 fresh-upgrade-rollback (draft only)
 
 on:
   pull_request:
@@ -6,6 +6,8 @@ on:
       - 'ci/v10-python312-trixie-amd64-base.pin.json'
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'ci/v10_container_boot_probe.py'
+      - 'ci/v10_container_migration_probe.py'
+      - 'tests/test_v10_ci_container_migration_gate.py'
       - 'scripts/v10_ci_python_base_pin.py'
       - 'tests/test_v10_ci_python_base_pin.py'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
@@ -21,11 +23,11 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 11 immutable Python OCI source pin, offline nonroot and no-production checks
+    name: 19 immutable Python OCI base, migration, offline nonroot and no-production security checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PYTHONPATH: scripts
+      PYTHONPATH: scripts:ci
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v4
@@ -34,12 +36,13 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py tests/test_v10_ci_python_base_pin.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
+          python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: Actual original Wasmtime+Core Python 66-wheels offline image, nonroot network=none first boot
+    name: Actual pinned v10 Core/Wasmtime OCI boot and 8 original v9 apps fresh/upgrade/rollback suites under network=none
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -128,13 +131,17 @@ jobs:
           print('ALL 66 original wheel ZIP SHA256 independently validated')
           PY
           CTX=/tmp/v10-ci-offline-candidate-context
-          install -d -m 0700 "$CTX" "$CTX/src" "$CTX/tests" "$CTX/bin" "$CTX/ci" "$CTX/wheelhouse"
+          install -d -m 0700 "$CTX" "$CTX/src" "$CTX/tests" "$CTX/scripts" "$CTX/bin" "$CTX/ci" "$CTX/wheelhouse"
           cp -a src/postmaster "$CTX/src/"
           cp -a tests/. "$CTX/tests/"
+          cp -a scripts/v10_*.py "$CTX/scripts/"
+          test -f "$CTX/scripts/v10_install_preflight.py"
+          test -f "$CTX/scripts/v10_v9_restore_rehearsal.py"
           cp -a /tmp/v10-ci-original-locked-wheels/. "$CTX/wheelhouse/"
           install -m 0500 /tmp/v10-real-wasmtime-runtime "$CTX/bin/postmaster-plugin-runner"
           install -m 0500 /tmp/v10-real-kernel-launcher "$CTX/bin/postmaster-v10-linux-fence"
           install -m 0644 ci/v10_container_boot_probe.py "$CTX/ci/v10_container_boot_probe.py"
+          install -m 0644 ci/v10_container_migration_probe.py "$CTX/ci/v10_container_migration_probe.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
@@ -142,7 +149,7 @@ jobs:
             echo 'Unexpected symlink in strictly staged OCI developer context' >&2
             exit 1
           fi
-          echo 'Only original Git Core/tests + two compiled originals + 66 locked wheels; no customer volumes or secrets'
+          echo 'Only original Git Core + offline v10 preflight scripts / synthetic tests + two compiled originals + 66 locked wheels; no customer volumes or secrets'
       - name: Build CPython 3.12 original Git Core + Wasmtime candidate with ZERO Docker build RUN network access
         run: |
           set -euo pipefail
@@ -186,17 +193,53 @@ jobs:
           status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
           test "$status" -eq 0
           echo 'CI-only original Core & Wasmtime first OCI boot succeeded (not a daemon, not v9 migration or production)'
+      - name: ACTUALLY REHEARSE no-loss v9 data-and-code stage, fresh install, original encrypted secrets, pending mail, rollback inside SAME immutable OCI without host volumes
+        run: |
+          set -euo pipefail
+          # Original synthetic v9 constructors create only temporary private
+          # SQLite+key+file data within the container /tmp tmpfs.
+          # The host, installed v9 and production Portainer are not mounted.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-migration-synthetic-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-synthetic-migration)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          # No bind mount of /data or any user's real source. Docker defaults
+          # report either JSON null or an empty array when Binds is absent.
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host volume bind for synthetic migration' >&2; exit 1 ;;
+          esac
+          docker start -a "$cid" || true
+          status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          test "$status" -eq 0
+          echo 'CI-only eight original v9 application migration/rollback test modules finished; NO live cutover or real user data'
       - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
         run: |
           python - <<'PY'
           from pathlib import Path
           src=Path('ci/v10_container_boot_probe.py').read_text()
           docker=Path('ci/v10-python-runtime-candidate.Dockerfile').read_text()
+          migration=Path('ci/v10_container_migration_probe.py').read_text()
           for value in ('"full_v10_daemon_operational":False',
                         '"v9_migration_tested":False',
                         '"production_ready":False',
                         '"live_cutover_authorized":False'):
               assert value in src,value
+          for value in ('"real_user_v9_data_migrated":False',
+                        '"external_portainer_secrets_verified":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in migration,value
           for forbidden in ('gh release create','docker push ','docker login ',
                             'postmaster-mcp.yml','/data/','smtplib.SMTP('):
               assert forbidden not in docker,forbidden
