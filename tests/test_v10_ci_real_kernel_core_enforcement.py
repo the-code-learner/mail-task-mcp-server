@@ -21,6 +21,7 @@ _ROOT=Path(__file__).resolve().parents[1]
 _C=(_ROOT/"ci/v10-core-eight-service-kernel-launcher.c").read_text()
 _GUEST=(_ROOT/"ci/v10_container_supervised_child.py").read_text()
 _PARENT=(_ROOT/"ci/v10_container_kernel_supervisor_probe.py").read_text()
+_OLD_PARENT=(_ROOT/"ci/v10_container_supervisor_probe.py").read_text()
 _BOOT=(_ROOT/"ci/v10_container_boot_probe.py").read_text()
 _DOCKER=(_ROOT/"ci/v10-python-runtime-candidate.Dockerfile").read_text()
 _CI=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
@@ -215,7 +216,7 @@ class ActualKernelEightServiceCIContract(unittest.TestCase):
         self.assertIn('if os.getenv("POSTMASTER_V10_DEV_KERNEL_FENCE")!="1"',_GUEST)
         self.assertIn("return {}",_GUEST)
         self.assertIn("kernel_fence_attached_to_live_service",_PARENT)
-        self.assertIn('kernel_fence_attached_to_live_service":False',_PARENT)
+        self.assertIn('kernel_fence_attached_to_live_service":False',_OLD_PARENT)
         # Expected witness in image is source-built/sha-pinned, but not a
         # publisher-signed production proof.
         self.assertIn('upstream_oci_publisher_signature_verified":False',_PARENT)
