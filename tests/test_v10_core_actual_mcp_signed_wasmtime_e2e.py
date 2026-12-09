@@ -163,15 +163,29 @@ class OriginalMCPJWTToRealSignedWasmtimeTests(unittest.IsolatedAsyncioTestCase):
              "postmaster_tool_describe","postmaster_tool_invoke"],
         )
         self.assertEqual(FakeConnection.events,[])
-        # REAL MCP SDK StreamableHTTPSessionManager is intentionally
-        # single-lifespan per MCPServer instance. Reopening its lifespan
-        # for every HTTP POST is invalid and would hide valid revocation
-        # tests behind RuntimeError("run() can only be called once").
-        # Keep ONE original Core session-manager alive for every request
-        # in this test, then stop BEFORE the signed Runner fixture.
-        self._mcp_lifespan=self.app.router.lifespan_context(self.app)
-        await self._mcp_lifespan.__aenter__()
-        self.addAsyncCleanup(self._mcp_lifespan.__aexit__,None,None,None)
+        # REAL MCP SDK StreamableHTTPSessionManager is single-run and
+        # AnyIO requires its cancel scope to EXIT IN THE SAME TASK where
+        # the lifelong Starlette lifespan was entered. unittest's
+        # IsolatedAsyncioTestCase enters asyncSetUp/test/cleanups in
+        # DISTINCT tasks despite sharing the same event loop. Therefore
+        # run the original server lifespan in one separate, persistent
+        # task and signal it to exit only after all HTTP calls/revocations.
+        self._mcp_started=asyncio.Event()
+        self._mcp_stop=asyncio.Event()
+        self._mcp_server_task=asyncio.create_task(
+            self._run_mcp_lifespan(),name="original-v10-one-live-mcp-server",
+        )
+        self.addAsyncCleanup(self._stop_mcp_lifespan)
+        await asyncio.wait_for(self._mcp_started.wait(),timeout=15)
+
+    async def _run_mcp_lifespan(self):
+        async with self.app.router.lifespan_context(self.app):
+            self._mcp_started.set()
+            await self._mcp_stop.wait()
+
+    async def _stop_mcp_lifespan(self):
+        self._mcp_stop.set()
+        await asyncio.wait_for(self._mcp_server_task,timeout=15)
 
     async def rpc(self,method,params=None,*,headers=None,ident=5):
         body={"jsonrpc":"2.0","id":ident,"method":method}
