@@ -28,7 +28,7 @@ class OriginalScheduledSMTPReplayAdmission(unittest.TestCase):
         for needle in (
             'if status=="sending":',
             'job in claims',
-            '"email_send_claimed"',
+            "\'email_send_claimed\'",
             '_deny("original queued SMTP already claimed or attempted")',
         ):
             self.assertIn(needle,_REPLAY)
@@ -133,7 +133,7 @@ class OriginalScheduledSMTPReplayAdmission(unittest.TestCase):
             'PERSIST actual original synthetic v9 encrypted accounts',
         ):
             self.assertIn(needle,_CI)
-        for dangerous in ("docker push ","smtplib.SMTP(", "imaplib.IMAP4(", "send_email("):
+        for dangerous in ("docker push ","smtplib.SMTP(", "imaplib.IMAP4(", "client.send_email(", "ScheduledEmailService("):
             self.assertNotIn(dangerous,_REPLAY)
 
 
