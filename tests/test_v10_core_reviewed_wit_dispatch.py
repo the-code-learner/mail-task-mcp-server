@@ -64,9 +64,12 @@ class _MaskedContactReceipt:
     scalar:int
 
 
-def configure_four_slot_host(stack,*,generation:int,synthetic:bool):
+def configure_four_slot_host(stack,*,generation:int,synthetic:bool,host_caller=None):
     """Trusted Core service registration; not callable by the WASM guest."""
     stack.generation=generation
+    approved_caller=A if host_caller is None else host_caller
+    if not isinstance(approved_caller,TrustedCaller) or approved_caller.tenant_id!="tenant-a":
+        raise TypeError("explicit verified tenant-a Core WIT caller required")
     # The existing two-service adapter registered the original handlers;
     # each must be explicitly replaced by one host-owned binding before
     # the new signer review captures its implementation identity.
@@ -84,9 +87,9 @@ def configure_four_slot_host(stack,*,generation:int,synthetic:bool):
         runner_generation=generation,
         host_session_for=lambda caller:stack.session,
         actor_may_read=lambda caller,resource,slot:
-            caller==A and resource=="contact_1" and slot in (0,1),
+            caller==approved_caller and resource=="contact_1" and slot in (0,1),
         actor_may_dispatch=lambda caller,entry,surface,resource:
-            caller==A and resource=="contact_1",
+            caller==approved_caller and resource=="contact_1",
         catalog=stack.catalog,
         policy=stack.policy,
         resource_for_slot=lambda caller,entry,contact_id,snapshot,slot:
@@ -100,7 +103,7 @@ def configure_four_slot_host(stack,*,generation:int,synthetic:bool):
     def read_masked(context:CoreInvocationContext)->CoreServiceRead:
         if (
             context.resource_id!="contact_1"
-            or context.caller!=A
+            or context.caller!=approved_caller
             or context.installation_generation!=generation
             or context.capability!="contacts.list_masked"
             or context.artifact!=stack.artifact
