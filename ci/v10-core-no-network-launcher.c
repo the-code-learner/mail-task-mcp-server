@@ -20,12 +20,14 @@
 #include <fcntl.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/landlock.h>
 #include <linux/seccomp.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -36,6 +38,13 @@
 
 #ifndef SECCOMP_RET_KILL_PROCESS
 #error "kernel seccomp KILL_PROCESS support mandatory"
+#endif
+
+#ifndef LANDLOCK_ACCESS_FS_REFER
+#define LANDLOCK_ACCESS_FS_REFER (1ULL << 13)
+#endif
+#ifndef LANDLOCK_ACCESS_FS_TRUNCATE
+#define LANDLOCK_ACCESS_FS_TRUNCATE (1ULL << 14)
 #endif
 
 #define DENY(nr) \
@@ -136,6 +145,71 @@ static int bounded_integer_fd(const char *text)
     return (int)parsed;
 }
 
+/* Landlock version 3+ is mandatory: older ABIs cannot cover file
+ * truncation and cross-directory rename/link REFER. Real Linux syscalls,
+ * not libc wrappers, apply the immutable ruleset before candidate exec.
+ * The file-descriptor is pinned by the Core host to a private 0700,
+ * nonsymlinked disposable workdir. No external path is ever allowed. */
+static int install_private_write_landlock(int workdir_fd)
+{
+    struct stat metadata;
+    const unsigned long long basic =
+        LANDLOCK_ACCESS_FS_WRITE_FILE |
+        LANDLOCK_ACCESS_FS_REMOVE_DIR |
+        LANDLOCK_ACCESS_FS_REMOVE_FILE |
+        LANDLOCK_ACCESS_FS_MAKE_CHAR |
+        LANDLOCK_ACCESS_FS_MAKE_DIR |
+        LANDLOCK_ACCESS_FS_MAKE_REG |
+        LANDLOCK_ACCESS_FS_MAKE_SOCK |
+        LANDLOCK_ACCESS_FS_MAKE_FIFO |
+        LANDLOCK_ACCESS_FS_MAKE_BLOCK |
+        LANDLOCK_ACCESS_FS_MAKE_SYM |
+        LANDLOCK_ACCESS_FS_REFER |
+        LANDLOCK_ACCESS_FS_TRUNCATE;
+    unsigned long long handled = basic;
+    struct landlock_ruleset_attr rules;
+    struct landlock_path_beneath_attr beneath;
+    int abi = -1;
+    int policy_fd = -1;
+    int rc = -1;
+
+    if (getuid() == 0 || geteuid() == 0)
+        return 132;
+    if (fstat(workdir_fd, &metadata) != 0 ||
+        !S_ISDIR(metadata.st_mode) ||
+        metadata.st_uid != geteuid() ||
+        (metadata.st_mode & 077) != 0)
+        return 133;
+    abi = (int)syscall(__NR_landlock_create_ruleset,
+                       NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+    if (abi < 3)
+        return 134;
+#ifdef LANDLOCK_ACCESS_FS_IOCTL_DEV
+    if (abi >= 5)
+        handled |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
+#endif
+    memset(&rules, 0, sizeof(rules));
+    rules.handled_access_fs = handled;
+    policy_fd = (int)syscall(__NR_landlock_create_ruleset,
+                              &rules, sizeof(rules), 0);
+    if (policy_fd < 0)
+        return 135;
+    memset(&beneath, 0, sizeof(beneath));
+    beneath.allowed_access = handled;
+    beneath.parent_fd = workdir_fd;
+    rc = (int)syscall(__NR_landlock_add_rule, policy_fd,
+                      LANDLOCK_RULE_PATH_BENEATH, &beneath, 0);
+    if (rc != 0) {
+        close(policy_fd);
+        return 136;
+    }
+    rc = (int)syscall(__NR_landlock_restrict_self, policy_fd, 0);
+    close(policy_fd);
+    if (rc != 0)
+        return 137;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     struct rlimit zero = {0, 0};
@@ -148,10 +222,13 @@ int main(int argc, char **argv)
     const char *ready = getenv("POSTMASTER_V10_CANDIDATE_READY_FD");
     const char *prepared = getenv("POSTMASTER_V10_CGROUP_PREPARED_FD");
     const char *release = getenv("POSTMASTER_V10_CGROUP_RELEASE_FD");
+    const char *writable = getenv("POSTMASTER_V10_WRITABLE_ROOT_FD");
     int target_fd = -1;
     int ready_fd = -1;
     int prepared_fd = -1;
     int release_fd = -1;
+    int writable_fd = -1;
+    int ll_error = 0;
 
     if (argc < 2 || !argv[1] ||
         !dev || strcmp(dev, "1") != 0 ||
@@ -162,6 +239,11 @@ int main(int argc, char **argv)
     if (target_fd < 0) return 111;
     ready_fd = bounded_integer_fd(ready);
     if (ready_fd < 0) return 112;
+    if (writable != NULL) {
+        writable_fd = bounded_integer_fd(writable);
+        if (writable_fd < 0 || writable_fd == target_fd ||
+            writable_fd == ready_fd) return 138;
+    }
     if ((prepared != NULL) != (release != NULL)) return 120;
     if (prepared != NULL) {
         prepared_fd = bounded_integer_fd(prepared);
@@ -169,12 +251,15 @@ int main(int argc, char **argv)
         if (prepared_fd < 0 || release_fd < 0 ||
             prepared_fd == release_fd ||
             prepared_fd == ready_fd || release_fd == ready_fd ||
-            prepared_fd == target_fd || release_fd == target_fd)
+            prepared_fd == target_fd || release_fd == target_fd ||
+            prepared_fd == writable_fd || release_fd == writable_fd)
             return 121;
     }
     if (ready_fd == target_fd) return 113;
     if (fcntl(target_fd, F_GETFD) < 0 || fcntl(ready_fd, F_GETFD) < 0)
         return 114;
+    if (writable_fd >= 0 && fcntl(writable_fd, F_GETFD) < 0)
+        return 139;
     if (prepared_fd >= 0 &&
         (fcntl(prepared_fd, F_GETFD) < 0 ||
          fcntl(release_fd, F_GETFD) < 0))
@@ -185,6 +270,13 @@ int main(int argc, char **argv)
         return 116;
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
         return 117;
+    /* The original nonroot private-root Landlock WRITE fence is installed
+     * before seccomp and before any target code. Kernel failure exits. */
+    if (writable_fd >= 0) {
+        ll_error = install_private_write_landlock(writable_fd);
+        if (ll_error != 0) return ll_error;
+        if (close(writable_fd) != 0) return 140;
+    }
     /* MUST be installed before the target program executes one syscall. */
     if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0)
         return 118;
