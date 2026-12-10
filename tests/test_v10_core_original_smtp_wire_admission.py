@@ -180,7 +180,7 @@ class SyntheticOriginalSMTPUTF8WireTests(TestCase):
         self.fails(message=dict(BASE, unexpected_transport_host="127.0.0.1"))
         self.fails(message=dict(BASE, attachments=[{"url": "https://example.test"}]))
 
-    def test_original_no-send_is_never_enabled_without_exact_dev_optin(self):
+    def test_original_no_send_is_never_enabled_without_exact_dev_optin(self):
         with self.assertRaises(V10SyntheticSMTPWireDenied):
             plan_original_synthetic_smtp_wire(
                 sender_address=ASCII, message=dict(BASE),
