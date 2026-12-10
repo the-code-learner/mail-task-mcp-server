@@ -72,6 +72,7 @@ on:
       - 'tests/test_v10_core_smtp_provider_secret_vault.py'
       - 'tests/test_v10_ci_smtp_secret_lease_gate.py'
       - 'docs/v10-first-host-signed-smtp-secret-lease-aead-wal.md'
+      - 'docs/v10-original-smtp-secret-process-crash-no-replay.md'
       - 'tests/test_v10_core_smtp_authenticated_submission.py'
       - 'tests/test_v10_ci_smtp_auth_submission_gate.py'
       - 'docs/v10-first-rfc8314-authenticated-smtp-loopback-oci.md'
@@ -169,7 +170,7 @@ jobs:
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: AEAD secret WAL22 + SMTP AUTH TCP24 + STARTTLS20 + broker IPC6/JWT18 + Rust125
+    name: AEAD secret WAL24 + real SIGKILL/racing OS forks + SMTP AUTH TCP24 + broker IPC6/JWT18 + Rust125
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -848,7 +849,7 @@ jobs:
           assert row["real_smtp_socketpair_protocol_verified"] is True
           assert row["real_smtp_starttls_test_cases"]==20
           assert row["real_smtp_authenticated_tcp_test_cases"]==24
-          assert row["real_smtp_original_signed_secret_lease_cases"]==22
+          assert row["real_smtp_original_signed_secret_lease_cases"]==24
           assert row["real_smtp_original_signed_secret_lease_skips"]==0
           assert row["real_smtp_original_signed_secret_lease_wal_aead_verified"] is True
           assert row["real_smtp_authenticated_tcp_test_skips"]==0

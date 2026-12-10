@@ -14,11 +14,23 @@ _CI=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").re
 
 
 class OriginalSignedSMTPSecretLeaseSourceGate(unittest.TestCase):
-    def test_exact_22_original_source_backed_aead_cases_zero_skips(self):
-        self.assertEqual(_TEST.count("    def test_"),22)
-        self.assertIn("vault_run.testsRun!=22",_BOOT)
+    def test_exact_24_original_source_backed_aead_cases_zero_skips(self):
+        self.assertEqual(_TEST.count("    def test_"),24)
+        self.assertIn("vault_run.testsRun!=24",_BOOT)
         self.assertIn("not vault_run.skipped",_BOOT)
-        self.assertIn('row["real_smtp_original_signed_secret_lease_cases"]==22',_CI)
+        self.assertIn('row["real_smtp_original_signed_secret_lease_cases"]==24',_CI)
+
+    def test_actual_crash_and_racing_independent_processes_fail_closed(self):
+        for needle in (
+            "pid=os.fork()",
+            "os.kill(os.getpid(),signal.SIGKILL)",
+            "os.WTERMSIG(status),signal.SIGKILL",
+            'self.assertEqual(self.raw()["status"],"spent")',
+            "test_actual_sigkill_after_durable_spent_before_decrypt_never_replay",
+            "test_two_real_forked_hosts_compete_exactly_one_secret_consumer",
+            "self.assertEqual(sorted(observed),[0,71])",
+        ):
+            self.assertIn(needle,_TEST)
 
     def test_key_derivation_hard_binds_random_aead_secret_and_source(self):
         for needle in (
