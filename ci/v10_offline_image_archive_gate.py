@@ -48,6 +48,14 @@ class V10OfflineImageArchiveDenied(RuntimeError):
 
 
 def _deny()->None:
+    # CI-only source-line diagnostic; NEVER print archive JSON, env, layers,
+    # credentials or text. Disabled during ordinary validation.
+    if os.getenv("POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC")=="1":
+        import inspect
+        caller=inspect.currentframe().f_back
+        print("offline archive deny at reviewed source line",
+              caller.f_lineno if caller is not None else -1,
+              file=sys.stderr)
     raise V10OfflineImageArchiveDenied(
         "v10 offline image archive identity, isolation or portability denied"
     )
