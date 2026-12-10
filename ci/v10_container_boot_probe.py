@@ -147,6 +147,29 @@ def main():
             and not synthetic_run.skipped and not synthetic_run.expectedFailures,
             "original SMTPUTF8, IDNA and seven-bit MIME proof unavailable",
         )
+        # Actual RFC 5321 dialogue over an AF_UNIX socketpair is run with
+        # the same pinned Python CI image. No host/IP port, DNS or SMTP
+        # credential is available even in the synthetic tests.
+        protocol_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_socketpair_protocol."
+            "RealOfflineSMTPSocketpairProtocolTests"
+        )
+        protocol_sink=StringIO()
+        protocol_run=unittest.TextTestRunner(
+            stream=protocol_sink,verbosity=0,
+        ).run(protocol_suite)
+        if not protocol_run.wasSuccessful() or protocol_run.testsRun!=16:
+            failures=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in protocol_run.errors+protocol_run.failures
+            })
+            print("actual socketpair SMTP protocol tests denied: "
+                  +",".join(failures[:30]),file=sys.stderr,flush=True)
+        _require(
+            protocol_run.wasSuccessful() and protocol_run.testsRun==16
+            and not protocol_run.skipped and not protocol_run.expectedFailures,
+            "original SMTP socketpair EHLO/RCPT/DATA proof unavailable",
+        )
         # A fake/forged affirmative broker stdout is never enough to
         # complete original scheduled mail. Parent independently reopens
         # accepted+HMAC durable signed WAL for the exact ephemeral ticket.
@@ -199,6 +222,9 @@ def main():
             "broker_parent_durable_ack_test_cases":parent_run.testsRun,
             "broker_parent_durable_ack_test_skips":len(parent_run.skipped),
             "broker_parent_independent_wal_ack_verified":True,
+            "real_smtp_socketpair_protocol_cases":protocol_run.testsRun,
+            "real_smtp_socketpair_protocol_skips":len(protocol_run.skipped),
+            "real_smtp_socketpair_protocol_verified":True,
             "real_rust_wasmtime_self_test":True,
             "original_git_commit":source,
             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
