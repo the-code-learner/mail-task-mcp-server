@@ -31,6 +31,9 @@ class OriginalStatefulComposeWorkflowGate(unittest.TestCase):
 
     def test_normalized_compose_is_independently_audited_before_container_creation(self):
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
+        start=ci.index("      - name: REAL Docker Compose original synthetic v9 durable backup")
+        end=ci.index("      - name: Deny implicit startup when explicit developer opt-in is missing",start)
+        ci=ci[start:end]
         phrase="docker compose -f \"$COMPOSE\" -p \"$PROJECT\" config --format json"
         audit="python scripts/v10_ci_stateful_compose_isolation_audit.py"
         create="docker compose -f \"$COMPOSE\" -p \"$PROJECT\" create --no-build"
@@ -44,9 +47,10 @@ class OriginalStatefulComposeWorkflowGate(unittest.TestCase):
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
         for marker in ('POSTMASTER_V10_CI_BACKUP_PIN="$PIN"',
                        '--expected-original-backup-sha256 "$PIN"',
-                       'original_backup_manifest_sha256',
-                       'source_manifest_pin_independently_rechecked'):
+                       'original_backup_manifest_sha256'):
             self.assertIn(marker,ci)
+        src=self.read("scripts/v10_ci_stateful_compose_isolation_audit.py")
+        self.assertIn('source_manifest_pin_independently_rechecked',src)
 
     def test_normalized_volume_claim_immutable_exact_and_malicious_host_mount_denied(self):
         src=self.read("scripts/v10_ci_stateful_compose_isolation_audit.py")
