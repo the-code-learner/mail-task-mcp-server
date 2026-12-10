@@ -100,7 +100,7 @@ def audit_original_offline_image_archive(
 )->dict[str,Any]:
     if (
         explicit_development_opt_in is not True
-        or type(archive) is not Path or not archive.is_absolute()
+        or not isinstance(archive,Path) or not archive.is_absolute()
         or type(expected_archive_sha256) is not str
         or _SHA256.fullmatch(expected_archive_sha256) is None
         or type(expected_source_sha) is not str
