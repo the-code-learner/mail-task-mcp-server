@@ -132,6 +132,19 @@ class RealOriginalTransactionalPrivateConfigTests(unittest.TestCase):
         with self.assertRaises(V10OfflineCandidateConfigDenied):
             self.check_upgrade(new=link)
 
+    def test_private_candidate_hardlink_alias_rejected_before_original_secret_analysis(self):
+        self.upgrade()
+        link=self.config.root/"hardlinked-candidate.env"
+        os.link(self.config.new,link)
+        try:
+            with self.assertRaises(V10OfflineCandidateConfigDenied):
+                self.check_upgrade(new=link)
+            with self.assertRaises(V10OfflineCandidateConfigDenied):
+                self.check_upgrade()
+        finally:
+            link.unlink()
+        self.assertTrue(self.check_upgrade()["original_external_passwords_and_settings_preserved"])
+
     def test_changing_transaction_stage_after_receipt_blocks_private_config_admission(self):
         self.upgrade()
         staged=self.work/"upgrade"/"candidate-v10"/"data"/"mail-accounts.key"
