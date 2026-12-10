@@ -67,7 +67,7 @@ class CompleteOriginalOfflineInstallWorkflowSourceGate(unittest.TestCase):
             '"owner_explicitly_authorized_active_mail":False',
         ):
             self.assertIn(marker,src)
-        self.assertNotIn("\nprint(",src)\n        self.assertNotIn("\n    print(",src)
+        self.assertFalse(any(line.lstrip().startswith("print(") for line in src.splitlines()))
         self.assertNotIn("send_email(",src)
 
     def test_explicit_fresh_origin_has_no_legacy_mail_or_rollback(self):
