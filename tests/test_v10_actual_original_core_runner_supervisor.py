@@ -29,7 +29,7 @@ from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from test_v10_actual_original_core_https_host import (
     RealOriginalV10HTTPSHostOperationalTests,
 )
-from v10_container_real_loopback_tls_core import _ORIGINAL_HOST
+from v10_container_real_loopback_tls_core import _ORIGINAL_HOST,_original_snapshot
 
 
 _ID_SHA=hashlib.sha256(b"\0asm\r\0\x01\0").hexdigest()
@@ -140,6 +140,13 @@ class RealOriginalCoreRunnerUnifiedSupervisorTests(unittest.TestCase):
             pid=h.child_pid
             try:
                 os.kill(pid,signal.SIGKILL)
+                # Confirm the real Linux kernel processed SIGKILL. A process
+                # is not dead synchronously at the instant os.kill returns.
+                for _ in range(90):
+                    if not h._runner.healthy_by_host():
+                        break
+                    await asyncio.sleep(.01)
+                self.assertFalse(h._runner.healthy_by_host())
                 # The ASGI extra gate is synchronous, so no stale Core
                 # browser or MCP handler can receive a post-SIGKILL request.
                 response=await self.signed_get(port)
@@ -183,11 +190,9 @@ class RealOriginalCoreRunnerUnifiedSupervisorTests(unittest.TestCase):
             finally:
                 await h.stop()
         asyncio.run(run())
-        self.assertEqual(
-            self.original.before["keys"],
-            self.original.fixture.old.original_keys and
-            self.original.before["keys"],
-        )
+        after=_original_snapshot(self.fixture)
+        self.assertEqual(after["keys"],self.original.before["keys"])
+        self.assertEqual(after["sources"],self.original.before["sources"])
 
     def test_same_uid_unrelated_linux_process_still_denied_before_runner_json(self):
         async def run():
