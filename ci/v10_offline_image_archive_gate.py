@@ -225,6 +225,7 @@ def audit_original_offline_image_archive(
 
                 visited=set()
                 located=[]
+                verified_attestation_refs=[]
 
                 def _verify_oci_blob(path:str)->None:
                     if (
@@ -301,6 +302,58 @@ def audit_original_offline_image_archive(
                                   "layer_count_matches":type(content_layers) is list and len(content_layers)==len(layers),
                               },sort_keys=True),file=sys.stderr)
                     if (
+                        type(desc.get("platform")) is dict
+                        and desc["platform"].get("os")=="unknown"
+                        and desc["platform"].get("architecture")=="unknown"
+                        and type(desc.get("annotations")) is dict
+                        and desc["annotations"].get("vnd.docker.reference.type")
+                            =="attestation-manifest"
+                    ):
+                        # Modern Docker BuildKit exports a SECOND OCI leaf:
+                        # a known nonrunnable in-toto attestation manifest
+                        # referring to the primary image. This is NOT a
+                        # second image to load. Independently validate the
+                        # attestation's index, config and one layer SHA.
+                        reference=desc["annotations"].get(
+                            "vnd.docker.reference.digest"
+                        )
+                        conf=linked.get("config")
+                        if (
+                            len(verified_attestation_refs)>=1
+                            or type(reference) is not str
+                            or re.fullmatch(r"sha256:[a-f0-9]{64}",reference)
+                                is None
+                            or type(conf) is not dict
+                            or conf.get("mediaType")
+                                !="application/vnd.oci.empty.v1+json"
+                            or type(content_layers) is not list
+                            or len(content_layers)!=1
+                            or type(content_layers[0]) is not dict
+                            or content_layers[0].get("mediaType")
+                                !="application/vnd.in-toto+json"
+                        ):
+                            _deny()
+                        for entry in [conf,*content_layers]:
+                            digest=entry.get("digest")
+                            if (
+                                type(digest) is not str
+                                or re.fullmatch(
+                                    r"sha256:[a-f0-9]{64}",digest
+                                ) is None
+                            ):
+                                _deny()
+                            evidence_path="blobs/sha256/"+digest.split(":",1)[1]
+                            if (
+                                evidence_path not in members
+                                or (entry.get("size") is not None
+                                    and (type(entry["size"]) is not int
+                                        or entry["size"]!=members[evidence_path].size))
+                            ):
+                                _deny()
+                            _verify_oci_blob(evidence_path)
+                        verified_attestation_refs.append(reference)
+                        return
+                    if (
                         type(linked.get("config")) is not dict
                         or type(content_layers) is not list
                         or len(content_layers)!=len(layers)
@@ -315,7 +368,13 @@ def audit_original_offline_image_archive(
                     located.append(path)
 
                 _walk_image_descriptor(index["manifests"][0],0)
-                if len(located)!=1 or len(visited)>4:
+                if (
+                    len(located)!=1 or len(visited)>4
+                    or any(
+                        reference!="sha256:"+located[0].rsplit("/",1)[1]
+                        for reference in verified_attestation_refs
+                    )
+                ):
                     _deny()
                 # Entire TAR digest plus actual SHA-addressed config/rootfs
                 # bytes are independently checked before any Docker load.
@@ -387,6 +446,7 @@ def audit_original_offline_image_archive(
         "modern_oci_layout_digests_verified":is_modern,
         "docker_layer_count":len(layers),
         "modern_oci_manifest_index_depth_verified":is_modern,
+        "modern_oci_optional_in_toto_attestation_verified":is_modern,
         "nonroot_entrypoint_verified":True,
         "no_exposed_ports_or_volumes":True,
         "no_smtp_cloud_deployment_secrets":True,
