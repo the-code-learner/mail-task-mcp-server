@@ -238,5 +238,93 @@ class RealOfflineImageArchiveAdmissibilityTests(unittest.TestCase):
             self.verify(allow=True)
 
 
+    def _create_oci(self,*,mutate_blob=False,wrong_config_digest=False,
+                    broken_index=False,with_repositories=False):
+        # Actual new GitHub runner Docker-save format: one OCI manifest
+        # and a Docker compatibility manifest.json, all content-addressed.
+        layer=b"original-synthetic-disposable-rootfs-layer"
+        layer_sha=hashlib.sha256(layer).hexdigest()
+        self.config["rootfs"]["diff_ids"]=["sha256:"+layer_sha]
+        configbytes=_encoded(self.config)
+        configsha=hashlib.sha256(configbytes).hexdigest()
+        linked={
+            "schemaVersion":2,
+            "mediaType":"application/vnd.oci.image.manifest.v1+json",
+            "config":{
+                "mediaType":"application/vnd.oci.image.config.v1+json",
+                "digest":"sha256:"+(
+                    "f"*64 if wrong_config_digest else configsha
+                ),
+                "size":len(configbytes),
+            },
+            "layers":[{
+                "mediaType":"application/vnd.oci.image.layer.v1.tar",
+                "digest":"sha256:"+layer_sha,"size":len(layer),
+            }],
+        }
+        linkedbytes=_encoded(linked)
+        linkedsha=hashlib.sha256(linkedbytes).hexdigest()
+        manifest=_encoded([{
+            "Config":"blobs/sha256/"+configsha,
+            "RepoTags":[_TAG],
+            "Layers":["blobs/sha256/"+layer_sha],
+        }])
+        index=_encoded({
+            "schemaVersion":2,
+            "manifests":[{
+                "mediaType":"application/vnd.oci.image.manifest.v1+json",
+                "digest":"sha256:"+(
+                    "f"*64 if broken_index else linkedsha
+                ),
+                "size":len(linkedbytes),
+            }],
+        })
+        files={
+            "manifest.json":manifest,
+            "oci-layout":_encoded({"imageLayoutVersion":"1.0.0"}),
+            "index.json":index,
+            "blobs/sha256/"+configsha:configbytes,
+            "blobs/sha256/"+linkedsha:linkedbytes,
+            "blobs/sha256/"+layer_sha:(
+                b"tampered-rootfs-after-digest" if mutate_blob else layer
+            ),
+        }
+        if with_repositories:
+            files["repositories"]=b"{}"
+        with tarfile.open(self.archive,"w",format=tarfile.GNU_FORMAT) as tar:
+            for name,data in files.items():
+                entry=tarfile.TarInfo(name)
+                entry.size=len(data)
+                tar.addfile(entry,io.BytesIO(data))
+        return hashlib.sha256(self.archive.read_bytes()).hexdigest()
+
+    def test_real_new_docker_oci_layout_byte_addressed_export_is_verified(self):
+        sha=self._create_oci()
+        result=self.verify(sha=sha,allow=True)
+        self.assertTrue(result["modern_oci_layout_digests_verified"])
+        self.assertEqual(result["docker_layer_count"],1)
+        self.assertFalse(result["production_ready"])
+
+    def test_new_oci_layer_blob_wrong_digest_denied_even_with_new_tar_sha(self):
+        self._create_oci(mutate_blob=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+    def test_new_oci_index_descriptor_missing_blob_denied(self):
+        self._create_oci(broken_index=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+    def test_new_oci_manifest_config_descriptor_rebinding_denied(self):
+        self._create_oci(wrong_config_digest=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+    def test_legacy_repositories_cannot_mix_with_modern_oci_layout(self):
+        self._create_oci(with_repositories=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+
 if __name__=="__main__":
     unittest.main()
