@@ -118,10 +118,14 @@ def main():
             "test_v10_durable_smtp_original_nine_source."
             "OriginalV9NineServiceDurableSMTPHandoffTests"
         ))
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_core_smtp_rollback_mail_fence."
+            "OriginalV9RollbackSMTPQuarantineTests"
+        ))
         sink=StringIO()
         run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
         _require(
-            run.wasSuccessful() and run.testsRun==28
+            run.wasSuccessful() and run.testsRun==38
             and not run.skipped and not run.expectedFailures,
             "original durable SMTP WAL original-nine-service suite failed closed",
         )
@@ -132,6 +136,7 @@ def main():
             "real_cross_process_sqlite_wal_competition_verified":True,
             "real_sigkill_after_durable_commit_verified":True,
             "source_pinned_original_v9_reliability_verified":True,
+            "original_v9_rollback_mail_autonomous_replay_denied":True,
             "real_smtp_imap_transport_calls":0,
             "old_user_volume_mounted":False,
             "nonroot":True,

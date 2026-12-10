@@ -24,6 +24,9 @@ from postmaster.core_v10_smtp_handoff_journal import (
     DurableSMTPHandoffJournalV10,V10SMTPHandoffDenied,
 )
 from v10_original_smtp_replay_fence import audit_original_smtp_replay_fence_v10
+from postmaster.core_v10_smtp_rollback_mail_fence import (
+    audit_v10_legacy_mail_rollback_quarantine,
+)
 
 _STATE=Path("/mnt/postmaster-v10-fixture-state")
 _PREFIX="--ci-smtp-journal-"
@@ -271,6 +274,40 @@ def _result(phase:str,journal:DurableSMTPHandoffJournalV10,
     }
 
 
+def _rollback(original:dict,journal:DurableSMTPHandoffJournalV10)->dict:
+    # The ORIGINAL frozen v9 scheduler backup may still say "scheduled"
+    # even after this separate v10 journal recorded a server acceptance.
+    # This independent audit NEVER enables the legacy worker or v9 web app.
+    receipt=audit_v10_legacy_mail_rollback_quarantine(
+        original_scheduler=_SOURCE_DIR/"scheduler.db",
+        expected_original_scheduler_sha256=original["original_scheduler_sha256"],
+        independently_pinned_original_v3_manifest_sha256=original[
+            "source_manifest_sha256"
+        ],
+        independently_verified_original_replay_sha256=original[
+            "original_replay_sha256"
+        ],
+        journal=journal,
+    )
+    if (
+        receipt.pending_original_scheduled_mail_jobs!=1
+        or receipt.joined_original_v10_journal_jobs!=1
+        or receipt.v9_autonomous_scheduler_restart_authorized
+        or receipt.v10_automatic_smtp_retry_authorized
+        or receipt.live_cutover_authorized
+    ):
+        _deny("source-bound original legacy mail rollback quarantine incomplete")
+    return {
+        "original_v9_rollback_mail_jobs_quarantined":True,
+        "v9_autonomous_scheduler_restart_authorized":False,
+        "original_pending_mail_job_not_requeued":True,
+        "journal_original_in_doubt":receipt.joined_original_in_doubt,
+        "journal_original_operator_review":receipt.joined_original_operator_review,
+        "journal_original_accepted":receipt.joined_original_accepted,
+        "orphan_v10_journal_operations":receipt.orphan_v10_journal_operations,
+    }
+
+
 def run_actual_durable_smtp_handoff(phase:str)->dict:
     _guard(phase)
     if phase=="seed":
@@ -313,6 +350,7 @@ def run_actual_durable_smtp_handoff(phase:str)->dict:
             _deny("fresh restarted original SMTP would duplicate prior claim")
         return {
             **_result(phase,journal,source,expected="in_doubt"),
+            **_rollback(record,journal),
             "new_container_rejected_auto_replay_after_kill":True,
         }
     if phase=="review":
@@ -332,6 +370,7 @@ def run_actual_durable_smtp_handoff(phase:str)->dict:
             _deny("SMTP uncertain outcome lost permanent manual quarantine")
         return {
             **_result(phase,journal,source,expected="operator_review"),
+            **_rollback(record,journal),
             "operator_review_is_nonretriable":True,
         }
     if phase=="final":
@@ -362,6 +401,7 @@ def run_actual_durable_smtp_handoff(phase:str)->dict:
             _deny("post-rollback SMTP source identity switched to unapproved manifest")
         return {
             **_result(phase,journal,source,expected="operator_review"),
+            **_rollback(record,journal),
             "new_container_rejects_even_old_generation_and_source_repin":True,
         }
     _deny("unsupported original SMTP durable phase")
