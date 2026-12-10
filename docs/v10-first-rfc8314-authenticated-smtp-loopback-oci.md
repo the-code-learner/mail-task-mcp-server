@@ -1,0 +1,17 @@
+# v10 original SMTP RFC3207/RFC8314 AUTH PLAIN candidate — real 127.0.0.1 TLS/TCP in networkless OCI
+
+**Non-production OSS candidate. No external SMTP/IMAP, host/mail credentials, user data, deployment or cutover.** Stacked draft after the six genuine original kernel broker process tests #355. This new candidate does not grant network access to the original broker or authorize a new production sender.
+
+## Verified submission transport shape
+
+The reviewed first-party client receives a **host-preconnected** TCP socket, and refuses anything except an actual \`127.0.0.1\`→\`127.0.0.1\` connected IPv4 SOCK_STREAM inside nonroot OCI \`--network none\`, strictly private 0600 short-lived test CA, and explicit developer/test opt-in. The module cannot call DNS, connect, IMAP, read host email/cloud credentials, select a remote host or register an MCP tool.
+
+Two independent protocol modes:
+- Mandatory STARTTLS per <https://www.rfc-editor.org/rfc/rfc3207>: greeting, plaintext EHLO only for STARTTLS discovery, real TLS upgrade, CA+DNSName SAN/hostname verification with OpenSSL CERT_REQUIRED and TLS >= 1.2, then discard *all pre-TLS extensions* and perform a **second encrypted EHLO**.
+- Implicit TLS per <https://www.rfc-editor.org/rfc/rfc8314>: OpenSSL ClientHello is the **first byte** on the preconnected TCP socket; only after CA+SAN-verified handshake may the server issue its SMTP greeting. This models the security shape of submission port 465 but listens only on a random loopback port.
+
+In both modes, the client requires the **POST-TLS** \`AUTH PLAIN\` advertisement (RFC 4954, <https://www.rfc-editor.org/rfc/rfc4954>), strictly chooses only that mechanism, responds only to the 334 challenge **over verified TLS**, then requires 235. No log/receipt contains the test password/username or SMTP provider-supplied bytes. Missing AUTH, LOGIN-only, forged pre-TLS AUTH, invalid CA, wrong leaf SAN, expired/future certificates and missing STARTTLS must prevent any credential or MAIL transmission. The original immutable source-pinned MIME, RFC 6531 SMTPUTF8+8BITMIME envelope and exact Bcc RCPT recipients are checked after authentication. SMTP DATA ending without its 250 always remains uncertain and cannot authorize automatic replay.
+
+**24 independent real 127.0.0.1 TCP/TLS/SMTP/AUTH tests** exercise both transport modes, internationalized sender/envelope and IDNA, RFC2047/7-bit MIME, Bcc, multipart HTML/AMP, SMTP DATA dot-stuffing and SHA verification, authentication 535, recipient 550, DATA 554, post-DATA EOF, TLS trust/time/host failures, post-TLS SMTPUTF8 capability downgrade, no external DNS/create_connection and redacted receipts. The 24 are **mandatory with zero skips** in exact SHA-pinned CPython 3.12 Docker OCI after the existing twenty real STARTTLS socketpair cases and before the original six-process kernel broker suite. Host setup runs only eight pure source gates, never skipping the cryptography-backed tests.
+
+The **original six signed kernel broker children remain strictly AF_UNIX-only and networkless**, with authentic v9 scheduled worker, original RS256 owner click, double FULL/HMAC SQLite WAL and permanent no-replay. This new independent TCP submission test is neither wired to the old worker nor a production SMTP adapter. Production still requires reviewed host-only secret broker, provider address/network egress policy, independently configured remote CA/SAN trust, envelope error classification, DSN reconciliation and no-loss migration. \`production_ready=false\`, \`live_cutover_authorized=false\`.

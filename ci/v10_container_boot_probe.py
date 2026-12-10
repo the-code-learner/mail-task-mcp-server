@@ -211,6 +211,32 @@ def main():
             and not tls_run.skipped and not tls_run.expectedFailures,
             "original SMTP STARTTLS trust/post-EHLO proof unavailable",
         )
+        # RFC 8314 implicit-TLS and RFC 3207 STARTTLS authenticated
+        # SMTP over REAL 127.0.0.1 TCP, in the nonroot --network none OCI.
+        # The client accepts only a HOST-PRECONNECTED loopback socket and
+        # refuses credentials before verified TLS identity + post-TLS EHLO.
+        # These 24 real peer/client challenges are mandatory zero-skip;
+        # no production host, DNS, operator secret or outside socket.
+        auth_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_authenticated_submission."
+            "RealOfflineSMTPAuthenticatedSubmissionTests"
+        )
+        auth_sink=StringIO()
+        auth_run=unittest.TextTestRunner(
+            stream=auth_sink,verbosity=0,
+        ).run(auth_suite)
+        if not auth_run.wasSuccessful() or auth_run.testsRun!=24:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in auth_run.errors+auth_run.failures
+            })
+            print("original authenticated SMTP loopback tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            auth_run.wasSuccessful() and auth_run.testsRun==24
+            and not auth_run.skipped and not auth_run.expectedFailures,
+            "original authenticated submission TLS-only credentials proof unavailable",
+        )
         # A fake/forged affirmative broker stdout is never enough to
         # complete original scheduled mail. Parent independently reopens
         # accepted+HMAC durable signed WAL for the exact ephemeral ticket.
@@ -274,6 +300,9 @@ def main():
             "real_smtp_socketpair_protocol_skips":len(protocol_run.skipped),
             "real_smtp_socketpair_protocol_verified":True,
             "real_smtp_starttls_test_cases":tls_run.testsRun,
+            "real_smtp_authenticated_tcp_test_cases":auth_run.testsRun,
+            "real_smtp_authenticated_tcp_test_skips":len(auth_run.skipped),
+            "real_smtp_authenticated_tcp_tls_only_verified":True,
             "real_smtp_starttls_test_skips":len(tls_run.skipped),
             "real_smtp_starttls_trust_and_post_ehlo_verified":True,
             "real_rust_wasmtime_self_test":True,
