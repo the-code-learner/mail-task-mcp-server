@@ -12,6 +12,7 @@ from pathlib import Path
 import signal
 import time
 import unittest
+from unittest.mock import patch
 
 from test_v10_state_transition import InstallPathsPreserveAllState
 from v10_migration_safety import inventory,verify_backup
@@ -176,6 +177,61 @@ class RealOriginalMigrationSIGKILLRecoveryTests(unittest.TestCase):
         )
         self.assertTrue(new["original_v9_data_and_code_roots_restored"])
         self.assertFalse(new["live_cutover_authorized"])
+
+    def _claim_destination_between_check_and_mkdir(self,original):
+        def collision(destination,protected):
+            target=original(destination,protected)
+            target.mkdir(mode=0o700)
+            (target/"already-owned.txt").write_bytes(b"existing private claim")
+            return target
+        return collision
+
+    def _assert_collision_did_not_overwrite(self,destination):
+        self.assertEqual(
+            (destination/"already-owned.txt").read_bytes(),
+            b"existing private claim",
+        )
+        self.assertEqual(
+            sorted(p.name for p in destination.iterdir()),
+            ["already-owned.txt"],
+        )
+        self._original_backup_preserved()
+
+    def test_fresh_mkdir_claim_race_denies_without_reusing_existing_path(self):
+        target=self.root/"fresh-race-claim"
+        orig=transition._safe_destination
+        with patch.object(
+            transition,"_safe_destination",
+            side_effect=self._claim_destination_between_check_and_mkdir(orig)
+        ):
+            with self.assertRaises(transition.V10StageDenied):
+                transition.prepare_fresh(target,protected=self.originals)
+        self._assert_collision_did_not_overwrite(target)
+
+    def test_upgrade_mkdir_claim_race_denies_without_reusing_existing_path(self):
+        target=self.root/"upgrade-race-claim"
+        orig=transition._safe_destination
+        with patch.object(
+            transition,"_safe_destination",
+            side_effect=self._claim_destination_between_check_and_mkdir(orig)
+        ):
+            with self.assertRaises(transition.V10StageDenied):
+                self._stage(target)
+        self._assert_collision_did_not_overwrite(target)
+
+    def test_rollback_mkdir_claim_race_denies_without_reusing_existing_path(self):
+        target=self.root/"rollback-race-claim"
+        orig=restore._safe_destination
+        with patch.object(
+            restore,"_safe_destination",
+            side_effect=self._claim_destination_between_check_and_mkdir(orig)
+        ):
+            with self.assertRaises(restore.V10RollbackRehearsalDenied):
+                restore.rehearse_v9_restore(
+                    self.backup,target,expected_manifest_sha256=self.pin,
+                    protected=self.originals,
+                )
+        self._assert_collision_did_not_overwrite(target)
 
     def test_two_real_os_processes_compete_for_same_stage_exactly_one_wins(self):
         dest=self.root/"simultaneous-stage"
