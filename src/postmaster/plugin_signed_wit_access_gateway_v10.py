@@ -48,6 +48,9 @@ from .core_v10_authenticated_mail_consent import (
 from .core_v10_scheduled_smtp_guard import (
     OriginalScheduledSMTPSourceGrantV10,
 )
+from .core_v10_scheduled_mail_source_inventory import (
+    SourcePinnedOriginalScheduledMailInventoryV10,
+)
 from .plugin_wit_permission_review_v10 import (
     CoreSignedWitPermissionReviewer,SignedWitPermissionReview,
 )
@@ -125,6 +128,7 @@ class CoreSignedWitAccessGateway:
             [CoreRequestIdentity],tuple[OriginalScheduledSMTPSourceGrantV10,...],
         ]|None=None,
         scheduled_mail_csrf_host_key:bytes|None=None,
+        scheduled_mail_source_inventory:SourcePinnedOriginalScheduledMailInventoryV10|None=None,
     )->None:
         if owner_assignment_flow is not None:
             from .plugin_signed_wit_owner_assignment_v10 import (
@@ -247,6 +251,21 @@ class CoreSignedWitAccessGateway:
                 "Core scheduled-mail owner requires shared original signed Access "
                 "bridge and independent original-owner browser CSRF key"
             )
+        if (
+            scheduled_mail_source_inventory is not None
+            and (
+                not isinstance(
+                    scheduled_mail_source_inventory,SourcePinnedOriginalScheduledMailInventoryV10
+                )
+                or scheduled_mail_owner_consent is None
+                or scheduled_mail_source_inventory.authority is not scheduled_mail_owner_consent
+                or scheduled_mail_grants is not scheduled_mail_source_inventory
+            )
+        ):
+            raise TypeError(
+                "original signed mail browser source must be bound to exact "
+                "pinned source and original owner consent authority"
+            )
         self._bridge=bridge
         self._authority=bridge._authority
         self._origin=allowed_origin
@@ -287,6 +306,7 @@ class CoreSignedWitAccessGateway:
                 trusted_source_grants=scheduled_mail_grants,
                 allowed_origin=allowed_origin,
                 csrf_host_key=scheduled_mail_csrf_host_key,
+                trusted_source_inventory=scheduled_mail_source_inventory,
                 explicit_development_opt_in=True,
             ) if scheduled_mail_owner_consent is not None else None
         )
@@ -384,7 +404,10 @@ class CoreSignedWitAccessGateway:
             return "admin"
         if path==_OWNER or path.startswith(_OWNER+"/"):
             return "owner"
-        if path in (_OWNER_MAIL,_OWNER_MAIL+"/approve",_OWNER_MAIL+"/revoke"):
+        if path in (
+            _OWNER_MAIL,_OWNER_MAIL+"/approve",_OWNER_MAIL+"/revoke",
+            _OWNER_MAIL+"/preview",
+        ):
             return "mail"
         if path==_SETTINGS:
             return "settings"

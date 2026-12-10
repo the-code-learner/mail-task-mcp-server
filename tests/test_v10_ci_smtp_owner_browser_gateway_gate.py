@@ -25,7 +25,8 @@ class OriginalSignedMailOwnerBrowserAdmission(unittest.TestCase):
             'CoreOriginalScheduledMailOwnerWSGI(',
             'route=="mail" and self._mail is None',
             'self._mail if route=="mail"',
-            'path in (_OWNER_MAIL,_OWNER_MAIL+"/approve",_OWNER_MAIL+"/revoke")',
+            '_OWNER_MAIL+"/approve",_OWNER_MAIL+"/revoke"',
+            '_OWNER_MAIL+"/preview"',
             'token,original=self._authenticate(environ)',
             'protected[_IDENTITY_MARKER]=original',
         ):
@@ -86,7 +87,8 @@ class OriginalSignedMailOwnerBrowserAdmission(unittest.TestCase):
         for needle in (
             "hmac.new(self._csrf_key,data,hashlib.sha256).hexdigest()",
             'self._seal("csrf",ctx)',
-            'self._seal("explicit-owner-event",ctx,form["claim"])',
+            'self._seal(expected_event,ctx,form["claim"])',
+            '"original-source-preview-event" if path.endswith("/preview")',
             "hmac.compare_digest(form[\"csrf\"]",
             'form["confirm"]!="yes"',
         ):

@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,55 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-owner-mail-preview"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original source-pinned owner mail preview requires nonroot")
+        loader=unittest.TestLoader()
+        suite=unittest.TestSuite()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_actual_original_mail_source_preview."
+            "RealSourcePinnedOwnerMailPreviewTests"
+        ))
+        for method in (
+            "test_real_asgi_owner_get_has_secure_browser_headers_no_mail_pii",
+            "test_real_asgi_post_owner_signed_approval_then_real_old_send_exact_once",
+        ):
+            suite.addTests(loader.loadTestsFromName(
+                "test_v10_actual_original_smtp_owner_browser."
+                "ActualSignedCoreMailOwnerBrowserTests."+method
+            ))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=16:
+            failed=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in run.failures+run.errors
+            })
+            print("original source-pinned mail safe preview denied: "
+                  +",".join(failed[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==16
+                 and not run.skipped and not run.expectedFailures,
+                 "authenticated original pinned scheduler safe preview denied")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-mail-safe-browser-preview.v1",
+            "original_pinned_mail_preview_test_cases":run.testsRun,
+            "original_pinned_mail_preview_skips":len(run.skipped),
+            "real_original_v9_frozen_scheduler_inventory_verified":True,
+            "real_original_rs256_core_asgi_wsgi_browser_verified":True,
+            "original_owner_explicit_preview_post_only":True,
+            "original_content_digest_before_preview_verified":True,
+            "original_html_never_rendered_externally":True,
+            "external_urls_hidden_before_http_bytes":True,
+            "preview_event_cannot_approve_original_smtp":True,
+            "real_mail_smtp_imap_network_calls":0,
+            "user_v9_volume_mounted":False,
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-original-owner-mail-browser"]:
         from io import StringIO
         _require(os.geteuid()==65532,
