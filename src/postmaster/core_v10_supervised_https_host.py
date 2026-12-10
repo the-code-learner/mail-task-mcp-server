@@ -73,7 +73,7 @@ def _admit_original_core_app(app:Starlette)->None:
         or not isinstance(
             getattr(state,"v10_core_files",None),CoreMcpFileStoreV10
         )
-        or getattr(state,"v10_core_signed_browser",None) is None
+        or getattr(state,"v10_signed_browser",None) is None
         or getattr(state,"v10_core_live_readiness_receipt","invalid") is not None
     ):
         _deny()
