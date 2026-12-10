@@ -222,54 +222,19 @@ def audit_original_offline_image_archive(
                     or len(index["manifests"])!=1
                 ):
                     _deny()
-                descriptor=index["manifests"][0]
-                if (
-                    type(descriptor) is not dict
-                    or type(descriptor.get("digest")) is not str
-                    or re.fullmatch(
-                        r"sha256:[a-f0-9]{64}",descriptor["digest"]
-                    ) is None
-                ):
-                    _deny()
-                linked_path="blobs/sha256/"+descriptor["digest"].removeprefix("sha256:")
-                linked=_load_bounded(linked_path,_MAX_MANIFEST_BYTES)
-                if os.getenv("POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC")=="1":
-                    linked_layers=linked.get("layers") if type(linked) is dict else None
-                    print("offline OCI linked descriptor relationship:",json.dumps({
-                        "linked_is_object":type(linked) is dict,
-                        "schema2":type(linked) is dict and linked.get("schemaVersion")==2,
-                        "config_is_object":type(linked) is dict and type(linked.get("config")) is dict,
-                        "layers_is_list":type(linked_layers) is list,
-                        "layer_count_matches":type(linked_layers) is list and len(linked_layers)==len(layers),
-                        "config_digest_matches":type(linked) is dict and type(linked.get("config")) is dict and linked["config"].get("digest")=="sha256:"+item["Config"].rsplit("/",1)[1],
-                        "layer_descriptor_digests_match":type(linked_layers) is list and [
-                            x.get("digest") if type(x) is dict else None
-                            for x in linked_layers
-                        ]==["sha256:"+x.rsplit("/",1)[1] for x in layers],
-                    },sort_keys=True),file=sys.stderr)
-                if (
-                    type(linked) is not dict
-                    or linked.get("schemaVersion")!=2
-                    or type(linked.get("config")) is not dict
-                    or type(linked.get("layers")) is not list
-                    or len(linked["layers"])!=len(layers)
-                    or linked["config"].get("digest")!="sha256:"+item["Config"].rsplit("/",1)[1]
-                    or [
-                        x.get("digest") if type(x) is dict else None
-                        for x in linked["layers"]
-                    ] != [
-                        "sha256:"+x.rsplit("/",1)[1] for x in layers
-                    ]
-                ):
-                    _deny()
-                # Whole TAR SHA and all actual SHA-addressed OCI blobs
-                # are validated. Manifest/config/layer digest mismatch is
-                # denied before Docker ever loads the artifact.
-                for path in [linked_path,item["Config"],*layers]:
-                    member=members.get(path)
-                    if member is None:
+
+                visited=set()
+                located=[]
+
+                def _verify_oci_blob(path:str)->None:
+                    if (
+                        type(path) is not str
+                        or re.fullmatch(r"blobs/sha256/[a-f0-9]{64}",path)
+                           is None
+                        or path not in members
+                    ):
                         _deny()
-                    blob=tar.extractfile(member)
+                    blob=tar.extractfile(members[path])
                     if blob is None:
                         _deny()
                     sha=hashlib.sha256()
@@ -277,6 +242,72 @@ def audit_original_offline_image_archive(
                         sha.update(block)
                     if sha.hexdigest()!=path.rsplit("/",1)[1]:
                         _deny()
+
+                def _walk_image_descriptor(desc:Any,depth:int)->None:
+                    """OCI-layout can reference index -> index -> image manifest.
+
+                    GitHub Docker Engine/containerd exports a wrapper OCI
+                    image-index even for a SINGLE local image tag. Follow
+                    only a bounded authenticated digest graph, exactly one
+                    reachable target image manifest. Never infer trust from
+                    an unvalidated JSON reference, tag or attached URL.
+                    """
+                    if (
+                        depth>3 or type(desc) is not dict
+                        or type(desc.get("digest")) is not str
+                        or re.fullmatch(
+                            r"sha256:[a-f0-9]{64}",desc["digest"]
+                        ) is None
+                    ):
+                        _deny()
+                    path="blobs/sha256/"+desc["digest"].removeprefix("sha256:")
+                    if path in visited:
+                        _deny()
+                    visited.add(path)
+                    if (
+                        path not in members
+                        or (desc.get("size") is not None
+                            and (type(desc["size"]) is not int
+                                 or desc["size"]!=members[path].size))
+                    ):
+                        _deny()
+                    _verify_oci_blob(path)
+                    linked=_load_bounded(path,_MAX_MANIFEST_BYTES)
+                    if type(linked) is not dict or linked.get("schemaVersion")!=2:
+                        _deny()
+                    descendants=linked.get("manifests")
+                    if descendants is not None:
+                        if (
+                            type(descendants) is not list
+                            or not 1<=len(descendants)<=4
+                            or "config" in linked or "layers" in linked
+                        ):
+                            _deny()
+                        for child in descendants:
+                            _walk_image_descriptor(child,depth+1)
+                        return
+                    content_layers=linked.get("layers")
+                    if (
+                        type(linked.get("config")) is not dict
+                        or type(content_layers) is not list
+                        or len(content_layers)!=len(layers)
+                        or linked["config"].get("digest")
+                           !="sha256:"+item["Config"].rsplit("/",1)[1]
+                        or [
+                            x.get("digest") if type(x) is dict else None
+                            for x in content_layers
+                        ]!=["sha256:"+x.rsplit("/",1)[1] for x in layers]
+                    ):
+                        _deny()
+                    located.append(path)
+
+                _walk_image_descriptor(index["manifests"][0],0)
+                if len(located)!=1 or len(visited)>4:
+                    _deny()
+                # Entire TAR digest plus actual SHA-addressed config/rootfs
+                # bytes are independently checked before any Docker load.
+                for path in [item["Config"],*layers]:
+                    _verify_oci_blob(path)
             else:
                 # The older Docker-save config name must be its actual
                 # SHA-256, not an arbitrary claimed image identifier.
@@ -342,6 +373,7 @@ def audit_original_offline_image_archive(
         "docker_save_single_image_verified":True,
         "modern_oci_layout_digests_verified":is_modern,
         "docker_layer_count":len(layers),
+        "modern_oci_manifest_index_depth_verified":is_modern,
         "nonroot_entrypoint_verified":True,
         "no_exposed_ports_or_volumes":True,
         "no_smtp_cloud_deployment_secrets":True,
