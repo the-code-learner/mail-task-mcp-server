@@ -126,7 +126,7 @@ def main():
             # exception text, stdout, request/JWT, private paths or keys.
             for _,trace in run.failures+run.errors:
                 for line in trace.splitlines():
-                    matched=re.search(
+                    matched=__import__("re").search(
                         r'File "/opt/postmaster/(tests/test_v10_actual_original_core_https_host.py|src/postmaster/core_v10_supervised_https_host.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
                         line,
                     )
