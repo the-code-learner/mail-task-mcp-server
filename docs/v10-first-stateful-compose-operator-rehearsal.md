@@ -59,6 +59,16 @@ This PR adds actual
   and audited using the first-party `preflight_fresh` rather than
   fabricated migration credentials.
 
+A **separate, fast, read-only** workflow
+`.github/workflows/v10-stateful-compose-normalized-config-ci.yml`
+runs `docker compose config --format json` for **all five actual YAML
+phase substitutions** before the full CPython/Rust OCI job. It exercises
+the exact same independent auditor and the 42 mutation + 9 wiring tests,
+with a fixture-only synthetic 64-hex manifest pin, without creating any
+Docker image, volume or container. The full OCI workflow then repeats the
+same checks against a real independently seeded original v9 backup pin,
+checks actual Docker mounts and starts the five separate containers.
+
 The independent host source tests require the real five phase commands,
 exact external volume, actual Compose normalization, SHA pin inheritance,
 container HostConfig verification and unconditional cleanup. The 42
