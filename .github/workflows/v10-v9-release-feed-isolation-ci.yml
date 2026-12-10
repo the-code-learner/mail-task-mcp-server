@@ -1,0 +1,76 @@
+name: v10 release safety: never publish major v10 in legacy v9 latest/stable_beta GitHub feed
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/stable-release.yml'
+      - '.github/workflows/beta-release.yml'
+      - '.github/workflows/v10-v9-release-feed-isolation-ci.yml'
+      - 'ci/v10_legacy_release_feed_major_guard.py'
+      - 'tests/test_v10_ci_legacy_release_feed_major_guard.py'
+      - 'tests/test_v10_ci_legacy_release_workflow_gate.py'
+      - 'docs/v10-legacy-v9-release-feed-hard-major-fence.md'
+      - 'postmaster-mcp.yml'
+      - 'src/postmaster/release_channels_v986.py'
+      - 'VERSION'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-legacy-v9-feed-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  exact-source-legacy-v9-feed-ceiling:
+    name: 20 actual original v9 feed major cases + 9 publisher source-order gates; no release
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: ci
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate source and execute exact legacy v9 stable/beta publication denial suite
+        run: |
+          set -euo pipefail
+          python -m py_compile ci/v10_legacy_release_feed_major_guard.py \
+            tests/test_v10_ci_legacy_release_feed_major_guard.py \
+            tests/test_v10_ci_legacy_release_workflow_gate.py
+          python -m unittest discover -s tests -p test_v10_ci_legacy_release_feed_major_guard.py -v
+          python -m unittest discover -s tests -p test_v10_ci_legacy_release_workflow_gate.py -v
+      - name: CLI permits exactly existing v9 channel while refusing v10 stable and prerelease
+        run: |
+          set -euo pipefail
+          for pair in '9.8.11 stable' '9.8.11-beta.2 beta'; do
+            read -r candidate channel <<< "$pair"
+            python ci/v10_legacy_release_feed_major_guard.py \
+              --version "$candidate" --channel "$channel" \
+              --repository "$GITHUB_REPOSITORY" --repo-root "$PWD" \
+              --explicit-legacy-v9-only >/tmp/v10-v9-legacy-guard-safe.json
+            python - <<'PY'
+          import json
+          r=json.load(open("/tmp/v10-v9-legacy-guard-safe.json"))
+          assert r["legacy_v9_publication_allowed"] is True
+          assert r["v10_github_release_in_legacy_feed_allowed"] is False
+          assert r["v10_publication_authorized"] is False
+          assert r["production_ready"] is False
+          assert r["live_cutover_authorized"] is False
+          PY
+          done
+          for pair in '10.0.0 stable' '10.0.0-beta.1 beta' '11.0.0 stable'; do
+            read -r candidate channel <<< "$pair"
+            set +e
+            python ci/v10_legacy_release_feed_major_guard.py \
+              --version "$candidate" --channel "$channel" \
+              --repository "$GITHUB_REPOSITORY" --repo-root "$PWD" \
+              --explicit-legacy-v9-only >/dev/null
+            code=$?
+            set -e
+            test "$code" -eq 71
+          done
+          echo 'Existing v9 stable/beta may still publish 9.x, any v10/other major refused before tags; zero GitHub Release mutations'
