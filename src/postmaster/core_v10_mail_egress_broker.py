@@ -714,18 +714,19 @@ def dispatch_original_source_pinned_offline_request(
         persisted=broker.audit_dispatch(grant=grant,ticket=ticket)
         if persisted is None or persisted.phase!="in_doubt":
             _deny("synthetic broker attempted transport before durable SQL COMMIT")
-        # Unlike a fixed hardcoded fake success, the kernel child now
-        # actually performs EHLO, SMTPUTF8/8BITMIME MAIL FROM, exact To/Cc/
-        # Bcc RCPT TO, RFC 5321 dot-stuffed DATA and a synthetic 250 reply.
-        # All of this runs over a PREOPENED AF_UNIX socketpair. The original
-        # kernel seccomp forbids all IPv4/IPv6 and arbitrary AF_UNIX connect,
-        # so NO real SMTP server, credentials or outside network is possible.
-        from .core_v10_smtp_socketpair_protocol import (
-            exercise_original_offline_smtp_socketpair_v10,
+        # REAL stdlib smtplib SMTP greeting, EHLO, RFC3207 STARTTLS
+        # verified against a new ephemeral local CA and the exact fixed
+        # synthetic DNSName SAN, then a MANDATORY second post-TLS EHLO.
+        # Only after identity+capabilities may MAIL FROM, all To/Cc/Bcc
+        # RCPT TO and exact dot-stuffed MIME DATA occur. This remains
+        # STRICTLY local AF_UNIX socketpair; the reviewed original C
+        # seccomp forbids IP sockets and connect, and there is no provider.
+        from .core_v10_smtp_starttls_socketpair import (
+            exercise_original_offline_starttls_socketpair_v10,
         )
-        dialogue=exercise_original_offline_smtp_socketpair_v10(
+        dialogue=exercise_original_offline_starttls_socketpair_v10(
             plan=planned_wire,
-            simulated_ehlo_extensions=frozenset({"SMTPUTF8","8BITMIME"}),
+            private_fixture_root=root,
             simulated_outcome=request["fake_provider_mode"],
             explicit_development_opt_in=True,
         )
@@ -736,6 +737,9 @@ def dispatch_original_source_pinned_offline_request(
             # and the original first+second WAL must remain in_doubt.
             if (
                 dialogue.phase!="data_waiting_ack"
+                or dialogue.tls_certificate_verified is not True
+                or dialogue.tls_hostname_verified is not True
+                or dialogue.post_tls_ehlo_verified is not True
                 or dialogue.data_started is not True
                 or dialogue.exact_wire_sha256_verified is not True
                 or dialogue.fake_provider_accepted is not False
@@ -745,10 +749,12 @@ def dispatch_original_source_pinned_offline_request(
             return result,broker
         if (
             dialogue.phase!="accepted"
+            or dialogue.tls_certificate_verified is not True
+            or dialogue.tls_hostname_verified is not True
+            or dialogue.post_tls_ehlo_verified is not True
             or dialogue.fake_provider_accepted is not True
             or dialogue.exact_wire_sha256_verified is not True
-            or dialogue.envelope_recipients_verified is not True
-            or dialogue.mail_from_options_verified is not True
+            or dialogue.private_envelope_verified is not True
             or dialogue.real_smtp_imap_transport_calls!=0
             or dialogue.automatic_retry_authorized is not False
             or dialogue.production_ready is not False
