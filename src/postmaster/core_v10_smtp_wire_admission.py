@@ -27,7 +27,7 @@ _LOCAL_ASCII = frozenset(
     "!#$%&'*+-/=?^_\u0060{|}~."
 )
 _LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
-_SMTP_EXTENSION = re.compile(r"^[A-Z][A-Z0-9-]{0,39}$")
+_SMTP_EXTENSION = re.compile(r"^[A-Z0-9][A-Z0-9-]{0,39}$")
 _ALLOWED_FIELDS = frozenset({
     "to", "cc", "bcc", "subject", "body", "body_html", "body_amp",
     "track_opens", "campaign_id", "newsletter_mode", "unsubscribe_url",
