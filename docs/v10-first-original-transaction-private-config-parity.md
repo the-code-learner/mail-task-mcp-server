@@ -37,7 +37,7 @@ exposes `audit_original_offline_candidate_configuration`.
   as **independently owned mode-0600 regular files** under an
   owned mode-0700 /tmp private directory. No symlink or
   source-parent aliases. The old and candidate files must differ.
-- Hashes private env bytes **only internally** before invoking
+- Hashes private env bytes **only internally**, pins their file identities\n  and refuses hardlink aliases before invoking
   original `preflight_upgrade` or `preflight_fresh`.
   Never emits environment values, env hashes, filenames or secrets.
 - Calls the **existing original source-backed strict audit** over
@@ -65,7 +65,7 @@ exposes `audit_original_offline_candidate_configuration`.
 
 ## Required real tests
 
-**Ten mandatory zero-skip actual original source-backed OCI cases**:
+**Eleven mandatory zero-skip actual original source-backed OCI cases**:
 
 1. Full original v9→v10 staged DATA+CODE, identical external
    passwords/config and separate v9 restore with configured
@@ -73,12 +73,12 @@ exposes `audit_original_offline_candidate_configuration`.
 2. Genuine fresh v10 stage with no phantom prior v9 recovery.
 3. Changed candidate mail password denied; no secret in message.
 4. Changed IMAP host or scheduled-job DB path denied.
-5. World-readable or symlinked private candidate environment denied.
-6. Original encrypted data/key changed after staging denied.
-7. Extra file inside restored v9 code tree denied.
-8. Wrong runtime UID and externally pinned backup digest denied.
-9. Same old and candidate private file or unreadable old env denied.
-10. Mixed origin and deleted rollback original SQLite denied.
+5. World-readable or symlinked private candidate environment denied.\n6. Hardlinked secret file alias (including same-inode old/new) denied.
+7. Original encrypted data/key changed after staging denied.
+8. Extra file inside restored v9 code tree denied.
+9. Wrong runtime UID and externally pinned backup digest denied.
+10. Same old and candidate private file or unreadable old env denied.
+11. Mixed origin and deleted rollback original SQLite denied.
 
 Eight independent source gates bind these tests to existing
 `v10_install_preflight` and `v10_offline_transactional_candidate_controller`,
