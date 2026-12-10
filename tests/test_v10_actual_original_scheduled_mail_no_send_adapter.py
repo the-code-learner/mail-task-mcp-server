@@ -470,10 +470,12 @@ adapter.create_original_scheduled_mail_holds(
                 host_integrity_key=self.key,reliability_relative="analytics.db",
             ),receipt,
         )
-        self.assertEqual(
-            (stage/"data"/"mail-accounts.key").read_bytes(),
-            (backup/"data"/"mail-accounts.key").read_bytes(),
-        )
+        # Original v9 supports configured/non-root key locations. Never
+        # invent a universal top-level filename. Reverify the FULL V3
+        # DATA+CODE inventory, including every manifest-classified secret.
+        self.assertTrue(verify_upgrade_stage(
+            backup,stage,expected_manifest_sha256=pin,
+        )["entire_original_code_archived"])
         self.assertNotIn("unsubscribed.person@example.test",repr(receipt))
 
     def test_all_real_original_nine_service_late_unsubscribe_denies_migration(self):
@@ -488,7 +490,9 @@ adapter.create_original_scheduled_mail_holds(
         self.assertFalse((stage/"v10-mail-adapter").exists())
         self.assertTrue((stage/"data"/"scheduler.db").is_file())
         self.assertTrue((stage/"data"/"analytics.db").is_file())
-        self.assertTrue((stage/"data"/"mail-accounts.key").is_file())
+        self.assertTrue(verify_upgrade_stage(
+            backup,stage,expected_manifest_sha256=pin,
+        )["entire_original_code_archived"])
 
     def test_requires_explicit_development_only_environment_and_host_key(self):
         self.freeze()
