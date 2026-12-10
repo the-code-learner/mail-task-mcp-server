@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,54 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-rollback-kernel-no-mail"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original rollback kernel process requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_core_legacy_rollback_process_gate."
+            "RealRollbackKernelProcessAdmissionTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=16:
+            failures=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in run.failures+run.errors
+            })
+            print("original rollback source/SQLite process methods denied: "
+                  +",".join(failures[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==16
+                 and not run.skipped and not run.expectedFailures,
+                 "durable original rollback process HMAC WAL tests denied")
+        from v10_container_rollback_mail_egress_parent import (
+            run_real_v9_rollback_kernel_process_fence,
+        )
+        report=run_real_v9_rollback_kernel_process_fence()
+        _require(
+            report["actual_readonly_original_rollback_os_processes"]==2
+            and report["real_original_v9_scheduled_mail_worker_launches"]==0
+            and report["real_kernel_ipv4_ipv6_and_unix_connect_denied"] is True
+            and report["real_kernel_landlock_writes_outside_private_denied"] is True
+            and report["original_legacy_auto_mail_refused_before_any_process_spawn"] is True
+            and report["private_sqlite_full_sync_hmac_process_state_verified"] is True
+            and report["second_distinct_kernel_child_actually_sigkilled"] is True
+            and report["fresh_host_reopen_refuses_crashed_probe_restart"] is True
+            and report["real_smtp_imap_transport_calls"]==0
+            and report["production_ready"] is False
+            and report["live_cutover_authorized"] is False,
+            "original v9 rollback process kernel no-mail proof incomplete",
+        )
+        print(json.dumps({
+            **report,
+            "original_rollback_process_sqlite_test_cases":run.testsRun,
+            "original_rollback_process_sqlite_skips":len(run.skipped),
+            "real_rust_wasmtime_self_test":True,
+            "original_git_commit":source,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-original-owner-mail-preview"]:
         from io import StringIO
         _require(os.geteuid()==65532,
