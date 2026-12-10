@@ -266,6 +266,35 @@ def main():
             and not vault_run.skipped and not vault_run.expectedFailures,
             "original SMTP AES-GCM/HKDF signed one-use host secret lease unavailable",
         )
+        # Original frozen v9 source/RS256 owner Core claim -> broker
+        # independent signed FULL WAL -> AES256-GCM one-use credential
+        # -> ACTUAL 127.0.0.1 TCP, CA/SAN STARTTLS or implicit TLS,
+        # encrypted EHLO and SMTP AUTH PLAIN -> original To/Cc/Bcc
+        # RCPT + exact MIME SHA -> fake final 250 then both signed WAL
+        # receipts verified. Twelve real end-to-end host-only rehearsals.
+        # Missing 250, TLS/AUTH/recipient failure can NEVER requeue.
+        integrated_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_signed_host_submission."
+            "RealOriginalSignedHostAEADSMTPSubmissionTests"
+        )
+        integrated_sink=StringIO()
+        integrated_run=unittest.TextTestRunner(
+            stream=integrated_sink,verbosity=0,
+        ).run(integrated_suite)
+        if not integrated_run.wasSuccessful() or integrated_run.testsRun!=12:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in integrated_run.errors+integrated_run.failures
+            })
+            print("actual original source-signed host SMTP AEAD/TLS tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            integrated_run.wasSuccessful() and integrated_run.testsRun==12
+            and not integrated_run.skipped
+            and not integrated_run.expectedFailures,
+            "original v9 owner -> two WAL -> AESGCM -> TLS AUTH real TCP"
+            " -> synthetic final 250 host E2E proof unavailable",
+        )
         # A fake/forged affirmative broker stdout is never enough to
         # complete original scheduled mail. Parent independently reopens
         # accepted+HMAC durable signed WAL for the exact ephemeral ticket.
@@ -331,6 +360,9 @@ def main():
             "real_smtp_starttls_test_cases":tls_run.testsRun,
             "real_smtp_authenticated_tcp_test_cases":auth_run.testsRun,
             "real_smtp_original_signed_secret_lease_cases":vault_run.testsRun,
+            "real_original_signed_host_aead_smtp_e2e_cases":integrated_run.testsRun,
+            "real_original_signed_host_aead_smtp_e2e_skips":len(integrated_run.skipped),
+            "real_original_signed_host_aead_smtp_e2e_verified":True,
             "real_smtp_original_signed_secret_lease_skips":len(vault_run.skipped),
             "real_smtp_original_signed_secret_lease_wal_aead_verified":True,
             "real_smtp_authenticated_tcp_test_skips":len(auth_run.skipped),
