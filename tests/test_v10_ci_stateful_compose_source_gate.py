@@ -71,6 +71,16 @@ class OriginalStatefulComposeWorkflowGate(unittest.TestCase):
                        "docker compose -f \"$COMPOSE\" -p \"$PROJECT\" down",
                        "docker inspect -f '{{json .Mounts}}'"):
             self.assertIn(marker,ci)
+        # Compose may encode its named volume under Binds. The OCI host
+        # only tolerates exactly its own generated volume and exact target,
+        # and must separately validate Mounts[].Type == volume.
+        for marker in ('actual_binds="$(docker inspect',
+                       'allowed=sys.argv[2]+":/mnt/postmaster-v10-fixture-state"',
+                       'len(binds)==1',
+                       'binds[0] in (allowed,allowed+":rw")',
+                       'assert mount["Type"]=="volume"',
+                       'assert mount["Name"]==sys.argv[2]'):
+            self.assertIn(marker,ci)
 
     def test_host_volume_is_new_unique_labelled_and_no_existing_v9_volume_used(self):
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
