@@ -141,7 +141,7 @@ class RealOriginalTransactionalPrivateConfigTests(unittest.TestCase):
 
     def test_changing_rollback_original_v9_code_after_receipt_blocks_config_admission(self):
         self.upgrade()
-        code=self.work/"upgrade"/"rollback-v9"/"code"/"releases"
+        code=self.work/"upgrade"/"rollback-v9"/"code"
         # A foreign file breaks the byte-level original backup inventory.
         (code/"malicious-extra").write_text("do not restore")
         with self.assertRaises(V10OfflineCandidateConfigDenied):
