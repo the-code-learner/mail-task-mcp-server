@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Real original v9 signed owner SchedulerEngine → kernel-mail broker CI.
+
+Two real, separate, C-kernel-seccomp+Landlock OS broker children:
+- signed original owner grants one email, ORIGINAL process_once() invokes
+  the first-party v10 guarded client and sends one exact operation through
+  private inherited stdio pipes, after TWO durable FULL WAL claims. Synthetic
+  provider explicitly accepts and the original scheduler marks completed.
+- another genuine owner-approved original message, broker commits the second
+  one-time WAL dispatch then ACTUAL SIGKILL before the fake provider; both
+  Core journal and broker dispatch stay in_doubt on fresh host reopening.
+No SMTP/IMAP/network or original user volume. Nothing is auto retried.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import signal
+import socket
+import sys
+
+from postmaster.core_v10_mail_egress_broker import (
+    OriginalMailBrokerDispatchAdmissionV10,
+    OriginalMailBrokerIPCProviderV10,
+    V10OriginalMailBrokerDenied,
+)
+from postmaster.core_v10_scheduled_smtp_guard import (
+    OriginalScheduledV10GuardedMailClientFactory,
+)
+from postmaster.core_v10_smtp_handoff_journal import DurableSMTPHandoffJournalV10
+from postmaster.core_v10_authenticated_mail_consent import V10OwnerMailConsentDenied
+from postmaster.scheduled_email_v98919 import ScheduledEmailService
+from test_v10_authenticated_original_smtp_owner_consent import (
+    RealRS256OwnerOriginalSMTPWALTests,
+)
+from v10_container_kernel_supervisor_probe import (
+    _signed_dev_input,_kernel_spawn,_status,_stop_all,
+)
+
+_CHILD=Path("/opt/postmaster/ci/v10_container_original_mail_broker_child.py")
+_MODE="--ci-original-mail-egress-broker-child"
+
+
+def _deny(message:str):
+    raise RuntimeError("original mail broker parent CI denied: "+message)
+
+
+def _guard():
+    if (
+        sys.argv[1:]!=["--ci-original-mail-broker-real-ipc"]
+        or os.name!="posix" or os.geteuid()!=65532
+        or os.getenv("POSTMASTER_V10_DEV_ONLY")!="1"
+        or not _CHILD.is_file() or _CHILD.is_symlink()
+        or {n for _,n in socket.if_nameindex()}!={"lo"}
+        or Path("/data").exists() or Path("/var/run/docker.sock").exists()
+        or any(os.environ.get(k) for k in (
+            "MAIL_PASSWORD","MAIL_EMAIL","SMTP_HOST","IMAP_HOST",
+            "CF_ACCESS_CLIENT_SECRET","CLOUDFLARE_API_TOKEN",
+        ))
+    ):
+        _deny("CI original broker requires offline immutable nonroot OCI")
+    return _signed_dev_input()
+
+
+def _case(mode:str)->dict:
+    fixture=RealRS256OwnerOriginalSMTPWALTests(
+        "test_real_signed_access_rs256_owner_grant_then_actual_old_process_once"
+    )
+    fixture.setUp()
+    child=None
+    try:
+        # This is REAL first-party RS256 JWT -> original source-mapped
+        # owner -> host HMAC-signed consent in exact SMTP WAL.
+        receipt=fixture.approve()
+        if (
+            receipt.signed_access_jwt_verified_at_grant is not True
+            or fixture.source.receipt().state!="held"
+        ):
+            _deny("original mail broker owner JWT was not properly approved")
+        original_sha=hashlib.sha256(fixture.source.frozen.read_bytes()).hexdigest()
+        workroot=fixture.source.old.root/("isolated-broker-process-"+mode)
+        workroot.mkdir(mode=0o700)
+        child,_,filters=_kernel_spawn(
+            workroot,child_script=_CHILD,child_mode=_MODE,
+        )
+        if child.poll() is not None or filters<2:
+            _deny("broker child kernel seccomp/NNP proof not inherited")
+        provider=OriginalMailBrokerIPCProviderV10(
+            policy_client=fixture.source.client,
+            broker_process=child,
+            original_scheduler=fixture.source.frozen,
+            expected_original_scheduler_sha256=original_sha,
+            host_hmac_key=fixture.registry._key,
+            fake_provider_mode=mode,
+            explicit_development_opt_in=True,
+        )
+        provider.bind_original_journal_root_once(fixture.source.root)
+        factory=OriginalScheduledV10GuardedMailClientFactory(
+            provider_factory=lambda _:provider,
+            journal=fixture.source.journal,
+            original_grants={fixture.source.job:fixture.grant},
+            authenticated_owner_consent=fixture.registry,
+            owner_authorization=lambda _:False,
+            original_generation_sha256=fixture.source.generation,
+            explicit_development_opt_in=True,
+        )
+        original_worker=ScheduledEmailService(fixture.source.scheduler,factory)
+        fixture.source.due()
+        if not original_worker.process_once():
+            _deny("real original v9 scheduled worker never ran through Core broker")
+        exitcode=child.wait(timeout=12)
+        broker_db=OriginalMailBrokerDispatchAdmissionV10(
+            journal=DurableSMTPHandoffJournalV10(fixture.source.root),
+            host_hmac_key=fixture.registry._key,
+            expected_original_manifest_sha256=fixture.grant.original_manifest_sha256,
+            explicit_development_opt_in=True,
+        )
+        with fixture.source.journal._connect() as db:
+            op=db.execute(
+                "SELECT op_hash,status,revision FROM v10_mail_broker_dispatches"
+            ).fetchone()
+        if op is None or op["revision"]!=(2 if mode=="accepted" else 1):
+            _deny("real broker durable one-shot SQL record absent")
+        if (
+            hashlib.sha256(fixture.source.frozen.read_bytes()).hexdigest()!=original_sha
+            or fixture.source.client.sent
+            or not fixture.registry.audit_all(
+                expected_source_manifest_sha256=fixture.source.old.pin,
+            )["approved"]==1
+        ):
+            _deny("original v9 source/consent changed or bypassed broker transport")
+        if mode=="accepted":
+            if (
+                exitcode!=0 or fixture.source.receipt().state!="accepted"
+                or op["status"]!="accepted"
+                or fixture.source.status()!="completed"
+                or original_worker.process_once()
+            ):
+                _deny("original broker did not complete exact one-time fake acceptance")
+        else:
+            if (
+                exitcode!=-signal.SIGKILL
+                or fixture.source.receipt().state!="in_doubt"
+                or op["status"]!="in_doubt"
+                or fixture.source.status()=="completed"
+                or original_worker.process_once()
+            ):
+                _deny("crashed original broker auto-retried its ambiguous handoff")
+            # A *fresh* host with the identical owner verifier/HMAC cannot
+            # re-arm this old original v9 job, even if an attacker sends the
+            # same earlier signed browser approval again.
+            try:
+                fixture.registry.arm_from_active_original_owner_consent(
+                    grant=fixture.grant,
+                )
+            except V10OwnerMailConsentDenied:
+                pass
+            else:
+                _deny("new host was allowed to replay crashed original broker")
+        if broker_db.audit_original_without_ticket_for_host(
+            grant=fixture.grant,
+        )!=("accepted" if mode=="accepted" else "in_doubt"):
+            _deny("fresh host broker state not independently auditable")
+        return {
+            "mode":mode,
+            "original_v9_process_once_called":True,
+            "real_broker_kernel_seccomp_filters":filters,
+            "child_pid":child.pid,
+            "child_exit":exitcode,
+            "broker_wal_phase":op["status"],
+            "core_wal_phase":fixture.source.receipt().state,
+            "real_mail_smtp_imap_transport_calls":0,
+        }
+    finally:
+        if child is not None:
+            _stop_all(child)
+        fixture.doCleanups()
+
+
+def run_actual_original_mail_kernel_broker()->dict:
+    pin=_guard()
+    accepted=_case("accepted")
+    killed=_case("sigkill")
+    if (
+        accepted["child_pid"]==killed["child_pid"]
+        or accepted["broker_wal_phase"]!="accepted"
+        or killed["broker_wal_phase"]!="in_doubt"
+    ):
+        _deny("distinct original broker OS children not source-independent")
+    return {
+        "kind":"postmaster.v10.preproduction.ci-only-original-mail-broker-kernel.v1",
+        "real_original_v9_guarded_process_once_cases":2,
+        "distinct_actual_linux_broker_processes":2,
+        "kernel_seccomp_landlock_before_broker_exec_verified":True,
+        "original_signed_rs256_owner_jwt_approval_verified":True,
+        "original_frozen_nine_service_source_pinned":True,
+        "broker_ipc_inherited_pipe_without_network":True,
+        "two_sqlite_wal_handoff_commits_before_fake_provider":True,
+        "explicit_fake_provider_accepted_exactly_once":True,
+        "crashed_broker_actually_sigkilled_after_durable_commit":True,
+        "fresh_host_cannot_replay_original_mail":True,
+        "real_original_v9_source_unchanged":True,
+        "compiled_original_kernel_launcher_sha256":pin,
+        "real_smtp_imap_transport_calls":0,
+        "user_v9_volume_mounted":False,
+        "nonroot":True,
+        "production_ready":False,
+        "live_cutover_authorized":False,
+    }
+
+
+__all__=["run_actual_original_mail_kernel_broker"]

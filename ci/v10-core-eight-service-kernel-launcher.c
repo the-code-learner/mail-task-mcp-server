@@ -220,7 +220,15 @@ int main(int argc,char **argv) {
         argc==4 &&
         strcmp(argv[2],"/opt/postmaster/ci/v10_container_rollback_mail_egress_child.py")==0 &&
         strcmp(argv[3],"--ci-rollback-legacy-mail-fenced-child")==0;
-    if (argc!=4 || !(original_core || original_rollback_readonly) ||
+    /* A third exact, kernel-confined host-only broker child can read one
+     * inherited private IPC control frame. NO wildcard script, MCP-supplied
+     * executable, arbitrary argv, network family or new syscall allowed. */
+    const int original_broker_dispatch=
+        argc==4 &&
+        strcmp(argv[2],"/opt/postmaster/ci/v10_container_original_mail_broker_child.py")==0 &&
+        strcmp(argv[3],"--ci-original-mail-egress-broker-child")==0;
+    if (argc!=4 || (!(original_core || original_rollback_readonly) &&
+                    !original_broker_dispatch) ||
         !opt || strcmp(opt,"1")!=0 ||
         !nonce || strlen(nonce)!=48 ||
         !ready || !writable || !readonly ||

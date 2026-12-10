@@ -314,9 +314,21 @@ class _OriginalScheduledV10Client:
         # After this point, ANY exception is possibly a delivered SMTP DATA:
         # leave journal IN_DOUBT forever. Never retry under this key.
         try:
-            outcome=self._provider.send_email(
-                **kwargs,idempotency_key=key,
+            # A source-pinned first-party OS broker must receive the REAL
+            # ephemeral one-use claim AFTER signed owner consent and the
+            # in_doubt WAL COMMIT. Never pass this ticket to ordinary plugin,
+            # legacy provider or user-substituted send_email methods.
+            from .core_v10_mail_egress_broker import (
+                OriginalMailBrokerIPCProviderV10,
             )
+            if isinstance(self._provider,OriginalMailBrokerIPCProviderV10):
+                outcome=self._provider.send_original_handoff(
+                    grant=grant,ticket=ticket,message=kwargs,idempotency_key=key,
+                )
+            else:
+                outcome=self._provider.send_email(
+                    **kwargs,idempotency_key=key,
+                )
         except Exception:
             _deny("SMTP provider outcome uncertain; handoff permanently held")
         if (

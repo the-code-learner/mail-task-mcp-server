@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,55 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-mail-broker-real-ipc"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original signed mail broker requires networkless nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_core_original_mail_broker_wal."
+            "RealSourcePinnedMailBrokerHandoffTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=18:
+            failed=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in run.failures+run.errors
+            })
+            print("original signed owner/SMTP broker WAL tests denied: "
+                  +",".join(failed[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==18
+                 and not run.skipped and not run.expectedFailures,
+                 "exact original JWT owner and full WAL broker test denied")
+        from v10_container_original_mail_broker_parent import (
+            run_actual_original_mail_kernel_broker,
+        )
+        proof=run_actual_original_mail_kernel_broker()
+        _require(
+            proof["distinct_actual_linux_broker_processes"]==2
+            and proof["real_original_v9_guarded_process_once_cases"]==2
+            and proof["kernel_seccomp_landlock_before_broker_exec_verified"] is True
+            and proof["original_signed_rs256_owner_jwt_approval_verified"] is True
+            and proof["broker_ipc_inherited_pipe_without_network"] is True
+            and proof["two_sqlite_wal_handoff_commits_before_fake_provider"] is True
+            and proof["explicit_fake_provider_accepted_exactly_once"] is True
+            and proof["crashed_broker_actually_sigkilled_after_durable_commit"] is True
+            and proof["fresh_host_cannot_replay_original_mail"] is True
+            and proof["real_smtp_imap_transport_calls"]==0
+            and proof["production_ready"] is False
+            and proof["live_cutover_authorized"] is False,
+            "original kernel-fenced separate egress broker proof unavailable",
+        )
+        print(json.dumps({
+            **proof,
+            "original_broker_rs256_owner_wal_test_cases":run.testsRun,
+            "original_broker_rs256_owner_wal_skips":len(run.skipped),
+            "real_rust_wasmtime_self_test":True,
+            "original_git_commit":source,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-original-rollback-kernel-no-mail"]:
         from io import StringIO
         _require(os.geteuid()==65532,
