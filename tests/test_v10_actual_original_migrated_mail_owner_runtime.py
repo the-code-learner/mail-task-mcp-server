@@ -182,10 +182,22 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         return asyncio.run(run())
 
     def due(self,runtime):
-        scheduled=(datetime.now(timezone.utc)-timedelta(seconds=5)).isoformat()
-        with runtime.scheduler._connect() as db:
-            db.execute("UPDATE jobs SET next_run_utc=? WHERE id=?",
-                       (scheduled,self.job))
+        # Advance ONLY the isolated test clock beyond the original signed
+        # scheduled instant. Never change next_run_utc to simulate being due:
+        # that would silently alter the immutable owner-approved schedule.
+        originally_due=datetime.fromisoformat(self.payload["send_at"])
+        self.assertIsNotNone(originally_due.tzinfo)
+        shifted=originally_due.astimezone(timezone.utc)+timedelta(days=1)
+        class AfterOriginalScheduledInstant(datetime):
+            @classmethod
+            def now(cls,tz=None):
+                return shifted if tz is None else shifted.astimezone(tz)
+        clock=patch(
+            "v10_original_migrated_mail_owner_runtime.datetime",
+            AfterOriginalScheduledInstant,
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def test_exact_full_v9_install_yields_real_core_signed_owner_scheduler_and_held_wal(self):
         runtime=self.build()
@@ -392,6 +404,43 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         self.assertIsNone(job["last_run_utc"])
         self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
         self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_original_scheduled_instant_cannot_be_advanced_or_delayed(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        scheduled=datetime.fromisoformat(self.payload["send_at"])
+        cases=(
+            ("next_run_utc",(scheduled-timedelta(hours=1)).isoformat()),
+            ("next_run_utc",(scheduled+timedelta(hours=1)).isoformat()),
+            ("scheduled_for_utc",(scheduled-timedelta(hours=1)).isoformat()),
+        )
+        for field,untrusted in cases:
+            with self.subTest(field=field,shift=untrusted):
+                with runtime.scheduler._connect() as db:
+                    old=db.execute(
+                        "SELECT "+field+" FROM jobs WHERE id=?",(self.job,),
+                    ).fetchone()[0]
+                    db.execute(
+                        "UPDATE jobs SET "+field+"=? WHERE id=?",
+                        (untrusted,self.job),
+                    )
+                with self.assertRaises(V10MigratedMailRuntimeDenied):
+                    runtime.worker.process_once()
+                self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+                self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+                self.assertEqual(self.client.sent,[])
+                with runtime.scheduler._connect() as db:
+                    db.execute(
+                        "UPDATE jobs SET "+field+"=? WHERE id=?",
+                        (old,self.job),
+                    )
+        self.assertTrue(runtime.worker.process_once())
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"completed")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"accepted")
+        self.assertEqual(len(self.client.sent),1)
         self.unchanged()
 
     def test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp(self):
