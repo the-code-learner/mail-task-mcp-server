@@ -159,8 +159,14 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             '_case("sigkill")',
             "exitcode!=-signal.SIGKILL",
             "broker_db.audit_original_without_ticket_for_host(",
+            "workroot=fixture.source.root",
+            "fixture.source.frozen.is_relative_to(workroot)",
         ):
             self.assertIn(needle,_PARENT)
+        self.assertNotIn(
+            'workroot=fixture.source.old.root/("isolated-broker-process-"+mode)',
+            _PARENT,
+        )
 
     def test_18_real_original_jwt_owner_consent_wal_cases_exercised_in_docker(self):
         self.assertEqual(_T.count("    def test_"),18)

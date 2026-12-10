@@ -79,8 +79,13 @@ def _case(mode:str)->dict:
         ):
             _deny("original mail broker owner JWT was not properly approved")
         original_sha=hashlib.sha256(fixture.source.frozen.read_bytes()).hexdigest()
-        workroot=fixture.source.old.root/("isolated-broker-process-"+mode)
-        workroot.mkdir(mode=0o700)
+        # The verified kernel writable Landlock root MUST contain only the
+        # Core-owned isolated SMTP WAL, never the original v9 frozen backup.
+        # This is the very same mode0700 journal directory both processes
+        # share; the v9 source snapshot remains OUTSIDE the write policy.
+        workroot=fixture.source.root
+        if fixture.source.frozen.is_relative_to(workroot):
+            _deny("original v9 frozen scheduler must NEVER be writable by broker")
         child,_,filters=_kernel_spawn(
             workroot,child_script=_CHILD,child_mode=_MODE,
         )
