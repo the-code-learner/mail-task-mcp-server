@@ -29,6 +29,14 @@ Runner **process host lifecycle** existed for the eventual installer.
   in addition to original UID/PID SO_PEERCRED; a recycled numeric PID
   cannot silently resurrect the trusted Rust process. The pidfd is
   closed after the original child is reaped, and no UID-only fallback exists.
+- Strict trusted Core parent marker `POSTMASTER_V10_CORE_PARENT_PID`
+  is injected by the original Python parent, and Rust must enter
+  `--ipc-parent-fenced-smoke` (not the older developer-only bounded
+  `--ipc-smoke`). Before Wasmtime loads, Rust checks the exact canonical
+  parent marker against Linux `getppid`, arms kernel
+  `PR_SET_PDEATHSIG(SIGKILL)`, and checks the parent and armed signal
+  again after loading fixtures. A sudden Core SIGKILL therefore cannot
+  leave an orphaned Rust Runner executing outside Core authority.
 - Genuine kernel child launched by `subprocess.Popen` with the fixed
   `--ipc-smoke` argv, bounded 1–16 calls, nonroot identity, a minimal
   allowlisted environment and closed inherited descriptors. The actual
