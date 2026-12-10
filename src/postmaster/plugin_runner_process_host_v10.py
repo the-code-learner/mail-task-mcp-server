@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import select
 import stat
 import subprocess
 import time
@@ -206,6 +207,35 @@ class OriginalV10CoreRunnerProcessHost:
             "production_ready":False,
             "live_cutover_authorized":False,
         }
+
+    def healthy_by_host(self)->bool:
+        """Host-only kernel process/socket liveness; NO guest or MCP input.
+
+        The live pidfd is readable when the exact Linux child incarnation
+        exits; inspecting only a numeric pid would allow PID recycling.
+        Callers must also require separate original Core readiness and
+        independently authorize each signed WIT invocation.
+        """
+        child=self._child
+        if (
+            child is None or child.poll() is not None
+            or self._pid is None or child.pid!=self._pid
+            or self._pidfd is None
+        ):
+            return False
+        try:
+            readable,_,_=select.select([self._pidfd],[],[],0)
+            if readable:
+                return False
+            meta=self._socket.lstat()
+            return bool(
+                stat.S_ISSOCK(meta.st_mode)
+                and meta.st_uid==os.geteuid()
+                and stat.S_IMODE(meta.st_mode)==0o600
+                and self._socket.parent==self._dir
+            )
+        except (OSError,ValueError):
+            return False
 
     def probe(self,artifact:VerifiedArtifact,*,generation:int=1)->int:
         child=self._child
