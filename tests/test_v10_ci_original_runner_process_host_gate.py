@@ -21,11 +21,16 @@ class OriginalCoreParentPinnedRunnerHostSourceGate(unittest.TestCase):
     def test_direct_core_parent_is_required_and_runner_pid_is_pinned_before_ipc(self):
         src=self.read("src/postmaster/plugin_runner_process_host_v10.py")
         for marker in ('subprocess.Popen(',
-                       '"--ipc-smoke"',
+                       '"--ipc-parent-fenced-smoke"',
                        'self._pid=child.pid',
                        'expected_runner_uid=os.geteuid()',
-                       'expected_runner_pid=self._pid'):
+                       'expected_runner_pid=self._pid',
+                       '"POSTMASTER_V10_CORE_PARENT_PID":str(os.getpid())'):
             self.assertIn(marker,src)
+        main=self.read("plugin-runner/src/main.rs")
+        self.assertIn('cmd == "--ipc-parent-fenced-smoke"',main)
+        self.assertIn('parent_liveness_v10::arm_core_parent_from_host()',main)
+        self.assertIn('parent_liveness_v10::assert_parent_still_armed(parent)',main)
         rust=self.read("plugin-runner/src/ipc.rs")
         # Linux pidfd pins the exact child incarnation beyond a bare PID.
         for marker in ('self._pidfd=os.pidfd_open(child.pid,0)',
