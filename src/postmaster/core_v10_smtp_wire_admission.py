@@ -73,10 +73,18 @@ def _mailbox(value: object) -> tuple[str, bool]:
         if not label:
             _deny()
         try:
+            # Stdlib IDNA2003 may silently remap Unicode (e.g. sharp-s).
+            # Do not silently change the approved original recipient.
+            # A genuinely non-roundtrippable U-label is denied rather than
+            # redirected to a different SMTP envelope destination.
             alabel = label.encode("idna").decode("ascii").lower()
+            restored = alabel.encode("ascii").decode("idna").lower()
         except (UnicodeError, ValueError):
             _deny()
-        if len(alabel) > 63 or _LABEL.fullmatch(alabel) is None:
+        if (
+            len(alabel) > 63 or _LABEL.fullmatch(alabel) is None
+            or restored != unicodedata.normalize("NFC", label).lower()
+        ):
             _deny()
         output.append(alabel)
     ascii_domain = ".".join(output)
@@ -106,6 +114,9 @@ class SyntheticOriginalSMTPWirePlanV10:
     wire_octets: int
     recipient_count: int
     smtp_utf8_required: bool
+    # RFC 6531 requires SMTPUTF8 and BODY=8BITMIME on MAIL FROM for
+    # internationalized envelope localparts, even with 7bit DATA.
+    mail_from_options: tuple[str, ...] = ()
     mime_body_transfer: str = "7bit-quoted-printable"
     network_transport_calls: int = 0
     production_ready: bool = False
@@ -122,6 +133,10 @@ class SyntheticOriginalSMTPWirePlanV10:
             and len(self._recipients) == self.recipient_count
             and bool(self._sender)
             and self.network_transport_calls == 0
+            and self.mail_from_options == (
+                ("SMTPUTF8", "BODY=8BITMIME") if self.smtp_utf8_required
+                else ()
+            )
             and self.production_ready is False
         )
 
@@ -245,6 +260,9 @@ def plan_original_synthetic_smtp_wire(
             wire_octets=len(wire),
             recipient_count=len(all_recipients),
             smtp_utf8_required=needs_utf8,
+            mail_from_options=(
+                ("SMTPUTF8", "BODY=8BITMIME") if needs_utf8 else ()
+            ),
             _wire=wire, _sender=sender,
             _recipients=tuple(all_recipients),
         )

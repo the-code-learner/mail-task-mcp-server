@@ -4,7 +4,7 @@
 
 ## Why this layer exists
 
-A Unicode subject or body is **not** by itself a reason to require SMTPUTF8. When the SMTP envelope addresses are ASCII, RFC 2047 encoded headers and quoted-printable MIME permit a 7-bit-safe transport even if the server advertises no SMTPUTF8 or 8BITMIME. Internationalized **domain names** use IDNA A-labels; an internationalized **localpart** cannot be downgraded and requires BOTH SMTPUTF8 and 8BITMIME capabilities. An unsupported localpart fails closed before any synthetic provider call. This is different from the v9 blanket non-ASCII header check.
+A Unicode subject or body is **not** by itself a reason to require SMTPUTF8. When the SMTP envelope addresses are ASCII, RFC 2047 encoded headers and quoted-printable MIME permit a 7-bit-safe transport even if the server advertises no SMTPUTF8 or 8BITMIME. Internationalized **domain names** use IDNA A-labels; an internationalized **localpart** cannot be downgraded and requires BOTH SMTPUTF8 and 8BITMIME capabilities. An unsupported localpart fails closed before any synthetic provider call. RFC 6531 also mandates both `SMTPUTF8` and `BODY=8BITMIME` on MAIL FROM when SMTPUTF8 is needed, even if the MIME DATA is transferred as quoted-printable seven-bit text. The synthetic report records both exact options without ever transmitting them. Domains that stdlib IDNA2003 would silently remap to a *different* approved recipient are rejected, rather than silently redirected. This is different from the v9 blanket non-ASCII header check.
 
 ## Host-only admission, no transport
 

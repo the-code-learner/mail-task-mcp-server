@@ -46,6 +46,7 @@ class SyntheticOriginalSMTPUTF8WireTests(TestCase):
                     body="Città, voilà — メール")
         plan = self.plan(message=data)
         self.assertFalse(plan.smtp_utf8_required)
+        self.assertEqual(plan.mail_from_options, ())
         headers, body = plan._wire.split(b"\r\n\r\n", 1)
         self.assertTrue(headers.isascii())
         self.assertTrue(body.isascii())
@@ -63,6 +64,7 @@ class SyntheticOriginalSMTPUTF8WireTests(TestCase):
             message=data, extensions=frozenset({"SMTPUTF8", "8BITMIME"})
         )
         self.assertTrue(plan.smtp_utf8_required)
+        self.assertEqual(plan.mail_from_options, ("SMTPUTF8", "BODY=8BITMIME"))
         headers, body = plan._wire.split(b"\r\n\r\n", 1)
         self.assertIn("françois".encode(), headers)
         self.assertTrue(body.isascii())
@@ -128,6 +130,8 @@ class SyntheticOriginalSMTPUTF8WireTests(TestCase):
                 self.fails(sender=sender)
         self.fails(message=dict(BASE, to=["x@example.test\r\nX: injected"]))
         self.fails(message=dict(BASE, to=["Display <x@example.test>"]))
+        # Avoid silent stdlib IDNA2003 aliasing of an original recipient.
+        self.fails(message=dict(BASE, to=["user@faß.example"]))
 
     def test_mailbox_idna_and_dns_label_validation(self):
         for address in ("x@bad..example", "x@-bad.example", "x@bad-.example",
