@@ -425,6 +425,71 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
+          # The verified Docker-save TAR above is the ACTUAL original
+          # compiled Git source image. Bind real TAR+OCI bytes to a newly
+          # generated ephemeral Ed25519 test signature, and verify in the
+          # same combined fail-closed primitive used by the 14 OCI cases.
+          # The key exists only in this isolated disposable Actions job;
+          # it is NOT a publisher root or a release authorization.
+          grep '^cryptography==' ci/v10-python-linux-cp312.lock > /tmp/v10-oci-ephemeral-cryptography.lock
+          python -m pip install --no-index --no-deps --require-hashes --only-binary=:all: \
+            --find-links=/tmp/v10-ci-original-locked-wheels -r /tmp/v10-oci-ephemeral-cryptography.lock
+          PYTHONPATH=ci:src python - "$ARCHIVE" "$DIGEST" "$SOURCE" "$RECEIPT" <<'PY'
+          import json,sys
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from postmaster.core_v10_signed_release_feed import (
+              OriginalV10SignedFeedOwnerPolicy,
+              make_original_v10_canonical_manifest_for_offline_fixtures,
+          )
+          from v10_signed_image_archive_binding import (
+              verify_original_v10_signed_archive_pair,
+          )
+          archive,digest,source=Path(sys.argv[1]),sys.argv[2],sys.argv[3]
+          actual=json.loads(sys.argv[4])
+          oci_leaf=actual["actual_oci_image_manifest_sha256"]
+          assert type(oci_leaf) is str and len(oci_leaf)==64
+          fixture_repo="registry.example.invalid/postmaster-v10"
+          body=make_original_v10_canonical_manifest_for_offline_fixtures(
+              version="v10.0.0-beta.1",channel="beta",
+              source_commit=source,sequence=1,image_repository=fixture_repo,
+              oci_sha256=oci_leaf,archive_sha256=digest,
+          )
+          signer=Ed25519PrivateKey.generate()
+          owner_pub=signer.public_key().public_bytes(
+              serialization.Encoding.Raw,serialization.PublicFormat.Raw,
+          )
+          policy=OriginalV10SignedFeedOwnerPolicy(
+              public_ed25519_key=owner_pub,
+              source_repository="the-code-learner/mail-task-mcp-server",
+              image_repository=fixture_repo,channel="beta",sequence_floor=0,
+          )
+          pair=verify_original_v10_signed_archive_pair(
+              archive=archive,manifest_bytes=body,
+              detached_signature=signer.sign(body),
+              owner_policy=policy,
+              expected_original_source_sha=source,explicit_ci_only=True,
+          )
+          assert pair["signed_whole_archive_sha256_verified"] is True
+          assert pair["signed_primary_oci_manifest_digest_verified"] is True
+          assert pair["signed_original_source_sha_matched"] is True
+          assert pair["independent_host_ed25519_signature_verified"] is True
+          assert pair["publisher_registry_provenance_verified"] is False
+          assert pair["production_ready"] is False
+          assert pair["live_cutover_authorized"] is False
+          print(json.dumps({
+              "kind":"postmaster.v10.preproduction.ci-only-real-built-oci-signed-test-bundle.v1",
+              "actual_git_original_image_verified":True,
+              "actual_docker_save_archive_bytes_ed25519_bound":True,
+              "actual_executable_oci_leaf_sha256_signed":True,
+              "source_sha_verified":True,
+              "test_ephemeral_signer_only":True,
+              "publisher_release_key_present":False,
+              "production_ready":False,
+              "live_cutover_authorized":False,
+          },sort_keys=True))
+          PY
           docker image rm "$IMAGE"
           if docker image inspect "$IMAGE" >/dev/null 2>&1; then
             echo "old image tag survived before independent import" >&2
