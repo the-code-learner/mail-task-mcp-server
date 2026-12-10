@@ -29,7 +29,7 @@ class OriginalCoreParentKernelDeathSIGKILLSourceGate(unittest.TestCase):
         parent=self.read("plugin-runner/src/parent_liveness_v10.rs")
         for marker in ("libc::PR_SET_PDEATHSIG",
                        "libc::SIGKILL",
-                       "libc::getppid() != expected",
+                       "libc::getppid()} != expected",
                        "assert_parent_still_armed(expected)?",
                        "pid.to_string() != raw"):
             self.assertIn(marker,parent)
