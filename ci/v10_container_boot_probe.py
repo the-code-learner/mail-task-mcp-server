@@ -182,10 +182,28 @@ def main():
             stream=tls_sink,verbosity=0,
         ).run(tls_suite)
         if not tls_run.wasSuccessful() or tls_run.testsRun!=20:
-            broken=sorted({
-                t.id().rsplit(".",1)[-1]
-                for t,_ in tls_run.errors+tls_run.failures
-            })
+            # First-party CI test failures expose only source FILE BASENAME,
+            # integer line number and exception CLASS, never actual raw
+            # messages, TLS keys, env, original payloads or addresses.
+            import re
+            def _safe_tls_failure(test, trace):
+                match=re.findall(
+                    r'File "[^"]+/(?:core_v10_smtp_starttls_socketpair|'
+                    r'test_v10_core_smtp_starttls_socketpair)\.py", line (\d+)',
+                    trace,
+                )
+                ending=trace.strip().splitlines()[-1].split(":",1)[0]
+                ending=ending.rsplit(".",1)[-1].strip()
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}",ending) is None:
+                    ending="SyntheticTestFailure"
+                return (
+                    test.id().rsplit(".",1)[-1] + ":" + ending
+                    + ":L" + (match[-1] if match else "0")
+                )
+            broken=sorted(
+                _safe_tls_failure(t,trace)
+                for t,trace in tls_run.errors+tls_run.failures
+            )
             print("original socketpair STARTTLS trust tests denied: "
                   +",".join(broken[:30]),file=sys.stderr,flush=True)
         _require(
