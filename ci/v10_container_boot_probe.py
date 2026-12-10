@@ -122,6 +122,19 @@ def main():
                            for t,_ in run.failures+run.errors})
             print("real original HTTPS host test denied: "+
                   ",".join(failed[:10]),file=sys.stderr,flush=True)
+            # Source/line-only failure diagnostics; NEVER echo the original
+            # exception text, stdout, request/JWT, private paths or keys.
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=re.search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_core_https_host.py|src/postmaster/core_v10_supervised_https_host.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original HTTPS failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
         _require(run.wasSuccessful() and run.testsRun==10
                  and not run.skipped and not run.expectedFailures,
                  "10 original eight-service HTTPS/JWT/MCP host checks unproven")
