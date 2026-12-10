@@ -67,9 +67,9 @@ class OriginalTransactionalPrivateConfigSourceGate(unittest.TestCase):
         src=self.read("scripts/v10_offline_transactional_candidate_acceptance.py")
         self.assertIn('"requires_final_versioned_mail_adapter_or_strict_original_inventory":mode=="upgrade"',src)
 
-    def test_ten_original_private_env_crypto_and_transaction_integration_cases(self):
+    def test_eleven_original_private_env_crypto_and_transaction_integration_cases(self):
         src=self.read("tests/test_v10_actual_original_transactional_private_config.py")
-        self.assertEqual(src.count("    def test_"),10)
+        self.assertEqual(src.count("    def test_"),11)
         for marker in (
             "CompleteVolumePreflight",
             "PrivateExternalConfigurationPreservation",
@@ -77,17 +77,17 @@ class OriginalTransactionalPrivateConfigSourceGate(unittest.TestCase):
             "test_changed_v9_smtp_password_in_candidate_denied_with_redacted_error",
             "test_changing_transaction_stage_after_receipt_blocks_private_config_admission",
             "test_changing_rollback_original_v9_code_after_receipt_blocks_config_admission",
-            "test_world_readable_or_symlink_candidate_private_env_denied",
+            "test_world_readable_or_symlink_candidate_private_env_denied",\n            "test_private_candidate_hardlink_alias_rejected_before_original_secret_analysis",
             "test_wrong_oci_uid_and_pin_denied_before_private_config_acceptance",
         ):
             self.assertIn(marker,src)
 
-    def test_exact_ten_original_cases_mandatory_in_reimported_signed_oci(self):
+    def test_exact_eleven_original_cases_mandatory_in_reimported_signed_oci(self):
         boot=self.read("ci/v10_container_boot_probe.py")
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
         self.assertIn('["--ci-original-transactional-private-config"]',boot)
         self.assertIn("RealOriginalTransactionalPrivateConfigTests",boot)
-        self.assertIn("run.testsRun==10",boot)
+        self.assertIn("run.testsRun==11",boot)
         self.assertIn("and not run.skipped and not run.expectedFailures",boot)
         self.assertIn("--ci-original-transactional-private-config",ci)
         self.assertIn("real_original_transactional_config_cases",ci)
