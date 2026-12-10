@@ -7,7 +7,7 @@ SMTP, IMAP, Portainer and actual deployment remain unreachable.
 
 ## Original migration code paths deliberately interrupted
 
-Five mandatory tests in `test_v10_actual_migration_crash_no_loss.py`:
+Eight mandatory tests in `test_v10_actual_migration_crash_no_loss.py`:
 
 1. Child is actually **SIGKILL**ed after creating partially copied original
    data. Parent refuses incomplete staged v10 and reused destination, verifies
@@ -23,6 +23,10 @@ Five mandatory tests in `test_v10_actual_migration_crash_no_loss.py`:
 5. Two actual independent Linux processes start staging the **same new**
    destination simultaneously; exactly one succeeds, the other refuses.
    Parent rechecks actual stage bytes and both original v9 source trees.
+6–8. Force deterministic destination-claim races after the advisory path
+   preflight but before the atomic directory creation, separately for fresh,
+   upgrade and rollback. Every loser returns a controlled denial and preserves
+   the existing occupant's bytes; no partial re-use or overwrite.
 
 The original `v10_state_transition.py` now explicitly refuses missing
 marker files instead of leaking an unhandled FileNotFoundError during a
