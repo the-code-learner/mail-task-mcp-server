@@ -12,8 +12,8 @@ _BOOT=(_ROOT/"ci/v10_container_boot_probe.py").read_text()
 
 
 class OriginalRealIsolatedComposeFirstBootSourceGate(unittest.TestCase):
-    def test_exact_33_adversarial_source_independent_compose_cases(self):
-        self.assertEqual(_TEST.count("    def test_"),33)
+    def test_exact_35_adversarial_source_independent_compose_cases(self):
+        self.assertEqual(_TEST.count("    def test_"),35)
         self.assertIn("test_v10_ci_compose_isolation_audit.py -v",_CI)
 
     def test_actual_compose_source_selects_only_reimported_local_ci_image(self):
