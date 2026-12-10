@@ -1,0 +1,353 @@
+"""REAL original fully migrated nine-service v9 -> signed owner Core runtime.
+
+Every case starts original full V3 v9 DATA+CODE, independent v9 rollback,
+private provider config & encrypted account audit, no-send HMAC and actual
+Core SMTP FULL WAL adoption via ONE verified v10 install transaction.
+
+Original first-party RS256 JWT, owner Core ASGI, SchedulerEngine and
+ScheduledEmailService.process_once are used. Fake SMTP ONLY, no worker
+threads, no actual operator v9 data/provider/public host.
+"""
+from __future__ import annotations
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime,timedelta,timezone
+import hashlib
+import os
+from pathlib import Path
+import re
+import sqlite3
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+from test_v10_actual_original_complete_offline_install import (
+    RealOriginalCompleteOfflineInstallWorkflowTests,
+)
+from test_v10_core_asgi_assembly import CoreASGIBridgeTests
+from test_v10_signed_wit_access_gateway import ORIGIN,HOST
+from test_v10_actual_original_scheduled_mail_journal_dispatch import (
+    _FakeOriginalMailClient,
+)
+from postmaster.core_v10_asgi_assembly import (
+    CoreV10SignedBrowserASGI,CoreV10ASGIAssembly,
+)
+from postmaster.core_v10_smtp_handoff_journal import DurableSMTPHandoffJournalV10
+from postmaster.core_v10_authenticated_mail_consent import (
+    AuthenticatedOriginalMailOwnerConsentV10,
+)
+from postmaster.core_v10_scheduled_mail_source_inventory import (
+    SourcePinnedOriginalScheduledMailInventoryV10,
+)
+from postmaster.scheduler_engine import SchedulerEngine
+from v10_original_migrated_mail_owner_runtime import (
+    V10MigratedMailRuntimeDenied,
+    OriginalMigratedMailCoreOwnerRuntimeV10,
+    assemble_original_migrated_mail_owner_runtime,
+)
+
+
+class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        if (
+            os.name!="posix" or os.geteuid()==0
+            or os.getenv("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            self.fail("mandatory genuine original nonroot nine-service Core")
+        source=RealOriginalCompleteOfflineInstallWorkflowTests(
+            "test_one_call_full_original_nine_service_upgrade_wal_restore_and_private_config"
+        )
+        source.setUp()
+        self.source=source
+        self.addCleanup(source.doCleanups)
+        source.call()
+        self.before=(
+            hashlib.sha256((source.old.data/"scheduler.db").read_bytes()).digest(),
+            hashlib.sha256((source.old.data/"analytics.db").read_bytes()).digest(),
+            hashlib.sha256((source.backup/"data"/"scheduler.db").read_bytes()).digest(),
+            hashlib.sha256((source.backup/"data"/"analytics.db").read_bytes()).digest(),
+            hashlib.sha256((source.workspace/source.job/"rollback-v9"/"data"/"scheduler.db").read_bytes()).digest(),
+        )
+        CoreASGIBridgeTests.setUpClass()
+        core=CoreASGIBridgeTests("test_no_asgi_mount_without_exact_signed_core_pairing")
+        core.setUp()
+        self.core=core
+        self.addCleanup(core.doCleanups)
+        self.ctx=core.fixture.bridge.authenticate_headers(core.headers)
+        with sqlite3.connect(source.workspace/source.job/"candidate-v10"/"data"/"scheduler.db") as db:
+            row=db.execute(
+                "SELECT id,owner_id,payload_json FROM jobs "
+                "WHERE action_type='scheduled_email_send' AND status='scheduled'"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.job,self.owner=row[0],row[1]
+        import json
+        self.payload=json.loads(row[2])
+        self.client=_FakeOriginalMailClient(self.payload["sender_address"])
+        self.owner_key=os.urandom(32)
+        self.runtime=None
+
+    def unchanged(self):
+        source=self.source
+        now=(
+            hashlib.sha256((source.old.data/"scheduler.db").read_bytes()).digest(),
+            hashlib.sha256((source.old.data/"analytics.db").read_bytes()).digest(),
+            hashlib.sha256((source.backup/"data"/"scheduler.db").read_bytes()).digest(),
+            hashlib.sha256((source.backup/"data"/"analytics.db").read_bytes()).digest(),
+            hashlib.sha256((source.workspace/source.job/"rollback-v9"/"data"/"scheduler.db").read_bytes()).digest(),
+        )
+        self.assertEqual(self.before,now,"actual original v9 DATA and rollback mutated")
+
+    def build(self,*,owner_key=None,manifest=None,generation=None,
+              trusted_provider=None,identity=None):
+        src=self.source
+        runtime=assemble_original_migrated_mail_owner_runtime(
+            workspace=src.workspace,job_id=src.job,
+            original_backup=src.backup,
+            pinned_manifest_sha256=src.pin if manifest is None else manifest,
+            old_environment=src.old_env,
+            candidate_environment=src.candidate_env,
+            runtime_uid=os.geteuid(),admission_host_key=src.key,
+            no_send_host_key=src.no_send_key,
+            adoption_host_key=src.adoption_key,
+            runtime_generation_sha256=src.generation if generation is None else generation,
+            owner_host_hmac_key=self.owner_key if owner_key is None else owner_key,
+            access_bridge=self.core.fixture.bridge,
+            original_owner_for_verified_identity=identity or (
+                lambda signed:self.owner if (
+                    signed.caller.principal_id==self.ctx.caller.principal_id
+                    and signed.caller.tenant_id==self.ctx.caller.tenant_id
+                ) else None
+            ),
+            trusted_provider_factory=trusted_provider or (lambda _:self.client),
+            reliability_relative="analytics.db",
+        )
+        self.runtime=runtime
+        return runtime
+
+    def signed_app(self,runtime):
+        core=self.core
+        gateway=core.fixture.new_gateway(
+            settings=core.store._settings,
+            file_store_status=core.store.status,
+            file_upload=core.store,
+            scheduled_mail_owner_consent=runtime.consent,
+            scheduled_mail_grants=runtime.inventory,
+            scheduled_mail_source_inventory=runtime.inventory,
+            scheduled_mail_csrf_host_key=b"M"*32,
+        )
+        return CoreV10ASGIAssembly(
+            browser=CoreV10SignedBrowserASGI(
+                gateway=gateway,bridge=core.fixture.bridge,
+                store=core.store,public_host=HOST,
+                explicit_development_opt_in=True,
+            ),
+            native_scope=core.native,explicit_development_opt_in=True,
+        )
+
+    def browser(self,runtime,*,approve=False,revoke=False,token=None):
+        app=self.signed_app(runtime)
+        headers=dict(self.core.headers)
+        if token is not None:
+            headers["Cf-Access-Jwt-Assertion"]=token
+        async def run():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=ORIGIN,trust_env=False,
+                timeout=httpx.Timeout(45.0),
+            ) as client:
+                page=await client.get("/owner/v10/mail",headers=headers)
+                if not approve and not revoke:
+                    return page,None
+                action="/revoke" if revoke else "/approve"
+                form=re.search(
+                    r'<form method="post" action="/owner/v10/mail'+action.replace("/","\\/")
+                    +r'">(.*?)</form>',page.text,re.S,
+                )
+                assert form is not None,page.text[:200]
+                values=dict(re.findall(
+                    r'<input type="hidden" name="([^"]+)" value="([^"]+)"',
+                    form.group(1),
+                ))
+                values["confirm"]="yes"
+                posted=await client.post(
+                    "/owner/v10/mail"+action,data=values,
+                    headers={**headers,"Origin":ORIGIN,"Sec-Fetch-Site":"same-origin"},
+                )
+                return page,posted
+        return asyncio.run(run())
+
+    def due(self,runtime):
+        scheduled=(datetime.now(timezone.utc)-timedelta(seconds=5)).isoformat()
+        with runtime.scheduler._connect() as db:
+            db.execute("UPDATE jobs SET next_run_utc=? WHERE id=?",
+                       (scheduled,self.job))
+
+    def test_exact_full_v9_install_yields_real_core_signed_owner_scheduler_and_held_wal(self):
+        runtime=self.build()
+        self.assertIsInstance(runtime,OriginalMigratedMailCoreOwnerRuntimeV10)
+        self.assertIsInstance(runtime.journal,DurableSMTPHandoffJournalV10)
+        self.assertIsInstance(runtime.consent,AuthenticatedOriginalMailOwnerConsentV10)
+        self.assertIsInstance(runtime.inventory,SourcePinnedOriginalScheduledMailInventoryV10)
+        self.assertIsInstance(runtime.scheduler,SchedulerEngine)
+        self.assertEqual(runtime.real_original_mail_jobs_held,1)
+        self.assertFalse(runtime.actual_worker_started)
+        self.assertFalse(runtime.automatic_mail_delivery_allowed)
+        self.assertFalse(runtime.production_ready)
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(runtime.inventory(self.ctx)[0].original_job_id,self.job)
+        self.assertEqual(runtime.consent.status_for_grant(
+            grant=runtime.inventory(self.ctx)[0],
+        ),"not-approved")
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_original_private_working_scheduler_is_independent_from_canonical_stage(self):
+        runtime=self.build()
+        self.assertNotEqual(runtime.migrated_working_scheduler,
+                            runtime.original_scheduler_snapshot)
+        self.assertNotEqual(runtime.migrated_working_scheduler,
+                            self.source.workspace/self.source.job/"rollback-v9"/"data"/"scheduler.db")
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+        self.assertEqual(runtime.inventory(self.ctx)[0].original_job_id,self.job)
+        self.unchanged()
+
+    def test_real_signed_rs256_owner_browser_works_over_original_adopted_mail_wal(self):
+        runtime=self.build()
+        page,_=self.browser(runtime)
+        self.assertEqual(page.status_code,200)
+        self.assertIn('action="/owner/v10/mail/preview"',page.text)
+        self.assertIn('action="/owner/v10/mail/approve"',page.text)
+        self.assertNotIn(self.job,page.text)
+        self.assertNotIn(self.payload["message"]["subject"],page.text)
+        forged,_=self.browser(runtime,token="forged-access-header")
+        self.assertEqual(forged.status_code,403)
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_real_signed_owner_explicitly_approves_and_original_scheduler_sends_once_after_wal(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        grant=runtime.inventory(self.ctx)[0]
+        self.assertEqual(runtime.consent.status_for_grant(grant=grant),"approved")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(self.client.sent,[])
+        def fake_smtp(**kwargs):
+            before=runtime.journal.read_original(original_job_id=self.job)
+            self.assertEqual(before.state,"in_doubt")
+            self.assertEqual(before.attempt_count,1)
+            self.client.sent.append(kwargs)
+            return {"sent":True,"ok":True}
+        self.client.send_email=fake_smtp
+        self.due(runtime)
+        self.assertTrue(runtime.worker.process_once())
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"completed")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"accepted")
+        self.assertEqual(len(self.client.sent),1)
+        self.assertEqual(self.client.sent[0]["idempotency_key"],"scheduled-"+self.job)
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(len(self.client.sent),1)
+        self.unchanged()
+
+    def test_durable_core_owner_revocation_refuses_fake_smtp_and_leaves_wal_held(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        _,revoked=self.browser(runtime,revoke=True)
+        self.assertEqual(revoked.status_code,200)
+        grant=runtime.inventory(self.ctx)[0]
+        self.assertEqual(runtime.consent.status_for_grant(grant=grant),"revoked")
+        self.due(runtime)
+        runtime.worker.process_once()
+        self.assertEqual(self.client.sent,[])
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.unchanged()
+
+    def test_no_owner_approval_cannot_send_even_with_caller_development_flags(self):
+        runtime=self.build()
+        self.due(runtime)
+        self.assertTrue(runtime.worker.process_once())
+        self.assertEqual(self.client.sent,[])
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"failed")
+        self.unchanged()
+
+    def test_active_recipient_suppression_added_after_owner_grant_blocks_smtp(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.client.blocked=list(self.payload["message"]["to"])
+        self.due(runtime)
+        runtime.worker.process_once()
+        self.assertEqual(self.client.sent,[])
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.unchanged()
+
+    def test_two_threads_race_for_one_use_runtime_clone_exactly_one_wins(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs=[pool.submit(self.build) for _ in range(2)]
+            results=[p.result() if p.exception() is None else p.exception()
+                     for p in jobs]
+        self.assertEqual(sum(isinstance(x,OriginalMigratedMailCoreOwnerRuntimeV10)
+                             for x in results),1)
+        self.assertEqual(sum(isinstance(x,V10MigratedMailRuntimeDenied)
+                             for x in results),1)
+        self.unchanged()
+
+    def test_wrong_version_generation_owner_secret_or_source_sha_denied_before_clone(self):
+        root=self.source.workspace/self.source.job/"candidate-v10"/"v10-migrated-mail-owner-runtime"
+        for options in (
+            dict(generation="f"*64),
+            dict(manifest="f"*64),
+            dict(owner_key=self.source.adoption_key),
+            dict(owner_key=b"too-short"),
+        ):
+            with self.subTest(changed=list(options)):
+                with self.assertRaises(V10MigratedMailRuntimeDenied):
+                    self.build(**options)
+                self.assertFalse(root.exists())
+        self.unchanged()
+
+    def test_post_install_source_change_or_forged_core_wal_denied_before_clone(self):
+        src=self.source.workspace/self.source.job/"candidate-v10"/"data"/"scheduler.db"
+        with sqlite3.connect(src) as db:
+            db.execute(
+                "UPDATE jobs SET status='cancelled' WHERE "
+                "action_type='scheduled_email_send'"
+            )
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            self.build()
+        self.assertFalse(
+            (src.parents[1]/"v10-migrated-mail-owner-runtime").exists()
+        )
+        # The authoritative frozen original archive is untouched.
+        self.assertEqual(self.client.sent,[])
+
+    def test_runtime_directory_never_reinitialized_after_original_prepared_copy(self):
+        runtime=self.build()
+        current=(runtime.migrated_working_scheduler).read_bytes()
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            self.build()
+        self.assertEqual(runtime.migrated_working_scheduler.read_bytes(),current)
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.unchanged()
+
+    def test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp(self):
+        root=self.source.workspace/self.source.job/"candidate-v10"/"v10-migrated-mail-owner-runtime"
+        with patch("v10_original_migrated_mail_owner_runtime.SchedulerEngine",
+                   side_effect=RuntimeError("disposable CI failure")):
+            with self.assertRaises(V10MigratedMailRuntimeDenied):
+                self.build()
+        self.assertTrue(root.is_dir())
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            self.build()
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+
+if __name__=="__main__":
+    unittest.main()
