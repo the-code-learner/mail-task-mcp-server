@@ -208,9 +208,19 @@ int main(int argc,char **argv) {
     int exe=-1,readyfd=-1,workfd=-1,rootfd=-1;
     struct stat executable;
     const char proof='K';
-    if (argc!=4 ||
-        strcmp(argv[2],"/opt/postmaster/ci/v10_container_supervised_child.py")!=0 ||
-        strcmp(argv[3],"--ci-original-eight-service-child")!=0 ||
+    /* This separate, pinned, read-only rollback process is ONLY an offline
+     * source audit and a negative socket syscall probe. It is not a legacy
+     * scheduled worker. Both allowed child profiles inherit IDENTICAL
+     * seccomp and Landlock filters, no broader kernel networking access. */
+    const int original_core=
+        argc==4 &&
+        strcmp(argv[2],"/opt/postmaster/ci/v10_container_supervised_child.py")==0 &&
+        strcmp(argv[3],"--ci-original-eight-service-child")==0;
+    const int original_rollback_readonly=
+        argc==4 &&
+        strcmp(argv[2],"/opt/postmaster/ci/v10_container_rollback_mail_egress_child.py")==0 &&
+        strcmp(argv[3],"--ci-rollback-legacy-mail-fenced-child")==0;
+    if (argc!=4 || !(original_core || original_rollback_readonly) ||
         !opt || strcmp(opt,"1")!=0 ||
         !nonce || strlen(nonce)!=48 ||
         !ready || !writable || !readonly ||

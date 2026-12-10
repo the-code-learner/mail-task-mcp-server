@@ -124,7 +124,16 @@ def _open_exact_executable() -> tuple[int,str]:
         raise
 
 
-def _kernel_spawn(workroot:Path):
+def _kernel_spawn(
+    workroot:Path,*,child_script:Path=_CHILD,child_mode:str=_MODE,
+):
+    if (child_script,child_mode) not in (
+        (_CHILD,_MODE),
+        (Path("/opt/postmaster/ci/v10_container_rollback_mail_egress_child.py"),
+         "--ci-rollback-legacy-mail-fenced-child"),
+    ):
+        _deny("kernel launcher child must be an original trusted fixed Core mode")
+
     if (
         not workroot.is_absolute() or workroot.is_symlink()
         or workroot.resolve(strict=True)!=workroot
@@ -165,7 +174,7 @@ def _kernel_spawn(workroot:Path):
             "POSTMASTER_V10_KERNEL_FILTER_READY_FD":str(proof_write),
         }
         child=subprocess.Popen(
-            [str(_LAUNCHER),f"/proc/self/fd/{exe_fd}",str(_CHILD),_MODE],
+            [str(_LAUNCHER),f"/proc/self/fd/{exe_fd}",str(child_script),child_mode],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             env=env,cwd=str(workroot),start_new_session=True,
             close_fds=True,pass_fds=(exe_fd,work_fd,read_fd,proof_write),
