@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'ci/v10-offline-operator-compose-smoke.yml'
+      - 'ci/v10-offline-stateful-operator-compose-rehearsal.yml'
+      - 'scripts/v10_ci_stateful_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_stateful_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_stateful_compose_source_gate.py'
       - 'scripts/v10_ci_compose_isolation_audit.py'
       - 'tests/test_v10_ci_compose_isolation_audit.py'
       - 'tests/test_v10_ci_compose_isolation_source_gate.py'
@@ -60,3 +64,56 @@ jobs:
           assert r["live_cutover_authorized"] is False
           PY
           echo "Actual Docker Compose normalized config passed without ever creating or running a container"
+      - name: Run 42 dynamic negative/positive source-independent Compose states + 9 source gates
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/v10_ci_stateful_compose_isolation_audit.py \
+            tests/test_v10_ci_stateful_compose_isolation_audit.py \
+            tests/test_v10_ci_stateful_compose_source_gate.py
+          python -m unittest discover -s tests -p test_v10_ci_stateful_compose_isolation_audit.py -v
+          python -m unittest discover -s tests -p test_v10_ci_stateful_compose_source_gate.py -v
+      - name: Normalize ALL FIVE actual source-backed Compose stages before any image, container, volume or network exists
+        run: |
+          set -euo pipefail
+          COMPOSE=ci/v10-offline-stateful-operator-compose-rehearsal.yml
+          PROJECT="v10-ci-$GITHUB_RUN_ID"
+          export POSTMASTER_V10_CI_VOLUME="postmaster-v10-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -n "$GITHUB_RUN_ID" && test -n "$GITHUB_RUN_ATTEMPT"
+          # This job is strictly read-only Docker Compose config, never
+          # docker create/up/start/build/pull, no user-state or test volume.
+          PIN=""
+          for phase in v9-seed v10-stage v9-reopen stage-tamper fresh; do
+            export POSTMASTER_V10_CI_PHASE="$phase"
+            export POSTMASTER_V10_CI_BACKUP_PIN="$PIN"
+            config="/tmp/v10-five-stage-normalized-$GITHUB_RUN_ID-$phase.json"
+            docker compose -f "$COMPOSE" -p "$PROJECT" config --format json >"$config"
+            audited="$(python scripts/v10_ci_stateful_compose_isolation_audit.py \
+              --config-json "$config" \
+              --expected-external-ci-volume "$POSTMASTER_V10_CI_VOLUME" \
+              --expected-phase "$phase" \
+              --expected-original-backup-sha256 "$PIN" \
+              --explicit-ci-only)"
+            python - "$audited" "$phase" <<'PY'
+          import json,sys
+          row=json.loads(sys.argv[1])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-stateful-operator-compose.v1"
+          assert row["phase"]==sys.argv[2]
+          assert row["only_external_host_approved_ci_volume"] is True
+          assert row["one_private_real_docker_named_volume"] is True
+          assert row["no_host_bind_mounts"] is True
+          assert row["no_external_network_or_ports"] is True
+          assert row["image_preimported_never_pulled"] is True
+          assert row["complete_deployable_v10_installer"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+            rm -f "$config"
+            if [ "$phase" = v9-seed ]; then
+              # Fixture pin only: no user data is read or backed up here.
+              PIN="$(python - <<'PY'
+          print("d"*64)
+          PY
+              )"
+            fi
+          done
+          echo "Five normalized source Compose phase contracts verified; no Docker image, volume or container created"
