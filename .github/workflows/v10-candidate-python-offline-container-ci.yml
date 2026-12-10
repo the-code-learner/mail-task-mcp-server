@@ -330,6 +330,12 @@ jobs:
           install -m 0644 ci/v10_container_supervised_https_child.py "$CTX/ci/v10_container_supervised_https_child.py"
           install -m 0644 ci/v10_container_supervised_https_watchdog.py "$CTX/ci/v10_container_supervised_https_watchdog.py"
           install -m 0644 ci/v10_container_durable_smtp_handoff_probe.py "$CTX/ci/v10_container_durable_smtp_handoff_probe.py"
+          # Explicitly stage only both reviewed OCI audit sources.
+          # Dockerfile COPY cannot address Git checkout outside $CTX.
+          install -m 0644 ci/v10_offline_image_archive_gate.py "$CTX/ci/v10_offline_image_archive_gate.py"
+          install -m 0644 ci/v10_signed_image_archive_binding.py "$CTX/ci/v10_signed_image_archive_binding.py"
+          cmp -s ci/v10_offline_image_archive_gate.py "$CTX/ci/v10_offline_image_archive_gate.py"
+          cmp -s ci/v10_signed_image_archive_binding.py "$CTX/ci/v10_signed_image_archive_binding.py"
           install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
           git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
           test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
