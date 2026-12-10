@@ -492,7 +492,7 @@ jobs:
           CONFIG="/tmp/v10-compose-isolated-config-$GITHUB_RUN_ID.json"
           REPORT="/tmp/v10-compose-isolated-core-$GITHUB_RUN_ID.json"
           docker compose -f "$COMPOSE" -p "$PROJECT" config --format json >"$CONFIG"
-          AUDIT="$(python scripts/v10_ci_compose_isolation_audit.py \
+          AUDIT="$(POSTMASTER_V10_COMPOSE_CI_DIAGNOSTIC=1 python scripts/v10_ci_compose_isolation_audit.py \
              --config-json "$CONFIG" --explicit-ci-only)"
           python - "$AUDIT" <<'PY'
           import json,sys
