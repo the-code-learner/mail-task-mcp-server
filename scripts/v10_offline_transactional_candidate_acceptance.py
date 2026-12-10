@@ -56,6 +56,7 @@ def _private_env_digest(path:Path,workspace:Path)->str:
             not stat.S_ISREG(st.st_mode)
             or st.st_uid!=os.geteuid()
             or stat.S_IMODE(st.st_mode)!=0o600
+            or st.st_nlink!=1
             or not 1<=st.st_size<=131072
         ):
             _deny()
@@ -64,7 +65,10 @@ def _private_env_digest(path:Path,workspace:Path)->str:
             fd=None
             while block:=f.read(16384):
                 h.update(block)
-        return h.hexdigest()
+        # Bind the reviewed secret file to the very same inode on
+        # post-audit recheck. A changed file with the same bytes or a
+        # hardlink alias is never silently accepted.
+        return f"{st.st_dev}:{st.st_ino}:{h.hexdigest()}"
     except OSError:
         _deny()
     finally:
