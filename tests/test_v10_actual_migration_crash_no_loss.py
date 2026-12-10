@@ -200,8 +200,9 @@ class RealOriginalMigrationSIGKILLRecoveryTests(unittest.TestCase):
             os.close(result_write)
             os.write(start_write,b"SS")
             os.close(start_write)
-            for pid in pids:
+            for pid in list(pids):
                 status=self._wait(pid)
+                pids.remove(pid)
                 self.assertTrue(os.WIFEXITED(status))
                 self.assertEqual(os.WEXITSTATUS(status),0)
             outcomes=os.read(result_read,8)
