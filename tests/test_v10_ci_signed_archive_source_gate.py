@@ -32,6 +32,19 @@ class OriginalSignedArchivePairWiringSourceGate(unittest.TestCase):
                           "urllib.request","smtplib.","socket.connect("):
             self.assertNotIn(forbidden,src)
 
+    def test_actual_compiled_docker_save_tar_is_signed_and_verified_before_import(self):
+        ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
+        paired=ci.index('PYTHONPATH=ci:src python - "$ARCHIVE" "$DIGEST" "$SOURCE" "$RECEIPT"')
+        imported=ci.index('docker load --input "$ARCHIVE"')
+        self.assertLess(paired,imported)
+        self.assertIn('grep \'^cryptography==\' ci/v10-python-linux-cp312.lock',ci)
+        self.assertIn('Ed25519PrivateKey.generate()',ci)
+        self.assertIn('oci_sha256=oci_leaf,archive_sha256=digest',ci)
+        self.assertIn('verify_original_v10_signed_archive_pair(',ci)
+        self.assertIn('archive=archive,manifest_bytes=body',ci)
+        self.assertIn('expected_original_source_sha=source,explicit_ci_only=True',ci)
+        self.assertIn('"publisher_release_key_present":False',ci)
+
     def test_no_explicit_real_deployment_authorization(self):
         src=self.read("ci/v10_signed_image_archive_binding.py")
         self.assertIn('"production_ready":False',src)
