@@ -19,7 +19,7 @@ class OriginalCoreVerifiedHTTPSHostSourceGate(unittest.TestCase):
             "CoreV10LiveFileMcpReadiness",
             "CoreMcpFileStoreV10",
             "MCPServer",
-            'getattr(state,"v10_core_signed_browser",None)',
+            'getattr(state,"v10_signed_browser",None)',
             'getattr(state,"v10_core_live_readiness_receipt","invalid") is not None',
         ):
             self.assertIn(marker,src)
