@@ -30,7 +30,7 @@ from .plugin_access_jwt_v10 import (
 )
 from .core_v10_smtp_handoff_journal import (
     DurableSMTPHandoffJournalV10,SMTPHandoffTicketV10,
-    V10SMTPHandoffDenied,
+    SMTPHandoffReceiptV10,V10SMTPHandoffDenied,
 )
 from .core_v10_scheduled_smtp_guard import (
     OriginalScheduledSMTPSourceGrantV10,
@@ -539,6 +539,71 @@ class AuthenticatedOriginalMailOwnerConsentV10:
         except (sqlite3.Error,V10SMTPHandoffDenied) as exc:
             raise V10OwnerMailConsentDenied(
                 "authenticated original owner SMTP handoff failed closed"
+            ) from exc
+
+    def hold_uncertain_for_signed_owner_review(
+        self,*,headers:Mapping[str,str],
+        grant:OriginalScheduledSMTPSourceGrantV10,
+        verified_original_csrf:bool=False,
+        owner_clicked_review:bool=False,
+        trusted_ui_event_id:str="",
+    )->SMTPHandoffReceiptV10:
+        """Verified original owner may *only quarantine*, never resend mail.
+
+        The trusted Core browser independently verifies same-session HMAC
+        CSRF and an exact selected original source claim before setting
+        verified_original_csrf/owner_clicked_review; agent/plugin arguments
+        cannot supply these assertions. This is irreversible and only legal
+        for genuinely in_doubt handoffs, never held or accepted mail.
+        """
+        grant_hash=self._digest_grant(grant)
+        if (
+            verified_original_csrf is not True
+            or owner_clicked_review is not True
+            or not _sha(trusted_ui_event_id)
+        ):
+            _deny("original owner browser SMTP uncertainty review denied")
+        ctx=self._auth(headers,grant)
+        try:
+            self.journal.audit_all(
+                expected_source_manifest_sha256=grant.original_manifest_sha256,
+            )
+            with self.journal._connect() as db:
+                salt,op,composer=self._operation(db,grant)
+                self._inspect_handoff(
+                    db,grant,op,composer,require_held=False,
+                )
+                consent=db.execute(
+                    "SELECT * FROM v10_mail_owner_consents WHERE op_hash=?",
+                    (op,),
+                ).fetchone()
+                self._check(
+                    consent,operation=op,grant_hash=grant_hash,
+                    owner_hash=self._seal(
+                        "opaque-original-owner",salt,grant.original_owner_id,
+                    ),
+                )
+                if not db.execute(
+                    "SELECT 1 FROM smtp_handoffs "
+                    "WHERE op_hash=? AND state='in_doubt'",
+                    (op,),
+                ).fetchone():
+                    _deny("only already uncertain original SMTP can be reviewed")
+            evidence=self._seal(
+                "explicit-signed-original-owner-uncertain-review",
+                ctx.caller.tenant_id,ctx.caller.principal_id,
+                ctx.host_session_id,grant.original_job_id,
+                grant.original_generation_sha256,grant_hash,
+                trusted_ui_event_id,
+            )
+            return self.journal.hold_for_operator_review(
+                original_job_id=grant.original_job_id,
+                manual_evidence_sha256=evidence,
+                explicit_operator_review=True,
+            )
+        except (sqlite3.Error,V10SMTPHandoffDenied) as exc:
+            raise V10OwnerMailConsentDenied(
+                "original signed SMTP review transaction denied"
             ) from exc
 
     def status_for_grant(
