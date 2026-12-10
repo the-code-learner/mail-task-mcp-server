@@ -427,6 +427,14 @@ class DurableSMTPHandoffJournalV10:
             with self._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
+                    # An authenticated owner consent ledger installed on this
+                    # actual SQLite source makes boolean assertions INVALID:
+                    # only its SAME-TRANSACTION MAC-verified arm path can send.
+                    if db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table'"
+                        " AND name='v10_mail_owner_mode'"
+                    ).fetchone():
+                        _deny("durable SMTP requires signed original owner consent")
                     salt=db.execute(
                         "SELECT salt FROM journal_meta WHERE id=1"
                     ).fetchone()["salt"]
