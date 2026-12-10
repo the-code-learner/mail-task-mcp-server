@@ -1,0 +1,62 @@
+name: "v10 offline Compose normalized config refusal gate (no image, no container, no release)"
+
+on:
+  pull_request:
+    paths:
+      - 'ci/v10-offline-operator-compose-smoke.yml'
+      - 'scripts/v10_ci_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_compose_isolation_source_gate.py'
+      - '.github/workflows/v10-ci-isolated-compose-config-gate.yml'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-offline-compose-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-declarative-source-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run real source-backed Compose isolation auditor and full mutation suite
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/v10_ci_compose_isolation_audit.py \
+            tests/test_v10_ci_compose_isolation_audit.py \
+            tests/test_v10_ci_compose_isolation_source_gate.py
+          python -m unittest discover -s tests -p test_v10_ci_compose_isolation_audit.py -v
+          python -m unittest discover -s tests -p test_v10_ci_compose_isolation_source_gate.py -v
+      - name: Normalize actual modern Docker Compose YAML and refuse any unsafe config before a Docker container even exists
+        run: |
+          set -euo pipefail
+          docker compose version
+          FILE=ci/v10-offline-operator-compose-smoke.yml
+          PROJECT="v10-ci-$GITHUB_RUN_ID"
+          CONFIG="/tmp/v10-disposable-normalized-compose-$GITHUB_RUN_ID.json"
+          docker compose -f "$FILE" -p "$PROJECT" config --format json > "$CONFIG"
+          POSTMASTER_V10_COMPOSE_CI_DIAGNOSTIC=1 \
+            python scripts/v10_ci_compose_isolation_audit.py \
+              --config-json "$CONFIG" --explicit-ci-only > /tmp/validated-v10-ci-compose.json
+          python - <<'PY'
+          import json
+          r=json.load(open("/tmp/validated-v10-ci-compose.json"))
+          assert r["no_network_interfaces_or_host_ports"] is True
+          assert r["zero_volumes_mounts_and_operator_secrets"] is True
+          assert r["actual_core_boot_verified"] is False
+          assert r["fresh_install_operational"] is False
+          assert r["production_ready"] is False
+          assert r["live_cutover_authorized"] is False
+          PY
+          echo "Actual Docker Compose normalized config passed without ever creating or running a container"
