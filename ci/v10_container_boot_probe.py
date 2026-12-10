@@ -295,6 +295,30 @@ def main():
             "original v9 owner -> two WAL -> AESGCM -> TLS AUTH real TCP"
             " -> synthetic final 250 host E2E proof unavailable",
         )
+        # Actual RFC3464 original signed owner + double WAL and AESGCM-spent
+        # credential DSN: 20 host-only HMAC-attested MIME observations,
+        # exact approved recipients incl Bcc, privacy-preserving HMAC rows,
+        # with NO Core/broker state transition and NEVER any retry.
+        dsn_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_dsn_observation."
+            "RealOriginalSignedSMTPDSNObservationTests"
+        )
+        dsn_sink=StringIO()
+        dsn_run=unittest.TextTestRunner(
+            stream=dsn_sink,verbosity=0,
+        ).run(dsn_suite)
+        if not dsn_run.wasSuccessful() or dsn_run.testsRun!=20:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in dsn_run.errors+dsn_run.failures
+            })
+            print("original signed SMTP RFC3464 DSN audit tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            dsn_run.wasSuccessful() and dsn_run.testsRun==20
+            and not dsn_run.skipped and not dsn_run.expectedFailures,
+            "original SMTP host HMAC DSN append-only observation unavailable",
+        )
         # A fake/forged affirmative broker stdout is never enough to
         # complete original scheduled mail. Parent independently reopens
         # accepted+HMAC durable signed WAL for the exact ephemeral ticket.
@@ -361,6 +385,9 @@ def main():
             "real_smtp_authenticated_tcp_test_cases":auth_run.testsRun,
             "real_smtp_original_signed_secret_lease_cases":vault_run.testsRun,
             "real_original_signed_host_aead_smtp_e2e_cases":integrated_run.testsRun,
+            "real_original_source_signed_dsn_cases":dsn_run.testsRun,
+            "real_original_source_signed_dsn_skips":len(dsn_run.skipped),
+            "real_original_source_signed_dsn_no_replay_verified":True,
             "real_original_signed_host_aead_smtp_e2e_skips":len(integrated_run.skipped),
             "real_original_signed_host_aead_smtp_e2e_verified":True,
             "real_smtp_original_signed_secret_lease_skips":len(vault_run.skipped),
