@@ -216,7 +216,7 @@ def exercise_original_offline_starttls_socketpair_v10(
         or os.environ.get("POSTMASTER_V10_DEV_ONLY") != "1"
         or type(plan) is not SyntheticOriginalSMTPWirePlanV10
         or not plan.verify_synthetic_wire_without_network()
-        or type(private_fixture_root) is not Path
+        or not isinstance(private_fixture_root, Path)
         or not private_fixture_root.is_absolute()
         or private_fixture_root.is_symlink()
         or not private_fixture_root.is_relative_to(Path("/tmp"))
