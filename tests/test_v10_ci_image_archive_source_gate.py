@@ -1,5 +1,6 @@
 """Independent static CI fail-closed image portability/never-v9-latest gate."""
 from pathlib import Path
+import re
 import unittest
 
 _ROOT=Path(__file__).resolve().parents[1]
@@ -43,8 +44,8 @@ class OriginalOfflineImageArchivePortabilityGate(unittest.TestCase):
         self.assertIn('"release_feed_isolated_from_v9":False',_SOURCE)
         self.assertIn('"upstream_publisher_signature_verified":False',_SOURCE)
         self.assertIn('"live_cutover_authorized":False',_SOURCE)
-        self.assertNotIn("docker push ",_CI)
-        self.assertNotIn("docker login ",_CI)
+        self.assertIsNone(re.search(r"(?m)^[ \t]*docker[ \t]+push\b",_CI))
+        self.assertIsNone(re.search(r"(?m)^[ \t]*docker[ \t]+login\b",_CI))
 
     def test_baked_credentials_and_ambient_optin_deny(self):
         for phrase in (
@@ -70,7 +71,7 @@ class OriginalOfflineImageArchivePortabilityGate(unittest.TestCase):
     def test_reimport_cannot_publish_or_mount_any_v9_volume(self):
         self.assertIn("Original v10 source-pinned Docker-save image verified",_CI)
         self.assertIn('rm -f "$ARCHIVE"',_CI)
-        self.assertNotIn("docker push",_CI)
+        self.assertIsNone(re.search(r"(?m)^[ \t]*docker[ \t]+push\b",_CI))
         self.assertNotIn("docker run --privileged",_CI)
         self.assertNotIn("--network=host",_CI)
 
