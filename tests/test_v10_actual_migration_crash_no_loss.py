@@ -101,11 +101,13 @@ class RealOriginalMigrationSIGKILLRecoveryTests(unittest.TestCase):
         dest=self.root/"crashed-code-stage"
         def child():
             original_copytree=transition.shutil.copytree
-            count=[0]
             def kill_before_marker(*args,**kwargs):
                 output=original_copytree(*args,**kwargs)
-                count[0]+=1
-                if count[0]==2:
+                # shutil.copytree recurses through data subdirectories;
+                # a call counter could kill BEFORE original code was copied.
+                # Kill deterministically only after the actual TOP-LEVEL
+                # legacy-code archive copy has fully returned.
+                if Path(args[1])==dest/"data"/transition.CODE_ARCHIVE:
                     os.kill(os.getpid(),signal.SIGKILL)
                 return output
             transition.shutil.copytree=kill_before_marker
