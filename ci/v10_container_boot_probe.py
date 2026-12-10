@@ -147,6 +147,29 @@ def main():
             and not synthetic_run.skipped and not synthetic_run.expectedFailures,
             "original SMTPUTF8, IDNA and seven-bit MIME proof unavailable",
         )
+        # A fake/forged affirmative broker stdout is never enough to
+        # complete original scheduled mail. Parent independently reopens
+        # accepted+HMAC durable signed WAL for the exact ephemeral ticket.
+        parent_suite=loader.loadTestsFromName(
+            "test_v10_core_original_mail_broker_parent_ack."
+            "RealOriginalMailBrokerParentAckTests"
+        )
+        parent_sink=StringIO()
+        parent_run=unittest.TextTestRunner(
+            stream=parent_sink,verbosity=0,
+        ).run(parent_suite)
+        if not parent_run.wasSuccessful() or parent_run.testsRun!=7:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in parent_run.errors+parent_run.failures
+            })
+            print("original broker parent WAL receipt proof denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            parent_run.wasSuccessful() and parent_run.testsRun==7
+            and not parent_run.skipped and not parent_run.expectedFailures,
+            "original SMTP broker parent-independent signed WAL receipt unavailable",
+        )
         from v10_container_original_mail_broker_parent import (
             run_actual_original_mail_kernel_broker,
         )
@@ -173,6 +196,9 @@ def main():
             "synthetic_smtputf8_mime_test_cases":synthetic_run.testsRun,
             "synthetic_smtputf8_mime_test_skips":len(synthetic_run.skipped),
             "synthetic_smtputf8_7bit_dry_run_verified":True,
+            "broker_parent_durable_ack_test_cases":parent_run.testsRun,
+            "broker_parent_durable_ack_test_skips":len(parent_run.skipped),
+            "broker_parent_independent_wal_ack_verified":True,
             "real_rust_wasmtime_self_test":True,
             "original_git_commit":source,
             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),

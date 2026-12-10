@@ -569,6 +569,30 @@ class OriginalMailBrokerIPCProviderV10:
                 or obj.get("simulated_provider")!="CI-only-no-network"
             ):
                 _deny("original broker did not prove explicit synthetic acceptance")
+            # A bounded successful IPC response ALONE is not proof of
+            # provider acceptance. Reopen the authoritative Core-owned
+            # FULL-sync WAL in this ORIGINAL parent and independently
+            # verify the exact signed owner, source, ephemeral ticket and
+            # broker's own accepted/revision-2 HMAC row. The real original
+            # ScheduledEmailService must not mark completed on forged
+            # stdout, wrong WAL root or an ambiguous broker claim.
+            independent=OriginalMailBrokerDispatchAdmissionV10(
+                journal=DurableSMTPHandoffJournalV10(
+                    self._child_journal_root(grant),
+                ),
+                host_hmac_key=self._host_key,
+                expected_original_manifest_sha256=grant.original_manifest_sha256,
+                explicit_development_opt_in=True,
+            )
+            persisted=independent.audit_dispatch(
+                grant=grant,ticket=ticket,
+            )
+            if (
+                persisted is None or persisted.phase!="accepted"
+                or persisted.revision!=2
+                or persisted.automatic_retry_authorized is not False
+            ):
+                _deny("original broker affirmative stdout lacks durable WAL receipt")
             return {"ok":True,"sent":True,"provider_reference":"CI-only-no-network"}
         except (BrokenPipeError,TimeoutError,ValueError,TypeError,
                 OSError,UnicodeError) as exc:
