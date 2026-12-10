@@ -108,6 +108,14 @@ class OriginalIsolatedFirstBootComposeAdmissionTests(unittest.TestCase):
         self.svc()["environment"]={}
         self.assert_denied()
 
+    def test_compose_v5_inherited_null_entrypoint_keeps_pinned_image_default(self):
+        self.svc()["entrypoint"]=None
+        self.assertTrue(self.audit()["offline_preimported_sha_audited_image_only"])
+
+    def test_empty_entrypoint_override_cannot_skip_original_ci_guard(self):
+        self.svc()["entrypoint"]=[]
+        self.assert_denied()
+
     def test_overridden_entrypoint_legacy_v9_denied(self):
         self.svc()["entrypoint"]=["python","-m","postmaster.server"]
         self.assert_denied()
