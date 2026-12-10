@@ -60,7 +60,11 @@ def _mailbox(value: object) -> tuple[str, bool]:
             continue
         if ord(char) < 128 or unicodedata.category(char)[0] not in "LMN":
             _deny()
-    if any(ord(char) < 33 or ord(char) == 127 for char in domain):
+    if any(
+        ord(char) < 33 or ord(char) == 127
+        or unicodedata.category(char)[0] == "C"
+        for char in domain
+    ):
         _deny()
     if len(domain) > 253 or "." not in domain:
         _deny()
