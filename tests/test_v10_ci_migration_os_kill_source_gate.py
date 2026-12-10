@@ -30,12 +30,17 @@ class OriginalMigrationSIGKILLWiringContract(unittest.TestCase):
         self.assertIn("os.WIFSIGNALED(state)",src)
         self.assertIn("os.WTERMSIG(state)",src)
         self.assertIn("self.assertEqual(sorted(outcomes)",src)
+        self.assertIn("test_fresh_mkdir_claim_race_denies",src)
+        self.assertIn("test_upgrade_mkdir_claim_race_denies",src)
+        self.assertIn("test_rollback_mkdir_claim_race_denies",src)
+        self.assertIn('if Path(args[1])==dest/"data"/transition.CODE_ARCHIVE:',src)
+        self.assertIn('if Path(args[1])==dest/"data":',src)
 
     def test_real_kill_tests_cannot_be_skipped(self):
         src=self.read("tests/test_v10_actual_migration_crash_no_loss.py")
         self.assertIn('self.fail("real Linux fork is mandatory, never skip")',src)
         self.assertNotIn("self.skipTest(",src)
-        self.assertEqual(src.count("    def test_"),5)
+        self.assertEqual(src.count("    def test_"),8)
 
     def test_crashed_fresh_and_upgrade_markers_fail_closed(self):
         src=self.read("scripts/v10_state_transition.py")
@@ -45,12 +50,16 @@ class OriginalMigrationSIGKILLWiringContract(unittest.TestCase):
         self.assertIn('preferences = _read_private_stage_intent(data / PREFERENCES)',src)
         self.assertIn("not 1<=meta.st_size<=8192",src)
         self.assertIn("stat.S_IMODE(meta.st_mode)&0o077",src)
+        self.assertIn('fresh destination already claimed',src)
+        self.assertIn('upgrade destination already claimed',src)
+        restored=self.read("scripts/v10_v9_restore_rehearsal.py")
+        self.assertIn('v9 rollback rehearsal target already claimed',restored)
 
     def test_ci_runner_guard_mandates_exact_original_five_test_execution(self):
         src=self.read("ci/v10_container_boot_probe.py")
         self.assertIn('["--ci-migration-os-kill-fence"]',src)
         self.assertIn('"RealOriginalMigrationSIGKILLRecoveryTests"',src)
-        self.assertIn("run.testsRun==5",src)
+        self.assertIn("run.testsRun==8",src)
         self.assertIn('"live_cutover_authorized":False',src)
 
     def test_main_original_full_oci_image_workflow_mandates_kernel_crash_suite(self):
