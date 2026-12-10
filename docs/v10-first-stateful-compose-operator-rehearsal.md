@@ -59,8 +59,8 @@ This PR adds actual
   and audited using the first-party `preflight_fresh` rather than
   fabricated migration credentials.
 
-A **separate, fast, read-only** workflow
-`.github/workflows/v10-stateful-compose-normalized-config-ci.yml`
+The **existing fast, read-only Compose** workflow
+`.github/workflows/v10-ci-isolated-compose-config-gate.yml`
 runs `docker compose config --format json` for **all five actual YAML
 phase substitutions** before the full CPython/Rust OCI job. It exercises
 the exact same independent auditor and the 42 mutation + 9 wiring tests,
