@@ -339,6 +339,10 @@ adapter.adopt_original_v9_mail_holds_into_core_wal(
 
     def test_original_core_owner_browser_signed_rs256_can_preview_held_mail_without_smtp(self):
         self.adopt()
+        # The real RSA/JWKS fixture is a shared class-owned cryptographic
+        # key, just as in the original Core ASGI unittest runner; manually
+        # composing a child fixture must initialize the class first.
+        CoreASGIBridgeTests.setUpClass()
         core=CoreASGIBridgeTests("test_no_asgi_mount_without_exact_signed_core_pairing")
         core.setUp()
         self.addCleanup(core.doCleanups)
