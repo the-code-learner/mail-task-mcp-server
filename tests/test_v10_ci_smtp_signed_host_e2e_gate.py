@@ -108,8 +108,11 @@ class OriginalSignedHostSMTPAEADTLSE2ESourceGate(unittest.TestCase):
             "_deny()",
         ):
             self.assertIn(needle,_HOST)
-        self.assertNotIn("host_only.password,",_HOST)
-        self.assertNotIn("host_only.username,",_HOST)
+        receipt_body=_HOST.split(
+            "return OriginalSignedHostSubmissionReceiptV10(",1
+        )[-1]
+        self.assertNotIn("host_only.password",receipt_body)
+        self.assertNotIn("host_only.username",receipt_body)
 
 
 if __name__=="__main__":
