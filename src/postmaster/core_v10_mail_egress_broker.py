@@ -479,7 +479,7 @@ class OriginalMailBrokerIPCProviderV10:
         if (
             explicit_development_opt_in is not True
             or os.getenv("POSTMASTER_V10_DEV_ONLY")!="1"
-            or fake_provider_mode not in ("accepted","unknown","sigkill","drop_after_data")
+            or fake_provider_mode not in ("accepted","unknown","sigkill","drop_after_data","tls_no_starttls","tls_untrusted_ca","tls_wrong_hostname")
             or not isinstance(original_scheduler,Path)
             or not original_scheduler.is_absolute()
             or not original_scheduler.is_file()
@@ -632,7 +632,7 @@ def dispatch_original_source_pinned_offline_request(
     if (
         real_kernel_fenced is not True
         or type(request) is not dict or set(request)!=required
-        or request.get("fake_provider_mode") not in ("accepted","unknown","sigkill","drop_after_data")
+        or request.get("fake_provider_mode") not in ("accepted","unknown","sigkill","drop_after_data","tls_no_starttls","tls_untrusted_ca","tls_wrong_hostname")
         or type(request.get("message")) is not dict
         or not all(_sha(request.get(k)) for k in (
             "expected_original_scheduler_sha256","original_manifest_sha256",
@@ -704,7 +704,16 @@ def dispatch_original_source_pinned_offline_request(
         result=broker.begin_original_provider_dispatch(
             grant=grant,ticket=ticket,
         )
-        if request["fake_provider_mode"] not in ("accepted","drop_after_data"):
+        # The three fixed negative TLS modes run after the *same* HMAC
+        # broker WAL COMMIT but MUST never yield accepted revision2 or
+        # proceed to MAIL/RCPT/DATA. No other transport mode exists.
+        tls_failures={
+            "tls_no_starttls":("no_starttls","starttls_missing"),
+            "tls_untrusted_ca":("untrusted_ca","tls_denied"),
+            "tls_wrong_hostname":("wrong_hostname","tls_denied"),
+        }
+        mode=request["fake_provider_mode"]
+        if mode not in ("accepted","drop_after_data",*tls_failures):
             return result,broker
         if explicitly_fake_provider_accepts is not True:
             _deny("offline provider explicit acceptance proof missing")
@@ -727,9 +736,27 @@ def dispatch_original_source_pinned_offline_request(
         dialogue=exercise_original_offline_starttls_socketpair_v10(
             plan=planned_wire,
             private_fixture_root=root,
-            simulated_outcome=request["fake_provider_mode"],
+            simulated_outcome=(
+                mode if mode in ("accepted","drop_after_data") else "accepted"
+            ),
+            simulated_tls_fault=tls_failures.get(mode,("none",))[0],
             explicit_development_opt_in=True,
         )
+        if mode in tls_failures:
+            # TLS identity/downgrade must stop BEFORE any SMTP envelope,
+            # even though this preproduction broker already committed
+            # its irreversible second HMAC in_doubt claim. Never retry
+            # an operation whose remote transport outcome is uncertain.
+            if (
+                dialogue.phase!=tls_failures[mode][1]
+                or dialogue.tls_certificate_verified is not False
+                or dialogue.data_started is not False
+                or dialogue.fake_provider_accepted is not False
+                or dialogue.automatic_retry_authorized is not False
+                or dialogue.production_ready is not False
+            ):
+                _deny("real kernel SMTP TLS negative case did not fail closed")
+            return result,broker
         if request["fake_provider_mode"]=="drop_after_data":
             # Real smtplib has transmitted every DATA octet over the
             # local socketpair; the synthetic server deliberately closes
