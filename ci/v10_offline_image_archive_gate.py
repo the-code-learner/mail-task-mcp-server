@@ -287,6 +287,19 @@ def audit_original_offline_image_archive(
                             _walk_image_descriptor(child,depth+1)
                         return
                     content_layers=linked.get("layers")
+                    if os.getenv("POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC")=="1":
+                        print("offline OCI terminal image relationship:",
+                              json.dumps({
+                                  "config_object":type(linked.get("config")) is dict,
+                                  "layers_list":type(content_layers) is list,
+                                  "layer_count":len(content_layers) if type(content_layers) is list else -1,
+                                  "config_digest_exact":type(linked.get("config")) is dict and linked["config"].get("digest")=="sha256:"+item["Config"].rsplit("/",1)[1],
+                                  "layer_digests_exact":type(content_layers) is list and [
+                                      x.get("digest") if type(x) is dict else None
+                                      for x in content_layers
+                                  ]==["sha256:"+x.rsplit("/",1)[1] for x in layers],
+                                  "layer_count_matches":type(content_layers) is list and len(content_layers)==len(layers),
+                              },sort_keys=True),file=sys.stderr)
                     if (
                         type(linked.get("config")) is not dict
                         or type(content_layers) is not list
