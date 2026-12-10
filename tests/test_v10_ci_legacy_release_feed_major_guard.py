@@ -128,6 +128,15 @@ class LegacyV9ReleaseFeedPrepublicationIsolationTests(unittest.TestCase):
         with self.assertRaises(V10LegacyFeedPublicationDenied):
             self.audit("9.8.11-beta.2","beta",source_root=root)
 
+    def test_symlinked_original_v9_bootstrap_refuses_same_major(self):
+        root=self._fixture_root()
+        boot=root/"postmaster-mcp.yml"
+        hidden=root/"original-v9-bootstrap.yml"
+        boot.rename(hidden)
+        boot.symlink_to(hidden)
+        with self.assertRaises(V10LegacyFeedPublicationDenied):
+            self.audit(source_root=root)
+
     def test_missing_original_yaml_or_symlink_denied(self):
         root=self._fixture_root()
         (root/"postmaster-mcp.yml").unlink()
