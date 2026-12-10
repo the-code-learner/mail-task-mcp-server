@@ -77,7 +77,8 @@ class OriginalV9RollbackSMTPQuarantineTests(unittest.TestCase):
 
     def test_original_pending_v9_and_unarmed_v10_already_refuse_auto_resume(self):
         report=self.evaluate()
-        self.assertTrue(report.complete_original_v9_snapshot_integrity_verified)
+        self.assertTrue(report.original_scheduler_snapshot_sha256_verified)
+        self.assertFalse(report.full_original_v9_backup_verified_by_this_audit)
         preflight=self.old.upgrade(strict_nine_service=True)
         self.assertFalse(preflight["v9_autonomous_scheduler_restart_authorized"])
         self.assertTrue(

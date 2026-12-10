@@ -46,7 +46,8 @@ class V10LegacyMailRollbackQuarantineReceipt:
     joined_original_operator_review:int
     pending_original_mail_unjournaled:int
     original_journal_event_chain_sha256:str
-    complete_original_v9_snapshot_integrity_verified:bool=True
+    original_scheduler_snapshot_sha256_verified:bool=True
+    full_original_v9_backup_verified_by_this_audit:bool=False
     v9_autonomous_scheduler_restart_authorized:bool=False
     v10_automatic_smtp_retry_authorized:bool=False
     source_based_rollback_only:bool=True

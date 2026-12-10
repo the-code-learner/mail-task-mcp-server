@@ -16,7 +16,7 @@ A second hazard is a **new v10-created mail operation that never existed in v9**
 - The **independently verified original #341 ScheduledEmail × ReliabilityStore cross-ledger evidence digest**.
 - A separately opened, fully checked **#342 durable v10 SMTP handoff SQLite journal**.
 
-The audit opens only a frozen original scheduler snapshot using SQLite \`mode=ro&immutable=1\`, checks \`PRAGMA integrity_check\`, foreign keys, no WAL/journal sidecars, source file SHA before/after, maximum SQLite size and 150k bounded original rows. It reopens the durable journal, validates every original source manifest, the full retained WAL audit chain and all recorded SMTP state transitions. No v9 writer constructor or mail worker is instantiated.
+This audit does **not** by itself verify the entire original v9 backup. The complete V3 backup and all original stores must be audited by the independent strict preflight first. The audit opens only a frozen original scheduler snapshot using SQLite \`mode=ro&immutable=1\`, checks \`PRAGMA integrity_check\`, foreign keys, no WAL/journal sidecars, source file SHA before/after, maximum SQLite size and 150k bounded original rows. It reopens the durable journal, validates every original source manifest, the full retained WAL audit chain and all recorded SMTP state transitions. No v9 writer constructor or mail worker is instantiated.
 
 For every original \`scheduled_email_send\` job, it joins the source job identity against the opaque salted-hash journal through the new \`DurableSMTPHandoffJournalV10.lookup_original()\` **without preparing or claiming a new job**. It separately counts:
 
