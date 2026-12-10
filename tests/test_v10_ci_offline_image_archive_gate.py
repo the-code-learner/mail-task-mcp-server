@@ -381,5 +381,94 @@ class RealOfflineImageArchiveAdmissibilityTests(unittest.TestCase):
             self.verify(allow=True)
 
 
+    def _create_attested_oci(self,*,bad_platform=False,wrong_ref=False,
+                             wrong_attestation_blob=False,unknown_media=False):
+        self._create_nested_oci()
+        with tarfile.open(self.archive,"r:") as tar:
+            members={m.name:tar.extractfile(m).read()
+                     for m in tar if m.isfile()}
+        index=json.loads(members["index.json"])
+        previous="blobs/sha256/"+index["manifests"][0]["digest"].split(":",1)[1]
+        wrapper=json.loads(members.pop(previous))
+        original_image=wrapper["manifests"][0]
+        config=b"{}"
+        evidence=b'{"_type":"https://in-toto.io/Statement/v1","subject":[]}'
+        configsha=hashlib.sha256(config).hexdigest()
+        evidencesha=hashlib.sha256(evidence).hexdigest()
+        members["blobs/sha256/"+configsha]=config
+        members["blobs/sha256/"+evidencesha]=(
+            b"altered-in-toto" if wrong_attestation_blob else evidence
+        )
+        attestation={
+            "schemaVersion":2,
+            "config":{
+                "mediaType":"application/vnd.oci.empty.v1+json",
+                "digest":"sha256:"+configsha,"size":len(config),
+            },
+            "layers":[{
+                "mediaType":(
+                    "application/vnd.oci.image.layer.v1.tar"
+                    if unknown_media else "application/vnd.in-toto+json"
+                ),
+                "digest":"sha256:"+evidencesha,"size":len(evidence),
+            }],
+        }
+        raw=_encoded(attestation)
+        attsha=hashlib.sha256(raw).hexdigest()
+        members["blobs/sha256/"+attsha]=raw
+        wrapper["manifests"].append({
+            "digest":"sha256:"+attsha,"size":len(raw),
+            "platform":{
+                "architecture":"amd64" if bad_platform else "unknown",
+                "os":"unknown",
+            },
+            "annotations":{
+                "vnd.docker.reference.type":"attestation-manifest",
+                "vnd.docker.reference.digest":(
+                    "sha256:"+"f"*64 if wrong_ref else original_image["digest"]
+                ),
+            },
+        })
+        wrapraw=_encoded(wrapper)
+        wrapsha=hashlib.sha256(wrapraw).hexdigest()
+        members["blobs/sha256/"+wrapsha]=wrapraw
+        index["manifests"]=[{
+            "digest":"sha256:"+wrapsha,"size":len(wrapraw),
+        }]
+        members["index.json"]=_encoded(index)
+        with tarfile.open(self.archive,"w",format=tarfile.GNU_FORMAT) as tar:
+            for path,data in members.items():
+                entry=tarfile.TarInfo(path)
+                entry.size=len(data)
+                tar.addfile(entry,io.BytesIO(data))
+        return hashlib.sha256(self.archive.read_bytes()).hexdigest()
+
+    def test_buildkit_oci_one_image_plus_sha_bound_attestation_is_valid(self):
+        sha=self._create_attested_oci()
+        result=self.verify(sha=sha,allow=True)
+        self.assertTrue(result["modern_oci_layout_digests_verified"])
+        self.assertTrue(result["modern_oci_optional_in_toto_attestation_verified"])
+
+    def test_buildkit_attestation_cannot_be_a_second_runnable_image(self):
+        self._create_attested_oci(bad_platform=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+    def test_buildkit_attestation_must_reference_exact_primary_image(self):
+        self._create_attested_oci(wrong_ref=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+    def test_buildkit_attestation_invalid_blob_or_media_type_denied(self):
+        for bad in (
+            dict(wrong_attestation_blob=True),
+            dict(unknown_media=True),
+        ):
+            with self.subTest(bad=bad):
+                self._create_attested_oci(**bad)
+                with self.assertRaises(V10OfflineImageArchiveDenied):
+                    self.verify(allow=True)
+
+
 if __name__=="__main__":
     unittest.main()
