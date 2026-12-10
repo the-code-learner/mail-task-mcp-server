@@ -194,7 +194,16 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
     def test_private_candidate_smtp_password_changed_fails_and_quarantines_full_job(self):
         before=self.candidate_env.read_bytes()
         try:
-            self.candidate_env.write_bytes(before+b"\nIMAP_HOST=attacker.invalid\n")
+            # This genuine source-backed original fixture has a MAIL_PASSWORD
+            # credential but no IMAP_HOST setting: adding an unrelated new
+            # field is allowed by the actual v9 parity rules. Replace the
+            # EXISTING original mail password to prove the migration refuses
+            # a real changed secret, rather than assuming an absent field.
+            original=b"MAIL_PASSWORD=dummy-private-never-log"
+            self.assertIn(original,before)
+            self.candidate_env.write_bytes(before.replace(
+                original,b"MAIL_PASSWORD=attacker-replaced-original-secret",
+            ))
             self.candidate_env.chmod(0o600)
             with self.assertRaises(V10OriginalCompleteOfflineInstallDenied):
                 self.call()
