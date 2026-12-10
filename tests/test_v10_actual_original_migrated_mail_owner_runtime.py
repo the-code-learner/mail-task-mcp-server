@@ -266,15 +266,29 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         runtime.worker.process_once()
         self.assertEqual(self.client.sent,[])
         self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
         self.unchanged()
 
     def test_no_owner_approval_cannot_send_even_with_caller_development_flags(self):
         runtime=self.build()
         self.due(runtime)
-        self.assertTrue(runtime.worker.process_once())
+        self.assertFalse(runtime.worker.process_once())
         self.assertEqual(self.client.sent,[])
         self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
-        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"failed")
+        pending=runtime.scheduler.get_job(self.job)
+        self.assertEqual(pending["status"],"scheduled")
+        self.assertIsNone(pending["last_error"])
+        self.assertIsNone(pending["last_run_utc"])
+        # Explicit owner consent AFTER the initial due check must still be
+        # usable. The old v9 unconditional claim irreversibly failed this job.
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.assertTrue(runtime.worker.process_once())
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"completed")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"accepted")
+        self.assertEqual(len(self.client.sent),1)
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(len(self.client.sent),1)
         self.unchanged()
 
     def test_active_recipient_suppression_added_after_owner_grant_blocks_smtp(self):
@@ -341,6 +355,43 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         self.assertEqual(working.stat().st_ino,original_inode)
         self.assertEqual(_logical_sql_digest(working),original_rows)
         self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.unchanged()
+
+    def test_no_background_worker_or_new_source_job_can_be_started(self):
+        runtime=self.build()
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            runtime.worker.start()
+        self.assertFalse(runtime.worker.status()["worker_alive"])
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            runtime.worker.schedule(
+                account_id=self.payload["account_id"],
+                send_at=self.payload["send_at"],
+                message=self.payload["message"],
+            )
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            runtime.worker.cancel(self.job)
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_modified_private_working_payload_is_denied_before_due_claim(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        with runtime.scheduler._connect() as db:
+            db.execute(
+                "UPDATE jobs SET payload_json=? WHERE id=?",
+                ('{"authorization":"explicit_schedule","tampered":true}',self.job),
+            )
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            runtime.worker.process_once()
+        job=runtime.scheduler.get_job(self.job)
+        self.assertEqual(job["status"],"scheduled")
+        self.assertIsNone(job["last_run_utc"])
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(self.client.sent,[])
         self.unchanged()
 
     def test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp(self):

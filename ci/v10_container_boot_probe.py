@@ -134,9 +134,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==12
+        _require(run.wasSuccessful() and run.testsRun==14
                  and not run.skipped and not run.expectedFailures,
-                 "12 real original RS256 owner + authentic migrated nine-service calendar cases unproven")
+                 "14 real original RS256 owner + original pending-mail claim isolation cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-original-migrated-owner-scheduler.v1",
             "original_git_commit":source,

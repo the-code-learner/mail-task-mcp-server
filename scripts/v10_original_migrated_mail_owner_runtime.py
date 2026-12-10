@@ -14,6 +14,7 @@ is ever writable. CI only; never use with operator data or real SMTP.
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime,timezone
 from dataclasses import dataclass
 import hashlib
 import hmac
@@ -22,7 +23,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
-from typing import Any,Callable
+from typing import Any,Callable,Mapping
 
 from postmaster.plugin_access_jwt_v10 import (
     CoreAccessSessionBridge,CoreRequestIdentity,
@@ -124,6 +125,130 @@ def _write_once(path:Path,body:dict,secret:bytes)->None:
     finally:
         if fd is not None:
             os.close(fd)
+
+
+
+class OriginalMigratedOwnerConsentGatedScheduledEmailV10(ScheduledEmailService):
+    """Reuse the original v9 send path, NOT its unconditional due-job claim.
+
+    A migrated job must remain *scheduled* while signed owner consent is
+    absent or revoked. In particular, do not consume its one-shot slot by
+    calling the original `_claim` first and only rejecting at send_email.
+    This is trusted Core policy, not a sandbox boundary or live SMTP service.
+    """
+
+    def __init__(
+        self,scheduler:SchedulerEngine,mail_client:Callable[[str],Any],*,
+        original_grants:Mapping[str,Any],
+        consent:AuthenticatedOriginalMailOwnerConsentV10,
+    )->None:
+        if not isinstance(consent,AuthenticatedOriginalMailOwnerConsentV10):
+            _deny()
+        super().__init__(scheduler,mail_client)
+        self._original_grants=dict(original_grants)
+        self._owner_consent=consent
+
+    def start(self)->None:
+        # Calling the inherited method would silently start an autonomous
+        # background SMTP thread. The candidate must only accept an explicit
+        # supervised, single-attempt Core dispatch, never a polling worker.
+        _deny()
+
+    def schedule(self,**kwargs:Any)->dict[str,Any]:
+        # Only source-attested migrated jobs may enter this runtime.
+        _deny()
+
+    def cancel(self,job_id:str)->dict[str,Any]:
+        # Original v9 cancel cannot silently replace signed owner revocation.
+        _deny()
+
+    @staticmethod
+    def _checked_original_row(row:sqlite3.Row,grant:Any)->None:
+        if (
+            row["id"]!=grant.original_job_id
+            or row["owner_id"]!=grant.original_owner_id
+            or row["action_type"]!="scheduled_email_send"
+            or row["status"]!="scheduled"
+            or row["approval_mode"]!="automatic"
+            or row["schedule_type"]!="once"
+        ):
+            _deny()
+        try:
+            payload=json.loads(row["payload_json"])
+            if type(payload) is not dict:
+                _deny()
+            digest=hashlib.sha256(
+                json.dumps(payload,sort_keys=True).encode("utf-8")
+            ).hexdigest()
+        except (TypeError,ValueError,UnicodeError,OverflowError):
+            _deny()
+        if (
+            not hmac.compare_digest(digest,grant.original_approved_payload_sha256)
+            or payload.get("account_id")!=grant.original_account_id
+            or payload.get("sender_address")!=grant.original_sender_address
+            or payload.get("idempotency_key")!=grant.original_composer_idempotency_key
+        ):
+            _deny()
+
+    def _claim(self)->dict[str,Any]|None:
+        """Observe owner consent BEFORE modifying ANY private scheduler row.
+
+        Signed approval is verified outside the scheduler transaction to
+        avoid locking two SQLite files in reverse order. A last-moment
+        revocation is *still* serialized against the actual in_doubt SMTP
+        WAL commit by AuthenticatedOriginalMailOwnerConsentV10.arm_... .
+        """
+        now=datetime.now(timezone.utc).isoformat()
+        with self.scheduler._connect() as db:
+            rows=db.execute(
+                "SELECT * FROM jobs WHERE action_type='scheduled_email_send' "
+                "AND approval_mode='automatic' AND schedule_type='once' "
+                "AND status='scheduled' AND next_run_utc<=? "
+                "ORDER BY next_run_utc,id LIMIT 10001",
+                (now,),
+            ).fetchall()
+        if len(rows)>10000:
+            _deny()
+        for row in rows:
+            grant=self._original_grants.get(row["id"])
+            if grant is None:
+                # A non-source job cannot be promoted merely by writing into
+                # the private working scheduler; do not claim or execute it.
+                continue
+            self._checked_original_row(row,grant)
+            if self._owner_consent.status_for_grant(grant=grant)!="approved":
+                # Zero mutations for unapproved/revoked/replayed originals.
+                continue
+            with self.scheduler._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current=db.execute(
+                    "SELECT * FROM jobs WHERE id=? AND action_type="
+                    "'scheduled_email_send' AND approval_mode='automatic' "
+                    "AND schedule_type='once' AND status='scheduled' "
+                    "AND next_run_utc<=?",
+                    (grant.original_job_id,datetime.now(timezone.utc).isoformat()),
+                ).fetchone()
+                if current is None:
+                    # Another worker already claimed it or the due time moved.
+                    continue
+                self._checked_original_row(current,grant)
+                # Compare the entire original queried row, not just its ID,
+                # before changing its state; no intervening edited payload.
+                if dict(current)!=dict(row):
+                    _deny()
+                stamp=datetime.now(timezone.utc).isoformat()
+                changed=db.execute(
+                    "UPDATE jobs SET status='sending',last_run_utc=?,"
+                    "updated_at=? WHERE id=? AND status='scheduled'",
+                    (stamp,stamp,grant.original_job_id),
+                ).rowcount
+                if changed!=1:
+                    _deny()
+                self.scheduler._record(
+                    db,grant.original_job_id,"email_send_claimed",{"at_utc":stamp},
+                )
+                return dict(current)
+        return None
 
 
 @dataclass(frozen=True)
@@ -297,7 +422,9 @@ def assemble_original_migrated_mail_owner_runtime(
             original_generation_sha256=runtime_generation_sha256,
             explicit_development_opt_in=True,
         )
-        worker=ScheduledEmailService(scheduler,factory)
+        worker=OriginalMigratedOwnerConsentGatedScheduledEmailV10(
+            scheduler,factory,original_grants=grants,consent=consent,
+        )
         fingerprint={
             "kind":_VERSION,
             "original_manifest_sha256":pinned_manifest_sha256,
@@ -330,5 +457,6 @@ def assemble_original_migrated_mail_owner_runtime(
 __all__=[
     "V10MigratedMailRuntimeDenied",
     "OriginalMigratedMailCoreOwnerRuntimeV10",
+    "OriginalMigratedOwnerConsentGatedScheduledEmailV10",
     "assemble_original_migrated_mail_owner_runtime",
 ]
