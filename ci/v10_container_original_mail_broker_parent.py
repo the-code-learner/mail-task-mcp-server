@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real original v9 signed owner SchedulerEngine → kernel-mail broker CI.
 
-Three real, separate, C-kernel-seccomp+Landlock OS broker children:
+Six real, separate, C-kernel-seccomp+Landlock OS broker children:
 - signed original owner grants one email, ORIGINAL process_once() invokes
   the first-party v10 guarded client and sends one exact operation through
   private inherited stdio pipes, after TWO durable FULL WAL claims. Synthetic
@@ -12,6 +12,10 @@ Three real, separate, C-kernel-seccomp+Landlock OS broker children:
 - third real kernel broker executes a full genuine *offline* SMTP EHLO,
   MAIL, RCPT and dot-stuffed DATA, then synthetic server drops without 250.
   A fresh original owner/Core cannot requeue or complete either WAL claim.
+- three further real kernel broker processes run the same signed original
+  worker + double WAL, then deny actual SMTP TLS missing STARTTLS,
+  independently untrusted CA and wrong DNSName SAN before any MAIL/DATA.
+  All three die with stable failure and never re-arm the frozen v9 source.
 No SMTP/IMAP external network or original user volume. No auto retry.
 """
 from __future__ import annotations
@@ -191,19 +195,26 @@ def run_actual_original_mail_kernel_broker()->dict:
     accepted=_case("accepted")
     killed=_case("sigkill")
     dropped=_case("drop_after_data")
+    no_tls=_case("tls_no_starttls")
+    bad_ca=_case("tls_untrusted_ca")
+    wrong_host=_case("tls_wrong_hostname")
+    six=(accepted,killed,dropped,no_tls,bad_ca,wrong_host)
     if (
-        len({accepted["child_pid"],killed["child_pid"],dropped["child_pid"]})!=3
+        len({item["child_pid"] for item in six})!=6
         or accepted["broker_wal_phase"]!="accepted"
-        or killed["broker_wal_phase"]!="in_doubt"
-        or dropped["broker_wal_phase"]!="in_doubt"
-        or dropped["child_exit"]!=71
-        or dropped["core_wal_phase"]!="in_doubt"
+        or any(item["broker_wal_phase"]!="in_doubt" for item in six[1:])
+        or any(item["core_wal_phase"]!="in_doubt" for item in six[1:])
+        or any(item["child_exit"]!=71 for item in (dropped,no_tls,bad_ca,wrong_host))
     ):
-        _deny("three independent kernel broker outcomes not source-locked")
+        _deny("six real original signed kernel broker failures not source-locked")
     return {
         "kind":"postmaster.v10.preproduction.ci-only-original-mail-broker-kernel.v1",
-        "real_original_v9_guarded_process_once_cases":3,
-        "distinct_actual_linux_broker_processes":3,
+        "real_original_v9_guarded_process_once_cases":6,
+        "distinct_actual_linux_broker_processes":6,
+        "real_original_kernel_tls_negative_fail_closed_cases":3,
+        "original_kernel_starttls_missing_denied":True,
+        "original_kernel_untrusted_smtp_ca_denied":True,
+        "original_kernel_smtp_san_hostname_mismatch_denied":True,
         "real_smtp_post_data_eof_permanent_uncertainty_verified":True,
         "real_smtp_starttls_verified_in_original_kernel_broker":True,
         "post_tls_ehlo_verified_before_original_mail_data":True,

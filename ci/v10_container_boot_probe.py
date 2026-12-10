@@ -239,8 +239,12 @@ def main():
         )
         proof=run_actual_original_mail_kernel_broker()
         _require(
-            proof["distinct_actual_linux_broker_processes"]==3
-            and proof["real_original_v9_guarded_process_once_cases"]==3
+            proof["distinct_actual_linux_broker_processes"]==6
+            and proof["real_original_v9_guarded_process_once_cases"]==6
+            and proof["real_original_kernel_tls_negative_fail_closed_cases"]==3
+            and proof["original_kernel_starttls_missing_denied"] is True
+            and proof["original_kernel_untrusted_smtp_ca_denied"] is True
+            and proof["original_kernel_smtp_san_hostname_mismatch_denied"] is True
             and proof["real_smtp_post_data_eof_permanent_uncertainty_verified"] is True
             and proof["real_smtp_starttls_verified_in_original_kernel_broker"] is True
             and proof["post_tls_ehlo_verified_before_original_mail_data"] is True

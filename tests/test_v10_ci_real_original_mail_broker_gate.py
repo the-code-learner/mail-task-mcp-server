@@ -82,7 +82,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
         for needle in (
             '"in_doubt"',
             '"accepted"',
-            "if request[\"fake_provider_mode\"] not in (\"accepted\",\"drop_after_data\"):",
+            "if mode not in (\"accepted\",\"drop_after_data\",*tls_failures):",
             "if explicitly_fake_provider_accepts is not True:",
             "broker.audit_dispatch(grant=grant,ticket=ticket)",
             "confirm_simulated_provider_accepted(",
@@ -93,7 +93,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
 
     def test_no_ipc_request_can_choose_live_smtp_or_imap_provider(self):
         for needle in (
-            'request.get("fake_provider_mode") not in ("accepted","unknown","sigkill","drop_after_data")',
+            'request.get("fake_provider_mode") not in ("accepted","unknown","sigkill","drop_after_data","tls_no_starttls","tls_untrusted_ca","tls_wrong_hostname")',
             '"CI-only-no-network"',
             '"host_hmac_key_hex"',
             "_MAX_IPC=131072",
@@ -176,9 +176,9 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
     def test_actual_third_kernel_child_post_data_eof_keeps_both_wals_in_doubt(self):
         for needle in (
             '_case("drop_after_data")',
-            'dropped["broker_wal_phase"]!="in_doubt"',
-            'dropped["core_wal_phase"]!="in_doubt"',
-            'dropped["child_exit"]!=71',
+            'any(item["broker_wal_phase"]!="in_doubt" for item in six[1:])',
+            'any(item["core_wal_phase"]!="in_doubt" for item in six[1:])',
+            'any(item["child_exit"]!=71 for item in (dropped,no_tls,bad_ca,wrong_host))',
             '"real_smtp_post_data_eof_permanent_uncertainty_verified":True',
         ):
             self.assertIn(needle,_PARENT)
@@ -186,6 +186,28 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
         self.assertIn('dialogue.phase!="data_waiting_ack"',_B)
         self.assertIn('dialogue.exact_wire_sha256_verified is not True',_B)
         self.assertIn('return result,broker',_B)
+
+    def test_three_kernel_enforced_tls_identity_failures_hold_original_wal(self):
+        for needle in (
+            '_case("tls_no_starttls")',
+            '_case("tls_untrusted_ca")',
+            '_case("tls_wrong_hostname")',
+            'len({item["child_pid"] for item in six})!=6',
+            'any(item["broker_wal_phase"]!="in_doubt" for item in six[1:])',
+            '"real_original_kernel_tls_negative_fail_closed_cases":3',
+        ):
+            self.assertIn(needle,_PARENT)
+        for needle in (
+            '"tls_no_starttls":("no_starttls","starttls_missing")',
+            '"tls_untrusted_ca":("untrusted_ca","tls_denied")',
+            '"tls_wrong_hostname":("wrong_hostname","tls_denied")',
+            'dialogue.tls_certificate_verified is not False',
+            'dialogue.data_started is not False',
+            'return result,broker',
+        ):
+            self.assertIn(needle,_B)
+        self.assertIn('"tls_no_starttls","tls_untrusted_ca","tls_wrong_hostname"',_CHILD)
+        self.assertIn("real_original_kernel_tls_negative_fail_closed_cases",_CI)
 
     def test_18_real_original_jwt_owner_consent_wal_cases_exercised_in_docker(self):
         self.assertEqual(_T.count("    def test_"),18)
@@ -235,7 +257,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
 
     def test_ci_docker_enforces_no_user_mount_network_privileges_or_real_mail(self):
         for needle in (
-            "ACTUAL original signed SMTP owner → three-kernel-process egress broker",
+            "ACTUAL original signed SMTP owner → six-kernel-process egress broker",
             "network=none --read-only --cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
             "test_v10_ci_real_original_mail_broker_gate.py",

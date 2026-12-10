@@ -103,6 +103,12 @@ def main():
         if receipt.phase!="in_doubt" or receipt.revision!=1:
             _deny("real offline post-DATA EOF altered durable claim")
         sys.exit(71)
+    if request["fake_provider_mode"] in (
+        "tls_no_starttls","tls_untrusted_ca","tls_wrong_hostname"
+    ):
+        if receipt.phase!="in_doubt" or receipt.revision!=1:
+            _deny("real original kernel SMTP TLS failure changed durable claim")
+        sys.exit(71)
     if receipt.phase!="accepted" or receipt.revision!=2:
         _deny("simulated provider did not explicitly accept one original email")
     print(json.dumps({
