@@ -178,7 +178,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             '_case("drop_after_data")',
             'any(item["broker_wal_phase"]!="in_doubt" for item in six[1:])',
             'any(item["core_wal_phase"]!="in_doubt" for item in six[1:])',
-            'dropped["child_exit"]!=71',
+            'any(item["child_exit"]!=71 for item in (dropped,no_tls,bad_ca,wrong_host))',
             '"real_smtp_post_data_eof_permanent_uncertainty_verified":True',
         ):
             self.assertIn(needle,_PARENT)
