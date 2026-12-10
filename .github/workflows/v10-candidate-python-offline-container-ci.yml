@@ -379,7 +379,7 @@ jobs:
                   "layer_path_total":len(layers),
               },sort_keys=True))
           PY
-          RECEIPT="$(python ci/v10_offline_image_archive_gate.py \
+          RECEIPT="$(POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC=1 python ci/v10_offline_image_archive_gate.py \
             --archive "$ARCHIVE" \
             --expected-archive-sha256 "$DIGEST" \
             --expected-source-sha "$SOURCE" \
@@ -391,6 +391,9 @@ jobs:
           assert row["original_git_commit_sha"]==sys.argv[2]
           assert row["archive_sha256_verified"] is True
           assert row["docker_save_single_image_verified"] is True
+          assert row["modern_oci_layout_digests_verified"] is True
+          assert row["modern_oci_manifest_index_depth_verified"] is True
+          assert row["modern_oci_optional_in_toto_attestation_verified"] is True
           assert row["nonroot_entrypoint_verified"] is True
           assert row["no_exposed_ports_or_volumes"] is True
           assert row["no_smtp_cloud_deployment_secrets"] is True

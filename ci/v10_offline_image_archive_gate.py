@@ -48,6 +48,14 @@ class V10OfflineImageArchiveDenied(RuntimeError):
 
 
 def _deny()->None:
+    # CI-only source-line diagnostic; NEVER print archive JSON, env, layers,
+    # credentials or text. Disabled during ordinary validation.
+    if os.getenv("POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC")=="1":
+        import inspect
+        caller=inspect.currentframe().f_back
+        print("offline archive deny at reviewed source line",
+              caller.f_lineno if caller is not None else -1,
+              file=sys.stderr)
     raise V10OfflineImageArchiveDenied(
         "v10 offline image archive identity, isolation or portability denied"
     )
@@ -122,8 +130,12 @@ def audit_original_offline_image_archive(
         _deny()
     try:
         with tarfile.open(archive,mode="r:") as tar:
-            metadata={}
+            # Ubuntu GitHub Docker now exports OCI-layout Docker-save
+            # blobs/sha256/<digest> plus oci-layout/index.json; older
+            # classic Docker save exports <sha>.json + <id>/layer.tar
+            # and repositories. Audit BOTH explicit formats, never guess.
             names=set()
+            members={}
             total_members=0
             for member in tar:
                 total_members+=1
@@ -134,30 +146,28 @@ def audit_original_offline_image_archive(
                     _deny()
                 names.add(name)
                 if not (member.isfile() or member.isdir()):
-                    # No symlink, hard link, device, FIFO or PAX metadata
-                    # masquerading as a package manifest.
+                    # No symlink, hard link, device, FIFO or ambiguous path.
                     _deny()
                 if member.uid<0 or member.gid<0:
                     _deny()
-                if not member.isfile():
-                    continue
-                if member.size<0 or member.size>_MAX_ARCHIVE_BYTES:
+                if member.isfile():
+                    if member.size<0 or member.size>_MAX_ARCHIVE_BYTES:
+                        _deny()
+                    members[name]=member
+
+            def _load_bounded(name:str,limit:int)->Any:
+                if (
+                    type(name) is not str
+                    or name not in members
+                    or not 1<=members[name].size<=limit
+                ):
                     _deny()
-                if name=="manifest.json":
-                    if not 1<=member.size<=_MAX_MANIFEST_BYTES:
-                        _deny()
-                    f=tar.extractfile(member)
-                    if f is None:
-                        _deny()
-                    metadata["manifest"]=_json_unique(f.read(_MAX_MANIFEST_BYTES+1))
-                elif name.endswith(".json") and "/" not in name:
-                    if not 1<=member.size<=_MAX_CONFIG_BYTES:
-                        _deny()
-                    f=tar.extractfile(member)
-                    if f is None:
-                        _deny()
-                    metadata[name]=_json_unique(f.read(_MAX_CONFIG_BYTES+1))
-            manifest=metadata.get("manifest")
+                stream=tar.extractfile(members[name])
+                if stream is None:
+                    _deny()
+                return _json_unique(stream.read(limit+1))
+
+            manifest=_load_bounded("manifest.json",_MAX_MANIFEST_BYTES)
             if type(manifest) is not list or len(manifest)!=1:
                 _deny()
             item=manifest[0]
@@ -165,27 +175,229 @@ def audit_original_offline_image_archive(
                 type(item) is not dict
                 or set(item) - {"Config","RepoTags","Layers","Parent"}
                 or type(item.get("Config")) is not str
-                or not re.fullmatch(r"[a-f0-9]{64}\.json",item["Config"])
                 or item.get("RepoTags")!=[expected_tag]
                 or type(item.get("Layers")) is not list
                 or not 1<=len(item["Layers"])<=_MAX_LAYERS
                 or len(set(item["Layers"]))!=len(item["Layers"])
-                or item["Config"] not in names
-                or "repositories" not in names
+                or item["Config"] not in members
             ):
                 _deny()
             layers=item["Layers"]
+            is_modern=(
+                "oci-layout" in members and "index.json" in members
+                and "repositories" not in names
+                and re.fullmatch(r"blobs/sha256/[a-f0-9]{64}",item["Config"]) is not None
+            )
+            is_classic=(
+                "repositories" in members
+                and "oci-layout" not in names and "index.json" not in names
+                and re.fullmatch(r"[a-f0-9]{64}\.json",item["Config"]) is not None
+            )
+            if is_modern == is_classic:
+                _deny()
             for layer in layers:
                 if (
                     type(layer) is not str
-                    or not layer.endswith("/layer.tar")
-                    or layer.count("/")!=1
-                    or layer not in names
+                    or layer not in members
+                    or not (
+                        re.fullmatch(r"blobs/sha256/[a-f0-9]{64}",layer)
+                        if is_modern else
+                        re.fullmatch(r"[a-f0-9]{64}/layer\.tar",layer)
+                    )
                 ):
                     _deny()
-            config=metadata.get(item["Config"])
+
+            config=_load_bounded(item["Config"],_MAX_CONFIG_BYTES)
             if type(config) is not dict:
                 _deny()
+            if is_modern:
+                layout=_load_bounded("oci-layout",1024)
+                index=_load_bounded("index.json",_MAX_MANIFEST_BYTES)
+                if (
+                    type(layout) is not dict
+                    or layout!={"imageLayoutVersion":"1.0.0"}
+                    or type(index) is not dict
+                    or index.get("schemaVersion")!=2
+                    or type(index.get("manifests")) is not list
+                    or len(index["manifests"])!=1
+                ):
+                    _deny()
+
+                visited=set()
+                located=[]
+                verified_attestation_refs=[]
+
+                def _verify_oci_blob(path:str)->None:
+                    if (
+                        type(path) is not str
+                        or re.fullmatch(r"blobs/sha256/[a-f0-9]{64}",path)
+                           is None
+                        or path not in members
+                    ):
+                        _deny()
+                    blob=tar.extractfile(members[path])
+                    if blob is None:
+                        _deny()
+                    sha=hashlib.sha256()
+                    while block:=blob.read(8*1024*1024):
+                        sha.update(block)
+                    if sha.hexdigest()!=path.rsplit("/",1)[1]:
+                        _deny()
+
+                def _walk_image_descriptor(desc:Any,depth:int)->None:
+                    """OCI-layout can reference index -> index -> image manifest.
+
+                    GitHub Docker Engine/containerd exports a wrapper OCI
+                    image-index even for a SINGLE local image tag. Follow
+                    only a bounded authenticated digest graph, exactly one
+                    reachable target image manifest. Never infer trust from
+                    an unvalidated JSON reference, tag or attached URL.
+                    """
+                    if (
+                        depth>3 or type(desc) is not dict
+                        or type(desc.get("digest")) is not str
+                        or re.fullmatch(
+                            r"sha256:[a-f0-9]{64}",desc["digest"]
+                        ) is None
+                    ):
+                        _deny()
+                    path="blobs/sha256/"+desc["digest"].removeprefix("sha256:")
+                    if path in visited:
+                        _deny()
+                    visited.add(path)
+                    if (
+                        path not in members
+                        or (desc.get("size") is not None
+                            and (type(desc["size"]) is not int
+                                 or desc["size"]!=members[path].size))
+                    ):
+                        _deny()
+                    _verify_oci_blob(path)
+                    linked=_load_bounded(path,_MAX_MANIFEST_BYTES)
+                    if type(linked) is not dict or linked.get("schemaVersion")!=2:
+                        _deny()
+                    descendants=linked.get("manifests")
+                    if descendants is not None:
+                        if (
+                            type(descendants) is not list
+                            or not 1<=len(descendants)<=4
+                            or "config" in linked or "layers" in linked
+                        ):
+                            _deny()
+                        for child in descendants:
+                            _walk_image_descriptor(child,depth+1)
+                        return
+                    content_layers=linked.get("layers")
+                    if os.getenv("POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC")=="1":
+                        print("offline OCI terminal image relationship:",
+                              json.dumps({
+                                  "config_object":type(linked.get("config")) is dict,
+                                  "layers_list":type(content_layers) is list,
+                                  "layer_count":len(content_layers) if type(content_layers) is list else -1,
+                                  "config_digest_exact":type(linked.get("config")) is dict and linked["config"].get("digest")=="sha256:"+item["Config"].rsplit("/",1)[1],
+                                  "layer_digests_exact":type(content_layers) is list and [
+                                      x.get("digest") if type(x) is dict else None
+                                      for x in content_layers
+                                  ]==["sha256:"+x.rsplit("/",1)[1] for x in layers],
+                                  "layer_count_matches":type(content_layers) is list and len(content_layers)==len(layers),
+                              },sort_keys=True),file=sys.stderr)
+                    if (
+                        type(desc.get("platform")) is dict
+                        and desc["platform"].get("os")=="unknown"
+                        and desc["platform"].get("architecture")=="unknown"
+                        and type(desc.get("annotations")) is dict
+                        and desc["annotations"].get("vnd.docker.reference.type")
+                            =="attestation-manifest"
+                    ):
+                        # Modern Docker BuildKit exports a SECOND OCI leaf:
+                        # a known nonrunnable in-toto attestation manifest
+                        # referring to the primary image. This is NOT a
+                        # second image to load. Independently validate the
+                        # attestation's index, config and one layer SHA.
+                        reference=desc["annotations"].get(
+                            "vnd.docker.reference.digest"
+                        )
+                        conf=linked.get("config")
+                        if os.getenv("POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC")=="1":
+                            print("offline OCI nonrunnable attestation markers:",json.dumps({
+                                "reference_digest_valid":type(reference) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",reference) is not None,
+                                "config_type_empty":type(conf) is dict and conf.get("mediaType")=="application/vnd.oci.empty.v1+json",
+                                "config_type_oci_image":type(conf) is dict and conf.get("mediaType")=="application/vnd.oci.image.config.v1+json",
+                                "layer_count_one":type(content_layers) is list and len(content_layers)==1,
+                                "layer_media_in_toto":type(content_layers) is list and len(content_layers)==1 and type(content_layers[0]) is dict and content_layers[0].get("mediaType")=="application/vnd.in-toto+json",
+                                "duplicate_attestation":bool(verified_attestation_refs),
+                            },sort_keys=True),file=sys.stderr)
+                        if (
+                            len(verified_attestation_refs)>=1
+                            or type(reference) is not str
+                            or re.fullmatch(r"sha256:[a-f0-9]{64}",reference)
+                                is None
+                            or type(conf) is not dict
+                            or conf.get("mediaType") not in (
+                                "application/vnd.oci.empty.v1+json",
+                                "application/vnd.oci.image.config.v1+json",
+                            )
+                            or type(content_layers) is not list
+                            or len(content_layers)!=1
+                            or type(content_layers[0]) is not dict
+                            or content_layers[0].get("mediaType")
+                                !="application/vnd.in-toto+json"
+                        ):
+                            _deny()
+                        for entry in [conf,*content_layers]:
+                            digest=entry.get("digest")
+                            if (
+                                type(digest) is not str
+                                or re.fullmatch(
+                                    r"sha256:[a-f0-9]{64}",digest
+                                ) is None
+                            ):
+                                _deny()
+                            evidence_path="blobs/sha256/"+digest.split(":",1)[1]
+                            if (
+                                evidence_path not in members
+                                or (entry.get("size") is not None
+                                    and (type(entry["size"]) is not int
+                                        or entry["size"]!=members[evidence_path].size))
+                            ):
+                                _deny()
+                            _verify_oci_blob(evidence_path)
+                        verified_attestation_refs.append(reference)
+                        return
+                    if (
+                        type(linked.get("config")) is not dict
+                        or type(content_layers) is not list
+                        or len(content_layers)!=len(layers)
+                        or linked["config"].get("digest")
+                           !="sha256:"+item["Config"].rsplit("/",1)[1]
+                        or [
+                            x.get("digest") if type(x) is dict else None
+                            for x in content_layers
+                        ]!=["sha256:"+x.rsplit("/",1)[1] for x in layers]
+                    ):
+                        _deny()
+                    located.append(path)
+
+                _walk_image_descriptor(index["manifests"][0],0)
+                if (
+                    len(located)!=1 or len(visited)>4
+                    or any(
+                        reference!="sha256:"+located[0].rsplit("/",1)[1]
+                        for reference in verified_attestation_refs
+                    )
+                ):
+                    _deny()
+                # Entire TAR digest plus actual SHA-addressed config/rootfs
+                # bytes are independently checked before any Docker load.
+                for path in [item["Config"],*layers]:
+                    _verify_oci_blob(path)
+            else:
+                # The older Docker-save config name must be its actual
+                # SHA-256, not an arbitrary claimed image identifier.
+                if hashlib.sha256(
+                    tar.extractfile(members[item["Config"]]).read()
+                ).hexdigest()!=item["Config"][:-5]:
+                    _deny()
             runtime=config.get("config")
             rootfs=config.get("rootfs")
             if (
@@ -195,7 +407,7 @@ def audit_original_offline_image_archive(
                 or runtime.get("User")!="65532:65532"
                 or runtime.get("Entrypoint")!=_ENTRY
                 or runtime.get("WorkingDir")!="/opt/postmaster"
-                or runtime.get("Cmd") not in (None,["python3"])
+                or runtime.get("Cmd") not in (None,[],["python3"])
                 or runtime.get("ExposedPorts") not in (None,{})
                 or runtime.get("Volumes") not in (None,{})
                 or runtime.get("OnBuild") not in (None,[])
@@ -242,7 +454,10 @@ def audit_original_offline_image_archive(
         "archive_sha256_verified":True,
         "archived_original_image_tag":expected_tag,
         "docker_save_single_image_verified":True,
+        "modern_oci_layout_digests_verified":is_modern,
         "docker_layer_count":len(layers),
+        "modern_oci_manifest_index_depth_verified":is_modern,
+        "modern_oci_optional_in_toto_attestation_verified":is_modern and bool(verified_attestation_refs),
         "nonroot_entrypoint_verified":True,
         "no_exposed_ports_or_volumes":True,
         "no_smtp_cloud_deployment_secrets":True,
