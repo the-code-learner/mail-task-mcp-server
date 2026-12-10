@@ -125,6 +125,15 @@ def main():
                   ",".join(bad[:15]),file=sys.stderr,flush=True)
             for _,trace in run.failures+run.errors:
                 for line in trace.splitlines():
+                    # Only the constant marker and numeric changed slot
+                    # indices are exposed; never an original hash/path/mail.
+                    slot=__import__("re").search(
+                        r"original v9 source mutated: only evidence SLOT numbers (\\[[0-9, ]*\\])",
+                        line,
+                    )
+                    if slot:
+                        print("original source mutation slots "+slot.group(1),
+                              file=sys.stderr,flush=True)
                     matched=__import__("re").search(
                         r'File "/opt/postmaster/(tests/test_v10_actual_original_complete_offline_install.py|scripts/v10_original_complete_offline_install_workflow.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
                         line,
