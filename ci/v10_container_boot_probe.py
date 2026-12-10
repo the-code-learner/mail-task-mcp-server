@@ -170,6 +170,47 @@ def main():
             and not protocol_run.skipped and not protocol_run.expectedFailures,
             "original SMTP socketpair EHLO/RCPT/DATA proof unavailable",
         )
+        # The genuine RFC 3207 TLS handshake, certificate CA/SAN
+        # hostname verification and mandatory post-TLS EHLO are tested
+        # in the very same nonroot pinned OCI. No network/credential.
+        tls_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_starttls_socketpair."
+            "RealOfflineSMTPSTARTTLSTests"
+        )
+        tls_sink=StringIO()
+        tls_run=unittest.TextTestRunner(
+            stream=tls_sink,verbosity=0,
+        ).run(tls_suite)
+        if not tls_run.wasSuccessful() or tls_run.testsRun!=20:
+            # First-party CI test failures expose only source FILE BASENAME,
+            # integer line number and exception CLASS, never actual raw
+            # messages, TLS keys, env, original payloads or addresses.
+            import re
+            def _safe_tls_failure(test, trace):
+                match=re.findall(
+                    r'File "[^"]+/(?:core_v10_smtp_starttls_socketpair|'
+                    r'test_v10_core_smtp_starttls_socketpair)\.py", line (\d+)',
+                    trace,
+                )
+                ending=trace.strip().splitlines()[-1].split(":",1)[0]
+                ending=ending.rsplit(".",1)[-1].strip()
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}",ending) is None:
+                    ending="SyntheticTestFailure"
+                return (
+                    test.id().rsplit(".",1)[-1] + ":" + ending
+                    + ":L" + (match[-1] if match else "0")
+                )
+            broken=sorted(
+                _safe_tls_failure(t,trace)
+                for t,trace in tls_run.errors+tls_run.failures
+            )
+            print("original socketpair STARTTLS trust tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            tls_run.wasSuccessful() and tls_run.testsRun==20
+            and not tls_run.skipped and not tls_run.expectedFailures,
+            "original SMTP STARTTLS trust/post-EHLO proof unavailable",
+        )
         # A fake/forged affirmative broker stdout is never enough to
         # complete original scheduled mail. Parent independently reopens
         # accepted+HMAC durable signed WAL for the exact ephemeral ticket.
@@ -201,6 +242,8 @@ def main():
             proof["distinct_actual_linux_broker_processes"]==3
             and proof["real_original_v9_guarded_process_once_cases"]==3
             and proof["real_smtp_post_data_eof_permanent_uncertainty_verified"] is True
+            and proof["real_smtp_starttls_verified_in_original_kernel_broker"] is True
+            and proof["post_tls_ehlo_verified_before_original_mail_data"] is True
             and proof["kernel_seccomp_landlock_before_broker_exec_verified"] is True
             and proof["original_signed_rs256_owner_jwt_approval_verified"] is True
             and proof["broker_ipc_inherited_pipe_without_network"] is True
@@ -226,6 +269,9 @@ def main():
             "real_smtp_socketpair_protocol_cases":protocol_run.testsRun,
             "real_smtp_socketpair_protocol_skips":len(protocol_run.skipped),
             "real_smtp_socketpair_protocol_verified":True,
+            "real_smtp_starttls_test_cases":tls_run.testsRun,
+            "real_smtp_starttls_test_skips":len(tls_run.skipped),
+            "real_smtp_starttls_trust_and_post_ehlo_verified":True,
             "real_rust_wasmtime_self_test":True,
             "original_git_commit":source,
             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),

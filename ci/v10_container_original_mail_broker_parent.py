@@ -205,6 +205,8 @@ def run_actual_original_mail_kernel_broker()->dict:
         "real_original_v9_guarded_process_once_cases":3,
         "distinct_actual_linux_broker_processes":3,
         "real_smtp_post_data_eof_permanent_uncertainty_verified":True,
+        "real_smtp_starttls_verified_in_original_kernel_broker":True,
+        "post_tls_ehlo_verified_before_original_mail_data":True,
         "kernel_seccomp_landlock_before_broker_exec_verified":True,
         "original_signed_rs256_owner_jwt_approval_verified":True,
         "original_frozen_nine_service_source_pinned":True,

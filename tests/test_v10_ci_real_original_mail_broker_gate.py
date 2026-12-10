@@ -20,6 +20,8 @@ _D=(_ROOT/"ci/v10-python-runtime-candidate.Dockerfile").read_text()
 _BOOT=(_ROOT/"ci/v10_container_boot_probe.py").read_text()
 _SOCKET=(_ROOT/"src/postmaster/core_v10_smtp_socketpair_protocol.py").read_text()
 _SOCKET_TEST=(_ROOT/"tests/test_v10_core_smtp_socketpair_protocol.py").read_text()
+_STARTTLS=(_ROOT/"src/postmaster/core_v10_smtp_starttls_socketpair.py").read_text()
+_STARTTLS_TEST=(_ROOT/"tests/test_v10_core_smtp_starttls_socketpair.py").read_text()
 
 
 class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
@@ -270,7 +272,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             "socket.bind(",
         ):
             self.assertNotIn(forbidden,_SOCKET)
-        self.assertIn("exercise_original_offline_smtp_socketpair_v10(",_B)
+        self.assertIn("exercise_original_offline_starttls_socketpair_v10(",_B)
 
     def test_16_true_smtp_socketpair_cases_mandatory_in_original_oci(self):
         self.assertEqual(_SOCKET_TEST.count("    def test_"),16)
@@ -286,6 +288,48 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
         self.assertIn(
             "real_smtp_socketpair_protocol_cases",_CI,
         )
+
+    def test_original_kernel_child_mandatorily_validates_real_tls_and_second_ehlo(self):
+        for needle in (
+            "ssl.create_default_context(",
+            "ssl.CERT_REQUIRED",
+            "client_ctx.check_hostname",
+            "smtp.starttls(context=client_ctx)",
+            "smtp.ehlo(_HELO)",
+            "state[\"post_ehlo\"] = True",
+            "smtp.mail(",
+            "smtp.rcpt(",
+            "smtp.data(",
+            "socket.socketpair(",
+            "ssl.TLSVersion.TLSv1_2",
+            "V10OfflineSTARTTLSDenied",
+            "private_fixture_root.stat().st_uid != os.geteuid()",
+        ):
+            self.assertIn(needle,_STARTTLS)
+        for forbidden in (
+            "ssl.CERT_NONE", "check_hostname = False",
+            "socket.create_connection(", "socket.getaddrinfo(",
+            "smtp.connect(", "smtp.login(",
+        ):
+            self.assertNotIn(forbidden,_STARTTLS)
+        self.assertIn("dialogue.tls_certificate_verified is not True",_B)
+        self.assertIn("dialogue.post_tls_ehlo_verified is not True",_B)
+        self.assertIn("private_fixture_root=root",_B)
+
+    def test_20_real_tls_smtp_san_downgrade_and_uncertain_data_cases_in_oci(self):
+        self.assertEqual(_STARTTLS_TEST.count("    def test_"),20)
+        for needle in (
+            "test_real_ca_san_validated_tls_and_second_ehlo_accept_ascii",
+            "test_real_untrusted_ca_fails_certificate_validation",
+            "test_real_wrong_san_hostname_denied_even_with_trusted_ca",
+            "test_starttls_not_advertised_disallows_any_plaintext_mail",
+            "test_forged_pre_tls_smtputf8_does_not_authorize_utf8_mail",
+            "test_real_postdata_250_eof_keeps_both_wals_in_doubt",
+            "tls_run.testsRun!=20",
+            "not tls_run.skipped",
+        ):
+            self.assertIn(needle,_STARTTLS_TEST+_BOOT)
+        self.assertIn("real_smtp_starttls_test_cases",_CI)
 
     def test_privacy_and_fail_closed_when_simulated_provider_unknown(self):
         for forbidden in (
