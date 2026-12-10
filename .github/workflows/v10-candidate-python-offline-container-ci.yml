@@ -436,7 +436,8 @@ jobs:
           # same combined fail-closed primitive used by the 14 OCI cases.
           # The key exists only in this isolated disposable Actions job;
           # it is NOT a publisher root or a release authorization.
-          grep '^cryptography==' ci/v10-python-linux-cp312.lock > /tmp/v10-oci-ephemeral-cryptography.lock
+          grep -E '^(cryptography|cffi|pycparser)==' ci/v10-python-linux-cp312.lock > /tmp/v10-oci-ephemeral-cryptography.lock
+          test "$(wc -l < /tmp/v10-oci-ephemeral-cryptography.lock)" -eq 3
           python -m pip install --no-index --no-deps --require-hashes --only-binary=:all: \
             --find-links=/tmp/v10-ci-original-locked-wheels -r /tmp/v10-oci-ephemeral-cryptography.lock
           PYTHONPATH=ci:src python - "$ARCHIVE" "$DIGEST" "$SOURCE" "$RECEIPT" <<'PY'
