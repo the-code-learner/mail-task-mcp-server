@@ -110,7 +110,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
 
     def test_real_original_nine_service_12_integration_cases_cover_suppression_and_race(self):
         test=self.read("tests/test_v10_actual_original_migrated_mail_owner_runtime.py")
-        self.assertEqual(test.count("    def test_"),14)
+        self.assertEqual(test.count("    def test_"),15)
         for marker in (
             "RealOriginalCompleteOfflineInstallWorkflowTests",
             "test_durable_core_owner_revocation_refuses_fake_smtp_and_leaves_wal_held",
@@ -119,6 +119,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
             "test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp",
             "test_no_background_worker_or_new_source_job_can_be_started",
             "test_modified_private_working_payload_is_denied_before_due_claim",
+            "test_original_scheduled_instant_cannot_be_advanced_or_delayed",
             "self.unchanged()",
         ):
             self.assertIn(marker,test)
@@ -128,7 +129,8 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
         self.assertIn('["--ci-original-migrated-mail-owner-runtime"]',boot)
         self.assertIn("RealOriginalMigratedCoreOwnerMailRuntimeTests",boot)
-        self.assertIn("run.testsRun==14",boot)
+        self.assertIn("run.testsRun==15",boot)
+        self.assertIn("instants[0]!=instants[2]",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("def start(self)->None:",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("status_for_grant(grant=grant)",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("and not run.skipped and not run.expectedFailures",boot)

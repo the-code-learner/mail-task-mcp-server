@@ -180,6 +180,23 @@ class OriginalMigratedOwnerConsentGatedScheduledEmailV10(ScheduledEmailService):
             digest=hashlib.sha256(
                 json.dumps(payload,sort_keys=True).encode("utf-8")
             ).hexdigest()
+            # A signed owner approved the ORIGINAL scheduled instant, not an
+            # arbitrary earlier/later working-copy time. The unchanged
+            # payload send_at is source-hashed; both independent scheduler
+            # times must resolve to precisely that same aware UTC instant.
+            originals=(
+                payload.get("send_at"),
+                row["scheduled_for_utc"],
+                row["next_run_utc"],
+            )
+            if any(type(x) is not str for x in originals):
+                _deny()
+            instants=tuple(datetime.fromisoformat(x) for x in originals)
+            if any(x.tzinfo is None or x.utcoffset() is None for x in instants):
+                _deny()
+            instants=tuple(x.astimezone(timezone.utc) for x in instants)
+            if instants[0]!=instants[1] or instants[0]!=instants[2]:
+                _deny()
         except (TypeError,ValueError,UnicodeError,OverflowError):
             _deny()
         if (
