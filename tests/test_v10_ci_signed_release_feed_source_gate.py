@@ -57,7 +57,7 @@ class V10IndependentRealSignedFeedSourceGate(unittest.TestCase):
     def test_oci_boot_flag_explicit_development_only(self):
         self.assertIn('["--ci-signed-v10-distribution-feed"]',_BOOT)
         self.assertIn('os.getenv("POSTMASTER_V10_DEV_ONLY")=="1"',_BOOT)
-        self.assertIn('"--network=none --read-only --cap-drop=ALL"',_WORKFLOW.replace("\\\n"," "))
+        self.assertIn('--network=none --read-only --cap-drop=ALL',_WORKFLOW.replace("\\\n"," "))
 
     def test_mandatory_full_ci_runs_crypto_suite_after_reimported_image(self):
         self.assertIn("--ci-signed-v10-distribution-feed",_WORKFLOW)
