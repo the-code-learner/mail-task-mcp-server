@@ -28,6 +28,10 @@ from .core_v10_authenticated_mail_consent import (
 from .core_v10_scheduled_smtp_guard import (
     OriginalScheduledSMTPSourceGrantV10,
 )
+from .core_v10_scheduled_mail_source_inventory import (
+    SourcePinnedOriginalScheduledMailInventoryV10,
+    V10OriginalMailSourceInventoryDenied,
+)
 
 _MAIL="/owner/v10/mail"
 _MAX=4096
@@ -50,6 +54,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
             [CoreRequestIdentity],tuple[OriginalScheduledSMTPSourceGrantV10,...],
         ],
         allowed_origin:str,csrf_host_key:bytes,
+        trusted_source_inventory:SourcePinnedOriginalScheduledMailInventoryV10|None=None,
         explicit_development_opt_in:bool=False,
     ):
         if (
@@ -64,6 +69,12 @@ class CoreOriginalScheduledMailOwnerWSGI:
             or type(csrf_host_key) is not bytes
             or len(csrf_host_key)!=32
             or explicit_development_opt_in is not True
+            or (trusted_source_inventory is not None
+                and (not isinstance(
+                    trusted_source_inventory,SourcePinnedOriginalScheduledMailInventoryV10
+                )
+                or trusted_source_grants is not trusted_source_inventory
+                or trusted_source_inventory.authority is not authority))
         ):
             raise TypeError("independent trusted signed Core mail owner page required")
         self._authority=authority
@@ -71,6 +82,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
         self._grants=trusted_source_grants
         self._origin=allowed_origin
         self._csrf_key=csrf_host_key
+        self._source=trusted_source_inventory
 
     def _seal(self,domain:str,ctx:CoreRequestIdentity,*values:str)->str:
         data=json.dumps(
@@ -234,6 +246,19 @@ class CoreOriginalScheduledMailOwnerWSGI:
                         +escape(g.original_message_sha256[:16])+"</p>"
                         "<p>Consent: "+escape(state)+"</p>"
                     )
+                    if self._source is not None:
+                        preview_event=self._seal(
+                            "original-source-preview-event",ctx,claim,
+                        )
+                        fields.append(
+                            '<form method="post" action="'+_MAIL+'/preview">'
+                            '<input type="hidden" name="csrf" value="'+csrf+'">'
+                            '<input type="hidden" name="claim" value="'+claim+'">'
+                            '<input type="hidden" name="event" value="'+preview_event+'">'
+                            '<input type="hidden" name="confirm" value="yes">'
+                            '<button type="submit">Preview approved message safely</button>'
+                            '</form>'
+                        )
                     if action is not None:
                         # Bound to THIS one original job + signed owner session.
                         event=self._seal("explicit-owner-event",ctx,claim)
@@ -257,15 +282,19 @@ class CoreOriginalScheduledMailOwnerWSGI:
                     title="Scheduled mail owner permissions",
                 )
             elif method=="POST" and path in (
-                _MAIL+"/approve",_MAIL+"/revoke",
+                _MAIL+"/approve",_MAIL+"/revoke",_MAIL+"/preview",
             ):
                 form=self._fields(environ,ctx)
                 found=[g for g in grants if hmac.compare_digest(
                     self._claim(ctx,g),form["claim"],
                 )]
+                expected_event=(
+                    "original-source-preview-event" if path.endswith("/preview")
+                    else "explicit-owner-event"
+                )
                 if len(found)!=1 or not hmac.compare_digest(
                     form["event"],
-                    self._seal("explicit-owner-event",ctx,form["claim"]),
+                    self._seal(expected_event,ctx,form["claim"]),
                 ):
                     raise V10ScheduledMailPageDenied(
                         "source-bound original mail selection revoked or forged"
@@ -273,7 +302,36 @@ class CoreOriginalScheduledMailOwnerWSGI:
                 g=found[0]
                 wire={"Cf-Access-Jwt-Assertion":
                       environ["HTTP_CF_ACCESS_JWT_ASSERTION"]}
-                if path.endswith("/approve"):
+                if path.endswith("/preview"):
+                    if self._source is None:
+                        raise V10ScheduledMailPageDenied(
+                            "original source inventory preview not configured"
+                        )
+                    preview=self._source.preview_from_original_source(
+                        ctx=ctx,grant=g,
+                    )
+                    # ALL original plaintext and HTML are escaped; HTML is
+                    # shown only as inert source, never an iframe or src.
+                    sections=(
+                        ("From",preview.sender),
+                        ("To",preview.to),
+                        ("Cc",preview.cc),
+                        ("Bcc",preview.bcc),
+                        ("Subject",preview.subject),
+                        ("Plain text",preview.body_text),
+                        ("HTML source, never rendered",preview.html_source_as_text),
+                    )
+                    rendered="".join(
+                        "<h2>"+escape(title)+"</h2><pre>"+escape(value)
+                        +"</pre>" for title,value in sections
+                    )
+                    response=self._html(
+                        "<p>Original approved message. External URLs are "
+                        "hidden; no links, images, HTML or attachments are loaded.</p>"
+                        +rendered,
+                        title="Source-pinned original scheduled mail safe preview",
+                    )
+                elif path.endswith("/approve"):
                     self._authority.approve_from_signed_access(
                         headers=wire,grant=g,
                         verified_original_csrf=True,
@@ -288,11 +346,12 @@ class CoreOriginalScheduledMailOwnerWSGI:
                         owner_clicked_revoke=True,
                     )
                     title="Original scheduled mail consent revoked"
-                response=self._html(
-                    "<p>One source-bound consent was updated. "
-                    "This does not send an email or restart any worker.</p>",
-                    title=title,
-                )
+                if not path.endswith("/preview"):
+                    response=self._html(
+                        "<p>One source-bound consent was updated. "
+                        "This does not send an email or restart any worker.</p>",
+                        title=title,
+                    )
             else:
                 status="404 Not Found"
                 response=self._html("<p>Not found.</p>",title="Not found")
@@ -300,6 +359,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
             if self._authenticated(environ)!=ctx:
                 raise V10ScheduledMailPageDenied("original signed login revoked")
         except (V10ScheduledMailPageDenied,V10OwnerMailConsentDenied,
+                V10OriginalMailSourceInventoryDenied,
                 AccessAuthenticationDenied,ValueError,TypeError):
             status="403 Forbidden"
             response=self._html(
