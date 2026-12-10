@@ -131,6 +131,8 @@ def _kernel_spawn(
         (_CHILD,_MODE),
         (Path("/opt/postmaster/ci/v10_container_rollback_mail_egress_child.py"),
          "--ci-rollback-legacy-mail-fenced-child"),
+        (Path("/opt/postmaster/ci/v10_container_original_mail_broker_child.py"),
+         "--ci-original-mail-egress-broker-child"),
     ):
         _deny("kernel launcher child must be an original trusted fixed Core mode")
 
