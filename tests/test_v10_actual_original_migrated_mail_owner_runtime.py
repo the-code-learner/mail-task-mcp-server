@@ -23,6 +23,7 @@ from unittest.mock import patch
 
 import httpx
 
+from v10_migration_safety import _logical_sql_digest
 from test_v10_actual_original_complete_offline_install import (
     RealOriginalCompleteOfflineInstallWorkflowTests,
 )
@@ -329,10 +330,16 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
 
     def test_runtime_directory_never_reinitialized_after_original_prepared_copy(self):
         runtime=self.build()
-        current=(runtime.migrated_working_scheduler).read_bytes()
+        working=runtime.migrated_working_scheduler
+        original_inode=working.stat().st_ino
+        original_rows=_logical_sql_digest(working)
         with self.assertRaises(V10MigratedMailRuntimeDenied):
             self.build()
-        self.assertEqual(runtime.migrated_working_scheduler.read_bytes(),current)
+        # SQLite WAL checkpoint may alter physical DB page bytes even
+        # on an unopened second runtime. Require BOTH inode continuity
+        # (no replacement/reset) and an entire logical row-set match.
+        self.assertEqual(working.stat().st_ino,original_inode)
+        self.assertEqual(_logical_sql_digest(working),original_rows)
         self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
         self.unchanged()
 
