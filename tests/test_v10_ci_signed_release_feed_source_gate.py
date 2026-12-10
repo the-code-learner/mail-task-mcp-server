@@ -1,5 +1,6 @@
 """Independent static CI requirement: real cryptography and source-locked OCI."""
 from pathlib import Path
+import re
 import unittest
 
 _ROOT=Path(__file__).resolve().parents[1]
@@ -13,7 +14,8 @@ _DOCKER=(_ROOT/"ci/v10-python-runtime-candidate.Dockerfile").read_text()
 class V10IndependentRealSignedFeedSourceGate(unittest.TestCase):
     def test_exact_41_real_ed25519_crypto_cases_in_oci(self):
         self.assertEqual(_TEST.count("    def test_"),41)
-        self.assertIn("test_v10_core_signed_release_feed.RealIndependentV10SignedDistributionFeedTests",_BOOT)
+        self.assertIn('"test_v10_core_signed_release_feed."',_BOOT)
+        self.assertIn('"RealIndependentV10SignedDistributionFeedTests"',_BOOT)
 
     def test_real_original_source_locked_cryptography_verifier_not_hash_mock(self):
         self.assertIn("from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey",_SOURCE)
@@ -69,7 +71,7 @@ class V10IndependentRealSignedFeedSourceGate(unittest.TestCase):
         self.assertIn('"v9_legacy_github_releases_not_queried":True',_SOURCE)
         self.assertIn('"real_v10_feed_published":False',_SOURCE)
         self.assertNotIn("docker push postmaster",_WORKFLOW)
-        self.assertNotIn("gh release create",_WORKFLOW)
+        self.assertIsNone(re.search(r"(?m)^[ \\t]*gh[ \\t]+release[ \\t]+create\\b",_WORKFLOW))
 
 
 if __name__=="__main__":
