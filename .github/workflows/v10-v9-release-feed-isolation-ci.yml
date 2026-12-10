@@ -1,4 +1,4 @@
-name: v10 release safety: never publish major v10 in legacy v9 latest/stable_beta GitHub feed
+name: "v10 release safety - never publish major v10 in legacy v9 latest/stable_beta GitHub feed"
 
 on:
   pull_request:
