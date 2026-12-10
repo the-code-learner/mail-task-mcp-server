@@ -77,6 +77,7 @@ class OriginalScheduledMailNoSendAdapterSourceGate(unittest.TestCase):
             'db.execute("BEGIN IMMEDIATE")',
             'db.execute("COMMIT")',
             'db.execute("PRAGMA wal_checkpoint(TRUNCATE)")',
+            'frozen_review_utc TEXT NOT NULL',
             '_sync(root)',
         ):
             self.assertIn(marker,src)
@@ -104,9 +105,9 @@ class OriginalScheduledMailNoSendAdapterSourceGate(unittest.TestCase):
         ):
             self.assertIn(marker,src)
 
-    def test_twenty_original_real_cases_require_actual_original_backup_kernel_races_and_sigkill(self):
+    def test_twenty_one_original_real_cases_require_backup_kernel_race_clock_and_sigkill(self):
         test=self.read("tests/test_v10_actual_original_scheduled_mail_no_send_adapter.py")
-        self.assertEqual(test.count("    def test_"),20)
+        self.assertEqual(test.count("    def test_"),21)
         for marker in (
             "OriginalV9DualSMTPReplayFenceTests",
             "create_offline_backup(",
@@ -114,6 +115,7 @@ class OriginalScheduledMailNoSendAdapterSourceGate(unittest.TestCase):
             "create_original_scheduled_mail_holds(",
             "verify_original_scheduled_mail_holds(",
             'self.base.attempt(state="submitted")',
+            'test_frozen_original_review_time_remains_readable_after_due_date_rollover',
             'self.base.suppress(recipient="hidden@example.test",active=1)',
             "a=subprocess.Popen(params",
             "b=subprocess.Popen(params",
@@ -127,7 +129,7 @@ class OriginalScheduledMailNoSendAdapterSourceGate(unittest.TestCase):
         boot=self.read("ci/v10_container_boot_probe.py")
         self.assertIn('["--ci-original-scheduled-mail-no-send-adapter"]',boot)
         self.assertIn("RealOriginalV9ScheduledMailNoSendMigrationTests",boot)
-        self.assertIn("run.testsRun==20",boot)
+        self.assertIn("run.testsRun==21",boot)
         self.assertIn("and not run.skipped and not run.expectedFailures",boot)
         self.assertIn('docker load --input "$ARCHIVE"',ci)
         start=ci.index("      - name: REAL original source-v9 scheduled SMTP no-send adapter")
