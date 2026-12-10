@@ -80,7 +80,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
         for needle in (
             '"in_doubt"',
             '"accepted"',
-            "if request[\"fake_provider_mode\"]!=\"accepted\":",
+            "if request[\"fake_provider_mode\"] not in (\"accepted\",\"drop_after_data\"):",
             "if explicitly_fake_provider_accepts is not True:",
             "broker.audit_dispatch(grant=grant,ticket=ticket)",
             "confirm_simulated_provider_accepted(",
@@ -91,7 +91,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
 
     def test_no_ipc_request_can_choose_live_smtp_or_imap_provider(self):
         for needle in (
-            'request.get("fake_provider_mode") not in ("accepted","unknown","sigkill")',
+            'request.get("fake_provider_mode") not in ("accepted","unknown","sigkill","drop_after_data")',
             '"CI-only-no-network"',
             '"host_hmac_key_hex"',
             "_MAX_IPC=131072",
@@ -159,7 +159,8 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             "original_worker.process_once()",
             '_case("accepted")',
             '_case("sigkill")',
-            "exitcode!=-signal.SIGKILL",
+            '_case("drop_after_data")',
+            'exitcode!=(-signal.SIGKILL if mode=="sigkill" else 71)',
             "broker_db.audit_original_without_ticket_for_host(",
             "workroot=fixture.source.root",
             "fixture.source.frozen.is_relative_to(workroot)",
@@ -169,6 +170,20 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             'workroot=fixture.source.old.root/("isolated-broker-process-"+mode)',
             _PARENT,
         )
+
+    def test_actual_third_kernel_child_post_data_eof_keeps_both_wals_in_doubt(self):
+        for needle in (
+            '_case("drop_after_data")',
+            'dropped["broker_wal_phase"]!="in_doubt"',
+            'dropped["core_wal_phase"]!="in_doubt"',
+            'dropped["child_exit"]!=71',
+            '"real_smtp_post_data_eof_permanent_uncertainty_verified":True',
+        ):
+            self.assertIn(needle,_PARENT)
+        self.assertIn('if request["fake_provider_mode"]=="drop_after_data":',_CHILD)
+        self.assertIn('dialogue.phase!="data_waiting_ack"',_B)
+        self.assertIn('dialogue.exact_wire_sha256_verified is not True',_B)
+        self.assertIn('return result,broker',_B)
 
     def test_18_real_original_jwt_owner_consent_wal_cases_exercised_in_docker(self):
         self.assertEqual(_T.count("    def test_"),18)
@@ -218,7 +233,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
 
     def test_ci_docker_enforces_no_user_mount_network_privileges_or_real_mail(self):
         for needle in (
-            "ACTUAL original signed SMTP owner → two-kernel-process egress broker",
+            "ACTUAL original signed SMTP owner → three-kernel-process egress broker",
             "network=none --read-only --cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
             "test_v10_ci_real_original_mail_broker_gate.py",

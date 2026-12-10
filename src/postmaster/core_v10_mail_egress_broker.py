@@ -479,7 +479,7 @@ class OriginalMailBrokerIPCProviderV10:
         if (
             explicit_development_opt_in is not True
             or os.getenv("POSTMASTER_V10_DEV_ONLY")!="1"
-            or fake_provider_mode not in ("accepted","unknown","sigkill")
+            or fake_provider_mode not in ("accepted","unknown","sigkill","drop_after_data")
             or not isinstance(original_scheduler,Path)
             or not original_scheduler.is_absolute()
             or not original_scheduler.is_file()
@@ -632,7 +632,7 @@ def dispatch_original_source_pinned_offline_request(
     if (
         real_kernel_fenced is not True
         or type(request) is not dict or set(request)!=required
-        or request.get("fake_provider_mode") not in ("accepted","unknown","sigkill")
+        or request.get("fake_provider_mode") not in ("accepted","unknown","sigkill","drop_after_data")
         or type(request.get("message")) is not dict
         or not all(_sha(request.get(k)) for k in (
             "expected_original_scheduler_sha256","original_manifest_sha256",
@@ -704,7 +704,7 @@ def dispatch_original_source_pinned_offline_request(
         result=broker.begin_original_provider_dispatch(
             grant=grant,ticket=ticket,
         )
-        if request["fake_provider_mode"]!="accepted":
+        if request["fake_provider_mode"] not in ("accepted","drop_after_data"):
             return result,broker
         if explicitly_fake_provider_accepts is not True:
             _deny("offline provider explicit acceptance proof missing")
@@ -726,9 +726,23 @@ def dispatch_original_source_pinned_offline_request(
         dialogue=exercise_original_offline_smtp_socketpair_v10(
             plan=planned_wire,
             simulated_ehlo_extensions=frozenset({"SMTPUTF8","8BITMIME"}),
-            simulated_outcome="accepted",
+            simulated_outcome=request["fake_provider_mode"],
             explicit_development_opt_in=True,
         )
+        if request["fake_provider_mode"]=="drop_after_data":
+            # Real smtplib has transmitted every DATA octet over the
+            # local socketpair; the synthetic server deliberately closes
+            # without a 250 reply. A broker MUST NOT commit acceptance,
+            # and the original first+second WAL must remain in_doubt.
+            if (
+                dialogue.phase!="data_waiting_ack"
+                or dialogue.data_started is not True
+                or dialogue.exact_wire_sha256_verified is not True
+                or dialogue.fake_provider_accepted is not False
+                or dialogue.automatic_retry_authorized is not False
+            ):
+                _deny("post-DATA loss-of-reply was not proven uncertain")
+            return result,broker
         if (
             dialogue.phase!="accepted"
             or dialogue.fake_provider_accepted is not True

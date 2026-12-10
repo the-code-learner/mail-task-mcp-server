@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real original v9 signed owner SchedulerEngine → kernel-mail broker CI.
 
-Two real, separate, C-kernel-seccomp+Landlock OS broker children:
+Three real, separate, C-kernel-seccomp+Landlock OS broker children:
 - signed original owner grants one email, ORIGINAL process_once() invokes
   the first-party v10 guarded client and sends one exact operation through
   private inherited stdio pipes, after TWO durable FULL WAL claims. Synthetic
@@ -9,7 +9,10 @@ Two real, separate, C-kernel-seccomp+Landlock OS broker children:
 - another genuine owner-approved original message, broker commits the second
   one-time WAL dispatch then ACTUAL SIGKILL before the fake provider; both
   Core journal and broker dispatch stay in_doubt on fresh host reopening.
-No SMTP/IMAP/network or original user volume. Nothing is auto retried.
+- third real kernel broker executes a full genuine *offline* SMTP EHLO,
+  MAIL, RCPT and dot-stuffed DATA, then synthetic server drops without 250.
+  A fresh original owner/Core cannot requeue or complete either WAL claim.
+No SMTP/IMAP external network or original user volume. No auto retry.
 """
 from __future__ import annotations
 
@@ -145,7 +148,7 @@ def _case(mode:str)->dict:
                 _deny("original broker did not complete exact one-time fake acceptance")
         else:
             if (
-                exitcode!=-signal.SIGKILL
+                exitcode!=(-signal.SIGKILL if mode=="sigkill" else 71)
                 or fixture.source.receipt().state!="in_doubt"
                 or op["status"]!="in_doubt"
                 or fixture.source.status()=="completed"
@@ -187,16 +190,21 @@ def run_actual_original_mail_kernel_broker()->dict:
     pin=_guard()
     accepted=_case("accepted")
     killed=_case("sigkill")
+    dropped=_case("drop_after_data")
     if (
-        accepted["child_pid"]==killed["child_pid"]
+        len({accepted["child_pid"],killed["child_pid"],dropped["child_pid"]})!=3
         or accepted["broker_wal_phase"]!="accepted"
         or killed["broker_wal_phase"]!="in_doubt"
+        or dropped["broker_wal_phase"]!="in_doubt"
+        or dropped["child_exit"]!=71
+        or dropped["core_wal_phase"]!="in_doubt"
     ):
-        _deny("distinct original broker OS children not source-independent")
+        _deny("three independent kernel broker outcomes not source-locked")
     return {
         "kind":"postmaster.v10.preproduction.ci-only-original-mail-broker-kernel.v1",
-        "real_original_v9_guarded_process_once_cases":2,
-        "distinct_actual_linux_broker_processes":2,
+        "real_original_v9_guarded_process_once_cases":3,
+        "distinct_actual_linux_broker_processes":3,
+        "real_smtp_post_data_eof_permanent_uncertainty_verified":True,
         "kernel_seccomp_landlock_before_broker_exec_verified":True,
         "original_signed_rs256_owner_jwt_approval_verified":True,
         "original_frozen_nine_service_source_pinned":True,
