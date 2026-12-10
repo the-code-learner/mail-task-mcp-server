@@ -33,6 +33,14 @@ class V10OriginalIsolatedComposeDenied(RuntimeError):
 
 
 def _deny()->None:
+    # CI-only source-line diagnostic; never expose Docker config or env.
+    # This env is NOT a verification override.
+    if __import__("os").getenv("POSTMASTER_V10_COMPOSE_CI_DIAGNOSTIC")=="1":
+        import inspect
+        caller=inspect.currentframe().f_back
+        print("original Compose denied at reviewed source line",
+              caller.f_lineno if caller is not None else -1,
+              file=sys.stderr)
     raise V10OriginalIsolatedComposeDenied(
         "nondeployable v10 original isolation Compose contract refused"
     )
