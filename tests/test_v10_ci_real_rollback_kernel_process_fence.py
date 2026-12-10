@@ -147,6 +147,8 @@ class OriginalRollbackKernelLaunchAdmission(unittest.TestCase):
             "real_smtp_imap_transport_calls",
         ):
             self.assertIn(needle,_PARENT)
+        self.assertEqual(_PARENT.count('["journal_event_chain_sha256"]'),2)
+        self.assertNotIn('["event_chain_sha256"]',_PARENT)
 
     def test_16_actual_real_sqlite_hmac_original_source_tests_nonroot(self):
         self.assertEqual(_T.count("    def test_"),16)

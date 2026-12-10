@@ -252,7 +252,7 @@ def run_real_v9_rollback_kernel_process_fence()->dict:
             hashlib.sha256(fixture.backup_scheduler.read_bytes()).hexdigest()!=source_before
             or fixture.journal.audit_all(
                 expected_source_manifest_sha256=fixture.pin,
-            )["event_chain_sha256"]!=ledger_before
+            )["journal_event_chain_sha256"]!=ledger_before
         ):
             _deny("actual rollback child corrupted frozen v9 source or durable SMTP WAL")
         return {
