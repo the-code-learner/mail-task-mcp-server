@@ -65,7 +65,7 @@ class RealOriginalV9ScheduledMailNoSendMigrationTests(unittest.TestCase):
         (self.code/"releases"/"9.8.11"/"VERSION").write_text("v9.8.11")
         (self.code/"current").symlink_to("releases/9.8.11",target_is_directory=True)
         (self.code/".postmaster-runtime-control.json").write_text(json.dumps({
-            "selector":"latest","release_channel":"beta","check_updates_once":False,
+            "selector":"latest","release_channel":"stable_beta","check_updates_once":False,
         }))
         self.backup=self.root/"verified-original-v9-backup"
         self.stage=self.root/"candidate-v10"
