@@ -83,7 +83,10 @@ def _mailbox(value: object) -> tuple[str, bool]:
             _deny()
         if (
             len(alabel) > 63 or _LABEL.fullmatch(alabel) is None
-            or restored != unicodedata.normalize("NFC", label).lower()
+            or (
+                not label.isascii()
+                and restored != unicodedata.normalize("NFC", label).lower()
+            )
         ):
             _deny()
         output.append(alabel)

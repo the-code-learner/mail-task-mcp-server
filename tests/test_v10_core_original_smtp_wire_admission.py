@@ -81,6 +81,12 @@ class SyntheticOriginalSMTPUTF8WireTests(TestCase):
         plan = self.plan(message=data)
         self.assertFalse(plan.smtp_utf8_required)
         self.assertIn(b"hello@xn--bcher-kva.example", plan._wire)
+        # Existing A-label recipients must be accepted without being
+        # misclassified as a non-roundtrippable Unicode domain.
+        punycode = self.plan(
+            message=dict(BASE, to=["hello@xn--bcher-kva.example"])
+        )
+        self.assertEqual(punycode._recipients, plan._recipients)
 
     def test_bcc_only_envelope_never_mime_headers_and_has_no_recipient_leak(self):
         data = dict(BASE, cc=["copy@example.test"],
