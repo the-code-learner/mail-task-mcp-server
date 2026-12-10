@@ -1,0 +1,15 @@
+# v10 release safety: existing v9 stable/beta feed cannot publish major 10
+
+**OSS-only DRAFT, not a publication or v10 deployment.** This is a hard pre-publication boundary for the original v9 GitHub Releases repository, not a new update channel.
+
+The installed v9 `postmaster-mcp.yml` defaults to `POSTMASTER_VERSION: latest`, reads `https://api.github.com/repos/the-code-learner/mail-task-mcp-server/releases?per_page=100`, and picks the largest non-prerelease numeric `vMAJOR.MINOR.PATCH` **without a major-9 ceiling**. The original source `src/postmaster/release_channels_v986.py` stable_beta updater similarly accepts version 10 prereleases. No change to a later GitHub file can retroactively rewrite an already installed Portainer YAML.
+
+Consequently, a future `v10.0.0` stable GitHub Release in that existing repository would be a **dangerous forced major upgrade** for some original v9 `latest` deployments. Publishing a v10 prerelease in the same feed can affect v9 beta-enabled clients. Renaming `postmaster-mcp.yml` is insufficient.
+
+The new pure-stdlib `ci/v10_legacy_release_feed_major_guard.py` only authorizes exact existing `9.MINOR.PATCH` stable or `9.MINOR.PATCH-beta.N` prerelease to the **exact original legacy repo**. Any v10 or other major, numeric transport alias, modified/forked repo, malformed tag, wrong stable/beta flag, symlink or unexpectedly changed original v9 bootstrap/update resolver is denied with exit code 71. It never fetches a real API, makes a release or accesses user data.
+
+There are **two separate defenses** in each historical GitHub publisher: the inline version validation additionally refuses any non-9 major; and immediately before the first `git tag`, `git push` or `gh release create`, a second independently sourced CLI guard rechecks exact original v9 installer YAML and beta release policy. Existing 9.x stable/beta maintenance remains permitted. This guards the pre-existing stable and beta release workflows themselves once these changes are reviewed and merged.
+
+A new read-only GitHub Actions workflow runs 20 original version/source/policy mutation tests, nine independent publisher source-order checks and actual CLI positive v9 / negative v10 refusal cases with **contents:read** permissions, no release secrets, no image publishing and no tags.
+
+This protection is not a v10 release publisher and doesn't add a hypothetical v10 repository. Before release, choose a real independently authenticated v10 distribution/release metadata feed that original v9 selectors never query, attest immutable OCI digest and publisher signature, add a dedicated v10 installer, and separately validate changes against already deployed v9 configurations. No v10 GitHub Release in the legacy repository, no main merge, no user machine, Portainer, v9 runtime or existing volumes touched.
