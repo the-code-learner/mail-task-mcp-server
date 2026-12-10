@@ -131,7 +131,7 @@ class OriginalScheduledTransportFenceAdmission(unittest.TestCase):
 
     def test_actual_source_pinned_frozen_backup_bytes_unchanged(self):
         for needle in (
-            "self.old.verify()",
+            "self.old_report=old.verify()",
             "expected_original_scheduler_sha256=self.frozen_sha",
             "self.frozen_sha,hashlib.sha256(self.frozen.read_bytes()).hexdigest()",
             "isolated-actual-v9-scheduler.db",
