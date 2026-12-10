@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import select
@@ -67,7 +68,24 @@ def _frame(child:subprocess.Popen,*,timeout:float=35.0)->dict:
         _deny("rollback child did not prove kernel denial by deadline")
     wire=child.stdout.readline(4096)
     if type(wire) is not bytes or not 1<=len(wire)<=4096:
-        _deny("unbounded original rollback kernel child proof")
+        # Original child stderr is privacy bounded and uses ONLY a static
+        # reviewed lifecycle stage and exception class (no paths, JWTs,
+        # recipients, source content or original host environment).
+        diagnosis="child-no-proof"
+        if child.stderr is not None:
+            reported=child.stderr.readline(256)
+            m=re.fullmatch(
+                rb"original mail recovery child denied: "
+                rb"(bootstrap|host-guard|source-control|source-physical|"
+                rb"sqlite-frozen-source|kernel-socket|unix-connect|"
+                rb"landlock-write|emit) "
+                rb"(RuntimeError|PermissionError|OSError|ValueError|"
+                rb"TypeError|DatabaseError|OperationalError)\n",
+                reported,
+            )
+            if m:
+                diagnosis=m.group(1).decode("ascii")+"-"+m.group(2).decode("ascii")
+        _deny("original kernel read-only process emitted no proof: "+diagnosis)
     try:
         row=json.loads(wire)
     except (UnicodeError,ValueError) as exc:

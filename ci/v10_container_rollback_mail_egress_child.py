@@ -22,6 +22,14 @@ from urllib.parse import quote
 
 _MODE="--ci-rollback-legacy-mail-fenced-child"
 _SHA=re.compile(r"[0-9a-f]{64}\Z")
+_STAGE="bootstrap"
+
+
+def _step(stage:str):
+    # Fixed internal stage names, never user-provided data or original paths.
+    global _STAGE
+    _STAGE=stage
+
 
 
 def _deny(message:str):
@@ -69,7 +77,9 @@ def _check_environ():
 
 
 def main():
+    _step("host-guard")
     kernel=_check_environ()
+    _step("source-control")
     raw=sys.stdin.buffer.readline(4096)
     if not raw or len(raw)>2048 or not raw.endswith(b"\n"):
         _deny("original rollback source witness control frame invalid")
@@ -86,6 +96,7 @@ def main():
         or type(obj["wait_for_kill"]) is not bool
     ):
         _deny("untrusted original scheduler snapshot or kernel probe mode")
+    _step("source-physical")
     path=Path(obj["scheduler"])
     if (
         not path.is_absolute() or path.is_symlink() or not path.is_file()
@@ -98,6 +109,7 @@ def main():
         )
     ):
         _deny("original scheduler snapshot not physically SHA-pinned")
+    _step("sqlite-frozen-source")
     uri="file:"+quote(str(path.resolve(strict=True)),safe="/")+"?mode=ro&immutable=1"
     with sqlite3.connect(uri,uri=True) as db:
         db.execute("PRAGMA query_only=ON")
@@ -110,6 +122,7 @@ def main():
         ).fetchone()[0])
     if original_pending!=1:
         _deny("original read-only source does not contain expected pending mail")
+    _step("kernel-socket")
     if not all((
         _forbidden_socket(socket.AF_INET,socket.SOCK_STREAM),
         _forbidden_socket(socket.AF_INET6,socket.SOCK_STREAM),
@@ -117,6 +130,7 @@ def main():
     )):
         _deny("Linux kernel allowed an original rollback mail-capable socket")
     # Even allowed AF_UNIX SOCK_STREAM MUST NOT connect to a peer/socket.
+    _step("unix-connect")
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as local:
         try:
             local.connect("/tmp/v10-rollback-nonexistent-private.sock")
@@ -130,6 +144,7 @@ def main():
     right.close()
     # /tmp is a writable container tmpfs; only our private Landlock path
     # should permit filesystem mutations (even though parent path can read).
+    _step("landlock-write")
     outside="/tmp/postmaster-v10-rollback-landlock-outside-proof"
     try:
         fd=os.open(outside,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
@@ -140,6 +155,7 @@ def main():
         os.close(fd)
         os.unlink(outside)
         _deny("kernel failed to isolate original rollback write operations")
+    _step("emit")
     evidence={
         "event":"original_readonly_kernel_proof",
         "original_v9_frozen_scheduler_immutable":True,
@@ -170,6 +186,6 @@ if __name__=="__main__":
         main()
     except Exception as exc:
         # Never echo original owner, path, recipient, JWT or host key.
-        print("original mail recovery child denied: "+type(exc).__name__,
-              file=sys.stderr,flush=True)
+        print("original mail recovery child denied: "+_STAGE+" "
+              +type(exc).__name__,file=sys.stderr,flush=True)
         sys.exit(71)
