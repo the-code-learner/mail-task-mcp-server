@@ -118,7 +118,7 @@ def main():
         run=unittest.TextTestRunner(
             stream=sink,verbosity=0,failfast=False,
         ).run(suite)
-        if not run.wasSuccessful() or run.testsRun!=21:
+        if not run.wasSuccessful() or run.testsRun!=23:
             failed=sorted({t.id().rsplit(".",1)[-1]
                            for t,_ in run.failures+run.errors})
             print("original source-v9 no-send adapter test denied: "+
@@ -134,9 +134,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==21
+        _require(run.wasSuccessful() and run.testsRun==23
                  and not run.skipped and not run.expectedFailures,
-                 "21 real original source-backed v9 SMTP no-send migration adapter cases unproven")
+                 "23 real original source-backed v9 SMTP no-send migration adapter cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-original-scheduled-mail-no-send.v1",
             "original_git_commit":source,
