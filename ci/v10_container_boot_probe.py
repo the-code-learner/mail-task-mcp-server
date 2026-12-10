@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"],["--ci-migration-os-kill-fence"],["--ci-signed-oci-monotonic-floor"],["--ci-original-core-https-host"],["--ci-original-parent-runner-host"],["--ci-original-core-runner-supervisor"],["--ci-original-core-parent-sigkill"],["--ci-original-offline-transaction"],["--ci-original-transactional-private-config"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"],["--ci-migration-os-kill-fence"],["--ci-signed-oci-monotonic-floor"],["--ci-original-core-https-host"],["--ci-original-parent-runner-host"],["--ci-original-core-runner-supervisor"],["--ci-original-core-parent-sigkill"],["--ci-original-offline-transaction"],["--ci-original-transactional-private-config"],["--ci-original-scheduled-mail-no-send-adapter"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,60 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-scheduled-mail-no-send-adapter"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original source v9 scheduled SMTP no-send adapter requires nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit nondeployable original data-only migration permission required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_scheduled_mail_no_send_adapter."
+            "RealOriginalV9ScheduledMailNoSendMigrationTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=False,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=23:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original source-v9 no-send adapter test denied: "+
+                  ",".join(failed[:15]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_scheduled_mail_no_send_adapter.py|scripts/v10_original_scheduled_mail_no_send_adapter.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original no-send adapter failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==23
+                 and not run.skipped and not run.expectedFailures,
+                 "23 real original source-backed v9 SMTP no-send migration adapter cases unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-scheduled-mail-no-send.v1",
+            "original_git_commit":source,
+            "original_scheduled_mail_no_send_adapter_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "source_pinned_original_v9_data_and_code_verified":True,
+            "original_scheduler_reliability_cross_ledger_reconciled":True,
+            "historical_and_paused_approved_states_preserved_as_holds":True,
+            "exact_original_smtp_runtime_and_composer_identity_fenced":True,
+            "hmac_sealed_opaque_sqlite_full_wal_only":True,
+            "late_unsubscribe_and_smtp_attempt_prevent_import":True,
+            "two_real_linux_writers_and_sigkill_quarantine_verified":True,
+            "original_v9_mail_and_encrypted_secrets_untouched":True,
+            "real_smtp_or_scheduler_worker_launched":False,
+            "external_network_and_host_port_enabled":False,
+            "automatic_mail_delivery_allowed":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-original-transactional-private-config"]:
         from io import StringIO
         _require(os.geteuid()==65532,
