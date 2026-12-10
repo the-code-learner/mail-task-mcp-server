@@ -345,6 +345,40 @@ jobs:
           docker save --output "$ARCHIVE" "$IMAGE"
           chmod 0600 "$ARCHIVE"
           DIGEST="$(sha256sum "$ARCHIVE" | cut -d' ' -f1)"
+          # Inspect only structural metadata; no raw credential, layer,
+          # source MIME, hostname or unredacted environment ever printed.
+          python - "$ARCHIVE" <<'PY'
+          import json,re,sys,tarfile
+          with tarfile.open(sys.argv[1],"r:") as tar:
+              m=tar.getmembers()
+              ns={x.name for x in m}
+              manifest=json.load(tar.extractfile("manifest.json"))
+              first=manifest[0]
+              config=json.load(tar.extractfile(first["Config"]))
+              runtime=config.get("config") or {}
+              layers=first.get("Layers") or []
+              red=lambda value: re.sub(r"[a-f0-9]{32,64}","<digest>",value)
+              print("Portable image metadata shape:",json.dumps({
+                  "tar_members":len(m),
+                  "top_level_files":sorted(k for k in ns if "/" not in k)[:8],
+                  "member_type_set":sorted(set(x.type.decode("ascii","replace") for x in m)),
+                  "first_layer_pattern":red(layers[0]) if layers else None,
+                  "config_name_pattern":red(first["Config"]),
+                  "repo_tag_count":len(first.get("RepoTags") or []),
+                  "rootfs_diff_count":len((config.get("rootfs") or {}).get("diff_ids") or []),
+                  "user_ok":runtime.get("User")=="65532:65532",
+                  "entrypoint_ok":runtime.get("Entrypoint")==[
+                      "/opt/venv/bin/python","/opt/postmaster/ci/v10_container_boot_probe.py"],
+                  "cmd_default_python3":runtime.get("Cmd")==["python3"],
+                  "workingdir_ok":runtime.get("WorkingDir")=="/opt/postmaster",
+                  "releasestatus_ok":(runtime.get("Labels") or {}).get("com.postmaster.runtime.status")=="PREPRODUCTION-NOT-DEPLOYABLE",
+                  "revision_ok":bool((runtime.get("Labels") or {}).get("org.opencontainers.image.revision")),
+                  "exposed":bool(runtime.get("ExposedPorts")),
+                  "volumes":bool(runtime.get("Volumes")),
+                  "repositories":("repositories" in ns),
+                  "layer_path_total":len(layers),
+              },sort_keys=True))
+          PY
           RECEIPT="$(python ci/v10_offline_image_archive_gate.py \
             --archive "$ARCHIVE" \
             --expected-archive-sha256 "$DIGEST" \
