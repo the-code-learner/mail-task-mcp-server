@@ -246,6 +246,29 @@ class CoreOriginalScheduledMailOwnerWSGI:
                         +escape(g.original_message_sha256[:16])+"</p>"
                         "<p>Consent: "+escape(state)+"</p>"
                     )
+                    if state=="already-claimed":
+                        mail=self._authority.journal.read_original(
+                            original_job_id=g.original_job_id,
+                        )
+                        notice={
+                            "in_doubt":"Delivery outcome uncertain; original message may already have been delivered. Never retry automatically.",
+                            "accepted":"SMTP acceptance confirmed; never resend this original email.",
+                            "operator_review":"The uncertain original email is quarantined for manual review; never retry automatically.",
+                        }.get(mail.state)
+                        if notice is None:
+                            raise V10ScheduledMailPageDenied("invalid original claimed SMTP state")
+                        fields.append("<p>"+escape(notice)+"</p>")
+                        if mail.state=="in_doubt":
+                            event=self._seal("original-uncertain-review-event",ctx,claim)
+                            fields.append(
+                                '<form method="post" action="'+_MAIL+'/review">'
+                                '<input type="hidden" name="csrf" value="'+csrf+'">'
+                                '<input type="hidden" name="claim" value="'+claim+'">'
+                                '<input type="hidden" name="event" value="'+event+'">'
+                                '<label><input required type="checkbox" name="confirm" value="yes">'
+                                "I acknowledge possible prior delivery; hold for manual review, never retry."
+                                '</label><button type="submit">Quarantine for review</button></form>'
+                            )
                     if self._source is not None:
                         preview_event=self._seal(
                             "original-source-preview-event",ctx,claim,
@@ -283,6 +306,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
                 )
             elif method=="POST" and path in (
                 _MAIL+"/approve",_MAIL+"/revoke",_MAIL+"/preview",
+                _MAIL+"/review",
             ):
                 form=self._fields(environ,ctx)
                 found=[g for g in grants if hmac.compare_digest(
@@ -290,6 +314,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
                 )]
                 expected_event=(
                     "original-source-preview-event" if path.endswith("/preview")
+                    else "original-uncertain-review-event" if path.endswith("/review")
                     else "explicit-owner-event"
                 )
                 if len(found)!=1 or not hmac.compare_digest(
@@ -331,6 +356,12 @@ class CoreOriginalScheduledMailOwnerWSGI:
                         +rendered,
                         title="Source-pinned original scheduled mail safe preview",
                     )
+                elif path.endswith("/review"):
+                    self._authority.hold_uncertain_for_signed_owner_review(
+                        headers=wire,grant=g,verified_original_csrf=True,
+                        owner_clicked_review=True,trusted_ui_event_id=form["event"],
+                    )
+                    title="Uncertain original SMTP held for manual review"
                 elif path.endswith("/approve"):
                     self._authority.approve_from_signed_access(
                         headers=wire,grant=g,
@@ -348,8 +379,8 @@ class CoreOriginalScheduledMailOwnerWSGI:
                     title="Original scheduled mail consent revoked"
                 if not path.endswith("/preview"):
                     response=self._html(
-                        "<p>One source-bound consent was updated. "
-                        "This does not send an email or restart any worker.</p>",
+                        "<p>One signed source-bound owner action was recorded. "
+                        "No email was sent or retried and no worker was restarted.</p>",
                         title=title,
                     )
             else:
