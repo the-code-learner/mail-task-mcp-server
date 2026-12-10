@@ -47,7 +47,7 @@ def verify_original_v10_signed_archive_pair(
         explicit_ci_only is not True
         or type(expected_original_source_sha) is not str
         or _SHA1.fullmatch(expected_original_source_sha) is None
-        or type(archive) is not Path
+        or not isinstance(archive,Path)
     ):
         _deny()
     try:
