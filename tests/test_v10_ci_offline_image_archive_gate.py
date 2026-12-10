@@ -326,5 +326,60 @@ class RealOfflineImageArchiveAdmissibilityTests(unittest.TestCase):
             self.verify(allow=True)
 
 
+    def _create_nested_oci(self,*,duplicate=False,wrong_child=False,
+                           extra_unrelated=False):
+        self._create_oci()
+        with tarfile.open(self.archive,"r:") as tar:
+            members={m.name:tar.extractfile(m).read()
+                     for m in tar if m.isfile()}
+        original_index=json.loads(members["index.json"])
+        image_desc=original_index["manifests"][0]
+        if wrong_child:
+            image_desc=dict(image_desc,digest="sha256:"+"f"*64)
+        wrapper={"schemaVersion":2,"manifests":[
+            image_desc,*([image_desc] if duplicate else [])
+        ]}
+        if extra_unrelated:
+            wrapper["manifests"].append(dict(
+                image_desc,digest="sha256:"+"c"*64
+            ))
+        raw=_encoded(wrapper)
+        name="blobs/sha256/"+hashlib.sha256(raw).hexdigest()
+        members[name]=raw
+        original_index["manifests"]=[{
+            "digest":"sha256:"+name.rsplit("/",1)[1],
+            "size":len(raw),
+        }]
+        members["index.json"]=_encoded(original_index)
+        with tarfile.open(self.archive,"w",format=tarfile.GNU_FORMAT) as tar:
+            for path,data in members.items():
+                entry=tarfile.TarInfo(path)
+                entry.size=len(data)
+                tar.addfile(entry,io.BytesIO(data))
+        return hashlib.sha256(self.archive.read_bytes()).hexdigest()
+
+    def test_real_containerd_nested_oci_manifest_index_chain_verified(self):
+        sha=self._create_nested_oci()
+        result=self.verify(sha=sha,allow=True)
+        self.assertTrue(result["modern_oci_layout_digests_verified"])
+        self.assertTrue(result["modern_oci_manifest_index_depth_verified"])
+        self.assertEqual(result["docker_layer_count"],1)
+
+    def test_nested_oci_replay_of_same_image_descriptor_rejected(self):
+        self._create_nested_oci(duplicate=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+    def test_nested_oci_image_index_wrong_blob_sha_refused(self):
+        self._create_nested_oci(wrong_child=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+    def test_nested_oci_unreviewed_second_manifest_is_refused(self):
+        self._create_nested_oci(extra_unrelated=True)
+        with self.assertRaises(V10OfflineImageArchiveDenied):
+            self.verify(allow=True)
+
+
 if __name__=="__main__":
     unittest.main()
