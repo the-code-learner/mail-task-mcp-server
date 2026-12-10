@@ -98,7 +98,7 @@ SQLite integrity and meta HMAC.
 
 ## Mandatory independent evidence
 
-**21 actual original source-backed nonroot OCI tests, zero skips:**
+**23 actual original source-backed nonroot OCI tests, zero skips:**
 real V3 frozen v9 DATA+CODE creation/staging and readback, preserved
 encrypted keys and stored file bytes, safe future job held, actual
 original runtime and composer HMAC identities, historical
@@ -141,3 +141,14 @@ all remain necessary. Receipts explicitly set
 `production_ready=false`, `live_cutover_authorized=false`.
 
 No code here may stop or change an existing v9 service.
+
+Additional source-parity acceptance uses the **genuine original nine-service
+fixture**, not merely narrow original SQLite examples: it creates a fresh
+V3 backup of all **eight** real source-backed application SQLite stores,
+**three** classified original secret containers, original full code tree,
+actual scheduled job/recipient suppression/SMTP history, then verifies
+`audit_strict_original_db_secret_inventory_v10` before importing
+`scheduler.db` + original `analytics.db` into the HMAC no-send ledger.
+A separate real nine-service case attempts to import an originally
+approved job whose Bcc recipient is NOW actively unsubscribed; the
+adapter refuses creation and keeps the original fully copied data intact.
