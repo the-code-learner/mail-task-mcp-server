@@ -714,14 +714,35 @@ def dispatch_original_source_pinned_offline_request(
         persisted=broker.audit_dispatch(grant=grant,ticket=ticket)
         if persisted is None or persisted.phase!="in_doubt":
             _deny("synthetic broker attempted transport before durable SQL COMMIT")
-        def _simulate_original_provider_accept():
-            # The only payload examined by this fake is the deterministic
-            # source-derived, Bcc-private, 7-bit-safe wire digest. It does
-            # not receive a socket/SMTP credential or open a remote host.
-            if not planned_wire.verify_synthetic_wire_without_network():
-                _deny("offline SMTP wire changed after source-only planning")
-            return {"ok":True,"sent":True,"simulated_provider":"CI-only-no-network"}
-        fake_result=_simulate_original_provider_accept()
+        # Unlike a fixed hardcoded fake success, the kernel child now
+        # actually performs EHLO, SMTPUTF8/8BITMIME MAIL FROM, exact To/Cc/
+        # Bcc RCPT TO, RFC 5321 dot-stuffed DATA and a synthetic 250 reply.
+        # All of this runs over a PREOPENED AF_UNIX socketpair. The original
+        # kernel seccomp forbids all IPv4/IPv6 and arbitrary AF_UNIX connect,
+        # so NO real SMTP server, credentials or outside network is possible.
+        from .core_v10_smtp_socketpair_protocol import (
+            exercise_original_offline_smtp_socketpair_v10,
+        )
+        dialogue=exercise_original_offline_smtp_socketpair_v10(
+            plan=planned_wire,
+            simulated_ehlo_extensions=frozenset({"SMTPUTF8","8BITMIME"}),
+            simulated_outcome="accepted",
+            explicit_development_opt_in=True,
+        )
+        if (
+            dialogue.phase!="accepted"
+            or dialogue.fake_provider_accepted is not True
+            or dialogue.exact_wire_sha256_verified is not True
+            or dialogue.envelope_recipients_verified is not True
+            or dialogue.mail_from_options_verified is not True
+            or dialogue.real_smtp_imap_transport_calls!=0
+            or dialogue.automatic_retry_authorized is not False
+            or dialogue.production_ready is not False
+        ):
+            _deny("actual offline SMTP protocol did not prove synthetic acceptance")
+        fake_result={
+            "ok":True,"sent":True,"simulated_provider":"CI-only-no-network",
+        }
         if (
             type(fake_result) is not dict
             or fake_result.get("ok") is not True

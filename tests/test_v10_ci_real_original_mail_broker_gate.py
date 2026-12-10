@@ -18,6 +18,8 @@ _T=(_ROOT/"tests/test_v10_core_original_mail_broker_wal.py").read_text()
 _CI=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
 _D=(_ROOT/"ci/v10-python-runtime-candidate.Dockerfile").read_text()
 _BOOT=(_ROOT/"ci/v10_container_boot_probe.py").read_text()
+_SOCKET=(_ROOT/"src/postmaster/core_v10_smtp_socketpair_protocol.py").read_text()
+_SOCKET_TEST=(_ROOT/"tests/test_v10_core_smtp_socketpair_protocol.py").read_text()
 
 
 class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
@@ -226,6 +228,49 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             "live_cutover_authorized",
         ):
             self.assertIn(needle,_CI)
+
+    def test_real_original_kernel_child_runs_smtp_dialogue_without_ip_or_dns(self):
+        for needle in (
+            "socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)",
+            "smtplib.SMTP(",
+            "local_hostname=\"postmaster-v10-offline.invalid\"",
+            "smtp.ehlo(",
+            "smtp.mail(",
+            "smtp.rcpt(",
+            "smtp.data(",
+            "drop_after_data",
+            "recipient_rejected",
+            "data_rejected",
+            "exact_wire_sha256_verified",
+            "fake_provider_accepted",
+            "real_smtp_imap_transport_calls: int = 0",
+        ):
+            self.assertIn(needle,_SOCKET)
+        for forbidden in (
+            "socket.create_connection(",
+            "socket.getaddrinfo(",
+            "SMTP_SSL(",
+            "smtp.connect(",
+            "smtp.login(",
+            "socket.bind(",
+        ):
+            self.assertNotIn(forbidden,_SOCKET)
+        self.assertIn("exercise_original_offline_smtp_socketpair_v10(",_B)
+
+    def test_16_true_smtp_socketpair_cases_mandatory_in_original_oci(self):
+        self.assertEqual(_SOCKET_TEST.count("    def test_"),16)
+        for needle in (
+            "test_rfc5321_dot_stuffing_preserves_original_binary_mime_sha",
+            "test_server_eof_after_full_data_is_permanently_uncertain",
+            "test_tampered_bcc_envelope_hash_denied_even_when_mime_unchanged",
+            "test_actual_protocol_uses_no_dns_no_outbound_connect_or_network",
+            "protocol_run.testsRun==16",
+            "not protocol_run.skipped",
+        ):
+            self.assertIn(needle,_SOCKET_TEST+_BOOT)
+        self.assertIn(
+            "real_smtp_socketpair_protocol_cases",_CI,
+        )
 
     def test_privacy_and_fail_closed_when_simulated_provider_unknown(self):
         for forbidden in (
