@@ -117,12 +117,12 @@ def main():
         run=unittest.TextTestRunner(
             stream=sink,verbosity=0,failfast=True,
         ).run(suite)
-        if not run.wasSuccessful() or run.testsRun!=5:
+        if not run.wasSuccessful() or run.testsRun!=8:
             failed=sorted({t.id().rsplit(".",1)[-1]
                            for t,_ in run.failures+run.errors})
             print("original Linux migration process crash proof denied: "+
                   ",".join(failed[:10]),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==5
+        _require(run.wasSuccessful() and run.testsRun==8
                  and not run.skipped and not run.expectedFailures,
                  "original v9 source/backup SIGKILL and two-process admission fence missing")
         print(json.dumps({
