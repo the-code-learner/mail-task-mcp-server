@@ -50,6 +50,9 @@ class OriginalRS256AtomicSMTPConsentAdmission(unittest.TestCase):
             self.assertIn(needle,_O)
 
     def test_grant_binds_exact_original_source_and_all_message_identities(self):
+        self.assertIn("original_owner_id:str",_G)
+        self.assertIn("SELECT owner_id,action_type,status,approval_mode,schedule_type,",_G)
+        self.assertIn("original_owner_id=row[0]",_G)
         for needle in (
             "original_owner_id",
             "original_sender_address",

@@ -328,20 +328,20 @@ class AuthenticatedOriginalMailOwnerConsentV10:
                 try:
                     salt,op,composer=self._operation(db,grant)
                     self._inspect_handoff(db,grant,op,composer)
-                    owner_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"original-v9-owner",grant.original_owner_id,
+                    owner_hash=self._seal(
+                        "opaque-original-owner",salt,grant.original_owner_id,
                     )
-                    principal_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"access-principal",ctx.caller.principal_id,
+                    principal_hash=self._seal(
+                        "opaque-access-principal",salt,ctx.caller.principal_id,
                     )
-                    tenant_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"access-tenant",ctx.caller.tenant_id,
+                    tenant_hash=self._seal(
+                        "opaque-access-tenant",salt,ctx.caller.tenant_id,
                     )
-                    session_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"access-session",ctx.host_session_id,
+                    session_hash=self._seal(
+                        "opaque-access-session",salt,ctx.host_session_id,
                     )
-                    event_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"trusted-browser-approval-event",trusted_ui_event_id,
+                    event_hash=self._seal(
+                        "opaque-browser-event",salt,trusted_ui_event_id,
                     )
                     old=db.execute(
                         "SELECT * FROM v10_mail_owner_consents WHERE op_hash=?",
@@ -429,18 +429,18 @@ class AuthenticatedOriginalMailOwnerConsentV10:
                     row=db.execute(
                         "SELECT * FROM v10_mail_owner_consents WHERE op_hash=?",(op,)
                     ).fetchone()
-                    owner_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"original-v9-owner",grant.original_owner_id,
+                    owner_hash=self._seal(
+                        "opaque-original-owner",salt,grant.original_owner_id,
                     )
                     self._check(
                         row,operation=op,grant_hash=grant_hash,
                         owner_hash=owner_hash,
                     )
-                    principal_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"access-principal",ctx.caller.principal_id,
+                    principal_hash=self._seal(
+                        "opaque-access-principal",salt,ctx.caller.principal_id,
                     )
-                    tenant_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"access-tenant",ctx.caller.tenant_id,
+                    tenant_hash=self._seal(
+                        "opaque-access-tenant",salt,ctx.caller.tenant_id,
                     )
                     if (
                         row["status"]!="approved"
@@ -500,8 +500,8 @@ class AuthenticatedOriginalMailOwnerConsentV10:
                     ):
                         _deny("original owner authenticated-only SMTP mode invalid")
                     self._inspect_handoff(db,grant,op,composer)
-                    owner_hash=DurableSMTPHandoffJournalV10._hash(
-                        salt,"original-v9-owner",grant.original_owner_id,
+                    owner_hash=self._seal(
+                        "opaque-original-owner",salt,grant.original_owner_id,
                     )
                     row=db.execute(
                         "SELECT * FROM v10_mail_owner_consents WHERE op_hash=?",

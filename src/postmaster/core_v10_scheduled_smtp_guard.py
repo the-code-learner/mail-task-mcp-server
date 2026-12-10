@@ -78,6 +78,7 @@ class OriginalScheduledSMTPSourceGrantV10:
     consent or a way for a plugin to add an autonomous mail action.
     """
     original_job_id:str
+    original_owner_id:str
     original_account_id:str
     original_sender_address:str
     original_composer_idempotency_key:str
@@ -133,16 +134,21 @@ def grant_from_source_pinned_original_job(
             if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
                 _deny("original scheduled SMTP database corrupted")
             row=db.execute(
-                "SELECT action_type,status,approval_mode,schedule_type,"
+                "SELECT owner_id,action_type,status,approval_mode,schedule_type,"
                 "payload_json FROM jobs WHERE id=?",(original_job_id,),
             ).fetchone()
         finally:
             db.close()
-        if row is None or tuple(row[:4])!=(
+        if row is None or tuple(row[1:5])!=(
             "scheduled_email_send","scheduled","automatic","once",
         ):
             _deny("only original one-time explicitly scheduled SMTP may be armed")
-        raw_payload=row[4]
+        if (
+            type(row[0]) is not str or not 1<=len(row[0])<=180
+            or any(ord(char)<32 or ord(char)>126 for char in row[0])
+        ):
+            _deny("source-pinned original job owner identity unavailable")
+        raw_payload=row[5]
         if type(raw_payload) is not str or len(raw_payload)>_MAX_PAYLOAD:
             _deny("original scheduled mail payload missing or unbounded")
         payload=json.loads(raw_payload)
@@ -185,6 +191,7 @@ def grant_from_source_pinned_original_job(
             _deny("original scheduled SMTP source changed during immutable read")
         return OriginalScheduledSMTPSourceGrantV10(
             original_job_id=original_job_id,
+            original_owner_id=row[0],
             original_account_id=payload["account_id"],
             original_sender_address=payload["sender_address"],
             original_composer_idempotency_key=payload["idempotency_key"],

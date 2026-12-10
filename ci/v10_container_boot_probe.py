@@ -124,6 +124,15 @@ def main():
             ))
         sink=StringIO()
         run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=20:
+            # Only static, reviewed unittest METHOD NAMES may reach CI;
+            # never print traceback, JWT, sender/recipient or source path.
+            bad=sorted({
+                test.id().rsplit(".",1)[-1]
+                for test,_ in (run.failures+run.errors)
+            })
+            print("original authenticated mail denial methods: "
+                  +",".join(bad[:30]),file=sys.stderr,flush=True)
         _require(run.wasSuccessful() and run.testsRun==20
                  and not run.skipped and not run.expectedFailures,
                  "original signed Access owner session + atomic SMTP WAL source denied")
