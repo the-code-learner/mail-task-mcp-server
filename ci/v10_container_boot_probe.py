@@ -125,6 +125,28 @@ def main():
         _require(run.wasSuccessful() and run.testsRun==18
                  and not run.skipped and not run.expectedFailures,
                  "exact original JWT owner and full WAL broker test denied")
+        # Standards regression is mandatory in the ACTUAL immutable
+        # networkless OCI before any kernel child can return fake acceptance.
+        synthetic_suite=loader.loadTestsFromName(
+            "test_v10_core_original_smtp_wire_admission."
+            "SyntheticOriginalSMTPUTF8WireTests"
+        )
+        synthetic_sink=StringIO()
+        synthetic_run=unittest.TextTestRunner(
+            stream=synthetic_sink,verbosity=0,
+        ).run(synthetic_suite)
+        if not synthetic_run.wasSuccessful() or synthetic_run.testsRun!=20:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in synthetic_run.errors+synthetic_run.failures
+            })
+            print("original SMTPUTF8/MIME synthetic planning tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            synthetic_run.wasSuccessful() and synthetic_run.testsRun==20
+            and not synthetic_run.skipped and not synthetic_run.expectedFailures,
+            "original SMTPUTF8, IDNA and seven-bit MIME proof unavailable",
+        )
         from v10_container_original_mail_broker_parent import (
             run_actual_original_mail_kernel_broker,
         )
@@ -148,6 +170,9 @@ def main():
             **proof,
             "original_broker_rs256_owner_wal_test_cases":run.testsRun,
             "original_broker_rs256_owner_wal_skips":len(run.skipped),
+            "synthetic_smtputf8_mime_test_cases":synthetic_run.testsRun,
+            "synthetic_smtputf8_mime_test_skips":len(synthetic_run.skipped),
+            "synthetic_smtputf8_7bit_dry_run_verified":True,
             "real_rust_wasmtime_self_test":True,
             "original_git_commit":source,
             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),

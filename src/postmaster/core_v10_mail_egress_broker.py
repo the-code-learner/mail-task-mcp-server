@@ -646,6 +646,27 @@ def dispatch_original_source_pinned_offline_request(
             or _hash_message(request["message"])!=grant.original_message_sha256
         ):
             _deny("broker original message differs from frozen approved v9 bytes")
+        # No production EHLO or provider socket exists: the kernel child
+        # validates the original signed source against a fixed SYNTHETIC
+        # advertised capability profile. This checks exact 7-bit MIME,
+        # SMTPUTF8 envelope and Bcc separation BEFORE broker dispatch WAL,
+        # never granting SMTP/network authority to an agent or plugin.
+        from .core_v10_smtp_wire_admission import (
+            plan_original_synthetic_smtp_wire,
+        )
+        planned_wire=plan_original_synthetic_smtp_wire(
+            sender_address=grant.original_sender_address,
+            message=request["message"],
+            simulated_ehlo_extensions=frozenset({"SMTPUTF8","8BITMIME"}),
+            explicit_development_opt_in=True,
+        )
+        if (
+            planned_wire.original_message_sha256!=grant.original_message_sha256
+            or not planned_wire.verify_synthetic_wire_without_network()
+            or planned_wire.network_transport_calls!=0
+            or planned_wire.production_ready is not False
+        ):
+            _deny("source-approved original SMTP MIME dry-run not verified")
         journal=DurableSMTPHandoffJournalV10(root)
         broker=OriginalMailBrokerDispatchAdmissionV10(
             journal=journal,host_hmac_key=secret,
@@ -670,6 +691,11 @@ def dispatch_original_source_pinned_offline_request(
         if persisted is None or persisted.phase!="in_doubt":
             _deny("synthetic broker attempted transport before durable SQL COMMIT")
         def _simulate_original_provider_accept():
+            # The only payload examined by this fake is the deterministic
+            # source-derived, Bcc-private, 7-bit-safe wire digest. It does
+            # not receive a socket/SMTP credential or open a remote host.
+            if not planned_wire.verify_synthetic_wire_without_network():
+                _deny("offline SMTP wire changed after source-only planning")
             return {"ok":True,"sent":True,"simulated_provider":"CI-only-no-network"}
         fake_result=_simulate_original_provider_accept()
         if (
