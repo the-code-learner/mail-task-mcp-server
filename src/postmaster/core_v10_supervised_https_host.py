@@ -19,7 +19,7 @@ from pathlib import Path
 import socket
 import stat
 import time
-from typing import Any
+from typing import Any,Callable
 
 from mcp.server import MCPServer
 from starlette.applications import Starlette
@@ -79,6 +79,44 @@ def _admit_original_core_app(app:Starlette)->None:
         _deny()
 
 
+class _AdditionalHostOnlyFailClosedIngress:
+    """An ADDITIONAL restrictive host predicate, never an auth bypass.
+
+    Crucially the check executes BEFORE the ORIGINAL JWT/owner/MCP ASGI
+    application gets the HTTP request. A dead Runner immediately revokes
+    the existing eight-service Core policy even before its monitor wakes.
+    The original Core gate still does all original authentication.
+    """
+
+    def __init__(
+        self,app:Starlette,policy:CoreV10LiveFileMcpReadiness,
+        admission:Callable[[],bool],
+    )->None:
+        self._app=app
+        self._policy=policy
+        self._admission=admission
+
+    async def __call__(self,scope,receive,send)->None:
+        if scope.get("type")=="lifespan":
+            await self._app(scope,receive,send)
+            return
+        try:
+            permitted=self._admission() is True
+        except Exception:
+            permitted=False
+        if permitted:
+            await self._app(scope,receive,send)
+            return
+        # The Core's original readiness policy is the SINGLE source of
+        # admission truth; no stale request can reach file/MCP/browser.
+        self._policy.stop_by_host()
+        if scope.get("type")=="http":
+            from .core_v10_asgi_assembly import _reject
+            await _reject(send,503)
+        elif scope.get("type")=="websocket":
+            await send({"type":"websocket.close","code":1013})
+
+
 class OriginalV10LoopbackHTTPSHost:
     """One bounded verified HTTPS Core instance with explicit async stop.
 
@@ -90,12 +128,18 @@ class OriginalV10LoopbackHTTPSHost:
     def __init__(
         self, *,
         app:Starlette, tls_cert_file:Path, tls_key_file:Path,
+        additional_host_only_admission:Callable[[],bool]|None=None,
         explicit_development_opt_in:bool=False,
     )->None:
         if explicit_development_opt_in is not True:
             _deny()
         _admit_original_core_app(app)
+        if additional_host_only_admission is not None and not callable(
+            additional_host_only_admission
+        ):
+            _deny()
         self._app=app
+        self._additional_admission=additional_host_only_admission
         self._cert=tls_cert_file
         self._key=tls_key_file
         self._server=None
@@ -142,8 +186,19 @@ class OriginalV10LoopbackHTTPSHost:
             ):
                 _deny()
             import uvicorn
+            # Optional extra Core-owned Runner admission is MORE
+            # restrictive than the original signed JWT/MCP app, never a
+            # replacement of its existing original eight-service gate.
+            guarded=(
+                _AdditionalHostOnlyFailClosedIngress(
+                    self._app,
+                    self._app.state.v10_live_readiness_policy,
+                    self._additional_admission,
+                )
+                if self._additional_admission is not None else self._app
+            )
             settings=uvicorn.Config(
-                self._app,
+                guarded,
                 host="127.0.0.1",port=addr[1],
                 ssl_certfile=str(self._cert),
                 ssl_keyfile=str(self._key),
