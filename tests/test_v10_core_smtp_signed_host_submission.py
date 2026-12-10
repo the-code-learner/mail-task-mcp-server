@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 import hashlib
 import os
+import socket
 import unittest
 
 from postmaster.core_v10_smtp_signed_host_submission import (
@@ -163,8 +164,24 @@ class RealOriginalSignedHostAEADSMTPSubmissionTests(unittest.TestCase):
         self.assertFalse(receipt.automatic_retry_authorized)
         self.assertEqual(self.phases(),
                          ("in_doubt",("in_doubt",1),("spent",2)))
-        with self.assertRaises(V10OriginalSignedHostSubmissionDenied):
-            self.execute(outcome="accepted")
+        # A fresh host cannot even reach a second TCP transport:
+        # give it an UNCONNECTED socket and the exact still valid CA,
+        # source and profile. The permanent broker WAL claim denies
+        # replay BEFORE any attempt to communicate with a peer.
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as never_connected:
+            with self.assertRaises(V10OriginalSignedHostSubmissionDenied):
+                exercise_original_signed_host_aeadauth_submission_v10(
+                    grant=self.grant,ticket=self.ticket,broker=self.r.broker,
+                    vault=self.r.vault,profile=self.current_profile,
+                    original_scheduler_snapshot=self.source.frozen,
+                    expected_original_scheduler_sha256=self.source.frozen_sha,
+                    original_message=self.message,
+                    trusted_synthetic_ca=self.tcp.root/"synthetic-root.pem",
+                    synthetic_auth_username=self.r.username,
+                    synthetic_auth_password=self.r.password,
+                    preconnected_loopback_socket=never_connected,
+                    explicit_development_opt_in=True,
+                )
         self.assertEqual(self.phases(),
                          ("in_doubt",("in_doubt",1),("spent",2)))
 
