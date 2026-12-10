@@ -67,7 +67,7 @@ def _seal(fields:tuple[Any,...],secret:bytes)->str:
 
 def _checked_root(root:Path)->Path:
     if (
-        type(root) is not Path
+        not isinstance(root,Path)
         or not root.is_absolute()
         or root.parent!=Path("/tmp")
         or not root.name.startswith(_ALLOWED_PREFIX)
