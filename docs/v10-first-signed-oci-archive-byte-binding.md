@@ -28,6 +28,18 @@ original independent reimported nonroot `network=none` OCI image.
 The CI runs them with a finite new guarded entrypoint mode and no external
 port, volume, SMTP/IMAP, registry, Docker socket or provider credential.
 
+The mandatory OCI transport workflow also verifies the **ACTUAL compiled
+source-built Docker-save archive** (not just synthetic TARs): after independent
+archive SHA and primary OCI leaf verification, it installs only the previously
+SHA-pinned `cryptography` wheel into the disposable GitHub runner, generates
+an ephemeral Ed25519 CI test key in memory, signs the exact original
+source SHA, true archive SHA256 and audited runnable OCI manifest digest,
+then invokes the original coupled verifier on the actual archive **before**
+removing and reimporting the image. No signing key is published or stored,
+and both old/source and new/loaded image IDs are checked by the existing
+CI flow. This is a genuine artifact-pairing rehearsal, not proof of an
+independent operator-controlled publisher root.
+
 This proves offline verification **logic**, not the provenance of any
 released v10 artifact. The CI signs only synthetic fixture metadata with
 an ephemeral private key; it does not possess the official publisher key.
