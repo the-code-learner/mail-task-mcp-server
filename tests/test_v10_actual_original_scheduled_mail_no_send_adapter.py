@@ -24,6 +24,13 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from test_v10_original_smtp_replay_fence import (
     OriginalV9DualSMTPReplayFenceTests,_MAIL,
 )
+from test_v10_manifest_pinned_nine_service_preflight import (
+    FullyPinnedOriginalNineServiceMailPreflightTests,
+)
+from v10_original_db_secret_inventory_gate import (
+    audit_strict_original_db_secret_inventory_v10,
+)
+from v10_external_config_audit import read_private_env_values
 from v10_migration_safety import create_offline_backup
 from v10_state_transition import stage_verified_upgrade,verify_upgrade_stage
 from v10_original_scheduled_mail_no_send_adapter import (
@@ -400,6 +407,88 @@ adapter.create_original_scheduled_mail_holds(
         with self.assertRaises(V10OriginalScheduledMailAdapterDenied):
             self.create()
         self.assert_original_untouched()
+
+    def _real_original_nine_service(self,*,late_unsubscribe:bool=False):
+        actual=FullyPinnedOriginalNineServiceMailPreflightTests(
+            "test_exact_pinned_ninth_service_original_suppression_history_and_all_eight_stores"
+        )
+        actual.setUp()
+        self.addCleanup(actual.doCleanups)
+        if late_unsubscribe:
+            with sqlite3.connect(actual.data/"scheduler.db") as db:
+                row=db.execute(
+                    "SELECT id,payload_json FROM jobs "
+                    "WHERE action_type='scheduled_email_send' AND status='scheduled'"
+                ).fetchone()
+                self.assertIsNotNone(row)
+                payload=json.loads(row[1])
+                # This recipient is already ACTIVE in the ORIGINAL v9
+                # ReliabilityStore; the new adapter cannot resurrect send
+                # authority by retaining a previously approved job.
+                payload["message"]["bcc"]=["unsubscribed.person@example.test"]
+                db.execute(
+                    "UPDATE jobs SET payload_json=? WHERE id=?",
+                    (json.dumps(payload),row[0]),
+                )
+        backup=self.workspace/"fully-real-v9-nine-service-backup"
+        stage=self.workspace/"fully-real-v9-nine-service-stage"
+        create_offline_backup(
+            {"data":actual.data,"code":actual.code},
+            backup,stopped_confirmed=True,
+        )
+        pin=hashlib.sha256(
+            (backup/"postmaster-v9-backup-manifest.json").read_bytes()
+        ).hexdigest()
+        stage_verified_upgrade(
+            backup,stage,expected_manifest_sha256=pin,
+            protected=(actual.data,actual.code),
+        )
+        return actual,backup,stage,pin
+
+    def test_all_real_original_nine_services_eight_sqlite_and_keys_migrate_mail_hold(self):
+        actual,backup,stage,pin=self._real_original_nine_service()
+        report=audit_strict_original_db_secret_inventory_v10(
+            backup=backup,stage=stage,
+            expected_manifest_sha256=pin,
+            old_environment=read_private_env_values(actual.original_env),
+            candidate_environment=read_private_env_values(actual.candidate_env),
+        )
+        self.assertTrue(report["strict_original_db_secret_inventory_source_pinned"])
+        self.assertEqual(report["original_sqlite_databases_classified"],8)
+        self.assertEqual(report["original_secret_containers_classified"],3)
+        receipt=create_original_scheduled_mail_holds(
+            backup=backup,stage=stage,expected_manifest_sha256=pin,
+            host_integrity_key=self.key,
+            reliability_relative="analytics.db",
+        )
+        self.assertEqual(receipt["original_scheduler_mail_jobs_accounted_for"],1)
+        self.assertEqual(receipt["future_scheduled_jobs_held_for_owner_review"],1)
+        self.assertFalse(receipt["automatic_delivery_allowed"])
+        self.assertEqual(
+            verify_original_scheduled_mail_holds(
+                backup=backup,stage=stage,expected_manifest_sha256=pin,
+                host_integrity_key=self.key,reliability_relative="analytics.db",
+            ),receipt,
+        )
+        self.assertEqual(
+            (stage/"data"/"mail-accounts.key").read_bytes(),
+            (backup/"data"/"mail-accounts.key").read_bytes(),
+        )
+        self.assertNotIn("unsubscribed.person@example.test",repr(receipt))
+
+    def test_all_real_original_nine_service_late_unsubscribe_denies_migration(self):
+        actual,backup,stage,pin=self._real_original_nine_service(
+            late_unsubscribe=True,
+        )
+        with self.assertRaises(V10OriginalScheduledMailAdapterDenied):
+            create_original_scheduled_mail_holds(
+                backup=backup,stage=stage,expected_manifest_sha256=pin,
+                host_integrity_key=self.key,reliability_relative="analytics.db",
+            )
+        self.assertFalse((stage/"v10-mail-adapter").exists())
+        self.assertTrue((stage/"data"/"scheduler.db").is_file())
+        self.assertTrue((stage/"data"/"analytics.db").is_file())
+        self.assertTrue((stage/"data"/"mail-accounts.key").is_file())
 
     def test_requires_explicit_development_only_environment_and_host_key(self):
         self.freeze()
