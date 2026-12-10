@@ -115,6 +115,7 @@ asyncio.run(run())
 """
         core=None
         rust_pid=None
+        before=None
         try:
             core=subprocess.Popen(
                 [sys.executable,"-c",child_src,
