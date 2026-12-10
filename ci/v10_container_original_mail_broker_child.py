@@ -99,6 +99,10 @@ def main():
         if receipt.phase!="in_doubt":
             _deny("ambiguous mock provider did not preserve permanent uncertainty")
         sys.exit(71)
+    if request["fake_provider_mode"]=="drop_after_data":
+        if receipt.phase!="in_doubt" or receipt.revision!=1:
+            _deny("real offline post-DATA EOF altered durable claim")
+        sys.exit(71)
     if receipt.phase!="accepted" or receipt.revision!=2:
         _deny("simulated provider did not explicitly accept one original email")
     print(json.dumps({

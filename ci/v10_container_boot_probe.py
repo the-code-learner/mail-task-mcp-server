@@ -198,8 +198,9 @@ def main():
         )
         proof=run_actual_original_mail_kernel_broker()
         _require(
-            proof["distinct_actual_linux_broker_processes"]==2
-            and proof["real_original_v9_guarded_process_once_cases"]==2
+            proof["distinct_actual_linux_broker_processes"]==3
+            and proof["real_original_v9_guarded_process_once_cases"]==3
+            and proof["real_smtp_post_data_eof_permanent_uncertainty_verified"] is True
             and proof["kernel_seccomp_landlock_before_broker_exec_verified"] is True
             and proof["original_signed_rs256_owner_jwt_approval_verified"] is True
             and proof["broker_ipc_inherited_pipe_without_network"] is True
