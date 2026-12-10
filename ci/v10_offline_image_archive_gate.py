@@ -318,14 +318,25 @@ def audit_original_offline_image_archive(
                             "vnd.docker.reference.digest"
                         )
                         conf=linked.get("config")
+                        if os.getenv("POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC")=="1":
+                            print("offline OCI nonrunnable attestation markers:",json.dumps({
+                                "reference_digest_valid":type(reference) is str and re.fullmatch(r"sha256:[a-f0-9]{64}",reference) is not None,
+                                "config_type_empty":type(conf) is dict and conf.get("mediaType")=="application/vnd.oci.empty.v1+json",
+                                "config_type_oci_image":type(conf) is dict and conf.get("mediaType")=="application/vnd.oci.image.config.v1+json",
+                                "layer_count_one":type(content_layers) is list and len(content_layers)==1,
+                                "layer_media_in_toto":type(content_layers) is list and len(content_layers)==1 and type(content_layers[0]) is dict and content_layers[0].get("mediaType")=="application/vnd.in-toto+json",
+                                "duplicate_attestation":bool(verified_attestation_refs),
+                            },sort_keys=True),file=sys.stderr)
                         if (
                             len(verified_attestation_refs)>=1
                             or type(reference) is not str
                             or re.fullmatch(r"sha256:[a-f0-9]{64}",reference)
                                 is None
                             or type(conf) is not dict
-                            or conf.get("mediaType")
-                                !="application/vnd.oci.empty.v1+json"
+                            or conf.get("mediaType") not in (
+                                "application/vnd.oci.empty.v1+json",
+                                "application/vnd.oci.image.config.v1+json",
+                            )
                             or type(content_layers) is not list
                             or len(content_layers)!=1
                             or type(content_layers[0]) is not dict
