@@ -1,0 +1,153 @@
+"""Source contract: real source-backed migrated original Core mail runtime.
+
+The first-party v9 ScheduledEmailService/SchedulerEngine is instantiated ONLY
+on separately copied frozen v9 source after complete offline admission, with
+real signed RS256 Core owner and native durable same-WAL authenticated mail.
+"""
+from pathlib import Path
+import unittest
+
+_ROOT=Path(__file__).resolve().parents[1]
+
+
+class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
+    def read(self,name):
+        return (_ROOT/name).read_text(encoding="utf-8")
+
+    def test_exact_complete_source_backup_and_original_core_wal_reverified(self):
+        src=self.read("scripts/v10_original_migrated_mail_owner_runtime.py")
+        for marker in (
+            "verify_original_v10_complete_offline_install(",
+            "audit_original_smtp_replay_fence_v10(",
+            "grant_from_source_pinned_original_job(",
+            "journal.assert_prepared_original(",
+            "DurableSMTPHandoffJournalV10(",
+            'journal.audit_all(',
+        ):
+            self.assertIn(marker,src)
+
+    def test_first_party_signed_owner_and_original_autonomous_v9_scheduler_reused(self):
+        src=self.read("scripts/v10_original_migrated_mail_owner_runtime.py")
+        for marker in (
+            "CoreAccessSessionBridge",
+            "CoreRequestIdentity",
+            "AuthenticatedOriginalMailOwnerConsentV10(",
+            "SourcePinnedOriginalScheduledMailInventoryV10(",
+            "OriginalScheduledV10GuardedMailClientFactory(",
+            "SchedulerEngine(SchedulerSettings(",
+            "ScheduledEmailService(scheduler,factory)",
+        ):
+            self.assertIn(marker,src)
+
+    def test_requires_existing_core_wal_signed_owner_and_current_suppression_proof(self):
+        src=self.read("scripts/v10_original_migrated_mail_owner_runtime.py")
+        for marker in (
+            "original_owner_for_verified_identity=original_owner_for_verified_identity",
+            "authenticated_owner_consent=consent",
+            "owner_authorization=lambda _:False",
+            "original_replay_sha256=proof.replay_fence_evidence_sha256",
+            "original_approved_payload_sha256",
+            "held.state!=\"held\" or held.attempt_count!=0",
+        ):
+            if marker=="original_approved_payload_sha256":
+                self.assertIn(marker,
+                    self.read("src/postmaster/core_v10_scheduled_smtp_guard.py"))
+            else:
+                self.assertIn(marker,src)
+
+    def test_no_automatic_worker_start_or_mail_transport_in_assembly(self):
+        src=self.read("scripts/v10_original_migrated_mail_owner_runtime.py")
+        self.assertNotIn("worker.start(",src)
+        self.assertNotIn("process_once(",src)
+        self.assertNotIn("send_email(",src)
+        for marker in (
+            "automatic_mail_delivery_allowed:bool=False",
+            "actual_worker_started:bool=False",
+            "production_ready:bool=False",
+            "live_cutover_authorized:bool=False",
+        ):
+            self.assertIn(marker,src)
+
+    def test_private_sqlite_copy_from_original_immutable_source_and_never_legacy_mutation(self):
+        src=self.read("scripts/v10_original_migrated_mail_owner_runtime.py")
+        for marker in (
+            "root.mkdir(mode=0o700)",
+            "os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW",
+            'file:"+source.as_posix()+"?immutable=1&mode=ro"',
+            "frozen.backup(target)",
+            'target.execute("PRAGMA integrity_check")',
+            "original_scheduler_snapshot:Path",
+            "migrated_working_scheduler:Path",
+        ):
+            self.assertIn(marker,src)
+
+    def test_separate_four_private_host_keys_and_exact_development_only_guard(self):
+        src=self.read("scripts/v10_original_migrated_mail_owner_runtime.py")
+        for marker in (
+            "_host(no_send_host_key)",
+            "_host(adoption_host_key)",
+            "_host(admission_host_key)",
+            "_host(owner_host_hmac_key)",
+            "len({no_send_host_key,adoption_host_key,",
+            "len({no_send_host_key,adoption_host_key",
+            "runtime_uid!=os.geteuid()",
+        ):
+            self.assertIn(marker,src)
+
+    def test_actual_signed_rs256_browser_then_original_scheduler_exercises_same_wal(self):
+        test=self.read("tests/test_v10_actual_original_migrated_mail_owner_runtime.py")
+        for marker in (
+            "CoreASGIBridgeTests.setUpClass()",
+            "CoreV10SignedBrowserASGI(",
+            "httpx.ASGITransport(app=app)",
+            '"/owner/v10/mail"+action',
+            '"Cf-Access-Jwt-Assertion"',
+            "runtime.worker.process_once()",
+            'self.assertEqual(before.state,"in_doubt")',
+            '"scheduled-"+self.job',
+        ):
+            self.assertIn(marker,test)
+
+    def test_real_original_nine_service_12_integration_cases_cover_suppression_and_race(self):
+        test=self.read("tests/test_v10_actual_original_migrated_mail_owner_runtime.py")
+        self.assertEqual(test.count("    def test_"),12)
+        for marker in (
+            "RealOriginalCompleteOfflineInstallWorkflowTests",
+            "test_durable_core_owner_revocation_refuses_fake_smtp_and_leaves_wal_held",
+            "test_active_recipient_suppression_added_after_owner_grant_blocks_smtp",
+            "test_two_threads_race_for_one_use_runtime_clone_exactly_one_wins",
+            "test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp",
+            "self.unchanged()",
+        ):
+            self.assertIn(marker,test)
+
+    def test_reimported_isolated_oci_mandatory_12_zero_skip_and_no_operator_host(self):
+        boot=self.read("ci/v10_container_boot_probe.py")
+        ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
+        self.assertIn('["--ci-original-migrated-mail-owner-runtime"]',boot)
+        self.assertIn("RealOriginalMigratedCoreOwnerMailRuntimeTests",boot)
+        self.assertIn("run.testsRun==12",boot)
+        self.assertIn("and not run.skipped and not run.expectedFailures",boot)
+        self.assertIn('docker load --input "$ARCHIVE"',ci)
+        start=ci.index("      - name: REAL original migrated nine-service signed owner Core mail runtime")
+        end=ci.index("      - name:",start+12)
+        seg=ci[start:end]
+        for marker in (
+            "--network=none --read-only --cap-drop=ALL",
+            "--security-opt=no-new-privileges:true",
+            "--tmpfs /tmp:rw,nosuid,nodev",
+            "HostConfig.NetworkMode",
+            "HostConfig.ReadonlyRootfs",
+            "HostConfig.Privileged",
+            "HostConfig.Binds",
+            "json .Mounts",
+            "HostConfig.PortBindings",
+            "real_original_migrated_owner_runtime_cases",
+            'production_ready"] is False',
+            'live_cutover_authorized"] is False',
+        ):
+            self.assertIn(marker,seg)
+
+
+if __name__=="__main__":
+    unittest.main()
