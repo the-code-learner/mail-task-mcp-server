@@ -242,7 +242,10 @@ def main():
         # source, TWO irreversible signed SQLite FULL WAL claims, then
         # credentials are AES-GCM encrypted at rest; durable spent is
         # committed BEFORE any secret is returned to the trusted host.
-        # 22 mandatory real source-backed cases, no guest or live network.
+        # 24 mandatory real source-backed cases, including deterministic
+        # actual OS SIGKILL after FULL spent COMMIT but before decrypt and
+        # two real forked hosts racing the same lease (one winner only).
+        # No guest or live network.
         vault_suite=loader.loadTestsFromName(
             "test_v10_core_smtp_provider_secret_vault."
             "RealOriginalSMTPProviderSecretVaultTests"
@@ -251,7 +254,7 @@ def main():
         vault_run=unittest.TextTestRunner(
             stream=vault_sink,verbosity=0,
         ).run(vault_suite)
-        if not vault_run.wasSuccessful() or vault_run.testsRun!=22:
+        if not vault_run.wasSuccessful() or vault_run.testsRun!=24:
             broken=sorted({
                 t.id().rsplit(".",1)[-1]
                 for t,_ in vault_run.errors+vault_run.failures
@@ -259,7 +262,7 @@ def main():
             print("original signed SMTP host-only secret lease tests denied: "
                   +",".join(broken[:30]),file=sys.stderr,flush=True)
         _require(
-            vault_run.wasSuccessful() and vault_run.testsRun==22
+            vault_run.wasSuccessful() and vault_run.testsRun==24
             and not vault_run.skipped and not vault_run.expectedFailures,
             "original SMTP AES-GCM/HKDF signed one-use host secret lease unavailable",
         )
