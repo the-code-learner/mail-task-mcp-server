@@ -176,8 +176,8 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
     def test_actual_third_kernel_child_post_data_eof_keeps_both_wals_in_doubt(self):
         for needle in (
             '_case("drop_after_data")',
-            'dropped["broker_wal_phase"]!="in_doubt"',
-            'dropped["core_wal_phase"]!="in_doubt"',
+            'any(item["broker_wal_phase"]!="in_doubt" for item in six[1:])',
+            'any(item["core_wal_phase"]!="in_doubt" for item in six[1:])',
             'dropped["child_exit"]!=71',
             '"real_smtp_post_data_eof_permanent_uncertainty_verified":True',
         ):
