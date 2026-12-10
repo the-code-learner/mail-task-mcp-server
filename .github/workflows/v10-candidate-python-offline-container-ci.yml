@@ -1267,7 +1267,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original migrated nine-service signed owner Core mail runtime, private SchedulerEngine, exact RS256 owner approve/revoke, first-party same-WAL fake SMTP and suppression (21 zero-skip)
+      - name: REAL original migrated nine-service signed owner Core mail runtime, private SchedulerEngine, exact RS256 owner approve/revoke, first-party same-WAL fake SMTP and suppression (23 zero-skip)
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1308,7 +1308,7 @@ jobs:
           assert len(lines)==1, "original migrated owner runtime needs one bounded receipt"
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-migrated-owner-scheduler.v1"
-          assert row["real_original_migrated_owner_runtime_cases"]==21
+          assert row["real_original_migrated_owner_runtime_cases"]==23
           assert row["skips"]==0
           assert row["real_full_v9_nine_service_mail_and_code_migrated"] is True
           assert row["original_scheduler_private_sqlite_copy_verified"] is True
