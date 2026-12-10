@@ -78,14 +78,20 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
         )
 
     def assert_original_untouched(self):
-        self.assertEqual(self.original_data,(
+        actual=(
             hashlib.sha256((self.old.data/"scheduler.db").read_bytes()).digest(),
             hashlib.sha256((self.old.data/"analytics.db").read_bytes()).digest(),
             hashlib.sha256((self.old.code/".postmaster-runtime-control.json").read_bytes()).digest()
             if (self.old.code/".postmaster-runtime-control.json").exists()
             else hashlib.sha256(b"absent-original-v9-release-setting").digest(),
             hashlib.sha256((self.backup/"postmaster-v9-backup-manifest.json").read_bytes()).digest(),
-        ))
+        )
+        self.assertEqual(
+            self.original_data,actual,
+            "original v9 source mutated: only evidence SLOT numbers "+
+            str([i for i,(before,after) in enumerate(zip(self.original_data,actual))
+                 if before!=after]),
+        )
 
     def call(self,*,job=None,mode="upgrade",candidate=None,old=None,
              backup=None,pin=None,key=None,no_send=None,adoption=None,
