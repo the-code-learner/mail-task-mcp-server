@@ -86,7 +86,14 @@ def rehearse_v9_restore(
         raise V10RollbackRehearsalDenied(
             "rollback rehearsal prerequisite or isolated destination denied"
         ) from exc
-    dest.mkdir(mode=0o700)
+    try:
+        # Atomic final claim; two independently restored v9 rollback copies
+        # must never share/overwrite the same target under a TOCTOU race.
+        dest.mkdir(mode=0o700)
+    except FileExistsError as exc:
+        raise V10RollbackRehearsalDenied(
+            "v9 rollback rehearsal target already claimed"
+        ) from exc
     try:
         for scope in ("data","code"):
             shutil.copytree(
