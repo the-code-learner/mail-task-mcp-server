@@ -11,8 +11,8 @@ _CI=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").re
 
 
 class OriginalOfflineImageArchivePortabilityGate(unittest.TestCase):
-    def test_exact_26_host_archive_tests_mandatory(self):
-        self.assertEqual(_TEST.count("    def test_"),26)
+    def test_exact_30_host_archive_tests_mandatory(self):
+        self.assertEqual(_TEST.count("    def test_"),30)
         self.assertIn("test_v10_ci_offline_image_archive_gate.py -v",_CI)
 
     def test_original_git_source_sha_bound_in_docker_config(self):
