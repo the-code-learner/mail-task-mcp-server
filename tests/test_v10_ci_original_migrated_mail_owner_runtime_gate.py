@@ -35,7 +35,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
             "SourcePinnedOriginalScheduledMailInventoryV10(",
             "OriginalScheduledV10GuardedMailClientFactory(",
             "SchedulerEngine(SchedulerSettings(",
-            "ScheduledEmailService(scheduler,factory)",
+            "OriginalMigratedOwnerConsentGatedScheduledEmailV10(",
         ):
             self.assertIn(marker,src)
 
@@ -110,13 +110,15 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
 
     def test_real_original_nine_service_12_integration_cases_cover_suppression_and_race(self):
         test=self.read("tests/test_v10_actual_original_migrated_mail_owner_runtime.py")
-        self.assertEqual(test.count("    def test_"),12)
+        self.assertEqual(test.count("    def test_"),14)
         for marker in (
             "RealOriginalCompleteOfflineInstallWorkflowTests",
             "test_durable_core_owner_revocation_refuses_fake_smtp_and_leaves_wal_held",
             "test_active_recipient_suppression_added_after_owner_grant_blocks_smtp",
             "test_two_threads_race_for_one_use_runtime_clone_exactly_one_wins",
             "test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp",
+            "test_no_background_worker_or_new_source_job_can_be_started",
+            "test_modified_private_working_payload_is_denied_before_due_claim",
             "self.unchanged()",
         ):
             self.assertIn(marker,test)
@@ -126,7 +128,9 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
         self.assertIn('["--ci-original-migrated-mail-owner-runtime"]',boot)
         self.assertIn("RealOriginalMigratedCoreOwnerMailRuntimeTests",boot)
-        self.assertIn("run.testsRun==12",boot)
+        self.assertIn("run.testsRun==14",boot)
+        self.assertIn("def start(self)->None:",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
+        self.assertIn("status_for_grant(grant=grant)",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("and not run.skipped and not run.expectedFailures",boot)
         self.assertIn('docker load --input "$ARCHIVE"',ci)
         start=ci.index("      - name: REAL original migrated nine-service signed owner Core mail runtime")
