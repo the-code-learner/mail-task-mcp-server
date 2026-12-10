@@ -272,23 +272,33 @@ class OriginalSyntheticSMTPHostSecretVaultV10:
             or grant.original_manifest_sha256!=self._broker.manifest
         ):
             _deny()
-        self._broker._verify_owner_mode()
-        op,source,claim=self._broker._claim(
-            db,grant,ticket,must_approve=True,
-        )
-        verified=self._broker._checked_dispatch(db,op,source,claim)
-        if (
-            verified is None
-            or verified["status"]!="in_doubt"
-            or verified["revision"]!=1
-            or not hmac.compare_digest(
-                source,AuthenticatedOriginalMailOwnerConsentV10._digest_grant(
-                    grant
-                )
+        # The already-reviewed original signed owner/WAL broker raises
+        # its own internal denial class. At this strictly host-only lease
+        # boundary ALL authentication failures must be one uniform,
+        # redacted V10ProviderSecretLeaseDenied. Never expose source,
+        # signed owner, ticket or broker HMAC error detail to a caller.
+        try:
+            self._broker._verify_owner_mode()
+            op,source,claim=self._broker._claim(
+                db,grant,ticket,must_approve=True,
             )
-        ):
+            verified=self._broker._checked_dispatch(db,op,source,claim)
+            if (
+                verified is None
+                or verified["status"]!="in_doubt"
+                or verified["revision"]!=1
+                or not hmac.compare_digest(
+                    source,AuthenticatedOriginalMailOwnerConsentV10._digest_grant(
+                        grant
+                    )
+                )
+            ):
+                _deny()
+            return op,source,claim,provider.fingerprint()
+        except V10ProviderSecretLeaseDenied:
+            raise
+        except Exception:
             _deny()
-        return op,source,claim,provider.fingerprint()
 
     @staticmethod
     def _aad(expected:tuple[str,str,str,str],epoch:int)->bytes:
