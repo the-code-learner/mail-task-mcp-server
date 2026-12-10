@@ -108,6 +108,16 @@ def _body_part(value: object) -> str:
     return value
 
 
+def _envelope_hash(sender: str, recipients: tuple[str, ...]) -> str:
+    # Bcc MUST be bound to the exact approved envelope despite never
+    # appearing in the MIME DATA headers or redacted public receipt.
+    value=json.dumps(
+        [sender,*recipients],ensure_ascii=False,
+        separators=(",",":"),allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(value).hexdigest()
+
+
 @dataclass(frozen=True)
 class SyntheticOriginalSMTPWirePlanV10:
     """No PII, recipient, secret or raw MIME in repr or serialized receipt."""
@@ -117,6 +127,7 @@ class SyntheticOriginalSMTPWirePlanV10:
     wire_octets: int
     recipient_count: int
     smtp_utf8_required: bool
+    envelope_sha256: str
     # RFC 6531 requires SMTPUTF8 and BODY=8BITMIME on MAIL FROM for
     # internationalized envelope localparts, even with 7bit DATA.
     mail_from_options: tuple[str, ...] = ()
@@ -134,6 +145,7 @@ class SyntheticOriginalSMTPWirePlanV10:
             and len(self._wire) == self.wire_octets
             and hashlib.sha256(self._wire).hexdigest() == self.wire_sha256
             and len(self._recipients) == self.recipient_count
+            and _envelope_hash(self._sender,self._recipients) == self.envelope_sha256
             and bool(self._sender)
             and self.network_transport_calls == 0
             and self.mail_from_options == (
@@ -263,6 +275,7 @@ def plan_original_synthetic_smtp_wire(
             wire_octets=len(wire),
             recipient_count=len(all_recipients),
             smtp_utf8_required=needs_utf8,
+            envelope_sha256=_envelope_hash(sender,tuple(all_recipients)),
             mail_from_options=(
                 ("SMTPUTF8", "BODY=8BITMIME") if needs_utf8 else ()
             ),
