@@ -179,7 +179,12 @@ def _valid_original_backup(
         or backup.is_symlink()
     ):
         _deny()
-    _validate_backup(backup, digest)
+    try:
+        _validate_backup(backup, digest)
+    except Exception:
+        # The source checker may raise one of several original denial
+        # classes. Never leak its private source filenames or exception text.
+        _deny()
 
 
 def _safe_job(root: Path) -> None:
@@ -309,7 +314,7 @@ def begin_offline_transaction(
         _deny()
 
 
-def verify_offline_transaction(
+def _verify_offline_transaction_inner(
     workspace: Path, job_id: str, *, mode: str,
     original_backup: Path | None = None,
     pinned_manifest_sha256: str | None = None,
@@ -345,3 +350,19 @@ def verify_offline_transaction(
     if _read_once(job / _DONE) != receipt:
         _deny()
     return receipt
+
+
+def verify_offline_transaction(
+    workspace: Path, job_id: str, *, mode: str,
+    original_backup: Path | None = None,
+    pinned_manifest_sha256: str | None = None,
+) -> dict:
+    """One uniformly redacted and fail-closed readback admission surface."""
+    try:
+        return _verify_offline_transaction_inner(
+            workspace, job_id, mode=mode,
+            original_backup=original_backup,
+            pinned_manifest_sha256=pinned_manifest_sha256,
+        )
+    except Exception:
+        _deny()
