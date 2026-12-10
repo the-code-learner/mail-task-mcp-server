@@ -379,7 +379,7 @@ jobs:
                   "layer_path_total":len(layers),
               },sort_keys=True))
           PY
-          RECEIPT="$(python ci/v10_offline_image_archive_gate.py \
+          RECEIPT="$(POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC=1 python ci/v10_offline_image_archive_gate.py \
             --archive "$ARCHIVE" \
             --expected-archive-sha256 "$DIGEST" \
             --expected-source-sha "$SOURCE" \
