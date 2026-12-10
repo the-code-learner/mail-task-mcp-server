@@ -198,12 +198,12 @@ def _fresh_or_upgrade_stage(
 ) -> dict:
     stage = job / "candidate-v10"
     if mode == "fresh":
-        return prepare_fresh(stage, protected=(job.parent,))
+        return prepare_fresh(stage, protected=())
     if backup is None or digest is None:
         _deny()
     return stage_verified_upgrade(
         backup, stage, expected_manifest_sha256=digest,
-        protected=(job.parent,),
+        protected=(backup,),
     )
 
 
@@ -295,7 +295,7 @@ def begin_offline_transaction(
             result = rehearse_v9_restore(
                 original_backup, job / "rollback-v9",
                 expected_manifest_sha256=digest,
-                protected=(workspace, job / "candidate-v10"),
+                protected=(job / "candidate-v10",),
             )
             if result["ok"] is not True:
                 _deny()
