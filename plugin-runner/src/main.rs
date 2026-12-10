@@ -606,8 +606,20 @@ async fn main() -> Result<()> {
             }));
             Ok(())
         }
-        [cmd, socket, uid, connections] if cmd == "--ipc-smoke" => {
+        [cmd, socket, uid, connections]
+            if cmd == "--ipc-smoke" || cmd == "--ipc-parent-fenced-smoke" => {
             development_opt_in()?;
+            // The reusable original Core host MUST use the stricter argv.
+            // Arm kernel SIGKILL-on-parent-death BEFORE loading Wasmtime or
+            // accepting any IPC bytes. The parent PID is independently
+            // declared by the trusted Core, checked against getppid(), then
+            // checked again after prctl to close the orphan-before-arm race.
+            // Keep old --ipc-smoke exclusively for bounded legacy CI fixtures.
+            let pinned_core_parent = if cmd == "--ipc-parent-fenced-smoke" {
+                Some(parent_liveness_v10::arm_core_parent_from_host()?)
+            } else {
+                None
+            };
             let allowed_uid: u32 = uid.parse().map_err(|_| Error::msg("invalid Core peer UID"))?;
             let count: usize = connections.parse().map_err(|_| Error::msg("invalid smoke connection count"))?;
             let (mut runner, _) = loaded_runner()?;
@@ -615,6 +627,9 @@ async fn main() -> Result<()> {
             load_extension_fixture(&mut runner)?;
             load_brokered_contact_fixture(&mut runner)?;
             load_multi_service_fixture(&mut runner)?;
+            if let Some(parent) = pinned_core_parent {
+                parent_liveness_v10::assert_parent_still_armed(parent)?;
+            }
             ipc::serve_smoke_n(Path::new(socket), allowed_uid, count, &runner)?;
             println!("Development-only local IPC/WIT smoke completed");
             Ok(())
