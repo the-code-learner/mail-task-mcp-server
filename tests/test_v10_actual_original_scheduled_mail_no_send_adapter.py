@@ -6,6 +6,7 @@ holds, full readback and kernel-process races. NEVER calls real SMTP.
 """
 from __future__ import annotations
 
+from datetime import datetime,timezone
 import hashlib
 import json
 import os
@@ -204,6 +205,24 @@ class RealOriginalV9ScheduledMailNoSendMigrationTests(unittest.TestCase):
         self.assertEqual(result["past_due_jobs_quarantined"],1)
         self.assertEqual(result["future_scheduled_jobs_held_for_owner_review"],0)
         self.assertFalse(result["automatic_delivery_allowed"])
+        self.assert_original_untouched()
+
+    def test_frozen_original_review_time_remains_readable_after_due_date_rollover(self):
+        self.freeze()
+        first=self.create()
+        self.assertEqual(first["future_scheduled_jobs_held_for_owner_review"],1)
+        # Simulate the ORIGINAL v9 scheduling audit's clock moving beyond
+        # the pending delivery date. The v10 no-send HMAC ledger must remain
+        # valid, with the originally pinned classification and zero sends.
+        class MuchLaterUTC(datetime):
+            @classmethod
+            def now(cls,tz=None):
+                later=cls(4000,1,1,tzinfo=timezone.utc)
+                return later if tz is not None else later.replace(tzinfo=None)
+        with patch("v10_scheduled_mail_cutover_audit.datetime",MuchLaterUTC):
+            reopened=self.verify()
+        self.assertEqual(reopened,first)
+        self.assertFalse(reopened["automatic_delivery_allowed"])
         self.assert_original_untouched()
 
     def test_original_submitted_smtp_attempt_fences_before_creating_any_ledger(self):
