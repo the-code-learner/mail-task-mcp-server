@@ -393,6 +393,7 @@ jobs:
           assert row["docker_save_single_image_verified"] is True
           assert row["modern_oci_layout_digests_verified"] is True
           assert row["modern_oci_manifest_index_depth_verified"] is True
+          assert row["modern_oci_optional_in_toto_attestation_verified"] is True
           assert row["nonroot_entrypoint_verified"] is True
           assert row["no_exposed_ports_or_volumes"] is True
           assert row["no_smtp_cloud_deployment_secrets"] is True

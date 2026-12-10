@@ -446,7 +446,7 @@ def audit_original_offline_image_archive(
         "modern_oci_layout_digests_verified":is_modern,
         "docker_layer_count":len(layers),
         "modern_oci_manifest_index_depth_verified":is_modern,
-        "modern_oci_optional_in_toto_attestation_verified":is_modern,
+        "modern_oci_optional_in_toto_attestation_verified":is_modern and bool(verified_attestation_refs),
         "nonroot_entrypoint_verified":True,
         "no_exposed_ports_or_volumes":True,
         "no_smtp_cloud_deployment_secrets":True,
