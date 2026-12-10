@@ -23,7 +23,7 @@ services:
     environment:
       POSTMASTER_V10_DEV_ONLY: "1"
       POSTMASTER_V10_PERSISTENCE_DEV_ONLY: "1"
-      POSTMASTER_V10_CI_BACKUP_PIN: ${POSTMASTER_V10_CI_BACKUP_PIN:?must-be-explicit-in-CI}
+      POSTMASTER_V10_CI_BACKUP_PIN: ${POSTMASTER_V10_CI_BACKUP_PIN?must-be-defined-in-CI}
     volumes:
       - type: volume
         source: fixture-state
