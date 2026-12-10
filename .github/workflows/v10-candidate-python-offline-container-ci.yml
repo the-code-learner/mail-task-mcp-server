@@ -858,10 +858,21 @@ jobs:
             test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
             test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
             test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
-            case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
-              null|'[]') ;;
-              *) echo "operator bind found in original Compose CI rehearsal" >&2; exit 1 ;;
-            esac
+            # Docker Compose represents an ordinary named volume in
+            # HostConfig.Binds on some Docker versions, even though its
+            # effective Mounts[].Type is "volume". Permit ONLY the one
+            # exact CI-owned name/target, then independently assert Mounts.
+            actual_binds="$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")"
+            python - "$actual_binds" "$VOLUME" <<'PY'
+          import json,sys
+          binds=json.loads(sys.argv[1])
+          allowed=sys.argv[2]+":/mnt/postmaster-v10-fixture-state"
+          assert binds is None or (
+              type(binds) is list and
+              len(binds)==1 and
+              binds[0] in (allowed,allowed+":rw")
+          ),"refusing any host bind or additional mount"
+          PY
             case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
               null|'{}') ;;
               *) echo "unexpected original Compose host-port mapping" >&2; exit 1 ;;
