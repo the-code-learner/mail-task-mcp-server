@@ -157,7 +157,7 @@ class OriginalV10CoreRunnerProcessHost:
         try:
             child=subprocess.Popen(
                 [
-                    str(self._binary),"--ipc-smoke",str(self._socket),
+                    str(self._binary),"--ipc-parent-fenced-smoke",str(self._socket),
                     str(os.geteuid()),str(self._connections),
                 ],
                 stdin=subprocess.DEVNULL,
@@ -165,6 +165,7 @@ class OriginalV10CoreRunnerProcessHost:
                 stderr=subprocess.DEVNULL,
                 env={
                     "POSTMASTER_V10_DEV_ONLY":"1",
+                    "POSTMASTER_V10_CORE_PARENT_PID":str(os.getpid()),
                     "HOME":"/tmp","PATH":"/usr/bin:/bin",
                 },
                 close_fds=True,restore_signals=True,
