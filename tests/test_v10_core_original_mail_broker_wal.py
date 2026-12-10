@@ -326,7 +326,7 @@ class RealSourcePinnedMailBrokerHandoffTests(unittest.TestCase):
             "original_replay_sha256":self.o.grant.original_replay_sha256,
             "original_generation_sha256":self.o.grant.original_generation_sha256,
             "idempotency_key":"scheduled-"+self.o.source.job,
-            "message":self.o.payload["message"],
+            "message":self.o.source.payload["message"],
             "ticket_op":"a"*64,"ticket_nonce":"b"*64,
             "host_hmac_key_hex":self.o.registry._key.hex(),
             "journal_root":str(self.o.source.root),

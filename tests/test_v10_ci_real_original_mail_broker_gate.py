@@ -164,6 +164,8 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
 
     def test_18_real_original_jwt_owner_consent_wal_cases_exercised_in_docker(self):
         self.assertEqual(_T.count("    def test_"),18)
+        self.assertIn('self.o.source.payload["message"]',_T)
+        self.assertNotIn('self.o.payload["message"]',_T)
         for needle in (
             "test_broker_cannot_begin_without_actual_signed_owner_jwt_consent",
             "test_broker_owner_revocation_races_real_begin_immediate_and_never_double_claims",
