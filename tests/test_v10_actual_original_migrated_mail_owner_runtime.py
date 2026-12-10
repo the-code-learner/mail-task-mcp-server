@@ -17,6 +17,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import signal
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -47,6 +48,10 @@ from v10_original_migrated_mail_owner_runtime import (
     V10MigratedMailRuntimeDenied,
     OriginalMigratedMailCoreOwnerRuntimeV10,
     assemble_original_migrated_mail_owner_runtime,
+)
+from v10_original_migrated_mail_restart_audit import (
+    V10OriginalMailRestartDenied,
+    audit_original_migrated_mail_restart,
 )
 
 
@@ -128,6 +133,39 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         )
         self.runtime=runtime
         return runtime
+
+    def audit_restart(self,*,owner_key=None):
+        src=self.source
+        return audit_original_migrated_mail_restart(
+            workspace=src.workspace,job_id=src.job,
+            original_backup=src.backup,pinned_manifest_sha256=src.pin,
+            old_environment=src.old_env,
+            candidate_environment=src.candidate_env,
+            runtime_uid=os.geteuid(),
+            admission_host_key=src.key,
+            no_send_host_key=src.no_send_key,
+            adoption_host_key=src.adoption_key,
+            runtime_generation_sha256=src.generation,
+            owner_host_hmac_key=self.owner_key if owner_key is None else owner_key,
+            access_bridge=self.core.fixture.bridge,
+            original_owner_for_verified_identity=lambda ctx:self.owner,
+            reliability_relative="analytics.db",
+        )
+
+    @staticmethod
+    def killed_child(callback):
+        pid=os.fork()
+        if pid==0:
+            try:
+                callback()
+            except BaseException:
+                os._exit(88)
+            os._exit(89)
+        child,status=os.waitpid(pid,0)
+        if child!=pid or not os.WIFSIGNALED(status):
+            raise AssertionError("original mail crash test did not SIGKILL its child")
+        if os.WTERMSIG(status)!=signal.SIGKILL:
+            raise AssertionError("original mail child ended with wrong OS signal")
 
     def signed_app(self,runtime):
         core=self.core
@@ -441,6 +479,123 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"completed")
         self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"accepted")
         self.assertEqual(len(self.client.sent),1)
+        self.unchanged()
+
+    def test_readonly_restart_audit_clean_pending_and_signed_approved_unclaimed(self):
+        runtime=self.build()
+        original=runtime.scheduler.get_job(self.job)
+        initial=self.audit_restart()
+        self.assertEqual(initial["scheduled_no_consent"],1)
+        self.assertEqual(initial["quarantined_original_mail_count"],0)
+        self.assertFalse(initial["automatic_restart_or_smtp_replay_allowed"])
+        self.assertFalse(initial["working_scheduler_write_performed"])
+        _,approval=self.browser(runtime,approve=True)
+        self.assertEqual(approval.status_code,200)
+        after=self.audit_restart()
+        self.assertEqual(after["scheduled_approved_unclaimed"],1)
+        self.assertEqual(runtime.scheduler.get_job(self.job),original)
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_sigkill_after_scheduler_claim_before_core_mail_wal_is_quarantined(self):
+        runtime=self.build()
+        _,approval=self.browser(runtime,approve=True)
+        self.assertEqual(approval.status_code,200)
+        self.due(runtime)
+        def claim_then_die():
+            claimed=runtime.worker._claim()
+            if claimed is None or claimed["id"]!=self.job:
+                os._exit(90)
+            os.kill(os.getpid(),signal.SIGKILL)
+        self.killed_child(claim_then_die)
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"sending")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        report=self.audit_restart()
+        self.assertEqual(report["quarantine_claimed_before_smtp_wal"],1)
+        self.assertEqual(report["quarantined_original_mail_count"],1)
+        self.assertFalse(report["automatic_restart_or_smtp_replay_allowed"])
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(self.client.sent,[])
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            self.build()
+        self.unchanged()
+
+    def test_sigkill_after_durable_smtp_arm_before_provider_result_never_replays(self):
+        runtime=self.build()
+        _,approval=self.browser(runtime,approve=True)
+        self.assertEqual(approval.status_code,200)
+        self.due(runtime)
+        def kill_provider(**kwargs):
+            if runtime.journal.read_original(original_job_id=self.job).state!="in_doubt":
+                os._exit(91)
+            os.kill(os.getpid(),signal.SIGKILL)
+        self.client.send_email=kill_provider
+        self.killed_child(lambda:runtime.worker.process_once())
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"sending")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"in_doubt")
+        report=self.audit_restart()
+        self.assertEqual(report["quarantine_smtp_outcome_unknown"],1)
+        self.assertEqual(report["quarantined_original_mail_count"],1)
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_sigkill_after_server_accepted_before_local_scheduler_finish_never_replays(self):
+        runtime=self.build()
+        _,approval=self.browser(runtime,approve=True)
+        self.assertEqual(approval.status_code,200)
+        self.due(runtime)
+        def accepted_then_die():
+            def kill_finish(*args,**kwargs):
+                if runtime.journal.read_original(original_job_id=self.job).state!="accepted":
+                    os._exit(92)
+                os.kill(os.getpid(),signal.SIGKILL)
+            runtime.worker._finish=kill_finish
+            runtime.worker.process_once()
+        self.killed_child(accepted_then_die)
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"sending")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"accepted")
+        report=self.audit_restart()
+        self.assertEqual(report["quarantine_server_accepted_before_local_finish"],1)
+        self.assertEqual(report["quarantined_original_mail_count"],1)
+        self.assertFalse(report["automatic_restart_or_smtp_replay_allowed"])
+        self.assertFalse(runtime.worker.process_once())
+        self.unchanged()
+
+    def test_readonly_restart_rejects_witness_or_owner_key_tamper(self):
+        runtime=self.build()
+        self.assertEqual(self.audit_restart()["scheduled_no_consent"],1)
+        with self.assertRaises(V10OriginalMailRestartDenied):
+            self.audit_restart(owner_key=os.urandom(32))
+        witness=self.source.workspace/self.source.job/"candidate-v10"/(
+            "v10-migrated-mail-owner-runtime"
+        )/"source.v1.json"
+        raw=witness.read_bytes()
+        witness.write_bytes(raw.replace(b"original_pending_held_jobs",
+                                        b"original_pending_held_jobx"))
+        with self.assertRaises(V10OriginalMailRestartDenied):
+            self.audit_restart()
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_readonly_restart_rejects_extra_unapproved_scheduled_mail(self):
+        runtime=self.build()
+        with runtime.scheduler._connect() as db:
+            cols=[row[1] for row in db.execute("PRAGMA table_info(jobs)")]
+            row=db.execute("SELECT * FROM jobs WHERE id=?",(self.job,)).fetchone()
+            values=[row[name] for name in cols]
+            values[cols.index("id")]="job_unapproved_original_import"
+            db.execute(
+                "INSERT INTO jobs("+",".join(cols)+") VALUES ("+
+                ",".join("?" for _ in cols)+")",values,
+            )
+        with self.assertRaises(V10OriginalMailRestartDenied):
+            self.audit_restart()
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(self.client.sent,[])
         self.unchanged()
 
     def test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp(self):
