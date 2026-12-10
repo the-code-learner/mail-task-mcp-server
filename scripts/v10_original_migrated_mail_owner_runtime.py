@@ -254,14 +254,15 @@ def assemble_original_migrated_mail_owner_runtime(
         os.close(fd)
         # Official SQLite backup API preserves SQL row meaning and snapshot
         # consistency without mutating the pinned original source.
-        with sqlite3.connect(
+        with closing(sqlite3.connect(
             "file:"+source.as_posix()+"?immutable=1&mode=ro",
             uri=True,timeout=10,
-        ) as frozen:
-            with sqlite3.connect(copy) as target:
+        )) as frozen:
+            with closing(sqlite3.connect(copy)) as target:
                 frozen.backup(target)
                 if target.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
                     _deny()
+                target.commit()
         with os.fdopen(os.open(copy,os.O_RDONLY|os.O_NOFOLLOW),"rb") as stream:
             os.fsync(stream.fileno())
         _sync(root)
