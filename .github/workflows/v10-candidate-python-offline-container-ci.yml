@@ -13,6 +13,11 @@ on:
       - 'tests/test_v10_core_signed_release_feed.py'
       - 'tests/test_v10_ci_signed_release_feed_source_gate.py'
       - 'docs/v10-first-host-trusted-independent-signed-release-feed.md'
+      - 'ci/v10-offline-operator-compose-smoke.yml'
+      - 'scripts/v10_ci_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_compose_isolation_source_gate.py'
+      - 'docs/v10-first-isolated-compose-deployment-rehearsal.md'
       - 'ci/v10_container_boot_probe.py'
       - 'ci/v10_container_migration_probe.py'
       - 'ci/v10_container_supervisor_probe.py'
@@ -154,7 +159,7 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile src/postmaster/core_v10_signed_release_feed.py tests/test_v10_core_signed_release_feed.py tests/test_v10_ci_signed_release_feed_source_gate.py ci/v10_offline_image_archive_gate.py tests/test_v10_ci_offline_image_archive_gate.py tests/test_v10_ci_image_archive_source_gate.py scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py ci/v10_container_supervised_https_child.py ci/v10_container_supervised_https_watchdog.py ci/v10_container_durable_smtp_handoff_probe.py ci/v10_container_rollback_mail_egress_parent.py ci/v10_container_rollback_mail_egress_child.py ci/v10_container_original_mail_broker_parent.py ci/v10_container_original_mail_broker_child.py src/postmaster/core_v10_mail_egress_broker.py src/postmaster/core_v10_smtp_wire_admission.py src/postmaster/core_v10_smtp_socketpair_protocol.py tests/test_v10_core_smtp_socketpair_protocol.py src/postmaster/core_v10_smtp_starttls_socketpair.py tests/test_v10_core_smtp_starttls_socketpair.py src/postmaster/core_v10_smtp_authenticated_submission.py tests/test_v10_core_smtp_authenticated_submission.py tests/test_v10_ci_smtp_auth_submission_gate.py src/postmaster/core_v10_smtp_provider_secret_vault.py tests/test_v10_core_smtp_provider_secret_vault.py tests/test_v10_ci_smtp_secret_lease_gate.py src/postmaster/core_v10_smtp_signed_host_submission.py tests/test_v10_core_smtp_signed_host_submission.py tests/test_v10_ci_smtp_signed_host_e2e_gate.py src/postmaster/core_v10_smtp_dsn_observation.py tests/test_v10_core_smtp_dsn_observation.py tests/test_v10_ci_smtp_dsn_observation_gate.py tests/test_v10_core_original_smtp_wire_admission.py tests/test_v10_core_original_mail_broker_parent_ack.py tests/test_v10_core_original_mail_broker_wal.py tests/test_v10_ci_real_original_mail_broker_gate.py src/postmaster/core_v10_legacy_rollback_process_gate.py tests/test_v10_core_legacy_rollback_process_gate.py tests/test_v10_ci_real_rollback_kernel_process_fence.py src/postmaster/core_v10_smtp_handoff_journal.py tests/test_v10_core_durable_smtp_handoff_journal.py tests/test_v10_durable_smtp_original_nine_source.py tests/test_v10_ci_durable_smtp_handoff_gate.py tests/test_v10_core_smtp_rollback_mail_fence.py tests/test_v10_ci_smtp_rollback_quarantine_gate.py src/postmaster/core_v10_smtp_rollback_mail_fence.py src/postmaster/core_v10_scheduled_smtp_guard.py tests/test_v10_actual_original_scheduled_mail_journal_dispatch.py tests/test_v10_ci_scheduled_smtp_runtime_gate.py src/postmaster/core_v10_authenticated_mail_consent.py tests/test_v10_authenticated_original_smtp_owner_consent.py tests/test_v10_ci_authenticated_original_smtp_owner_gate.py src/postmaster/core_v10_scheduled_mail_consent_web.py tests/test_v10_actual_original_smtp_owner_browser.py tests/test_v10_ci_smtp_owner_browser_gateway_gate.py src/postmaster/plugin_signed_wit_access_gateway_v10.py src/postmaster/core_v10_scheduled_mail_source_inventory.py tests/test_v10_actual_original_mail_source_preview.py tests/test_v10_ci_smtp_owner_source_preview_gate.py tests/test_v10_ci_supervised_real_https_restart_gate.py tests/test_v10_ci_smtp_replay_cross_ledger_gate.py tests/test_v10_original_smtp_replay_fence.py tests/test_v10_manifest_pinned_nine_service_preflight.py scripts/v10_original_smtp_replay_fence.py scripts/v10_strict_nine_service_preflight.py scripts/v10_install_preflight.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_compose_isolation_audit.py tests/test_v10_ci_compose_isolation_audit.py tests/test_v10_ci_compose_isolation_source_gate.py src/postmaster/core_v10_signed_release_feed.py tests/test_v10_core_signed_release_feed.py tests/test_v10_ci_signed_release_feed_source_gate.py ci/v10_offline_image_archive_gate.py tests/test_v10_ci_offline_image_archive_gate.py tests/test_v10_ci_image_archive_source_gate.py scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py ci/v10_container_supervised_https_child.py ci/v10_container_supervised_https_watchdog.py ci/v10_container_durable_smtp_handoff_probe.py ci/v10_container_rollback_mail_egress_parent.py ci/v10_container_rollback_mail_egress_child.py ci/v10_container_original_mail_broker_parent.py ci/v10_container_original_mail_broker_child.py src/postmaster/core_v10_mail_egress_broker.py src/postmaster/core_v10_smtp_wire_admission.py src/postmaster/core_v10_smtp_socketpair_protocol.py tests/test_v10_core_smtp_socketpair_protocol.py src/postmaster/core_v10_smtp_starttls_socketpair.py tests/test_v10_core_smtp_starttls_socketpair.py src/postmaster/core_v10_smtp_authenticated_submission.py tests/test_v10_core_smtp_authenticated_submission.py tests/test_v10_ci_smtp_auth_submission_gate.py src/postmaster/core_v10_smtp_provider_secret_vault.py tests/test_v10_core_smtp_provider_secret_vault.py tests/test_v10_ci_smtp_secret_lease_gate.py src/postmaster/core_v10_smtp_signed_host_submission.py tests/test_v10_core_smtp_signed_host_submission.py tests/test_v10_ci_smtp_signed_host_e2e_gate.py src/postmaster/core_v10_smtp_dsn_observation.py tests/test_v10_core_smtp_dsn_observation.py tests/test_v10_ci_smtp_dsn_observation_gate.py tests/test_v10_core_original_smtp_wire_admission.py tests/test_v10_core_original_mail_broker_parent_ack.py tests/test_v10_core_original_mail_broker_wal.py tests/test_v10_ci_real_original_mail_broker_gate.py src/postmaster/core_v10_legacy_rollback_process_gate.py tests/test_v10_core_legacy_rollback_process_gate.py tests/test_v10_ci_real_rollback_kernel_process_fence.py src/postmaster/core_v10_smtp_handoff_journal.py tests/test_v10_core_durable_smtp_handoff_journal.py tests/test_v10_durable_smtp_original_nine_source.py tests/test_v10_ci_durable_smtp_handoff_gate.py tests/test_v10_core_smtp_rollback_mail_fence.py tests/test_v10_ci_smtp_rollback_quarantine_gate.py src/postmaster/core_v10_smtp_rollback_mail_fence.py src/postmaster/core_v10_scheduled_smtp_guard.py tests/test_v10_actual_original_scheduled_mail_journal_dispatch.py tests/test_v10_ci_scheduled_smtp_runtime_gate.py src/postmaster/core_v10_authenticated_mail_consent.py tests/test_v10_authenticated_original_smtp_owner_consent.py tests/test_v10_ci_authenticated_original_smtp_owner_gate.py src/postmaster/core_v10_scheduled_mail_consent_web.py tests/test_v10_actual_original_smtp_owner_browser.py tests/test_v10_ci_smtp_owner_browser_gateway_gate.py src/postmaster/plugin_signed_wit_access_gateway_v10.py src/postmaster/core_v10_scheduled_mail_source_inventory.py tests/test_v10_actual_original_mail_source_preview.py tests/test_v10_ci_smtp_owner_source_preview_gate.py tests/test_v10_ci_supervised_real_https_restart_gate.py tests/test_v10_ci_smtp_replay_cross_ledger_gate.py tests/test_v10_original_smtp_replay_fence.py tests/test_v10_manifest_pinned_nine_service_preflight.py scripts/v10_original_smtp_replay_fence.py scripts/v10_strict_nine_service_preflight.py scripts/v10_install_preflight.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           PYTHONPATH=src:tests python -m unittest discover -s tests -p test_v10_core_original_smtp_wire_admission.py -v
           PYTHONPATH=src:tests python -m unittest discover -s tests -p test_v10_core_smtp_socketpair_protocol.py -v
           # STARTTLS requires the SOURCE-LOCKED cryptography wheel.
@@ -164,6 +169,8 @@ jobs:
           python -m unittest discover -s tests -p test_v10_ci_offline_image_archive_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_image_archive_source_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_signed_release_feed_source_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_compose_isolation_audit.py -v
+          python -m unittest discover -s tests -p test_v10_ci_compose_isolation_source_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
@@ -474,6 +481,79 @@ jobs:
           assert row["live_cutover_authorized"] is False
           PY
           echo 'Real original locked cryptography Ed25519 signatures verified: 41 cases, no self-signed feed, no v9/latest, no mutable OCI, no release, no user machine'
+      - name: REAL Docker Compose isolated v10 first boot rehearsal of original eight-service supervisor in REIMPORTED immutable OCI (zero network/volumes/host ports)
+        run: |
+          set -euo pipefail
+          # Never Portainer, v9 compose file, customer paths, cloud creds,
+          # registry pulls or a production service. This is a finite CI-only
+          # operator-like create/check/start/wait/remove sequence.
+          COMPOSE=ci/v10-offline-operator-compose-smoke.yml
+          PROJECT="v10-ci-$GITHUB_RUN_ID"
+          CONFIG="/tmp/v10-compose-isolated-config-$GITHUB_RUN_ID.json"
+          REPORT="/tmp/v10-compose-isolated-core-$GITHUB_RUN_ID.json"
+          docker compose -f "$COMPOSE" -p "$PROJECT" config --format json >"$CONFIG"
+          AUDIT="$(python scripts/v10_ci_compose_isolation_audit.py \
+             --config-json "$CONFIG" --explicit-ci-only)"
+          python - "$AUDIT" <<'PY'
+          import json,sys
+          row=json.loads(sys.argv[1])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-isolated-first-boot-compose.v1"
+          assert row["no_network_interfaces_or_host_ports"] is True
+          assert row["zero_volumes_mounts_and_operator_secrets"] is True
+          assert row["offline_preimported_sha_audited_image_only"] is True
+          assert row["actual_core_boot_verified"] is False
+          assert row["fresh_install_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          trap 'docker compose -f "$COMPOSE" -p "$PROJECT" down --remove-orphans >/dev/null 2>&1 || true' EXIT
+          docker compose -f "$COMPOSE" -p "$PROJECT" create --no-build original-offline-core
+          cid="$(docker compose -f "$COMPOSE" -p "$PROJECT" ps -aq original-offline-core)"
+          test -n "$cid"
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing operator host bind in v10 preview" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing original v9 or any persistent mount" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing published preview ports" >&2; exit 1 ;;
+          esac
+          docker compose -f "$COMPOSE" -p "$PROJECT" start original-offline-core
+          code="$(timeout --signal=TERM --kill-after=10s 210s docker wait "$cid")"
+          test "$code" = '0'
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          docker logs "$cid" > "$REPORT"
+          python - "$REPORT" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Compose CI Core receipt must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-supervised-operational-eight-service.v1"
+          assert row["original_service_count"]==8
+          assert row["isolated_child_processes"]==3
+          assert row["distinct_original_core_processes_verified"] is True
+          assert row["consecutive_clean_start_probe_stop_cycles"]==2
+          assert row["original_scheduler_mail_account_tracking_knowledge_broker_verified"] is True
+          assert row["actual_scheduler_and_smtp_worker_threads_started"] is False
+          assert row["actual_mail_send_calls"]==0
+          assert row["scheduler_tamper_revokes_original_core_http_to_503"] is True
+          assert row["actual_subprocesses_stopped_before_return"] is True
+          assert row["real_user_data_loaded"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Original v10 eight-service supervisor start/probe/stop and rollback-denial verified through locked Docker Compose on reimported CI-only OCI; no v9 or network or volumes'
       - name: Deny implicit startup when explicit developer opt-in is missing
         run: |
           set +e
