@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"],["--ci-migration-os-kill-fence"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,43 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-migration-os-kill-fence"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original OS-kill migration test requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_actual_migration_crash_no_loss."
+            "RealOriginalMigrationSIGKILLRecoveryTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=5:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original Linux migration process crash proof denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==5
+                 and not run.skipped and not run.expectedFailures,
+                 "original v9 source/backup SIGKILL and two-process admission fence missing")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-migration-sigkill.v1",
+            "original_git_commit":source,
+            "real_linux_kill_and_race_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_linux_sigkill_process_crash_exercised":True,
+            "real_two_process_staging_race_exercised":True,
+            "original_v9_synthetic_source_and_backup_unchanged":True,
+            "incomplete_fresh_upgrade_and_rollback_denied":True,
+            "independent_clean_recovery_on_new_destination":True,
+            "original_operator_v9_volume_used":False,
+            "smtp_imap_egress_used":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-signed-oci-archive-pair"]:
         from io import StringIO
         _require(os.geteuid()==65532,
