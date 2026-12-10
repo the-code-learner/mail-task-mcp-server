@@ -29,6 +29,7 @@ import json
 import os
 from pathlib import Path,PurePosixPath
 import re
+import socket
 import sqlite3
 import stat
 from typing import Any
@@ -75,6 +76,11 @@ def _host(key:bytes)->None:
         or type(key) is not bytes or len(key)!=32
         or Path("/data").exists()
         or Path("/var/run/docker.sock").exists()
+        or {n for _,n in socket.if_nameindex()}!={"lo"}
+        or any(os.getenv(k) for k in (
+            "SMTP_HOST","IMAP_HOST","MAIL_PASSWORD","MAIL_EMAIL",
+            "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
+        ))
     ):
         _deny()
 
@@ -130,6 +136,8 @@ def _input(
     if (
         not isinstance(backup,Path) or not isinstance(stage,Path)
         or not backup.is_absolute() or not stage.is_absolute()
+        or stage.parent.parent!=Path("/tmp")
+        or not stage.parent.name.startswith("postmaster-v10-mail-adapter-ci-")
         or type(digest) is not str or not _SHA.fullmatch(digest)
         or backup==stage or backup in stage.parents or stage in backup.parents
         or backup.is_symlink() or stage.is_symlink()
