@@ -61,7 +61,7 @@ class RealOfflineSMTPAuthenticatedSubmissionTests(unittest.TestCase):
 
     def exchange(
         self,plan=None,*,mode="starttls",fault="none",outcome="accepted",
-        wrong_credentials=False,
+        wrong_credentials=False,client_transport=None,
     ):
         if plan is None:
             plan=self.plan()
@@ -254,16 +254,23 @@ class RealOfflineSMTPAuthenticatedSubmissionTests(unittest.TestCase):
                     # Thread may not have called accept yet; wait for join
                     # before inspecting that independent server witness.
                     pass
-                receipt=exercise_original_preconnected_submission_v10(
-                    plan=plan,connected_loopback_socket=peer,
-                    trusted_synthetic_ca=ca,
-                    trusted_auth_username=self.username,
-                    trusted_auth_password=(
-                        secrets.token_hex(24)
-                        if wrong_credentials else self.password
-                    ),
-                    mode=mode,explicit_development_opt_in=True,
-                )
+                if client_transport is not None:
+                    # Reuse the exact same REAL TLS/SMTP synthetic server
+                    # from the 24 existing AUTH tests for new end-to-end
+                    # original signed-owner/WAL/AEAD host integration.
+                    # Never synthesize an acceptance or bypass TLS.
+                    receipt=client_transport(plan,peer,ca)
+                else:
+                    receipt=exercise_original_preconnected_submission_v10(
+                        plan=plan,connected_loopback_socket=peer,
+                        trusted_synthetic_ca=ca,
+                        trusted_auth_username=self.username,
+                        trusted_auth_password=(
+                            secrets.token_hex(24)
+                            if wrong_credentials else self.password
+                        ),
+                        mode=mode,explicit_development_opt_in=True,
+                    )
             finally:
                 peer.close()
                 thread.join(5.0)
