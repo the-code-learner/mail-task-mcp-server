@@ -44,7 +44,7 @@ class OriginalLegacyV9PublicationOrderSourceGate(unittest.TestCase):
         self.assertLess(_BETA.index("v10_legacy_release_feed_major_guard.py"),
                         _BETA.index("Create immutable beta and numeric transport tags and prerelease"))
         self.assertLess(_BETA.index('requested.split(".",1)[0] != "9"'),
-                        _BETA.index("TRANSPORT_TAG"))
+                        _BETA.index('git tag "$TRANSPORT_TAG"'))
 
     def test_both_release_jobs_use_exact_repository_and_trusted_checkout(self):
         for workflow in (_STABLE,_BETA):
