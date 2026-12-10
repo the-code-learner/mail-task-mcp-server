@@ -98,7 +98,7 @@ SQLite integrity and meta HMAC.
 
 ## Mandatory independent evidence
 
-**20 actual original source-backed nonroot OCI tests, zero skips:**
+**21 actual original source-backed nonroot OCI tests, zero skips:**
 real V3 frozen v9 DATA+CODE creation/staging and readback, preserved
 encrypted keys and stored file bytes, safe future job held, actual
 original runtime and composer HMAC identities, historical
@@ -110,7 +110,7 @@ original stage, forged derived state, forged integrity key or manifest,
 double create, **two independent Linux process writers** racing for
 the same one-use ledger, real kernel **SIGKILL before the SQLite
 commit** leaving quarantined state, SQLite symlinks/WAL sidecars,
-and missing dev authorization/provider secret refusal.
+missing dev authorization/provider secret refusal, and\nactual readback after simulated original UTC due-date rollover.\nThe latter proves the held ledger remains verifiable when a once-future\noriginal mail becomes past due; it is still never scheduled to send.
 
 **Nine independent fast source gates** enforce both original first-party
 audit functions, exact SMTP runtime dedupe identity, all no-send
