@@ -71,6 +71,28 @@ def _write_private_json(path: Path, value: dict[str, Any]) -> None:
     path.chmod(0o600)
 
 
+def _read_private_stage_intent(path: Path) -> dict[str, Any]:
+    """Fail closed on missing, interrupted or nonprivate stage records.
+
+    An OS crash may leave an empty or truncated JSON file. Never interpret
+    that as a recoverable approval or expose the original raw payload.
+    """
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise V10StageDenied("incomplete private v10 state intent")
+        meta=path.stat()
+        if (not stat.S_ISREG(meta.st_mode)
+            or not 1<=meta.st_size<=8192
+            or stat.S_IMODE(meta.st_mode)&0o077):
+            raise V10StageDenied("incomplete private v10 state intent")
+        values=json.loads(path.read_bytes())
+        if type(values) is not dict:
+            raise V10StageDenied("incomplete private v10 state intent")
+        return values
+    except (OSError,ValueError,UnicodeError,TypeError,RecursionError) as exc:
+        raise V10StageDenied("incomplete private v10 state intent") from exc
+
+
 def _require_manifest_hash(value: str | None) -> str:
     if type(value) is not str or not _SHA_RE.fullmatch(value):
         raise V10StageDenied("external pinned SHA256 of backup manifest required")
@@ -152,7 +174,16 @@ def _stage_marker(mode: str, *, backup_sha256: str | None) -> dict[str, Any]:
 def prepare_fresh(destination: Path, *, protected: tuple[Path, ...] = ()) -> dict:
     """Brand new installation: no migration, no version-9 data required."""
     dest = _safe_destination(destination, protected)
-    dest.mkdir(mode=0o700)
+    try:
+        # Atomic POSIX O_EXCL-style mkdir is the final cross-process fence:
+        # another process may create the destination after the preflight.
+        # Such a collision must be an expected denied stage, never an
+        # unhandled FileExistsError or a reused/overwritten path.
+        dest.mkdir(mode=0o700)
+    except FileExistsError as exc:
+        raise V10StageDenied(
+            "fresh destination already claimed by another staging process"
+        ) from exc
     try:
         data = dest / "data"
         data.mkdir(mode=0o700)
@@ -242,7 +273,7 @@ def verify_fresh(destination: Path) -> dict:
     data = dest / "data"
     if not data.is_dir() or data.is_symlink() or (data / MARKER).is_symlink():
         raise V10StageDenied("invalid fresh v10 state root")
-    values = json.loads((data / MARKER).read_text(encoding="utf-8"))
+    values = _read_private_stage_intent(data / MARKER)
     if values != _stage_marker("fresh", backup_sha256=None):
         raise V10StageDenied("fresh install intent/activation gate mutated")
     other = [x.name for x in data.iterdir() if x.name != MARKER]
@@ -263,7 +294,14 @@ def stage_verified_upgrade(
     if (source_data / MARKER).exists() or (source_data / ARCHIVE).exists():
         raise V10StageDenied("reserved v10 migration namespace occupied by old data")
     prefs = _legacy_preferences(source_code)
-    dest.mkdir(mode=0o700)
+    try:
+        # The existence preflight is advisory under two real writers:
+        # only this atomic new directory creation claims the destination.
+        dest.mkdir(mode=0o700)
+    except FileExistsError as exc:
+        raise V10StageDenied(
+            "upgrade destination already claimed by another staging process"
+        ) from exc
     try:
         data = dest / "data"
         shutil.copytree(source_data, data, symlinks=True, copy_function=shutil.copy2)
@@ -300,10 +338,10 @@ def verify_upgrade_stage(
         or (data / ARCHIVE).is_symlink()
         or (data / CODE_ARCHIVE).is_symlink()):
         raise V10StageDenied("prepared v10 data root or original code archive unavailable")
-    record = json.loads((data / MARKER).read_text(encoding="utf-8"))
+    record = _read_private_stage_intent(data / MARKER)
     if record != _stage_marker("upgrade", backup_sha256=expected_manifest_sha256):
         raise V10StageDenied("v10 migration intent/backup identity changed")
-    preferences = json.loads((data / PREFERENCES).read_text(encoding="utf-8"))
+    preferences = _read_private_stage_intent(data / PREFERENCES)
     if preferences != _legacy_preferences(backup / "code"):
         raise V10StageDenied("v9 release preferences not faithfully preserved")
     backed_up = metadata["backup_manifest"]
