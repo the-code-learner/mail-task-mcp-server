@@ -58,6 +58,18 @@ class OriginalSignedArchivePairWiringSourceGate(unittest.TestCase):
         self.assertIn("--ci-signed-oci-archive-pair",ci)
         self.assertIn("real_ephemeral_signed_oci_archive_pair_cases",ci)
         self.assertIn("docker create --init",ci)
+        self.assertIn(
+            'install -m 0644 ci/v10_offline_image_archive_gate.py "$CTX/ci/v10_offline_image_archive_gate.py"',
+            ci,
+        )
+        self.assertIn(
+            'install -m 0644 ci/v10_signed_image_archive_binding.py "$CTX/ci/v10_signed_image_archive_binding.py"',
+            ci,
+        )
+        self.assertIn(
+            'cmp -s ci/v10_signed_image_archive_binding.py "$CTX/ci/v10_signed_image_archive_binding.py"',
+            ci,
+        )
 
 
 if __name__=="__main__":
