@@ -105,11 +105,16 @@ class OriginalScheduledMailNoSendAdapterSourceGate(unittest.TestCase):
         ):
             self.assertIn(marker,src)
 
-    def test_twenty_one_original_real_cases_require_backup_kernel_race_clock_and_sigkill(self):
+    def test_twenty_three_original_real_cases_require_full_nine_service_and_crash(self):
         test=self.read("tests/test_v10_actual_original_scheduled_mail_no_send_adapter.py")
-        self.assertEqual(test.count("    def test_"),21)
+        self.assertEqual(test.count("    def test_"),23)
         for marker in (
             "OriginalV9DualSMTPReplayFenceTests",
+            "FullyPinnedOriginalNineServiceMailPreflightTests",
+            "audit_strict_original_db_secret_inventory_v10(",
+            "test_all_real_original_nine_services_eight_sqlite_and_keys_migrate_mail_hold",
+            "test_all_real_original_nine_service_late_unsubscribe_denies_migration",
+            'reliability_relative="analytics.db"',
             "create_offline_backup(",
             "stage_verified_upgrade(",
             "create_original_scheduled_mail_holds(",
@@ -129,7 +134,7 @@ class OriginalScheduledMailNoSendAdapterSourceGate(unittest.TestCase):
         boot=self.read("ci/v10_container_boot_probe.py")
         self.assertIn('["--ci-original-scheduled-mail-no-send-adapter"]',boot)
         self.assertIn("RealOriginalV9ScheduledMailNoSendMigrationTests",boot)
-        self.assertIn("run.testsRun==21",boot)
+        self.assertIn("run.testsRun==23",boot)
         self.assertIn("and not run.skipped and not run.expectedFailures",boot)
         self.assertIn('docker load --input "$ARCHIVE"',ci)
         start=ci.index("      - name: REAL original source-v9 scheduled SMTP no-send adapter")
