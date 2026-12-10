@@ -56,6 +56,10 @@ jobs:
           version = Path('VERSION').read_text(encoding='utf-8').strip()
           if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
               raise SystemExit(f'Invalid VERSION: {version!r}')
+          # This GitHub feed is queried by already-deployed v9 'latest'.
+          # It MUST NEVER receive v10; v10 needs a separate feed.
+          if version.split('.',1)[0] != '9':
+              raise SystemExit('Legacy v9 feed may publish major 9 only')
           changelog = Path('CHANGELOG.md').read_text(encoding='utf-8')
           match = re.search(
               rf'^## {re.escape(version)} - .*?\n(?P<body>.*?)(?=^## |\Z)',
@@ -111,6 +115,13 @@ jobs:
             exit 1
           }
 
+      - name: Fail closed if legacy v9 stable feed would receive any v10 or other major
+        run: |
+          set -euo pipefail
+          python ci/v10_legacy_release_feed_major_guard.py \
+            --version "$(cat VERSION)" --channel stable \
+            --repository "$GITHUB_REPOSITORY" --repo-root "$PWD" \
+            --explicit-legacy-v9-only
       - name: Create immutable tag and stable GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
