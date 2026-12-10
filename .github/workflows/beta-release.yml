@@ -53,6 +53,10 @@ jobs:
           requested=os.environ["REQUESTED_BETA"].strip().removeprefix("v")
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*",requested):
               raise SystemExit("Beta must be an explicit X.Y.Z-beta.N tag")
+          # Existing v9 stable_beta clients read THIS exact GitHub feed.
+          # v10 must not be added as a prerelease or transport alias.
+          if requested.split(".",1)[0] != "9":
+              raise SystemExit("Legacy v9 beta feed may publish major 9 only")
           declared=Path("VERSION").read_text(encoding="utf-8").strip()
           if declared != requested:
               raise SystemExit(
@@ -100,6 +104,15 @@ jobs:
           print("Verified successful v9 runtime tests for",sha)
           PY
 
+      - name: Fail closed if legacy v9 stable-beta feed would receive any v10 prerelease or transport alias
+        env:
+          REQUESTED_LEGACY_BETA: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python ci/v10_legacy_release_feed_major_guard.py \
+            --version "$REQUESTED_LEGACY_BETA" --channel beta \
+            --repository "$GITHUB_REPOSITORY" --repo-root "$PWD" \
+            --explicit-legacy-v9-only
       - name: Create immutable beta and numeric transport tags and prerelease
         env:
           GH_TOKEN: ${{ github.token }}
