@@ -145,11 +145,12 @@ class RealOriginalMigrationSIGKILLRecoveryTests(unittest.TestCase):
         dest=self.root/"interrupted-v9-rollback"
         def child():
             original_copytree=restore.shutil.copytree
-            counter=[0]
             def kill_after_first_tree(*args,**kwargs):
                 result=original_copytree(*args,**kwargs)
-                counter[0]+=1
-                if counter[0]==1:
+                # Reentrant shutil.copytree visits nested directories;
+                # kill only once the entire original v9 DATA tree was
+                # copied, before the original CODE tree begins.
+                if Path(args[1])==dest/"data":
                     os.kill(os.getpid(),signal.SIGKILL)
                 return result
             restore.shutil.copytree=kill_after_first_tree
@@ -159,6 +160,10 @@ class RealOriginalMigrationSIGKILLRecoveryTests(unittest.TestCase):
             )
         self._child_killed(child)
         self.assertTrue((dest/"data").exists())
+        self.assertEqual(
+            (dest/"data"/"mail-accounts.key").read_bytes(),
+            (self.backup/"data"/"mail-accounts.key").read_bytes(),
+        )
         self.assertFalse((dest/"code").exists())
         with self.assertRaises(restore.V10RollbackRehearsalDenied):
             restore.verify_v9_restore_rehearsal(
