@@ -78,6 +78,7 @@ class OriginalScheduledSMTPSourceGrantV10:
     consent or a way for a plugin to add an autonomous mail action.
     """
     original_job_id:str
+    original_owner_id:str
     original_account_id:str
     original_sender_address:str
     original_composer_idempotency_key:str
@@ -133,16 +134,21 @@ def grant_from_source_pinned_original_job(
             if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
                 _deny("original scheduled SMTP database corrupted")
             row=db.execute(
-                "SELECT action_type,status,approval_mode,schedule_type,"
+                "SELECT owner_id,action_type,status,approval_mode,schedule_type,"
                 "payload_json FROM jobs WHERE id=?",(original_job_id,),
             ).fetchone()
         finally:
             db.close()
-        if row is None or tuple(row[:4])!=(
+        if row is None or tuple(row[1:5])!=(
             "scheduled_email_send","scheduled","automatic","once",
         ):
             _deny("only original one-time explicitly scheduled SMTP may be armed")
-        raw_payload=row[4]
+        if (
+            type(row[0]) is not str or not 1<=len(row[0])<=180
+            or any(ord(char)<32 or ord(char)>126 for char in row[0])
+        ):
+            _deny("source-pinned original job owner identity unavailable")
+        raw_payload=row[5]
         if type(raw_payload) is not str or len(raw_payload)>_MAX_PAYLOAD:
             _deny("original scheduled mail payload missing or unbounded")
         payload=json.loads(raw_payload)
@@ -185,6 +191,7 @@ def grant_from_source_pinned_original_job(
             _deny("original scheduled SMTP source changed during immutable read")
         return OriginalScheduledSMTPSourceGrantV10(
             original_job_id=original_job_id,
+            original_owner_id=row[0],
             original_account_id=payload["account_id"],
             original_sender_address=payload["sender_address"],
             original_composer_idempotency_key=payload["idempotency_key"],
@@ -209,6 +216,7 @@ class _OriginalScheduledV10Client:
         journal:DurableSMTPHandoffJournalV10,
         owner_authorization:Callable[[OriginalScheduledSMTPSourceGrantV10],bool],
         generation_sha256:str,
+        authenticated_owner_consent:Any|None=None,
     ):
         self._account=account_id
         self._provider=provider
@@ -216,6 +224,7 @@ class _OriginalScheduledV10Client:
         self._journal=journal
         self._owner=owner_authorization
         self._generation=generation_sha256
+        self._authenticated_consent=authenticated_owner_consent
         # Must expose only what the original v9 scheduler expects:
         # settings.email_address, _validate_recipients and suppressions.
         self.settings=provider.settings
@@ -277,17 +286,27 @@ class _OriginalScheduledV10Client:
             # a real Core owner authentication implementation; an actual
             # host integration must inspect trusted owner/session revocation
             # immediately before the durable commit, not accept MCP args.
-            try:
-                owner_allowed=self._owner(grant)
-            except Exception:
-                _deny("authenticated original owner consent unavailable")
-            if owner_allowed is not True:
-                _deny("original SMTP owner permission missing or revoked")
-            ticket=self._journal.arm_before_any_transport(
-                original_job_id=grant.original_job_id,
-                generation_sha256=grant.original_generation_sha256,
-                explicit_owner_send_authorized=True,
-            )
+            if self._authenticated_consent is not None:
+                # The actual original Cloudflare RS256 JWT was already
+                # authenticated when explicit owner consent was recorded.
+                # This same-DB BEGIN IMMEDIATE tests a HOST-KEYED approval
+                # and locks revocation + durable SMTP handoff together.
+                # A Python True callback CANNOT bypass this mode.
+                ticket=self._authenticated_consent.arm_from_active_original_owner_consent(
+                    grant=grant,
+                )
+            else:
+                try:
+                    owner_allowed=self._owner(grant)
+                except Exception:
+                    _deny("authenticated original owner consent unavailable")
+                if owner_allowed is not True:
+                    _deny("original SMTP owner permission missing or revoked")
+                ticket=self._journal.arm_before_any_transport(
+                    original_job_id=grant.original_job_id,
+                    generation_sha256=grant.original_generation_sha256,
+                    explicit_owner_send_authorized=True,
+                )
         except V10SMTPHandoffDenied as exc:
             raise V10ProtectedSMTPDenied(
                 "original SMTP operation is already uncertain or no longer admissible"
@@ -332,6 +351,7 @@ class OriginalScheduledV10GuardedMailClientFactory:
         original_grants:Mapping[str,OriginalScheduledSMTPSourceGrantV10],
         owner_authorization:Callable[[OriginalScheduledSMTPSourceGrantV10],bool],
         original_generation_sha256:str,
+        authenticated_owner_consent:Any|None=None,
         explicit_development_opt_in:bool=False,
     ):
         if (
@@ -370,6 +390,18 @@ class OriginalScheduledV10GuardedMailClientFactory:
         self._journal=journal
         self._owner=owner_authorization
         self._generation=original_generation_sha256
+        if authenticated_owner_consent is not None:
+            from .core_v10_authenticated_mail_consent import (
+                AuthenticatedOriginalMailOwnerConsentV10,
+            )
+            if (
+                not isinstance(
+                    authenticated_owner_consent,AuthenticatedOriginalMailOwnerConsentV10
+                )
+                or authenticated_owner_consent.journal is not journal
+            ):
+                _deny("signed original owner approval ledger must share SMTP WAL")
+        self._authenticated_consent=authenticated_owner_consent
 
     def __call__(self,account_id:str)->_OriginalScheduledV10Client:
         if type(account_id) is not str or not account_id:
@@ -387,6 +419,7 @@ class OriginalScheduledV10GuardedMailClientFactory:
             grants=self._grants,journal=self._journal,
             owner_authorization=self._owner,
             generation_sha256=self._generation,
+            authenticated_owner_consent=self._authenticated_consent,
         )
 
 

@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,56 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-authenticated-original-smtp-owner"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "real original RS256 owner approval and WAL requires nonroot")
+        loader=unittest.TestLoader()
+        suite=unittest.TestSuite()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_authenticated_original_smtp_owner_consent."
+            "RealRS256OwnerOriginalSMTPWALTests"
+        ))
+        for method in (
+            "test_rs256_signature_cannot_be_forged",
+            "test_alg_confusion_none_hs256_and_missing_kid",
+            "test_local_revoke_blocks_replay_of_same_valid_signed_token",
+        ):
+            suite.addTests(loader.loadTestsFromName(
+                "test_v10_access_jwt_auth.CloudflareAccessJWTTests."+method
+            ))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=20:
+            # Only static, reviewed unittest METHOD NAMES may reach CI;
+            # never print traceback, JWT, sender/recipient or source path.
+            bad=sorted({
+                test.id().rsplit(".",1)[-1]
+                for test,_ in (run.failures+run.errors)
+            })
+            print("original authenticated mail denial methods: "
+                  +",".join(bad[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==20
+                 and not run.skipped and not run.expectedFailures,
+                 "original signed Access owner session + atomic SMTP WAL source denied")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-rs256-original-mail-owner-atomic-wal.v1",
+            "original_signed_owner_consent_test_cases":run.testsRun,
+            "original_signed_owner_consent_skips":len(run.skipped),
+            "real_rs256_access_jwt_owner_checked":True,
+            "original_v9_owner_record_bound":True,
+            "original_owner_hmac_sealed_in_same_smtp_wal":True,
+            "original_revocation_and_smtp_arm_serialized":True,
+            "no_boolean_only_smtp_arm_after_authenticated_mode":True,
+            "actual_original_scheduled_mail_worker_exercised":True,
+            "real_mail_smtp_imap_network_calls":0,
+            "user_v9_volume_mounted":False,
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-original-scheduled-smtp-worker"]:
         from io import StringIO
         _require(os.geteuid()==65532,
