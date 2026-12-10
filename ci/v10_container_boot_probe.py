@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"],["--ci-migration-os-kill-fence"],["--ci-signed-oci-monotonic-floor"],["--ci-original-core-https-host"],["--ci-original-parent-runner-host"],["--ci-original-core-runner-supervisor"],["--ci-original-core-parent-sigkill"],["--ci-original-offline-transaction"],["--ci-original-transactional-private-config"],["--ci-original-scheduled-mail-no-send-adapter"],["--ci-original-mail-core-wal-adoption"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"],["--ci-migration-os-kill-fence"],["--ci-signed-oci-monotonic-floor"],["--ci-original-core-https-host"],["--ci-original-parent-runner-host"],["--ci-original-core-runner-supervisor"],["--ci-original-core-parent-sigkill"],["--ci-original-offline-transaction"],["--ci-original-transactional-private-config"],["--ci-original-scheduled-mail-no-send-adapter"],["--ci-original-mail-core-wal-adoption"],["--ci-original-complete-offline-install"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,66 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-complete-offline-install"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original complete first install/upgrade needs nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit nondeployable original full transaction permission required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_complete_offline_install."
+            "RealOriginalCompleteOfflineInstallWorkflowTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=False,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=15:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in run.failures+run.errors})
+            print("original complete offline install test denial: "+
+                  ",".join(bad[:15]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    # Only the constant marker and numeric changed slot
+                    # indices are exposed; never an original hash/path/mail.
+                    slot=__import__("re").search(
+                        r"original v9 source mutated: only evidence SLOT numbers (\[[0-9, ]*\])",
+                        line,
+                    )
+                    if slot:
+                        print("original source mutation slots "+slot.group(1),
+                              file=sys.stderr,flush=True)
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_complete_offline_install.py|scripts/v10_original_complete_offline_install_workflow.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original complete install failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==15
+                 and not run.skipped and not run.expectedFailures,
+                 "15 original complete offline install/fresh/data/config/mail Core WAL cases unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
+            "original_git_commit":source,
+            "real_original_complete_offline_install_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_full_v9_data_code_restore_verified":True,
+            "full_nine_service_and_original_unknown_secret_inventory":True,
+            "real_original_external_config_and_crypto_reconciled":True,
+            "real_original_mail_replay_fence_and_core_wal_held":True,
+            "real_new_fresh_install_without_legacy_data":True,
+            "true_two_process_one_winner_and_sigkill_quarantine":True,
+            "no_real_operator_v9_files_or_mail_contacted":True,
+            "automatic_mail_delivery_allowed":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-original-mail-core-wal-adoption"]:
         from io import StringIO
         _require(os.geteuid()==65532,

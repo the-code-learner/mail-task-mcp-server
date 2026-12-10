@@ -136,8 +136,18 @@ def _input(
     if (
         not isinstance(backup,Path) or not isinstance(stage,Path)
         or not backup.is_absolute() or not stage.is_absolute()
-        or stage.parent.parent!=Path("/tmp")
-        or not stage.parent.name.startswith("postmaster-v10-mail-adapter-ci-")
+        or (
+            # Preserve the original standalone disposable adapter test
+            # path AND a verified nested transaction's exact candidate.
+            (stage.parent.parent!=Path("/tmp")
+             or not stage.parent.name.startswith("postmaster-v10-mail-adapter-ci-"))
+            and not (
+                stage.parent.parent.parent==Path("/tmp")
+                and stage.parent.parent.name.startswith("postmaster-v10-offline-ci-")
+                and stage.name=="candidate-v10"
+                and re.fullmatch(r"[a-z][a-z0-9-]{0,39}",stage.parent.name)
+            )
+        )
         or type(digest) is not str or not _SHA.fullmatch(digest)
         or backup==stage or backup in stage.parents or stage in backup.parents
         or backup.is_symlink() or stage.is_symlink()
