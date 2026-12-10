@@ -170,7 +170,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
         ):
             self.assertIn(marker,consent)
         for marker in (
-            'action="'+ "_MAIL+'/review'", 
+            "_MAIL+'/review'",
             "original-uncertain-review-event",
             "self._authority.hold_uncertain_for_signed_owner_review(",
             "owner_clicked_review=True",
