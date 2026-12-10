@@ -406,7 +406,7 @@ class CoreSignedWitAccessGateway:
             return "owner"
         if path in (
             _OWNER_MAIL,_OWNER_MAIL+"/approve",_OWNER_MAIL+"/revoke",
-            _OWNER_MAIL+"/preview",
+            _OWNER_MAIL+"/preview",_OWNER_MAIL+"/review",
         ):
             return "mail"
         if path==_SETTINGS:
