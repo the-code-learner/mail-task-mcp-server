@@ -116,7 +116,7 @@ def main():
         )
         sink=StringIO()
         run=unittest.TextTestRunner(
-            stream=sink,verbosity=0,failfast=True,
+            stream=sink,verbosity=0,failfast=False,
         ).run(suite)
         if not run.wasSuccessful() or run.testsRun!=15:
             failed=sorted({t.id().rsplit(".",1)[-1]
