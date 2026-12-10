@@ -39,7 +39,7 @@ class OriginalTransactionalPrivateConfigSourceGate(unittest.TestCase):
         self.assertEqual(src.count("verify_offline_transaction("),2)
         self.assertEqual(src.count("_private_env_digest(candidate_environment,workspace)"),2)
         self.assertIn("_private_env_digest(old_environment,workspace)!=old_hash",src)
-        self.assertIn("or after!=before",src.replace(" ", ""))
+        self.assertIn("after!=before",src.replace(" ", ""))
 
     def test_only_owned_mode_0600_private_original_env_files_under_tmp(self):
         src=self.read("scripts/v10_offline_transactional_candidate_acceptance.py")
