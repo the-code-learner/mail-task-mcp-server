@@ -1081,7 +1081,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original source-v9 scheduled SMTP no-send adapter and HMAC sealed opaque v10 SQLite ledger, cross-ledger nonreplay, Linux race and SIGKILL (21 zero-skip)
+      - name: REAL original source-v9 scheduled SMTP no-send adapter and HMAC sealed opaque v10 SQLite ledger, cross-ledger nonreplay, Linux race and SIGKILL (23 zero-skip)
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1122,7 +1122,7 @@ jobs:
           assert len(lines)==1, "original SMTP no-send adapter needs one bounded receipt"
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-scheduled-mail-no-send.v1"
-          assert row["original_scheduled_mail_no_send_adapter_cases"]==21
+          assert row["original_scheduled_mail_no_send_adapter_cases"]==23
           assert row["skips"]==0
           assert row["source_pinned_original_v9_data_and_code_verified"] is True
           assert row["original_scheduler_reliability_cross_ledger_reconciled"] is True
