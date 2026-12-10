@@ -119,8 +119,12 @@ class OriginalRollbackKernelLaunchAdmission(unittest.TestCase):
             'mode=ro&immutable=1',
             "PRAGMA query_only=ON",
             "PRAGMA integrity_check",
+            'Path("/sys/class/net").iterdir()',
         ):
             self.assertIn(needle,_CHILD)
+        self.assertNotIn("socket.if_nameindex()",_CHILD.split("def main():")[0].replace(
+            "# Inside seccomp even libc if_nameindex() may call forbidden", ""
+        ))
 
     def test_process_host_commit_before_real_popen_and_sigkill(self):
         for needle in (

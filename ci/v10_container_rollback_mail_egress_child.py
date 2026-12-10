@@ -54,7 +54,10 @@ def _check_environ():
         or os.getenv("POSTMASTER_V10_DEV_KERNEL_FENCE")!="1"
         or os.getenv("POSTMASTER_V10_SYNTHETIC_CANDIDATE_ONLY")!="1"
         or Path("/data").exists() or Path("/var/run/docker.sock").exists()
-        or {n for _,n in socket.if_nameindex()}!={"lo"}
+        # Inside seccomp even libc if_nameindex() may call forbidden
+        # socket(AF_INET, SOCK_DGRAM). Inspect kernel sysfs instead, then
+        # independently prove EPERM for the actual socket() below.
+        or {entry.name for entry in Path("/sys/class/net").iterdir()}!={"lo"}
     ):
         _deny("not the exact original preproduction kernel-restricted child")
     for secret in (
