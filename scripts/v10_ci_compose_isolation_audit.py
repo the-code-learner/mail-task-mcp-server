@@ -82,7 +82,14 @@ def audit_original_v10_disposable_compose_config(
     ):
         _deny()
     svc=config["services"][_ALLOWED_SVC]
-    if type(svc) is not dict or set(svc)-_ALLOWED_SERVICE_KEYS:
+    if type(svc) is not dict:
+        _deny()
+    unknown=set(svc)-_ALLOWED_SERVICE_KEYS
+    if unknown:
+        if __import__("os").getenv("POSTMASTER_V10_COMPOSE_CI_DIAGNOSTIC")=="1":
+            # Safe fixed schema KEY names only, never environment values.
+            print("unexpected actual normalized Compose keys:",
+                  sorted(unknown),file=sys.stderr)
         _deny()
     if (
         svc.get("image")!=_ALLOWED_IMAGE
