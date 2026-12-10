@@ -155,7 +155,7 @@ def _extract_report(raw:bytes,approved_recipients:tuple[str,...])->tuple[tuple[s
             values=[]
             for field in ("Final-Recipient","Action","Status"):
                 got=block.get_all(field,[])
-                if len(got)!=1 or type(got[0]) is not str:
+                if len(got)!=1 or not isinstance(got[0],str):
                     _deny()
                 values.append(got[0].strip())
             recipient,action,status=values
