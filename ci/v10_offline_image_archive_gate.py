@@ -455,6 +455,9 @@ def audit_original_offline_image_archive(
         "archived_original_image_tag":expected_tag,
         "docker_save_single_image_verified":True,
         "modern_oci_layout_digests_verified":is_modern,
+        "actual_oci_image_manifest_sha256":(
+            located[0].rsplit("/",1)[1] if is_modern else None
+        ),
         "docker_layer_count":len(layers),
         "modern_oci_manifest_index_depth_verified":is_modern,
         "modern_oci_optional_in_toto_attestation_verified":is_modern and bool(verified_attestation_refs),

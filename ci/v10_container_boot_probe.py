@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,43 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-signed-oci-archive-pair"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "signed original OCI archive pair requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_signed_image_archive_binding."
+            "RealSignedImageArchivePairTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=14:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original host-signed OCI TAR pair denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==14
+                 and not run.skipped and not run.expectedFailures,
+                 "independent original OCI image-manifest/whole-TAR signature pairing incomplete")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-signed-oci-byte-pair.v1",
+            "original_git_commit":source,
+            "real_ephemeral_signed_oci_archive_pair_cases":run.testsRun,
+            "real_ephemeral_signed_oci_archive_pair_skips":len(run.skipped),
+            "signed_source_and_whole_archive_sha256_verified":True,
+            "signed_exact_runnable_oci_manifest_digest_verified":True,
+            "real_original_archive_verifier_used":True,
+            "independent_host_ed25519_verifier_used":True,
+            "no_real_publisher_private_key":True,
+            "no_operator_machine_or_v9_data":True,
+            "no_docker_or_network":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-signed-v10-distribution-feed"]:
         # Exact preinstalled cryptography wheel, synthetic ephemeral TEST
         # signing key only, no release feed access, network or live image.
