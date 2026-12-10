@@ -1,0 +1,108 @@
+# Original v10: one fail-closed HTTPS Core + kernel-parent Rust Runner supervisor
+
+**OSS PREPRODUCTION DRAFT ONLY. No real operator volumes, mailbox
+credentials, SMTP/IMAP/network egress, live Portainer or release promotion.**
+Stacked on #370 Core-parent Rust Runner lifecycle, #369 real original HTTPS
+Core host, #368 proven five-stage independent Compose migration/rollback,
+#367 signed OCI floor, #366 real SIGKILL and #365 original signed image archive.
+
+## Runtime advancement
+
+Prior drafts had two independently reusable but **separately started**
+components: source-verified eight-service JWT/MCP HTTPS Core and
+compiled Rust/Wasmtime Runner spawned by the genuine Core process.
+That left a genuine **availability/security gap**: the Core could remain
+ready and answer requests when its Runner died, until a trusted host
+synchronized both lifecycles.
+
+`src/postmaster/core_v10_runner_supervisor.py` now provides a single,
+one-use `OriginalV10CoreRunnerSupervisor`, constructed only by
+the trusted host from the original already-composed eight-service
+`Starlette` + `CoreV10LiveFileMcpReadiness` application, original
+source-built mode-0500 Rust executable and independently pinned
+SHA-256, private mode-0700 socket directory, ephemeral private TLS
+identity and reviewed already-signed WIT fixture identity.
+
+Startup is atomic for admission: spawn real Rust via the original
+`OriginalV10CoreRunnerProcessHost` **as the exact kernel child
+of the authenticating Core process**, verify Linux pidfd,
+owned 0600 UDS, original signed component WIT operation,
+then and **only then** open the genuine 127.0.0.1-only TLS
+Uvicorn/Starlette/FastMCP eight-service Core listener.
+
+An additional host-only ASGI wrapper inside
+`OriginalV10LoopbackHTTPSHost` is STRICTLY MORE restrictive than
+the existing first-party Core JWT/owner permission gate:
+for **every HTTP request**, before passing any JWT, browser,
+FileStore/MCP arguments to original Core, check actual Rust child
+poll state, **pidfd**, original socket owner/mode and supervisor
+liveness. If any check fails, immediately revoke
+`CoreV10LiveFileMcpReadiness` and return **503**. Even a request
+arriving before the asynchronous background monitor's next tick
+cannot reach the original FileStore, MCP SDK, signed WIT or mail
+surfaces while its Runner has died. Untrusted guests cannot enable
+the predicate or create a grant.
+
+The supervisor also monitors real Rust child, original Core HTTPS
+Uvicorn task and original Core readiness continuously. On a
+failure: close future admission synchronously, mark the previous
+incarnation irreversibly fenced, keep the already-revoked HTTP
+listener for a bounded **503 response-drain period** (450 ms)
+and then automatically stop Core HTTPS/FastMCP and terminate/reap
+the pinned Rust child. Manual shutdown follows the same order:
+first revoke Core readiness, then stop the HTTPS listener, then
+reap Runner. Neither failure nor shutdown can reopen the old
+socket, restart guest work or start SMTP/scheduler send workers.
+
+## Concrete CI evidence required
+
+**14 mandatory real OCI cases, zero skipped:**
+
+- Truly original source-backed eight-service Core and verified signed
+  RS256 JWT/MCP HTTP calls over TLS **while** the real original
+  compiled Rust Wasmtime Runner has executed a typed WIT operation.
+- Kill Rust with a real kernel `SIGKILL`, prove that a new **real
+  TLS request returns 503**, then verify automatic Core and Runner
+  shutdown, no original SMTP attempts or scheduler worker threads.
+- Real `SIGTERM` to Rust, unexpected Uvicorn exit, and original
+  scheduler SQLite tamper each revoke readiness and reap both
+  components automatically.
+- A separate Linux process with the same UID tries the Runner socket:
+  original `SO_PEERCRED` **exact Core PID** rejects it before JSON;
+  genuine TLS/JWT/browser remains available to the actual Core.
+- Deny double start, wrong binary SHA, forged signed WIT digest,
+  world-readable TLS key, an unrelated Starlette app, missing dev opt-in,
+  stale socket after `SIGKILL`, and loss of socket pathname despite
+  the original Rust process still being alive.
+
+**9 independent fast CI source/wiring audits** verify startup ordering,
+kernel pidfd liveness, synchronous 503 before original JWT/MCP,
+failure monitoring and ordered cleanup. The 14 mandatory real
+cases run inside the source-built, signed and reimported original
+OCI image with UID/GID65532, readonly root, `network=none`,
+no external host ports or mounts, no provider credentials and a
+private disposable `/tmp`. The original migrations/rollback,
+Compose, SMTP non-replay and previous 125 Rust WIT regression
+checks remain mandatory, not replaced by these tests.
+
+## Not a complete or deployed v10 yet
+
+The Rust `--ipc-smoke` launch is intentionally bounded to the
+compiled and verified original synthetic WIT fixture; this is
+**not** a production signed-plugin daemon, unlimited registry,
+installer, real continuous SMTP/IMAP worker, external provider
+broker, ingress with independent real Access/JWKS credentials,
+full v9→v10 adapter, host release signature distribution, or
+real migration controller. The live v9 remains untouched.
+
+Do NOT split the Runner into a separate Docker container using
+only matching UID. Original `SO_PEERCRED` requires the exact parent
+Core PID, so cross-container dispatch would need a separate
+cryptographically authenticated, replay-safe host identity
+protocol before that alternative is reviewed.
+
+Every acceptance receipt explicitly carries
+`full_v10_daemon_operational=false`,
+`production_ready=false`, `live_cutover_authorized=false`.
+No source branch here authorizes changing a live user's current
+Postmaster v9 service.
