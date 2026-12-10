@@ -180,7 +180,21 @@ def _input(
 def _source(
     backup:Path,stage:Path,digest:str,
     key:bytes,scheduler_rel:str,reliability_rel:str,
+    frozen_review_utc:str,
 )->tuple[list[tuple[str,...]],dict[str,int|str],str]:
+    # The 0700/HMAC-sealed original adoption clock is frozen at first
+    # commit. Re-verification DAYS after a due date must not reclassify
+    # rows or make an otherwise intact, non-runnable backup unreadable.
+    try:
+        frozen=datetime.fromisoformat(frozen_review_utc)
+        if (
+            frozen.tzinfo is None or frozen.utcoffset() is None
+            or frozen.utcoffset().total_seconds()!=0
+            or frozen.isoformat()!=frozen_review_utc
+        ):
+            _deny()
+    except Exception:
+        _deny()
     sched,rel,sr,rr=_input(backup,stage,digest,scheduler_rel,reliability_rel)
     # First-party original v9 journal gates are mandatory; mere file
     # hashes or a 'scheduled' status never imply a safe SMTP handoff.
@@ -241,7 +255,7 @@ def _source(
                 at=datetime.fromisoformat(due.replace("Z","+00:00"))
                 if at.tzinfo is None or at.utcoffset() is None:
                     _deny()
-                if at.astimezone(timezone.utc)<=datetime.now(timezone.utc):
+                if at.astimezone(timezone.utc)<=frozen:
                     disposition="past_due_owner_review_hold"
             # Every source-identity is keyed. A bare unsalted sha of a
             # recipient, job, composer key or payload would be vulnerable
@@ -264,13 +278,12 @@ def _source(
             counts["future_or_due_owner_review_hold"]+
             counts["past_due_owner_review_hold"]
             != proof.pending_scheduled_mail_jobs
-            or counts["past_due_owner_review_hold"]!=handoff["past_due_scheduled_mail_count"]
             or len(rows)!=handoff["pending_scheduled_mail_count"]+
                           handoff["historical_nonpending_mail_count"]
         ):
             _deny()
         source_fingerprint=_mac(
-            key,"original-sources",digest,
+            key,"original-sources",digest,frozen_review_utc,
             _sha(sched.read_bytes()),_sha(rel.read_bytes()),
             proof.replay_fence_evidence_sha256,
             *[str(v) for v in counts.values()],
@@ -341,9 +354,10 @@ def create_original_scheduled_mail_holds(
     """One-use signed original backup -> HMAC-sealed no-send ledger."""
     _host(host_integrity_key)
     try:
+        frozen_review_utc=datetime.now(timezone.utc).isoformat()
         rows,counts,source_hash=_source(
             backup,stage,expected_manifest_sha256,host_integrity_key,
-            scheduler_relative,reliability_relative,
+            scheduler_relative,reliability_relative,frozen_review_utc,
         )
         root,path=_path(stage)
         # One process wins the only 0700 directory claim. Never reopen
@@ -380,6 +394,7 @@ def create_original_scheduled_mail_holds(
                     externally_pinned_v9_manifest_sha TEXT NOT NULL,
                     original_source_hmac TEXT NOT NULL,
                     sealed_rows INTEGER NOT NULL,
+                    frozen_review_utc TEXT NOT NULL,
                     meta_hmac TEXT NOT NULL
                 )
             """)
@@ -387,11 +402,11 @@ def create_original_scheduled_mail_holds(
                 "INSERT INTO sealed_original_v9_mail VALUES(?,?,?,?,?,?,?)",rows,
             )
             meta_mac=_mac(host_integrity_key,"meta",expected_manifest_sha256,
-                          source_hash,len(rows))
+                          source_hash,len(rows),frozen_review_utc)
             db.execute(
-                "INSERT INTO sealed_original_v9_source VALUES(1,?,?,?,?,?)",
+                "INSERT INTO sealed_original_v9_source VALUES(1,?,?,?,?,?,?)",
                 (_VERSION,expected_manifest_sha256,source_hash,
-                 len(rows),meta_mac),
+                 len(rows),frozen_review_utc,meta_mac),
             )
             db.execute("COMMIT")
             # FULL WAL checkpoint after committed inserts. After close, no
@@ -418,14 +433,25 @@ def verify_original_scheduled_mail_holds(
     """Readback always reaudits ORIGINAL v9 DATA+CODE and SMTP sources."""
     _host(host_integrity_key)
     try:
-        rows,counts,source_hash=_source(
-            backup,stage,expected_manifest_sha256,host_integrity_key,
-            scheduler_relative,reliability_relative,
-        )
+        # Validate ORIGINAL backup+stage before reading an untrusted
+        # derived ledger's frozen timestamp. No external send is possible.
+        _input(backup,stage,expected_manifest_sha256,
+               scheduler_relative,reliability_relative)
         root,path=_path(stage)
         _owned_dir(root)
         if any(f.name not in {_DB} for f in root.iterdir()):
             _deny()
+        with closing(_db_open(path)) as db:
+            clock=db.execute(
+                "SELECT frozen_review_utc FROM sealed_original_v9_source"
+            ).fetchall()
+            if len(clock)!=1 or type(clock[0][0]) is not str:
+                _deny()
+            frozen_review_utc=clock[0][0]
+        rows,counts,source_hash=_source(
+            backup,stage,expected_manifest_sha256,host_integrity_key,
+            scheduler_relative,reliability_relative,frozen_review_utc,
+        )
         with closing(_db_open(path)) as db:
             if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
                 _deny()
@@ -446,13 +472,14 @@ def verify_original_scheduled_mail_holds(
                 _deny()
             meta=db.execute(
                 "SELECT schema_version,externally_pinned_v9_manifest_sha,"
-                "original_source_hmac,sealed_rows,meta_hmac "
-                "FROM sealed_original_v9_source"
+                "original_source_hmac,sealed_rows,frozen_review_utc,"
+                "meta_hmac FROM sealed_original_v9_source"
             ).fetchall()
             if meta!=[(
                 _VERSION,expected_manifest_sha256,source_hash,len(rows),
+                frozen_review_utc,
                 _mac(host_integrity_key,"meta",expected_manifest_sha256,
-                     source_hash,len(rows)),
+                     source_hash,len(rows),frozen_review_utc),
             )]:
                 _deny()
         return _receipt(counts)
