@@ -35,7 +35,7 @@ A real parent starts TWO separate child OS processes. The first is kernel-verifi
 ## CI contract (new PR)
 
 - 16 real SQLite + original nine-service v9 immutable scheduled mail + HMAC process-state cases, including real source changed after boot, SMTP journal changed after boot, previously accepted send, inherited unknown host key, corrupted SQL HMAC, source wrong V3/replay pin, double admission, manual child acknowledgement, unacknowledged crash, stale ticket, wrong permissions, unsafe kernel admission and no real v9 scheduler Popen.
-- 15 new static gates, previous 232 → 247 admission tests.
+- 16 new static gates, previous 232 → 248 admission tests.
 - A separately started OCI with UID65532, read-only rootfs, no host mounts, network=none, cap-drop ALL, no-new-privileges and no secrets invokes --ci-original-rollback-kernel-no-mail. It runs the 16 tests and the TWO genuine C-kernel-fenced OS subprocesses, one actual SIGKILL, and checks a single bounded non-sensitive JSON receipt on the GitHub host.
 - All existing #347 16 signed owner safe preview, #346 19 real signed WSGI+ASGI owner mail approval/revocation, #345 20 real RS256 consent, #344 24 actual unchanged v9 ScheduledEmailService guarded send, #343 38 real persistent rollback quarantine, five cross-container original SMTP WAL SIGKILL+no-replay processes, four HTTPS watchdog Core PIDs, 125 real signed Rust Wasmtime/WIT, MCP SDK JWT, signed TLS→MCP→Rust and full original v9 synthetic migration and rollback checks are retained.
 

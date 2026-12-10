@@ -99,7 +99,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 247 source + 16 real rollback process SQLite + 2 kernel OS children SIGKILL + original owner/mail suites
+    name: 248 source + 16 real rollback process SQLite + 2 kernel OS children SIGKILL + original owner/mail suites
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

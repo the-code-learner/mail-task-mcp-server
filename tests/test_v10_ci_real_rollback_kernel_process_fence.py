@@ -16,6 +16,7 @@ _PARENT=(_ROOT/"ci/v10_container_rollback_mail_egress_parent.py").read_text()
 _T=(_ROOT/"tests/test_v10_core_legacy_rollback_process_gate.py").read_text()
 _CI=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
 _BOOT=(_ROOT/"ci/v10_container_boot_probe.py").read_text()
+_DOCKER=(_ROOT/"ci/v10-python-runtime-candidate.Dockerfile").read_text()
 
 
 class OriginalRollbackKernelLaunchAdmission(unittest.TestCase):
@@ -170,6 +171,20 @@ class OriginalRollbackKernelLaunchAdmission(unittest.TestCase):
             self.assertIn(needle,_CI)
         self.assertIn("run.testsRun==16",_BOOT)
         self.assertIn("actual_readonly_original_rollback_os_processes",_BOOT)
+
+    def test_both_exact_original_host_and_kernel_child_are_copied_into_actual_oci(self):
+        for needle in (
+            "ci/v10_container_rollback_mail_egress_parent.py",
+            "ci/v10_container_rollback_mail_egress_child.py",
+            "/opt/postmaster/ci/v10_container_rollback_mail_egress_parent.py",
+            "/opt/postmaster/ci/v10_container_rollback_mail_egress_child.py",
+        ):
+            self.assertIn(needle,_DOCKER)
+        for needle in (
+            'install -m 0644 ci/v10_container_rollback_mail_egress_parent.py',
+            'install -m 0644 ci/v10_container_rollback_mail_egress_child.py',
+        ):
+            self.assertIn(needle,_CI)
 
     def test_no_network_ever_opened_or_real_mail_sent_by_parent(self):
         for forbidden in (
