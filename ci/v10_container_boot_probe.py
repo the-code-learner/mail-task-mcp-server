@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,63 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-owner-mail-browser"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original signed Core mail browser requires nonroot")
+        loader=unittest.TestLoader()
+        suite=unittest.TestSuite()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_actual_original_smtp_owner_browser."
+            "ActualSignedCoreMailOwnerBrowserTests"
+        ))
+        for name in (
+            "test_v10_signed_wit_access_gateway."
+            "VerifiedCoreAccessWitGatewayTests."
+            "test_signed_access_router_shows_both_real_pages_from_one_auth_session",
+            "test_v10_signed_wit_access_gateway."
+            "VerifiedCoreAccessWitGatewayTests."
+            "test_wrong_JWT_signature_scope_expiry_algorithm_and_missing_header_denied",
+            "test_v10_core_asgi_assembly."
+            "CoreASGIBridgeTests."
+            "test_real_asgi_invalid_jwt_origin_host_and_http_cannot_write",
+            "test_v10_core_asgi_assembly."
+            "CoreASGIBridgeTests."
+            "test_no_asgi_mount_without_exact_signed_core_pairing",
+        ):
+            suite.addTests(loader.loadTestsFromName(name))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=19:
+            # Print ONLY Python test method identifiers, never traceback or
+            # original owner / recipient / signed JWT / host HMAC.
+            failed=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in run.failures+run.errors
+            })
+            print("original signed Core mail HTTP methods denied: "
+                  +",".join(failed[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==19
+                 and not run.skipped and not run.expectedFailures,
+                 "original signed ASGI/WSGI owner mail approval runtime denied")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-signed-core-scheduled-mail-webui.v1",
+            "original_signed_owner_mail_browser_test_cases":run.testsRun,
+            "original_signed_owner_mail_browser_skips":len(run.skipped),
+            "real_signed_rs256_asgi_and_wsgi_owner_browser":True,
+            "original_nine_service_source_pinned":True,
+            "browser_same_session_hmac_csrf_and_job_claim":True,
+            "real_original_v9_scheduled_mail_workflow_guarded":True,
+            "browser_real_owner_revoke_denies_transport":True,
+            "browser_nonowner_jwt_csrf_and_origin_refused":True,
+            "real_mail_smtp_imap_network_calls":0,
+            "user_v9_volume_mounted":False,
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-authenticated-original-smtp-owner"]:
         from io import StringIO
         _require(os.geteuid()==65532,
