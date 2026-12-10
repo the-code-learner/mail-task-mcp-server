@@ -610,7 +610,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original v9 migration SIGKILL data/code/fresh/restore and two-process one-winner staging race in reimported OCI (5 zero-skip)
+      - name: REAL original v9 migration SIGKILL data/code/fresh/restore and two-process one-winner staging race in reimported OCI (8 zero-skip)
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -646,7 +646,7 @@ jobs:
           assert len(rows)==1
           row=json.loads(rows[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-migration-sigkill.v1"
-          assert row["real_linux_kill_and_race_cases"]==5
+          assert row["real_linux_kill_and_race_cases"]==8
           assert row["skips"]==0
           assert row["real_linux_sigkill_process_crash_exercised"] is True
           assert row["real_two_process_staging_race_exercised"] is True
