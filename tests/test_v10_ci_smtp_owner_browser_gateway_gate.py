@@ -44,7 +44,7 @@ class OriginalSignedMailOwnerBrowserAdmission(unittest.TestCase):
 
     def test_guest_form_never_contains_job_id_recipient_sender_subject_or_token(self):
         for needle in (
-            'self._seal("original-scheduled-job"',
+            '"original-scheduled-job",ctx',
             '"csrf","claim","event","confirm"',
             "Original approved message fingerprint:",
             "html lang",
@@ -183,6 +183,18 @@ class OriginalSignedMailOwnerBrowserAdmission(unittest.TestCase):
             self.assertIn(needle,_CI)
         self.assertIn("run.testsRun==19",_BOOT)
         self.assertIn("not run.skipped",_BOOT)
+
+    def test_get_only_displays_source_consents_and_never_arms_smtp(self):
+        for needle in (
+            'if method=="GET" and path==_MAIL:',
+            "self._authority.status_for_grant(grant=g)",
+            'if action is not None:',
+            '"/approve" if state=="not-approved"',
+            '"/revoke" if state=="approved"',
+            "if method==\"GET\" and path==_MAIL:",
+        ):
+            self.assertIn(needle,_W)
+        self.assertNotIn(".arm_from_active_original_owner_consent(",_W)
 
     def test_cutover_stays_false_and_original_user_machine_never_mounted(self):
         for needle in (
