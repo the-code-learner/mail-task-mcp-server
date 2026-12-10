@@ -391,6 +391,7 @@ jobs:
           assert row["original_git_commit_sha"]==sys.argv[2]
           assert row["archive_sha256_verified"] is True
           assert row["docker_save_single_image_verified"] is True
+          assert row["modern_oci_layout_digests_verified"] is True
           assert row["nonroot_entrypoint_verified"] is True
           assert row["no_exposed_ports_or_volumes"] is True
           assert row["no_smtp_cloud_deployment_secrets"] is True
