@@ -128,7 +128,7 @@ def main():
                     # Only the constant marker and numeric changed slot
                     # indices are exposed; never an original hash/path/mail.
                     slot=__import__("re").search(
-                        r"original v9 source mutated: only evidence SLOT numbers (\\[[0-9, ]*\\])",
+                        r"original v9 source mutated: only evidence SLOT numbers (\[[0-9, ]*\])",
                         line,
                     )
                     if slot:
