@@ -9,6 +9,7 @@ from dataclasses import replace
 import os
 from pathlib import Path
 import secrets
+import signal
 import sqlite3
 import time
 import unittest
@@ -355,6 +356,91 @@ class RealOriginalSMTPProviderSecretVaultTests(unittest.TestCase):
                       self.o.grant.original_sender_address):
             self.assertNotIn(value,repr(audit))
         self.assertFalse(audit.production_ready)
+
+    def test_actual_sigkill_after_durable_spent_before_decrypt_never_replay(self):
+        # ACTUAL Linux OS process is killed at the earliest possible point
+        # in AESGCM.decrypt, which is only reached AFTER the host commits
+        # v10_original_smtp_secret_leases spent/revision2 with SQLite FULL.
+        # This deterministically tests crash ordering, not a mock receipt.
+        self.arm()
+        self.seal()
+        pid=os.fork()
+        if pid==0:
+            try:
+                local=self.make()
+                class SIGKILLInsteadOfDecrypt:
+                    def decrypt(self,nonce,ciphertext,associated_data):
+                        os.kill(os.getpid(),signal.SIGKILL)
+                        os._exit(79)
+                local._aes=lambda salt,op:SIGKILLInsteadOfDecrypt()
+                local.consume_once_after_durable_commit(
+                    grant=self.o.grant,ticket=self.ticket,provider=self.profile,
+                )
+            finally:
+                os._exit(79)
+        waited,status=os.waitpid(pid,0)
+        self.assertEqual(waited,pid)
+        self.assertTrue(os.WIFSIGNALED(status))
+        self.assertEqual(os.WTERMSIG(status),signal.SIGKILL)
+        self.assertEqual(self.raw()["status"],"spent")
+        self.assertEqual(self.raw()["revision"],2)
+        self.assertEqual(self.o.source.receipt().state,"in_doubt")
+        self.assertEqual(self.broker.audit_dispatch(
+            grant=self.o.grant,ticket=self.ticket,
+        ).phase,"in_doubt")
+        with self.assertRaises(V10ProviderSecretLeaseDenied):
+            self.make().consume_once_after_durable_commit(
+                grant=self.o.grant,ticket=self.ticket,provider=self.profile,
+            )
+
+    def test_two_real_forked_hosts_compete_exactly_one_secret_consumer(self):
+        # Two actual sibling Linux OS processes race the SAME authentic
+        # source+ticket. BEGIN IMMEDIATE and sealed->spent CAS must produce
+        # exactly one successful credential recipient (never two).
+        self.arm()
+        self.seal()
+        gate_read,gate_write=os.pipe()
+        children=[]
+        try:
+            for _ in range(2):
+                pid=os.fork()
+                if pid==0:
+                    try:
+                        os.close(gate_write)
+                        if os.read(gate_read,1)!=b"x":
+                            os._exit(77)
+                        local=self.make()
+                        secret=local.consume_once_after_durable_commit(
+                            grant=self.o.grant,ticket=self.ticket,provider=self.profile,
+                        )
+                        os._exit(
+                            0 if secret.password==self.password else 78
+                        )
+                    except V10ProviderSecretLeaseDenied:
+                        os._exit(71)
+                    except Exception:
+                        os._exit(79)
+                children.append(pid)
+            os.close(gate_read)
+            gate_read=-1
+            os.write(gate_write,b"xx")
+            os.close(gate_write)
+            gate_write=-1
+            observed=[]
+            for pid in children:
+                _,status=os.waitpid(pid,0)
+                self.assertTrue(os.WIFEXITED(status))
+                observed.append(os.WEXITSTATUS(status))
+            self.assertEqual(sorted(observed),[0,71])
+            self.assertEqual(self.raw()["status"],"spent")
+            self.assertEqual(self.o.source.receipt().state,"in_doubt")
+            with self.assertRaises(V10ProviderSecretLeaseDenied):
+                self.consume()
+        finally:
+            if gate_read!=-1:
+                os.close(gate_read)
+            if gate_write!=-1:
+                os.close(gate_write)
 
     def test_no_dns_no_live_transport_or_external_secret_source(self):
         with (
