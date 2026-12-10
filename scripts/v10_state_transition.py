@@ -174,7 +174,16 @@ def _stage_marker(mode: str, *, backup_sha256: str | None) -> dict[str, Any]:
 def prepare_fresh(destination: Path, *, protected: tuple[Path, ...] = ()) -> dict:
     """Brand new installation: no migration, no version-9 data required."""
     dest = _safe_destination(destination, protected)
-    dest.mkdir(mode=0o700)
+    try:
+        # Atomic POSIX O_EXCL-style mkdir is the final cross-process fence:
+        # another process may create the destination after the preflight.
+        # Such a collision must be an expected denied stage, never an
+        # unhandled FileExistsError or a reused/overwritten path.
+        dest.mkdir(mode=0o700)
+    except FileExistsError as exc:
+        raise V10StageDenied(
+            "fresh destination already claimed by another staging process"
+        ) from exc
     try:
         data = dest / "data"
         data.mkdir(mode=0o700)
@@ -285,7 +294,14 @@ def stage_verified_upgrade(
     if (source_data / MARKER).exists() or (source_data / ARCHIVE).exists():
         raise V10StageDenied("reserved v10 migration namespace occupied by old data")
     prefs = _legacy_preferences(source_code)
-    dest.mkdir(mode=0o700)
+    try:
+        # The existence preflight is advisory under two real writers:
+        # only this atomic new directory creation claims the destination.
+        dest.mkdir(mode=0o700)
+    except FileExistsError as exc:
+        raise V10StageDenied(
+            "upgrade destination already claimed by another staging process"
+        ) from exc
     try:
         data = dest / "data"
         shutil.copytree(source_data, data, symlinks=True, copy_function=shutil.copy2)
