@@ -22,7 +22,7 @@ _ALLOWED_SVC="original-offline-core"
 _ALLOWED_SERVICE_KEYS=frozenset({
     "image","pull_policy","init","user","working_dir","read_only",
     "network_mode","cap_drop","security_opt","tmpfs","pids_limit",
-    "mem_limit","cpus","restart","environment","command",
+    "mem_limit","cpus","restart","environment","command","entrypoint",
 })
 _ALLOWED_TMPFS="/tmp:rw,nosuid,nodev,size=805306368,mode=1777"
 _MAX_BYTES=16*1024
@@ -124,6 +124,12 @@ def audit_original_v10_disposable_compose_config(
         "extends","deploy","healthcheck","labels","profiles",
     ):
         if forbidden in svc:
+            # Docker Compose v5.x may materialize inherited Dockerfile
+            # entrypoint as JSON null. Null means DO NOT override the
+            # independently verified original guarded OCI ENTRYPOINT.
+            # Empty [] or any custom command must always be refused.
+            if forbidden=="entrypoint" and svc["entrypoint"] is None:
+                continue
             _deny()
     return {
         "kind":"postmaster.v10.preproduction.ci-only-isolated-first-boot-compose.v1",
