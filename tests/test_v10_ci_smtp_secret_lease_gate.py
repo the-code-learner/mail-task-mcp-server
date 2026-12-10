@@ -40,7 +40,7 @@ class OriginalSignedSMTPSecretLeaseSourceGate(unittest.TestCase):
         self.assertLess(first,commit)
         self.assertLess(commit,decrypt)
         self.assertIn("BEGIN IMMEDIATE",_VAULT)
-        self.assertIn('WHERE op_hash=? AND status=\\'sealed\\' AND revision=1',_VAULT)
+        self.assertIn("WHERE op_hash=? AND status='sealed' AND revision=1",_VAULT)
 
     def test_real_original_owner_verified_and_exact_broker_claim_required(self):
         for needle in (
