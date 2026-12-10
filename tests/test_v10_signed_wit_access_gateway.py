@@ -126,7 +126,8 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
     def new_gateway(self,*,enabled=True,admin_key=b"C"*32,
                     owner_key=b"O"*32,settings=None,settings_key=b"S"*32,
                     file_store_status=None,
-                    file_upload=None,file_upload_key=b"U"*32):
+                    file_upload=None,file_upload_key=b"U"*32,
+                    **trusted_host_mail_options):
         return CoreSignedWitAccessGateway(
             bridge=self.bridge,admin_flow=self.admin_flow,
             reviewed_policy=self.fixture.base.policy,
@@ -153,6 +154,7 @@ class VerifiedCoreAccessWitGatewayTests(unittest.TestCase):
                 file_upload_key if file_upload is not None else None
             ),
             explicit_development_opt_in=enabled,
+            **trusted_host_mail_options,
         )
 
     def request(self,path=OWNER_PATH,method="GET",*,fields=None,token=None,

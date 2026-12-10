@@ -39,12 +39,22 @@ from .system_settings_v10 import SystemSettingsV10
 from .file_store import FileStore
 from .webgui_file_stream_v10 import CoreFileStoreUploadWSGI
 from .webgui_system_settings_v10 import CoreSystemSettingsWSGI
+from .core_v10_scheduled_mail_consent_web import (
+    CoreOriginalScheduledMailOwnerWSGI,
+)
+from .core_v10_authenticated_mail_consent import (
+    AuthenticatedOriginalMailOwnerConsentV10,
+)
+from .core_v10_scheduled_smtp_guard import (
+    OriginalScheduledSMTPSourceGrantV10,
+)
 from .plugin_wit_permission_review_v10 import (
     CoreSignedWitPermissionReviewer,SignedWitPermissionReview,
 )
 
 _ADMIN="/admin/v10/wit"
 _OWNER="/owner/v10/wit"
+_OWNER_MAIL="/owner/v10/mail"
 _SETTINGS="/admin/v10/settings"
 _FILES="/admin/v10/files"
 _FILES_UPLOAD="/admin/v10/files/upload"
@@ -61,6 +71,7 @@ class CoreSignedWitAccessGatewayDenied(SurfaceDenied):
 class CoreSignedWitGatewayPaths:
     admin_path:str=_ADMIN
     resource_owner_path:str=_OWNER
+    original_scheduled_mail_owner_path:str=_OWNER_MAIL
     system_settings_path:str=_SETTINGS
     file_store_path:str=_FILES
     file_store_upload_path:str=_FILES_UPLOAD
@@ -109,6 +120,11 @@ class CoreSignedWitAccessGateway:
         file_store_status:Callable[[],dict]|None=None,
         file_store_upload:FileStore|None=None,
         file_upload_csrf_host_key:bytes|None=None,
+        scheduled_mail_owner_consent:AuthenticatedOriginalMailOwnerConsentV10|None=None,
+        scheduled_mail_grants:Callable[
+            [CoreRequestIdentity],tuple[OriginalScheduledSMTPSourceGrantV10,...],
+        ]|None=None,
+        scheduled_mail_csrf_host_key:bytes|None=None,
     )->None:
         if owner_assignment_flow is not None:
             from .plugin_signed_wit_owner_assignment_v10 import (
@@ -202,6 +218,35 @@ class CoreSignedWitAccessGateway:
             ))
         ):
             raise TypeError("independent v10 System Settings store and CSRF host key required")
+        if (
+            (scheduled_mail_owner_consent is None)!=(
+                scheduled_mail_grants is None
+            )
+            or (scheduled_mail_owner_consent is None)!=(
+                scheduled_mail_csrf_host_key is None
+            )
+            or (scheduled_mail_owner_consent is not None and (
+                not isinstance(
+                    scheduled_mail_owner_consent,AuthenticatedOriginalMailOwnerConsentV10
+                )
+                or scheduled_mail_owner_consent._bridge is not bridge
+                or not callable(scheduled_mail_grants)
+                or type(scheduled_mail_csrf_host_key) is not bytes
+                or len(scheduled_mail_csrf_host_key)!=32
+                or any(
+                    hmac.compare_digest(scheduled_mail_csrf_host_key,key)
+                    for key in (
+                        admin_csrf_host_key,owner_csrf_host_key,
+                        settings_csrf_host_key,file_upload_csrf_host_key,
+                        scheduled_mail_owner_consent._key,
+                    ) if key is not None
+                )
+            ))
+        ):
+            raise TypeError(
+                "Core scheduled-mail owner requires shared original signed Access "
+                "bridge and independent original-owner browser CSRF key"
+            )
         self._bridge=bridge
         self._authority=bridge._authority
         self._origin=allowed_origin
@@ -234,6 +279,16 @@ class CoreSignedWitAccessGateway:
                 file_store_status=file_store_status,
                 show_file_upload=file_store_upload is not None,
             ) if system_settings is not None else None
+        )
+        self._mail=(
+            CoreOriginalScheduledMailOwnerWSGI(
+                authority=scheduled_mail_owner_consent,
+                trusted_identity=self._identity,
+                trusted_source_grants=scheduled_mail_grants,
+                allowed_origin=allowed_origin,
+                csrf_host_key=scheduled_mail_csrf_host_key,
+                explicit_development_opt_in=True,
+            ) if scheduled_mail_owner_consent is not None else None
         )
         self._files=(
             CoreFileStoreUploadWSGI(
@@ -329,6 +384,8 @@ class CoreSignedWitAccessGateway:
             return "admin"
         if path==_OWNER or path.startswith(_OWNER+"/"):
             return "owner"
+        if path in (_OWNER_MAIL,_OWNER_MAIL+"/approve",_OWNER_MAIL+"/revoke"):
+            return "mail"
         if path==_SETTINGS:
             return "settings"
         if path in (_FILES, _FILES_UPLOAD):
@@ -365,7 +422,8 @@ class CoreSignedWitAccessGateway:
                 start_response,"404 Not Found","Page not found",
             )
         if (route=="settings" and self._settings is None
-            or route in ("files","files_download") and self._files is None):
+            or route in ("files","files_download") and self._files is None
+            or route=="mail" and self._mail is None):
             return self._simple(
                 start_response,"404 Not Found","Page not found",
             )
@@ -383,6 +441,7 @@ class CoreSignedWitAccessGateway:
         application=(
             self._admin if route=="admin" else
             self._owner if route=="owner" else
+            self._mail if route=="mail" else
             self._settings if route=="settings" else self._files
         )
         captured=[]

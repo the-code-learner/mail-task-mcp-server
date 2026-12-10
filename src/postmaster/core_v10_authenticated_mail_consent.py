@@ -541,6 +541,56 @@ class AuthenticatedOriginalMailOwnerConsentV10:
                 "authenticated original owner SMTP handoff failed closed"
             ) from exc
 
+    def status_for_grant(
+        self,*,grant:OriginalScheduledSMTPSourceGrantV10,
+    )->str:
+        """Read a single original owner grant, never create or modify one.
+
+        May be called only after an independently authenticated Core browser
+        resolves the exact original source-pinned owner inventory.
+        """
+        grant_hash=self._digest_grant(grant)
+        try:
+            self.journal.audit_all(
+                expected_source_manifest_sha256=grant.original_manifest_sha256,
+            )
+            with self.journal._connect() as db:
+                salt,op,composer=self._operation(db,grant)
+                self._inspect_handoff(
+                    db,grant,op,composer,require_held=False,
+                )
+                mode=db.execute(
+                    "SELECT mandatory_hmac FROM v10_mail_owner_mode WHERE id=1"
+                ).fetchone()
+                if mode is None or not hmac.compare_digest(
+                    mode["mandatory_hmac"],self._mode_mac(salt),
+                ):
+                    _deny("original mail consent mode lost host authentication")
+                row=db.execute(
+                    "SELECT * FROM v10_mail_owner_consents WHERE op_hash=?",
+                    (op,),
+                ).fetchone()
+                if row is None:
+                    return "not-approved"
+                owner_hash=self._seal(
+                    "opaque-original-owner",salt,grant.original_owner_id,
+                )
+                self._check(
+                    row,operation=op,grant_hash=grant_hash,
+                    owner_hash=owner_hash,
+                )
+                if row["status"]=="revoked":
+                    return "revoked"
+                op_state=db.execute(
+                    "SELECT state FROM smtp_handoffs WHERE op_hash=?",
+                    (op,),
+                ).fetchone()["state"]
+                return "approved" if op_state=="held" else "already-claimed"
+        except (sqlite3.Error,V10SMTPHandoffDenied) as exc:
+            raise V10OwnerMailConsentDenied(
+                "original owner schedule consent state not authenticated"
+            ) from exc
+
     def audit_all(self,*,expected_source_manifest_sha256:str)->dict[str,Any]:
         """Check the HOST-KEYED per-job grants; no recipient or owner PII."""
         if not _sha(expected_source_manifest_sha256):
