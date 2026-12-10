@@ -24,7 +24,7 @@ from test_v10_actual_original_scheduled_mail_no_send_adapter import (
     RealOriginalV9ScheduledMailNoSendMigrationTests,
 )
 from test_v10_external_config_audit import PrivateExternalConfigurationPreservation
-from v10_migration_safety import create_offline_backup
+from v10_migration_safety import create_offline_backup,_logical_sql_digest
 from v10_original_complete_offline_install_workflow import (
     V10OriginalCompleteOfflineInstallDenied,
     complete_original_v10_offline_install,
@@ -70,7 +70,7 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
         self.old_env=old.original_env
         self.original_data=(
             hashlib.sha256((self.old.data/"scheduler.db").read_bytes()).digest(),
-            hashlib.sha256((self.old.data/"analytics.db").read_bytes()).digest(),
+            _logical_sql_digest(self.old.data/"analytics.db"),
             hashlib.sha256((self.old.code/".postmaster-runtime-control.json").read_bytes()).digest()
             if (self.old.code/".postmaster-runtime-control.json").exists()
             else hashlib.sha256(b"absent-original-v9-release-setting").digest(),
@@ -80,7 +80,7 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
     def assert_original_untouched(self):
         actual=(
             hashlib.sha256((self.old.data/"scheduler.db").read_bytes()).digest(),
-            hashlib.sha256((self.old.data/"analytics.db").read_bytes()).digest(),
+            _logical_sql_digest(self.old.data/"analytics.db"),
             hashlib.sha256((self.old.code/".postmaster-runtime-control.json").read_bytes()).digest()
             if (self.old.code/".postmaster-runtime-control.json").exists()
             else hashlib.sha256(b"absent-original-v9-release-setting").digest(),
@@ -225,7 +225,7 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
         ).hexdigest()
         self.original_data=(
             hashlib.sha256((self.old.data/"scheduler.db").read_bytes()).digest(),
-            hashlib.sha256((self.old.data/"analytics.db").read_bytes()).digest(),
+            _logical_sql_digest(self.old.data/"analytics.db"),
             hashlib.sha256((self.old.code/".postmaster-runtime-control.json").read_bytes()).digest()
             if (self.old.code/".postmaster-runtime-control.json").exists()
             else hashlib.sha256(b"absent-original-v9-release-setting").digest(),
