@@ -118,7 +118,7 @@ def main():
         run=unittest.TextTestRunner(
             stream=sink,verbosity=0,failfast=False,
         ).run(suite)
-        if not run.wasSuccessful() or run.testsRun!=10:
+        if not run.wasSuccessful() or run.testsRun!=11:
             failed=sorted({t.id().rsplit(".",1)[-1]
                            for t,_ in run.failures+run.errors})
             print("original transactional private config test denied: "+
@@ -134,9 +134,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==10
+        _require(run.wasSuccessful() and run.testsRun==11
                  and not run.skipped and not run.expectedFailures,
-                 "10 original v9/v10 private configuration and cryptographic preflight cases unproven")
+                 "11 original v9/v10 private configuration and cryptographic preflight cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-offline-config-audit.v1",
             "original_git_commit":source,
