@@ -41,6 +41,10 @@ on:
       - 'tests/test_v10_core_smtp_rollback_mail_fence.py'
       - 'tests/test_v10_ci_smtp_rollback_quarantine_gate.py'
       - 'docs/v10-original-v9-rollback-mail-quarantine.md'
+      - 'src/postmaster/core_v10_scheduled_smtp_guard.py'
+      - 'tests/test_v10_actual_original_scheduled_mail_journal_dispatch.py'
+      - 'tests/test_v10_ci_scheduled_smtp_runtime_gate.py'
+      - 'docs/v10-original-scheduled-smtp-worker-durable-client-fence.md'
       - 'docs/v10-first-oci-real-tls-mcp-signed-wasmtime-guest.md'
       - 'tests/test_v10_ci_real_mcp_wasmtime_full_chain_gate.py'
       - 'tests/test_v10_core_reviewed_wit_dispatch.py'
@@ -77,7 +81,7 @@ concurrency:
 
 jobs:
   original-base-release-refusal:
-    name: 173 source gates plus 38 original SMTP WAL and v9 rollback quarantine tests
+    name: 186 source admission + 38 durable rollback + 24 actual guarded original SMTP worker tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -90,7 +94,7 @@ jobs:
           python-version: '3.12'
       - name: Validate canonical reviewed Python 3.12.16 source manifest digest
         run: |
-          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py ci/v10_container_supervised_https_child.py ci/v10_container_supervised_https_watchdog.py ci/v10_container_durable_smtp_handoff_probe.py src/postmaster/core_v10_smtp_handoff_journal.py tests/test_v10_core_durable_smtp_handoff_journal.py tests/test_v10_durable_smtp_original_nine_source.py tests/test_v10_ci_durable_smtp_handoff_gate.py tests/test_v10_core_smtp_rollback_mail_fence.py tests/test_v10_ci_smtp_rollback_quarantine_gate.py src/postmaster/core_v10_smtp_rollback_mail_fence.py tests/test_v10_ci_supervised_real_https_restart_gate.py tests/test_v10_ci_smtp_replay_cross_ledger_gate.py tests/test_v10_original_smtp_replay_fence.py tests/test_v10_manifest_pinned_nine_service_preflight.py scripts/v10_original_smtp_replay_fence.py scripts/v10_strict_nine_service_preflight.py scripts/v10_install_preflight.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          python -m py_compile scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py ci/v10_container_supervised_https_child.py ci/v10_container_supervised_https_watchdog.py ci/v10_container_durable_smtp_handoff_probe.py src/postmaster/core_v10_smtp_handoff_journal.py tests/test_v10_core_durable_smtp_handoff_journal.py tests/test_v10_durable_smtp_original_nine_source.py tests/test_v10_ci_durable_smtp_handoff_gate.py tests/test_v10_core_smtp_rollback_mail_fence.py tests/test_v10_ci_smtp_rollback_quarantine_gate.py src/postmaster/core_v10_smtp_rollback_mail_fence.py src/postmaster/core_v10_scheduled_smtp_guard.py tests/test_v10_actual_original_scheduled_mail_journal_dispatch.py tests/test_v10_ci_scheduled_smtp_runtime_gate.py tests/test_v10_ci_supervised_real_https_restart_gate.py tests/test_v10_ci_smtp_replay_cross_ledger_gate.py tests/test_v10_original_smtp_replay_fence.py tests/test_v10_manifest_pinned_nine_service_preflight.py scripts/v10_original_smtp_replay_fence.py scripts/v10_strict_nine_service_preflight.py scripts/v10_install_preflight.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
           python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
           python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
@@ -105,10 +109,11 @@ jobs:
           python -m unittest discover -s tests -p test_v10_ci_smtp_replay_cross_ledger_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_durable_smtp_handoff_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_smtp_rollback_quarantine_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_scheduled_smtp_runtime_gate.py -v
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: SMTP WAL38 + 5 OCI SIGKILL and v9 rollback mail quarantine + watchdog4 + rollback70 + WIT125
+    name: Original SMTP worker24 + WAL38 + 5 OCI rollback + HTTPS watchdog4 + rollback70 + Rust125
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -459,6 +464,57 @@ jobs:
           assert v["original_v9_rollback_mail_autonomous_replay_denied"] is True
           assert v["real_smtp_imap_transport_calls"]==0
           assert v["old_user_volume_mounted"] is False
+          assert v["production_ready"] is False
+          assert v["live_cutover_authorized"] is False
+          PY
+
+      - name: ACTUALLY EXECUTE original v9 ScheduledEmailService.process_once through v10 pretransport SQLite WAL and fake SMTP, with real unchanged legacy regression, 24 zero-skip cases
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-scheduled-mail-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-scheduled-smtp-worker)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host bind in original scheduled SMTP worker' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse live v9 mail folder in original scheduled SMTP worker' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-guarded-smtp-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original sender must emit exactly one no-address JSON receipt"
+          v=json.loads(lines[0])
+          assert v["kind"]=="postmaster.v10.preproduction.ci-only-original-scheduled-smtp-transport-fence.v1"
+          assert v["original_real_scheduler_and_smtp_adapter_test_cases"]==24
+          assert v["original_real_scheduler_and_smtp_adapter_skips"]==0
+          assert v["actual_v9_scheduled_email_service_process_once_exercised"] is True
+          assert v["real_v10_full_wal_handoff_before_fake_smtp_verified"] is True
+          assert v["original_pinned_nine_service_source_verified"] is True
+          assert v["actual_legacy_v9_scheduling_regression_preserved"] is True
+          assert v["real_mail_smtp_imap_network_calls"]==0
+          assert v["user_v9_volume_mounted"] is False
+          assert v["nonroot"] is True
+          assert v["real_rust_wasmtime_self_test"] is True
           assert v["production_ready"] is False
           assert v["live_cutover_authorized"] is False
           PY

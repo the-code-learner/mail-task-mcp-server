@@ -358,6 +358,57 @@ class DurableSMTPHandoffJournalV10:
         except sqlite3.Error as exc:
             raise V10SMTPHandoffDenied("durable SMTP prepare transaction denied") from exc
 
+    def assert_prepared_original(
+        self,*,original_job_id:str,composer_idempotency_key:str,
+        source_manifest_sha256:str,scheduled_replay_evidence_sha256:str,
+        approved_payload_sha256:str,generation_sha256:str,
+    )->SMTPHandoffReceiptV10:
+        """Read-only exact grant/source binding, NEVER create an unprepared job.
+
+        The original v9 scheduler's claim is already persisted in a
+        DIFFERENT SQLite database when this is called. No fabricated job,
+        newly opened provider or new journal entry is permitted.
+        """
+        if (
+            not _identity(original_job_id)
+            or not _identity(composer_idempotency_key)
+            or not all(_sha(x) for x in (
+                source_manifest_sha256,scheduled_replay_evidence_sha256,
+                approved_payload_sha256,generation_sha256,
+            ))
+        ):
+            _deny("durable original send authorization provenance invalid")
+        try:
+            with self._connect() as db:
+                salt=db.execute(
+                    "SELECT salt FROM journal_meta WHERE id=1"
+                ).fetchone()["salt"]
+                op=self._hash(salt,"original-v9-scheduled-job",original_job_id)
+                composer=self._hash(
+                    salt,"composer-idempotency",composer_idempotency_key
+                )
+                row=db.execute(
+                    "SELECT * FROM smtp_handoffs WHERE op_hash=?",(op,)
+                ).fetchone()
+                if (
+                    row is None
+                    or row["state"]!="held"
+                    or not all(hmac.compare_digest(row[name],value)
+                        for name,value in (
+                            ("composer_hash",composer),
+                            ("source_manifest",source_manifest_sha256),
+                            ("original_replay_sha",scheduled_replay_evidence_sha256),
+                            ("approved_payload_sha",approved_payload_sha256),
+                            ("active_generation",generation_sha256),
+                        ))
+                ):
+                    _deny("original send grant missing, already committed or source drifted")
+                return self._receipt(db,op)
+        except sqlite3.Error as exc:
+            raise V10SMTPHandoffDenied(
+                "durable original pretransport binding cannot be verified"
+            ) from exc
+
     def arm_before_any_transport(
         self,*,original_job_id:str,generation_sha256:str,
         explicit_owner_send_authorized:bool=False,

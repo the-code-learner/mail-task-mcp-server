@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,46 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-scheduled-smtp-worker"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original ScheduledEmailService must run nonroot in offline OCI")
+        loader=unittest.TestLoader()
+        suite=unittest.TestSuite()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_actual_original_scheduled_mail_journal_dispatch."
+            "OriginalV9ActuallyGuardedSchedulerSMTPTests"
+        ))
+        for method in (
+            "test_due_sends_once_without_second_approval",
+            "test_crash_after_claim_does_not_replay",
+            "test_smtp_exception_is_terminal_without_retries",
+            "test_worker_race_claim_is_atomic",
+        ):
+            suite.addTests(loader.loadTestsFromName(
+                "test_scheduled_email_v98919.ScheduledEmailTests."+method
+            ))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        _require(run.wasSuccessful() and run.testsRun==24
+                 and not run.skipped and not run.expectedFailures,
+                 "original v9 ScheduledEmailService runtime durable handoff tests refused")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-scheduled-smtp-transport-fence.v1",
+            "original_real_scheduler_and_smtp_adapter_test_cases":run.testsRun,
+            "original_real_scheduler_and_smtp_adapter_skips":len(run.skipped),
+            "actual_v9_scheduled_email_service_process_once_exercised":True,
+            "real_v10_full_wal_handoff_before_fake_smtp_verified":True,
+            "original_pinned_nine_service_source_verified":True,
+            "actual_legacy_v9_scheduling_regression_preserved":True,
+            "real_mail_smtp_imap_network_calls":0,
+            "user_v9_volume_mounted":False,
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-durable-smtp-tests"]:
         from io import StringIO
         _require(os.geteuid()==65532,
