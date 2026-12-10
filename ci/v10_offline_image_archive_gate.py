@@ -233,6 +233,20 @@ def audit_original_offline_image_archive(
                     _deny()
                 linked_path="blobs/sha256/"+descriptor["digest"].removeprefix("sha256:")
                 linked=_load_bounded(linked_path,_MAX_MANIFEST_BYTES)
+                if os.getenv("POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC")=="1":
+                    linked_layers=linked.get("layers") if type(linked) is dict else None
+                    print("offline OCI linked descriptor relationship:",json.dumps({
+                        "linked_is_object":type(linked) is dict,
+                        "schema2":type(linked) is dict and linked.get("schemaVersion")==2,
+                        "config_is_object":type(linked) is dict and type(linked.get("config")) is dict,
+                        "layers_is_list":type(linked_layers) is list,
+                        "layer_count_matches":type(linked_layers) is list and len(linked_layers)==len(layers),
+                        "config_digest_matches":type(linked) is dict and type(linked.get("config")) is dict and linked["config"].get("digest")=="sha256:"+item["Config"].rsplit("/",1)[1],
+                        "layer_descriptor_digests_match":type(linked_layers) is list and [
+                            x.get("digest") if type(x) is dict else None
+                            for x in linked_layers
+                        ]==["sha256:"+x.rsplit("/",1)[1] for x in layers],
+                    },sort_keys=True),file=sys.stderr)
                 if (
                     type(linked) is not dict
                     or linked.get("schemaVersion")!=2
