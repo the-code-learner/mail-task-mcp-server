@@ -1,0 +1,36 @@
+# Postmaster v10 original OFFLINE CI migration/first-install rehearsal.
+# Explicitly NOT installable in a real environment; the runtime image
+# refuses every non-CI command and has no publishing/cutover privileges.
+# The unique external volume MUST be created by the trusted CI shell.
+name: postmaster-v10-ci-only-stateful-rehearsal
+services:
+  original-offline-migration:
+    image: postmaster-v10-local-ci-only:smoke
+    pull_policy: never
+    init: true
+    user: "65532:65532"
+    working_dir: /opt/postmaster
+    read_only: true
+    network_mode: "none"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=805306368,mode=1777
+    pids_limit: 256
+    mem_limit: 3g
+    cpus: 2.0
+    restart: "no"
+    environment:
+      POSTMASTER_V10_DEV_ONLY: "1"
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: "1"
+      POSTMASTER_V10_CI_BACKUP_PIN: ${POSTMASTER_V10_CI_BACKUP_PIN?must-be-defined-in-CI}
+    volumes:
+      - type: volume
+        source: fixture-state
+        target: /mnt/postmaster-v10-fixture-state
+    command:
+      - --ci-persistent-${POSTMASTER_V10_CI_PHASE:?must-be-explicit-in-CI}
+volumes:
+  fixture-state:
+    name: ${POSTMASTER_V10_CI_VOLUME:?only-new-CI-owned-external-volume}
+    external: true
