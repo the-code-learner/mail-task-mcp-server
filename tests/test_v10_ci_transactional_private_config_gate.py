@@ -49,6 +49,7 @@ class OriginalTransactionalPrivateConfigSourceGate(unittest.TestCase):
             "os.O_RDONLY|os.O_NOFOLLOW",
             "stat.S_IMODE(meta.st_mode)!=0o700",
             "stat.S_IMODE(st.st_mode)!=0o600",
+            "st.st_nlink!=1",
             "workspace in path.parents",
             "old_environment==candidate_environment",
         ):
@@ -77,7 +78,8 @@ class OriginalTransactionalPrivateConfigSourceGate(unittest.TestCase):
             "test_changed_v9_smtp_password_in_candidate_denied_with_redacted_error",
             "test_changing_transaction_stage_after_receipt_blocks_private_config_admission",
             "test_changing_rollback_original_v9_code_after_receipt_blocks_config_admission",
-            "test_world_readable_or_symlink_candidate_private_env_denied",\n            "test_private_candidate_hardlink_alias_rejected_before_original_secret_analysis",
+            "test_world_readable_or_symlink_candidate_private_env_denied",
+            "test_private_candidate_hardlink_alias_rejected_before_original_secret_analysis",
             "test_wrong_oci_uid_and_pin_denied_before_private_config_acceptance",
         ):
             self.assertIn(marker,src)
