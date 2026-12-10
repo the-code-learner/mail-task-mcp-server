@@ -49,7 +49,7 @@ def _require(cond:bool,message:str):
 
 
 def _preflight():
-    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"],["--ci-migration-os-kill-fence"],["--ci-signed-oci-monotonic-floor"],["--ci-original-core-https-host"],["--ci-original-parent-runner-host"],["--ci-original-core-runner-supervisor"],["--ci-original-core-parent-sigkill"]),"unsupported start arguments")
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"],["--ci-migration-os-kill-fence"],["--ci-signed-oci-monotonic-floor"],["--ci-original-core-https-host"],["--ci-original-parent-runner-host"],["--ci-original-core-runner-supervisor"],["--ci-original-core-parent-sigkill"],["--ci-original-offline-transaction"]),"unsupported start arguments")
     _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
     _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
     _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
@@ -104,6 +104,57 @@ def _synthetic_core_lifespan_and_runner():
 def main():
     source=_preflight()
     _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-offline-transaction"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original offline install transaction requires Linux nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit offline nondeployable persistence permission required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_offline_transactional_install."
+            "RealOriginalOfflineTransactionalInstallTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=15:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original offline transaction test denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_offline_transactional_install.py|scripts/v10_offline_transactional_candidate_controller.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original offline transaction failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==15
+                 and not run.skipped and not run.expectedFailures,
+                 "15 original offline transactional install and v9 rollback checks unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-offline-transaction.v1",
+            "original_git_commit":source,
+            "original_offline_transaction_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_original_v9_data_and_code_upgrade_staged":True,
+            "original_encrypted_keys_jobs_files_and_sqlite_preserved":True,
+            "separate_original_v9_rollback_restore_verified":True,
+            "fresh_install_without_legacy_data_verified":True,
+            "fsynced_exclusive_journal_and_no_implicit_resume":True,
+            "real_two_process_one_winner_and_sigkill_quarantine":True,
+            "real_operator_mounts_or_legacy_v9_state_accessed":False,
+            "real_mail_and_external_network_started":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
     if sys.argv[1:] == ["--ci-original-core-parent-sigkill"]:
         from io import StringIO
         _require(os.geteuid()==65532,
