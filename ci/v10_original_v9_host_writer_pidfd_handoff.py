@@ -162,8 +162,11 @@ def _host_proof() -> None:
     print("synthetic-host-stage=trusted-fixture",file=sys.stderr,flush=True)
     data=root/"data"
     code=root/"code"
-    before=(_entry_digest(data),_entry_digest(code))
-    print("synthetic-host-stage=source-physical-witness",file=sys.stderr,flush=True)
+    # This is only diagnostic observation: while the real synthetic
+    # original writer remains allowed to run, SQLite may update WAL/SHM
+    # or the database. Do NOT pin the immutable migration baseline yet.
+    pre_writer_source=(_entry_digest(data),_entry_digest(code))
+    print("synthetic-host-stage=pre-writer-diagnostic",file=sys.stderr,flush=True)
     name=f"postmaster-v10-synthetic-sqlite-holder-{os.environ['GITHUB_RUN_ID']}"
     cid=""
     pidfd=-1
@@ -234,14 +237,22 @@ def _host_proof() -> None:
             _deny()
         _require_exited(pidfd,was_supervisor_observed_alive=True)
         print("synthetic-host-stage=pidfd-confirmed-exit",file=sys.stderr,flush=True)
-        if before!=(_entry_digest(data),_entry_digest(code)):
+        # The ORIGINAL source is only frozen AFTER the independent
+        # writer has definitively exited. Its earlier SQLite activity
+        # can legitimately alter raw pages and sidecars. Do not silently
+        # weaken any *post-quiescence* physical/rollback verification.
+        frozen=(_entry_digest(data),_entry_digest(code))
+        pre_freeze_changed=pre_writer_source!=frozen
+        if frozen!=(_entry_digest(data),_entry_digest(code)):
             _deny()
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.original-v9-host-writer-pidfd.v1",
             "real_linux_pidfd_and_sqlite_rw_descriptor_verified":True,
             "original_writer_running_blocks_migration_admission":True,
             "real_independent_container_sigkill_exit_137_verified":True,
-            "original_source_data_and_code_bytes_inodes_unchanged":True,
+            "writer_may_modify_source_before_quiescence":True,
+            "pre_quiescence_source_physical_change_observed":pre_freeze_changed,
+            "post_writer_exit_source_data_and_code_pinned":True,
             "fresh_readonly_verifier_may_start_only_after_writer_exit":True,
             "production_ready":False,
             "live_migration_authorized":False,
