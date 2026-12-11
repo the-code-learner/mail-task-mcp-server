@@ -26,6 +26,7 @@ import sqlite3
 from types import MappingProxyType
 from typing import Any,Callable,Mapping
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 from .core_v10_smtp_handoff_journal import (
     DurableSMTPHandoffJournalV10,V10SMTPHandoffDenied,
 )
@@ -127,6 +128,7 @@ def grant_from_source_pinned_original_job(
         db=sqlite3.connect(
             "file:"+scheduler_snapshot.resolve(strict=True).as_posix()
             +"?mode=ro&immutable=1",uri=True,timeout=3.0,
+            factory=OwnedSQLiteConnection,
         )
         try:
             db.execute("PRAGMA query_only=ON")
