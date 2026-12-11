@@ -1,4 +1,4 @@
-"""26 actual fresh-install v10 state admission tests: separate from v9 migration.
+"""30 actual fresh-install v10 state admission tests: separate from v9 migration.
 
 Only disposable synthetic /tmp storage and source files. Never operates on
 installed DATA/CODE, real credentials, SMTP, Portainer or external services.
@@ -15,6 +15,7 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from v10_state_transition import (
     MARKER, V10StageDenied, prepare_fresh, verify_fresh, main,
@@ -196,6 +197,45 @@ class V10PrivateFreshStagingTests(unittest.TestCase):
         copy=self.root/"saved-marker"
         marker.rename(copy)
         marker.symlink_to(copy)
+        self.assert_denied()
+
+    def test_instant_symlink_swap_between_lstat_and_open_denied(self):
+        marker=self.stage()
+        copy=self.root/"original-stage-marker"
+        original_open=os.open
+        swapped=False
+        def swap_before_open(name,flags,*args,**kwargs):
+            nonlocal swapped
+            if str(name)==str(marker) and not swapped:
+                swapped=True
+                marker.rename(copy)
+                marker.symlink_to(copy)
+            return original_open(name,flags,*args,**kwargs)
+        with patch("v10_state_transition.os.open",side_effect=swap_before_open):
+            self.assert_denied()
+        self.assertTrue(swapped)
+
+    def test_original_inode_swapped_after_open_but_before_read_denied(self):
+        marker=self.stage()
+        replacement=self.root/"replacement-with-identical-json"
+        replacement.write_bytes(marker.read_bytes())
+        replacement.chmod(0o600)
+        original_fstat=os.fstat
+        swapped=False
+        def replace_before_fstat(fd):
+            nonlocal swapped
+            if not swapped:
+                swapped=True
+                os.replace(replacement,marker)
+            return original_fstat(fd)
+        with patch("v10_state_transition.os.fstat",side_effect=replace_before_fstat):
+            self.assert_denied()
+        self.assertTrue(swapped)
+
+    def test_fifo_marker_rejected_without_blocking_read(self):
+        marker=self.stage()
+        marker.unlink()
+        os.mkfifo(marker,0o600)
         self.assert_denied()
 
     def test_verifier_refuses_missing_or_interrupted_marker(self):
