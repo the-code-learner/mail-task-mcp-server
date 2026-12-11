@@ -204,9 +204,10 @@ def _verifier()->None:
     from v10_original_v9_mount_alias_admission import (
         audit_original_source_mounts,
     )
-    audit_original_source_mounts((
+    original_mount_paths=(
         str(_SOURCE_DATA),str(_SOURCE_CODE),"/original-v9-env",
-    ))
+    )
+    pinned_mount_inventory=audit_original_source_mounts(original_mount_paths)
     # These are genuine post-builder read-only Linux mounts, not
     # filesystem file mode toggles on the original v9 source.
     from v10_original_v9_sqlite_physical_freeze_gate import (
@@ -314,9 +315,15 @@ def _verifier()->None:
             or nine.get("requires_real_v10_runtime_test") is not True
         ):
             _deny()
+    # Re-admit the exact Linux namespace after all SQLite V3 backup and
+    # restore activity. Any new/changed bind, overlay or mount remap fails.
+    if audit_original_source_mounts(original_mount_paths)!=pinned_mount_inventory:
+        _deny()
     after_data=_entry_digest(_SOURCE_DATA)
     after_code=_entry_digest(_SOURCE_CODE)
     last=guard.audit_exact_original_source_without_sqlite_by_host()
+    if audit_original_source_mounts(original_mount_paths)!=pinned_mount_inventory:
+        _deny()
     if (
         before_data!=after_data or before_code!=after_code
         or env_before!=tuple(hashlib.sha256(x.read_bytes()).digest()
