@@ -13,6 +13,9 @@ on:
       - 'ci/v10_original_v9_docker_writer_inventory.py'
       - 'ci/test_v10_original_v9_docker_writer_inventory.py'
       - 'ci/v10_original_v9_multiwriter_host_handoff.py'
+      - 'ci/v10_original_v9_native_host_procfs_admission.py'
+      - 'ci/test_v10_original_v9_native_host_procfs_admission.py'
+      - 'ci/v10_original_v9_native_host_handoff.py'
       - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
       - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
       - 'scripts/v10_migration_safety.py'
@@ -20,6 +23,7 @@ on:
       - 'docs/v10-original-nine-service-cross-oci-readonly-upgrade.md'
       - 'docs/v10-original-v9-host-writer-pidfd-quiescence-ci.md'
       - 'docs/v10-original-v9-multiwriter-host-container-inventory.md'
+      - 'docs/v10-original-v9-native-host-procfs-source-writers.md'
       - '.github/workflows/v10-original-nine-service-cross-oci-ro-source-ci.yml'
   workflow_dispatch:
 permissions:
@@ -112,6 +116,15 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
           PY
+      - name: Thirteen mandatory real native Linux procfs writable FD MAP_SHARED source tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_native_host_procfs_admission")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==13 and not result.skipped and not result.expectedFailures
+          PY
       - name: Build temporary exact original v9 nine-service fixture container (no operator data)
         run: |
           docker build --pull --network=default \
@@ -138,6 +151,17 @@ jobs:
             --mount "type=bind,source=${ORIGINAL_ROOT},target=/export" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py build
+      - name: Host-only two native Linux SQLite process writers and inode symlink alias must block migration
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_native_host_handoff.py host
       - name: Host-only two independent SQLite writers and unknown third RW alias must block migration
         run: |
           set -euo pipefail
