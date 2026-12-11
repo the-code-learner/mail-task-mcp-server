@@ -21,6 +21,7 @@ from typing import Any, Iterable
 from xml.etree import ElementTree as ET
 
 from .mail_bridge import MailClient, MailBridgeError
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 from .email_analytics import analytics_store, validate_amp_document
 
 
@@ -272,59 +273,66 @@ class EnhancedMailClient(MailClient):
     def _policy_connect(self) -> sqlite3.Connection:
         path = Path(self.policy_db_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(path, timeout=15)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=15000")
+        conn = sqlite3.connect(path, timeout=15, factory=OwnedSQLiteConnection)
+        # First use intentionally performs the original v7.2 schema/seed
+        # transaction before handing out a policy handle; the owner must
+        # ALWAYS close it, including on migration or seed exceptions.
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=15000")
 
-        if not getattr(self, "_policy_schema_v72_ready", False):
-            with _POLICY_MIGRATION_LOCK:
-                if not getattr(self, "_policy_schema_v72_ready", False):
-                    self._migrate_policy_schema(conn)
-                    self._policy_schema_v72_ready = True
+            if not getattr(self, "_policy_schema_v72_ready", False):
+                with _POLICY_MIGRATION_LOCK:
+                    if not getattr(self, "_policy_schema_v72_ready", False):
+                        self._migrate_policy_schema(conn)
+                        self._policy_schema_v72_ready = True
 
-        # These CREATEs remain as a defensive no-op for brand-new/healthy DBs.
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS authorized_recipients (
-                email TEXT PRIMARY KEY COLLATE NOCASE,
-                note TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL
-            );
+            # These CREATEs remain as a defensive no-op for brand-new/healthy DBs.
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS authorized_recipients (
+                    email TEXT PRIMARY KEY COLLATE NOCASE,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS authorized_domains (
-                domain TEXT PRIMARY KEY COLLATE NOCASE,
-                note TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL
-            );
+                CREATE TABLE IF NOT EXISTS authorized_domains (
+                    domain TEXT PRIMARY KEY COLLATE NOCASE,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS policy_meta (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-            """
-        )
-
-        seeded = conn.execute(
-            "SELECT value FROM policy_meta WHERE key='env_domains_seeded'"
-        ).fetchone()
-        if not seeded:
-            now = datetime.now(timezone.utc).isoformat()
-            for domain in self.settings.send_recipient_allowlist:
-                domain = str(domain).strip().lower().lstrip("@")
-                if domain:
-                    conn.execute(
-                        """
-                        INSERT OR IGNORE INTO authorized_domains(domain, note, created_at)
-                        VALUES (?, 'Seeded from SEND_RECIPIENT_ALLOWLIST', ?)
-                        """,
-                        (domain, now),
-                    )
-            conn.execute(
-                "INSERT OR REPLACE INTO policy_meta(key, value) VALUES ('env_domains_seeded', '1')"
+                CREATE TABLE IF NOT EXISTS policy_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                """
             )
-            conn.commit()
-        return conn
+
+            seeded = conn.execute(
+                "SELECT value FROM policy_meta WHERE key='env_domains_seeded'"
+            ).fetchone()
+            if not seeded:
+                now = datetime.now(timezone.utc).isoformat()
+                for domain in self.settings.send_recipient_allowlist:
+                    domain = str(domain).strip().lower().lstrip("@")
+                    if domain:
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO authorized_domains(domain, note, created_at)
+                            VALUES (?, 'Seeded from SEND_RECIPIENT_ALLOWLIST', ?)
+                            """,
+                            (domain, now),
+                        )
+                conn.execute(
+                    "INSERT OR REPLACE INTO policy_meta(key, value) VALUES ('env_domains_seeded', '1')"
+                )
+                conn.commit()
+            return conn
+        except BaseException:
+            conn.close()
+            raise
 
     def _normalize_domain(self, domain: str) -> str:
         value = (domain or "").strip().lower().lstrip("@").rstrip(".")
