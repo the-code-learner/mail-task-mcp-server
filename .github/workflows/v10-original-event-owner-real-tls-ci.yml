@@ -1,0 +1,84 @@
+name: v10 original Core owner real 127.0.0.1 TLS RS256 Access+HMAC review (draft)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_event_owner_tls_v10.py'
+      - 'src/postmaster/plugin_core_event_owner_review_asgi_v10.py'
+      - 'src/postmaster/plugin_core_event_owner_review_web_v10.py'
+      - 'tests/test_v10_core_event_owner_real_tls.py'
+      - 'tests/test_v10_core_event_owner_review_asgi.py'
+      - 'docs/v10-first-original-core-event-real-loopback-tls.md'
+      - '.github/workflows/v10-original-event-owner-real-tls-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-core-owner-real-tls-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  owner-real-tls:
+    name: 10 actual TLS 1.2+ loopback signed JWT Core sessions + 70 original WSGI/HMAC regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original pinned cryptography and Uvicorn libraries for ephemeral TLS
+        run: python -m pip install 'cryptography==50.0.2' 'uvicorn==0.56.0'
+      - name: Compile real TLS host and prove no default public or provider route
+        run: |
+          python -m py_compile src/postmaster/plugin_core_event_owner_tls_v10.py tests/test_v10_core_event_owner_real_tls.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_event_owner_tls_v10.py").read_text()
+          for value in ("socket.AF_INET","127.0.0.1",
+                        "ssl.PROTOCOL_TLS_SERVER","expected_cert_sha256",
+                        "ssl.TLSVersion.TLSv1_2",
+                        "os.O_NOFOLLOW","self.app._host",
+                        "proxy_headers=False","access_log=False",
+                        "explicit_development_opt_in"):
+              assert value in code, value
+          for forbidden in ("import httpx","import requests","postmaster_plugin_",
+                            "send_email(","process_once(",
+                            "docker run","--smtp","0.0.0.0"):
+              assert forbidden not in code, forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_event_owner_tls_v10" not in Path(production).read_text()
+          print("Exact host-port 127.0.0.1 TLS socket only; no default v9 or MCP")
+          PY
+      - name: Exactly 10 real local TLS handshake+signed Access JWT+Core owner WAL cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_core_event_owner_real_tls")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==10
+          assert not result.skipped and not result.expectedFailures
+          print("10 genuine TCP TLS pinned cert and original signed Core review cases passed")
+          PY
+      - name: Exactly 70 original real RS256 ASGI and WSGI HMAC/owner WAL cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          loader=unittest.defaultTestLoader
+          suite=unittest.TestSuite([
+              loader.loadTestsFromName("test_v10_core_event_owner_review_asgi"),
+              loader.loadTestsFromName("test_v10_core_event_owner_review_web"),
+              loader.loadTestsFromName("test_v10_core_disabled_event_owner_review"),
+              loader.loadTestsFromName("test_v10_core_event_handoff_no_replay"),
+              loader.loadTestsFromName("test_v10_core_transactional_event_outbox"),
+          ])
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==70
+          assert not result.skipped and not result.expectedFailures
+          PY
