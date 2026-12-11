@@ -177,7 +177,7 @@ class CoreSourcePinnedMediaHttpsTests(unittest.TestCase):
     def test_actor_revocation_after_prepare_prevents_dns(self):
         self.grant()
         lease=self.lease()
-        self.fixture.auth.set_actor_access_by_host(
+        self.fixture.authority.set_actor_access_by_host(
             A,resource_id="whatsapp_media",capability="network.http.request",
             allowed=False,authorized_actor="alice",user_confirmed=True,
         )
@@ -189,7 +189,7 @@ class CoreSourcePinnedMediaHttpsTests(unittest.TestCase):
     def test_actor_revocation_after_dns_prevents_tls_connect(self):
         self.grant()
         def rebind_then_revoke(*args,**kwargs):
-            self.fixture.auth.set_actor_access_by_host(
+            self.fixture.authority.set_actor_access_by_host(
                 A,resource_id="whatsapp_media",capability="network.http.request",
                 allowed=False,authorized_actor="alice",user_confirmed=True,
             )
@@ -201,7 +201,7 @@ class CoreSourcePinnedMediaHttpsTests(unittest.TestCase):
 
     def test_actor_revocation_after_tls_prevents_any_request_headers(self):
         self.grant()
-        FakeConnection.on_connect=lambda:self.fixture.auth.set_actor_access_by_host(
+        FakeConnection.on_connect=lambda:self.fixture.authority.set_actor_access_by_host(
             A,resource_id="whatsapp_media",capability="network.http.request",
             allowed=False,authorized_actor="alice",user_confirmed=True,
         )
