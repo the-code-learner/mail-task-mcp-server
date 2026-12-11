@@ -6,11 +6,16 @@ on:
       - 'ci/test_v10_original_v9_cross_oci_physical_digest.py'
       - 'ci/v10_original_v9_mount_alias_admission.py'
       - 'ci/test_v10_original_v9_mount_alias_admission.py'
+      - 'ci/v10_original_v9_host_writer_pidfd_handoff.py'
+      - 'ci/test_v10_original_v9_host_writer_pidfd.py'
+      - 'ci/v10_original_v9_sqlite_prequiescence_forensics.py'
+      - 'ci/test_v10_original_v9_sqlite_detached_forensics.py'
       - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
       - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
       - 'scripts/v10_migration_safety.py'
       - 'scripts/v10_state_transition.py'
       - 'docs/v10-original-nine-service-cross-oci-readonly-upgrade.md'
+      - 'docs/v10-original-v9-host-writer-pidfd-quiescence-ci.md'
       - '.github/workflows/v10-original-nine-service-cross-oci-ro-source-ci.yml'
   workflow_dispatch:
 permissions:
@@ -28,7 +33,7 @@ jobs:
       - name: Static source/rollback/no-sender contract compiled before any containers
         run: |
           set -euo pipefail
-          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py
+          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py
           python3 - <<'PY'
           from pathlib import Path
           code=Path("ci/v10_original_v9_nine_service_ro_mount_handoff.py").read_text()
@@ -64,6 +69,24 @@ jobs:
         run: |
           set -euo pipefail
           PYTHONPATH=ci python3 -m unittest -v test_v10_original_v9_mount_alias_admission
+      - name: Nine mandatory real Linux pidfd living/terminated/forged-descriptor tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_host_writer_pidfd")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==9 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Seven mandatory detached SQLite raw/logical/WAL forensic tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_sqlite_detached_forensics")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==7 and not result.skipped and not result.expectedFailures
+          PY
       - name: Build temporary exact original v9 nine-service fixture container (no operator data)
         run: |
           docker build --pull --network=default \
@@ -90,6 +113,16 @@ jobs:
             --mount "type=bind,source=${ORIGINAL_ROOT},target=/export" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py build
+      - name: Host-only real original SQLite writer PIDFD must be SIGKILLed before V3 read-only admission
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            python3 ci/v10_original_v9_host_writer_pidfd_handoff.py host
       - name: OCI B—NEW process, original DATA and CODE separate real VFS RO mounts; full V3 backup+stage
         run: |
           set -euo pipefail
