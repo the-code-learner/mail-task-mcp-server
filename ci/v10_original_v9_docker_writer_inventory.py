@@ -29,8 +29,13 @@ def _deny() -> None:
 def _overlap(a: str,b: str) -> bool:
     # Docker's Source paths are host absolute paths; compare path
     # components, not string prefixes (/data is not /database).
-    a=os.path.normpath(a)
-    b=os.path.normpath(b)
+    if not a.startswith("/") or not b.startswith("/"):
+        _deny()
+    # Canonicalize aliases: the Docker inspect Source string may be
+    # a symlink outside the obvious DATA/CODE path. A lexical path
+    # check alone would miss a writable bind via that alias.
+    a=os.path.realpath(a)
+    b=os.path.realpath(b)
     if not a.startswith("/") or not b.startswith("/"):
         _deny()
     return a==b or a.startswith(b.rstrip("/")+"/") or b.startswith(a.rstrip("/")+"/")
