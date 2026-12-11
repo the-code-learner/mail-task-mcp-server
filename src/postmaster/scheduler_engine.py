@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 from croniter import croniter
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 
 class SchedulerError(RuntimeError):
     pass
@@ -112,12 +114,29 @@ class SchedulerEngine:
         self._init_db()
         self._seed_defaults()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.settings.db_path, timeout=15)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=15000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """One owned SQLite handle per scope; read audits never write WAL."""
+        if read_only:
+            uri=Path(self.settings.db_path).absolute().as_uri()+"?mode=ro"
+            conn=sqlite3.connect(
+                uri,timeout=15,uri=True,factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn=sqlite3.connect(
+                self.settings.db_path,timeout=15,
+                factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory=sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=15000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -307,7 +326,7 @@ class SchedulerEngine:
         )
 
     def status(self) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             counts = {
                 row["status"]: row["n"]
                 for row in conn.execute(
@@ -352,7 +371,7 @@ class SchedulerEngine:
         return {"ok": True, "owner_id": owner_id, "display_name": display_name}
 
     def list_owners(self) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT id, display_name, created_at FROM owners ORDER BY id"
             ).fetchall()
@@ -411,7 +430,7 @@ class SchedulerEngine:
         }
 
     def list_projects(self, owner_id: str | None = None) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             if owner_id:
                 rows = conn.execute(
                     """
@@ -506,7 +525,7 @@ class SchedulerEngine:
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY owner_id, project_id, id"
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(query, args).fetchall()
         return [dict(r) for r in rows]
 
@@ -735,7 +754,7 @@ class SchedulerEngine:
         return result
 
     def get_job(self, job_id: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if not row:
             raise SchedulerError(f"Unknown job: {job_id}")
@@ -768,7 +787,7 @@ class SchedulerEngine:
             q += " WHERE " + " AND ".join(clauses)
         q += " ORDER BY COALESCE(next_run_utc, '9999') ASC, created_at DESC LIMIT ?"
         args.append(limit)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(q, args).fetchall()
         return [self._row_to_job(r) for r in rows]
 
@@ -797,7 +816,7 @@ class SchedulerEngine:
             args.append(project_id)
         q += " ORDER BY next_run_utc ASC LIMIT ?"
         args.append(max(1, min(limit, 1000)))
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(q, args).fetchall()
         return [self._row_to_job(r) for r in rows]
 
@@ -1034,7 +1053,7 @@ class SchedulerEngine:
 
     def get_job_history(self, job_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
         limit = max(1, min(limit, 1000))
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT id, job_id, occurred_at_utc, event_type, result_json
