@@ -1,4 +1,4 @@
-"""30 actual fresh-install v10 state admission tests: separate from v9 migration.
+"""35 actual fresh-install v10 state admission tests: separate from v9 migration.
 
 Only disposable synthetic /tmp storage and source files. Never operates on
 installed DATA/CODE, real credentials, SMTP, Portainer or external services.
@@ -277,6 +277,60 @@ class V10PrivateFreshStagingTests(unittest.TestCase):
     def test_foreign_sqlite_state_in_data_denied(self):
         self.stage()
         (self.fresh/"data"/"mail_policy.db").write_bytes(b"v9-synthetic")
+        self.assert_denied()
+
+    def complete_receipt(self):
+        self.stage()
+        root=self.fresh/"v10-offline-complete-admission"
+        root.mkdir(mode=0o700)
+        receipt=root/"complete.v1.json"
+        receipt.write_bytes(b'{"synthetic":"not-an-authenticated-host-HMAC"}')
+        receipt.chmod(0o600)
+        return root,receipt
+
+    def test_real_complete_offline_receipt_structure_is_allowed_but_inert(self):
+        root,receipt=self.complete_receipt()
+        self.assertEqual(root.stat().st_mode & 0o777,0o700)
+        self.assertEqual(receipt.stat().st_mode & 0o777,0o600)
+        result=verify_fresh(self.fresh)
+        self.assertEqual(result["install_mode"],"fresh")
+        self.assertFalse(result["activation_allowed"])
+        # This low-level verifier is structural; only the separate genuine
+        # installer may verify its keyed HMAC and original source evidence.
+        self.assertFalse((self.fresh/"data"/"scheduler.db").exists())
+
+    def test_completed_fresh_rejects_unexpected_root_siblings(self):
+        root,receipt=self.complete_receipt()
+        (self.fresh/"invented-legacy-source").mkdir()
+        self.assert_denied()
+        (self.fresh/"invented-legacy-source").rmdir()
+        self.assertFalse(verify_fresh(self.fresh)["activation_allowed"])
+
+    def test_completed_fresh_rejects_extra_receipt_directory_entries(self):
+        root,receipt=self.complete_receipt()
+        (root/"unreviewed.env").write_bytes(b"synthetic-dont-adopt")
+        self.assert_denied()
+
+    def test_completed_fresh_rejects_public_or_linked_receipt(self):
+        root,receipt=self.complete_receipt()
+        receipt.chmod(0o644)
+        self.assert_denied()
+        receipt.chmod(0o600)
+        link=self.root/"outside-stage-hardlink-to-completion"
+        os.link(receipt,link)
+        self.assert_denied()
+        link.unlink()
+        self.assertFalse(verify_fresh(self.fresh)["activation_allowed"])
+
+    def test_completed_fresh_rejects_symlink_or_incomplete_receipt(self):
+        root,receipt=self.complete_receipt()
+        original=self.root/"outside-stage-copy"
+        receipt.rename(original)
+        receipt.symlink_to(original)
+        self.assert_denied()
+        receipt.unlink()
+        receipt.write_bytes(b"")
+        receipt.chmod(0o600)
         self.assert_denied()
 
     def test_foreign_legacy_archive_in_root_denied(self):
