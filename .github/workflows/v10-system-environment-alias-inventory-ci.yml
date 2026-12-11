@@ -1,0 +1,57 @@
+name: v10 source-only system environment alias inventory (no secrets)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/system_environment_inventory_v10.py'
+      - 'tests/test_v10_system_environment_inventory_aliases.py'
+      - 'tests/test_v10_system_settings_file_store.py'
+      - 'docs/v10-system-environment-static-alias-inventory.md'
+      - '.github/workflows/v10-system-environment-alias-inventory-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-static-env-alias-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile static source-only inventory and tests
+        run: |
+          python -m py_compile src/postmaster/system_environment_inventory_v10.py tests/test_v10_system_environment_inventory_aliases.py
+      - name: Enforce eight no-execution/no-value/alias/symlink tests
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          from test_v10_system_environment_inventory_aliases import V10EnvironmentAliasStaticInventoryTests
+          suite=unittest.defaultTestLoader.loadTestsFromTestCase(V10EnvironmentAliasStaticInventoryTests)
+          run=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert run.wasSuccessful() and run.testsRun==8 and not run.skipped and not run.expectedFailures
+          PY
+      - name: Keep runtime v9 and production entrypoints completely unchanged
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/system_environment_inventory_v10.py").read_text()
+          for required in ("ast.parse(source)", "ast.ImportFrom", "ast.Import", "frozenset(found)",
+                           "path.is_symlink()", "not path.resolve().is_relative_to(base)"):
+              assert required in code, required
+          for forbidden in ("eval(", "exec(", "os.environ[", "os.getenv(", "subprocess.", "importlib.import_module("):
+              assert forbidden not in code, forbidden
+          for old in ("src/postmaster/server.py", "src/postmaster/runtime.py","postmaster-mcp.yml"):
+              assert "system_environment_inventory_v10" not in Path(old).read_text(), old
+          PY
