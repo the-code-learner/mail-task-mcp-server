@@ -54,6 +54,7 @@ class OriginalV9SQLitePhysicalFreezeReceiptV10:
     kind:str=_KIND
     exact_original_inode_and_bytes_checked:bool=True
     readonly_fd_only:bool=True
+    kernel_readonly_source_mount_verified:bool=False
     legacy_source_changed:bool=False
     smtp_or_worker_authorized:bool=False
     automatic_retry_allowed:bool=False
@@ -213,6 +214,21 @@ def _scan(root:Path)->tuple[tuple[tuple,...],int,int]:
         _deny()
 
 
+def _require_kernel_readonly_mount(root:Path)->None:
+    """Actual kernel VFS mount property, NEVER trust chmod / host flag."""
+    try:
+        # A chmod(0444) file is not source isolation: its owner can
+        # chmod back. A ro bind mount is enforced at the mount/VFS layer.
+        # This also rejects a root merely *claimed* read-only by caller.
+        if (
+            not hasattr(os,"ST_RDONLY")
+            or os.statvfs(root).f_flag & os.ST_RDONLY != os.ST_RDONLY
+        ):
+            _deny()
+    except (OSError,ValueError,TypeError):
+        _deny()
+
+
 class OriginalV9SQLitePhysicalFreezeGateV10:
     """Host-provided original data root; NEVER a plugin/HTTP argument."""
 
@@ -221,6 +237,7 @@ class OriginalV9SQLitePhysicalFreezeGateV10:
         independent_host_hmac_key:bytes,
         explicit_original_writers_stopped:bool=False,
         explicit_core_development_review_only:bool=False,
+        require_kernel_readonly_mount:bool=False,
     )->None:
         if (
             os.name!="posix" or os.geteuid()==0
@@ -228,6 +245,7 @@ class OriginalV9SQLitePhysicalFreezeGateV10:
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
             or explicit_original_writers_stopped is not True
             or explicit_core_development_review_only is not True
+            or type(require_kernel_readonly_mount) is not bool
             or type(independent_host_hmac_key) is not bytes
             or len(independent_host_hmac_key)!=32
         ):
@@ -235,7 +253,10 @@ class OriginalV9SQLitePhysicalFreezeGateV10:
         self._root=original_v9_data_root
         self._key=independent_host_hmac_key
         self._pid=os.getpid()
+        self._kernel_readonly_mount_required=require_kernel_readonly_mount
         origin=_root_info(self._root)
+        if self._kernel_readonly_mount_required:
+            _require_kernel_readonly_mount(self._root)
         self._device=origin.st_dev
         self._inode=origin.st_ino
         rows,db_count,sidecar_count=_scan(self._root)
@@ -257,6 +278,8 @@ class OriginalV9SQLitePhysicalFreezeGateV10:
         if os.getpid()!=self._pid:
             _deny()
         current=_root_info(self._root)
+        if self._kernel_readonly_mount_required:
+            _require_kernel_readonly_mount(self._root)
         if (
             current.st_dev!=self._device
             or current.st_ino!=self._inode
@@ -272,6 +295,8 @@ class OriginalV9SQLitePhysicalFreezeGateV10:
             original_database_count=db_count,
             original_sidecar_count=sidecar_count,
             source_physical_hmac_sha256=self._sealed,
+            kernel_readonly_source_mount_verified=
+                self._kernel_readonly_mount_required,
         )
 
 
