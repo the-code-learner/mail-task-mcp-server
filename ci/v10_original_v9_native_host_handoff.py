@@ -44,7 +44,7 @@ def _marker(root:Path,role:str)->Path:
 def _guest_hold(role:str)->None:
     if (
         role not in _ROLES
-        or os.name!="posix" or os.geteuid()!=65532 or os.getegid()!=65532
+        or os.name!="posix" or os.geteuid()!=0 or os.getegid()!=0
         or os.environ.get("GITHUB_ACTIONS")!="true"
         or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
         or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
@@ -117,13 +117,16 @@ def _start(
         "POSTMASTER_V10_DEV_ONLY":"1",
         "POSTMASTER_V10_PERSISTENCE_DEV_ONLY":"1",
     }
+    # Real privileged host writer: unlike nonroot Docker bind mounts,
+    # root on the Actions host can access the synthetic source directly.
+    # Never point this process at operator data or an installed v9 path.
     child=subprocess.Popen(
         [sys.executable,str(Path(workspace)/"ci"/
             "v10_original_v9_native_host_handoff.py"),"hold",role],
         env=env,stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
         close_fds=True,start_new_session=True,
-        user=65532,group=65532,cwd=workspace,
+        user=0,group=0,cwd=workspace,
     )
     try:
         deadline=time.monotonic()+12
@@ -232,6 +235,7 @@ def _host()->None:
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.original-v9-native-host-procfs.v1",
             "original_native_sqlite_writer_processes":2,
+            "privileged_host_writer_outside_docker_detected":True,
             "source_rw_fdinfo_and_shared_mapping_kernel_inspected":True,
             "docker_inventory_misses_native_host_sqlite_writers":True,
             "native_host_writer_live_denies_migration":True,
