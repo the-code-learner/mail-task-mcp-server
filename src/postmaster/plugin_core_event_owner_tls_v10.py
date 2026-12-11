@@ -175,19 +175,25 @@ class OriginalCoreEventOwnerLoopbackTLSV10:
         sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
         self._socket=sock
         try:
-            sock.bind(("127.0.0.1",0))
+            # WSGI CSRF and Access JWT host identity are both pinned
+            # to the EXACT trusted HTTPS origin. Never bind a random port
+            # while retaining an unrelated (and spoofable) Host header.
+            configured_port=int(self.app._host.rsplit(":",1)[1])
+            if not 1024<=configured_port<=65535:
+                _deny()
+            sock.bind(("127.0.0.1",configured_port))
             sock.listen(16)
             sock.setblocking(False)
             bound=sock.getsockname()
             if (
                 bound[0]!="127.0.0.1"
-                or type(bound[1]) is not int
-                or not 1<=bound[1]<=65535
+                or bound[1]!=configured_port
             ):
                 _deny()
             import uvicorn
             config=uvicorn.Config(
                 self.app,host="127.0.0.1",port=bound[1],
+                ssl_version=ssl.PROTOCOL_TLS_SERVER,
                 ssl_certfile=str(self.cert),ssl_keyfile=str(self.key),
                 proxy_headers=False,forwarded_allow_ips="",
                 log_level="critical",access_log=False,
