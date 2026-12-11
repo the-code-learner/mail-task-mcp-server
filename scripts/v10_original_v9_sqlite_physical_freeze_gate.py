@@ -62,14 +62,11 @@ class OriginalV9SQLitePhysicalFreezeReceiptV10:
 
 
 def _root_info(root:Path)->os.stat_result:
-    if (
-        not isinstance(root,Path)
-        or not root.is_absolute()
-        or root.is_symlink()
-        or root.resolve(strict=True)!=root
-    ):
+    if not isinstance(root,Path) or not root.is_absolute():
         _deny()
     try:
+        if root.is_symlink() or root.resolve(strict=True)!=root:
+            _deny()
         info=root.lstat()
         if (
             not stat.S_ISDIR(info.st_mode)
