@@ -201,6 +201,12 @@ def _verifier()->None:
             or os.statvfs(root).f_flag & os.ST_RDONLY != os.ST_RDONLY
         ):
             _deny()
+    from v10_original_v9_mount_alias_admission import (
+        audit_original_source_mounts,
+    )
+    audit_original_source_mounts((
+        str(_SOURCE_DATA),str(_SOURCE_CODE),"/original-v9-env",
+    ))
     # These are genuine post-builder read-only Linux mounts, not
     # filesystem file mode toggles on the original v9 source.
     from v10_original_v9_sqlite_physical_freeze_gate import (
