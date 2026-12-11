@@ -17,7 +17,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
     def test_exact_complete_source_backup_and_original_core_wal_reverified(self):
         src=self.read("scripts/v10_original_migrated_mail_owner_runtime.py")
         for marker in (
-            "verify_original_v10_complete_offline_install(",
+            "verify_original_v10_complete_offline_install_after_mail_claim(",
             "audit_original_smtp_replay_fence_v10(",
             "grant_from_source_pinned_original_job(",
             "journal.assert_prepared_original(",
@@ -148,6 +148,20 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
             '"live_cutover_authorized":False',
         ):
             self.assertIn(marker,src)
+        install=self.read("scripts/v10_original_complete_offline_install_workflow.py")
+        for marker in (
+            "def verify_original_v10_complete_offline_install_after_mail_claim(",
+            "verify_offline_transaction(",
+            "_verify_strict_original(",
+            "_read_adoption_receipt(",
+            "journal.audit_all(",
+            "kind='prepared'",
+            "prefix_hash",
+            "_read_once(completed,admission_host_key)",
+            '"mail_replay_or_restart_authorized"',
+        ):
+            self.assertIn(marker,install)
+        self.assertIn("verify_original_v10_complete_offline_install_after_mail_claim(",src)
         self.assertNotIn(".process_once(",src)
         self.assertNotIn(".send_email(",src)
         self.assertNotIn(".start(",src)
