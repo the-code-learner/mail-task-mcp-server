@@ -53,8 +53,9 @@ jobs:
         run: cargo build --manifest-path plugin-runner/Cargo.toml
       - name: Full signed browser admin+owner actual Rust Wasmtime guest over genuine mutually authenticated remote TLS witness
         env:
-          POSTMASTER_V10_RUNNER_BIN: \${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
         run: |
+          test -x "$POSTMASTER_V10_RUNNER_BIN"
           python -m py_compile tests/test_v10_remote_mtls_wasmtime_e2e.py
           python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_remote_mtls_wasmtime_e2e.py' -v
       - name: Assert reference server is not mounted in production app
