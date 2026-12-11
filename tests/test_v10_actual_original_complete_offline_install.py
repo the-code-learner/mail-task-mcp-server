@@ -320,6 +320,25 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
             candidate_environment=self.candidate_env,
             runtime_uid=os.geteuid(),admission_host_key=self.key,
         ))
+        # Real complete first-install workflow MUST use the same pinned
+        # private fresh marker as the standalone 40-case isolated OCI.
+        # Even with an otherwise valid HMAC completion receipt, a
+        # hardlinked marker is not a trusted one-use stage intent.
+        stage=self.workspace/"fresh"/"candidate-v10"
+        marker=stage/"data"/".postmaster-v10-state.json"
+        value=json.loads(marker.read_text())
+        self.assertEqual(value["install_mode"],"fresh")
+        self.assertIsNone(value["backup_manifest_sha256"])
+        self.assertFalse(value["authorized_for_live_cutover"])
+        self.assertEqual(marker.stat().st_mode & 0o777,0o600)
+        self.assertEqual(marker.stat().st_nlink,1)
+        os.link(marker,self.workspace/"fresh"/"forged-hardlink-marker")
+        with self.assertRaises(V10OriginalCompleteOfflineInstallDenied):
+            verify_original_v10_complete_offline_install(
+                self.workspace,"fresh",mode="fresh",
+                candidate_environment=self.candidate_env,
+                runtime_uid=os.geteuid(),admission_host_key=self.key,
+            )
         self.assert_original_untouched()
 
     def test_real_two_linux_writers_race_for_one_complete_upgrade_no_duplicate_wal(self):
