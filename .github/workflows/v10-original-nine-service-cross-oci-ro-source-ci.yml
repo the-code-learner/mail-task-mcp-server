@@ -303,7 +303,14 @@ jobs:
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             -c 'import unittest; suites=("test_v10_core_outbound_correlation_sqlite_owned","test_v9_6_9_reply_mapping","test_v9_6_9_delivery_contract","test_v9_6_9_normal_send_integration"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==28 and not result.skipped and not result.expectedFailures'
-      - name: Fifteen approval/confirmation WAL owner tests plus 31 original one-shot privacy and lifecycle regressions
+      # Deliberately exclude only ReleaseBoundaryV967Tests.test_composed_runtime_has_
+      # v967_plus_one_names_and_six_new_lifecycle_commands: that unrelated
+      # full-runtime import requires numpy, which is not present in the
+      # intentionally minimal networkless original-source SQLite OCI.
+      # Keep the two source-level ReleaseBoundary tests and all 6 real MCP
+      # lifecycle + 3 signed confirmation tests. The full runtime depends
+      # on the independently verified signed 66-wheel image, not this OCI.
+      - name: Fifteen approval WAL owner tests plus 37 compatible original privacy and lifecycle regressions
         run: |
           set -euo pipefail
           docker run --rm --pull=never --network=none --read-only \
@@ -313,7 +320,7 @@ jobs:
             --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
-            -c 'import unittest; suites=("test_v10_core_approval_confirmation_sqlite_owned","test_v9_6_9_pending_ambiguity","test_v9_6_9_privacy_pending","test_v9_6_7_mcp_lifecycle","test_tracking_policy_v984"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==46 and not result.skipped and not result.expectedFailures'
+            -c 'import unittest; suites=("test_v10_core_approval_confirmation_sqlite_owned","test_v9_6_9_pending_ambiguity","test_v9_6_9_privacy_pending","test_v9_6_7_mcp_lifecycle.McpLifecycleV967Tests","test_v9_6_7_mcp_lifecycle.PersistentConfirmationV967Tests","test_v9_6_7_mcp_lifecycle.ReleaseBoundaryV967Tests.test_release_metadata_requirements_and_single_yaml_boundary","test_v9_6_7_mcp_lifecycle.ReleaseBoundaryV967Tests.test_v967_layer_does_not_remove_or_reregister_legacy_tool_names","test_tracking_policy_v984"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==52 and not result.skipped and not result.expectedFailures'
       - name: Create only disposable exported original v9 source root on Actions runner
         run: |
           set -euo pipefail
