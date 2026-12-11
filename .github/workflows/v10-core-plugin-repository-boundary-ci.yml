@@ -32,13 +32,14 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_v10_core_plugin_repository_boundary.py' -v
       - name: Reject vendor implementations inside actual v10 Core source tree
         run: python scripts/v10_core_plugin_repository_boundary.py
-      - name: Assert no v9 machine, deployment or release mutation
+      - name: Refuse external provider source without constraining future v10 release versions
         run: |
           python - <<'PY'
           from pathlib import Path
-          assert Path("VERSION").read_text().strip() == "9.8.11-beta.2"
+          assert Path("VERSION").is_file()
+          assert Path("postmaster-mcp.yml").is_file()
           assert "plugin_core_whatsapp_media_source_ledger_v10.py" not in "\n".join(
               str(p) for p in Path("src/postmaster").rglob("*")
           )
-          print("v9 VERSION unmodified; no WhatsApp source ledger inside Core")
+          print("Provider-neutral Core source; versioning belongs to the separate signed release controller")
           PY
