@@ -134,9 +134,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==23
+        _require(run.wasSuccessful() and run.testsRun==27
                  and not run.skipped and not run.expectedFailures,
-                 "23 original owner manual-review, source-time and SIGKILL restart cases unproven")
+                 "27 original owner source-signed review-only reopen and SIGKILL/no-replay cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-original-migrated-owner-scheduler.v1",
             "original_git_commit":source,

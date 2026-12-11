@@ -54,6 +54,11 @@ from v10_original_migrated_mail_restart_audit import (
     V10OriginalMailRestartDenied,
     audit_original_migrated_mail_restart,
 )
+from v10_original_migrated_mail_review_only_reopen import (
+    OriginalMailReviewOnlyReopenV10,
+    V10OriginalMailReviewReopenDenied,
+    reopen_original_migrated_mail_owner_review_only,
+)
 
 
 class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
@@ -167,6 +172,28 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
             raise AssertionError("original mail crash test did not SIGKILL its child")
         if os.WTERMSIG(status)!=signal.SIGKILL:
             raise AssertionError("original mail child ended with wrong OS signal")
+
+    def review_only_reopen(self,*,owner_key=None,identity=None):
+        src=self.source
+        return reopen_original_migrated_mail_owner_review_only(
+            workspace=src.workspace,job_id=src.job,
+            original_backup=src.backup,pinned_manifest_sha256=src.pin,
+            old_environment=src.old_env,
+            candidate_environment=src.candidate_env,
+            runtime_uid=os.geteuid(),
+            admission_host_key=src.key,
+            no_send_host_key=src.no_send_key,
+            adoption_host_key=src.adoption_key,
+            runtime_generation_sha256=src.generation,
+            owner_host_hmac_key=self.owner_key if owner_key is None else owner_key,
+            access_bridge=self.core.fixture.bridge,
+            original_owner_for_verified_identity=identity or (
+                lambda ctx:self.owner
+                if ctx.caller.principal_id==self.ctx.caller.principal_id
+                else None
+            ),
+            reliability_relative="analytics.db",
+        )
 
     def signed_app(self,runtime):
         core=self.core
@@ -665,6 +692,87 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         self.assertNotIn('action="/owner/v10/mail/review"',page.text)
         self.assertFalse(runtime.worker.process_once())
         self.assertEqual(len(self.client.sent),1)
+        self.unchanged()
+
+    def test_reopened_original_owner_review_has_no_scheduler_mail_client_or_worker(self):
+        runtime=self.build()
+        review=self.review_only_reopen()
+        self.assertIsInstance(review,OriginalMailReviewOnlyReopenV10)
+        self.assertFalse(review.actual_worker_started)
+        self.assertFalse(review.automatic_delivery_allowed)
+        self.assertFalse(review.original_smtp_sender_available)
+        self.assertFalse(review.production_ready)
+        for forbidden in ("scheduler","worker","guarded_factory","provider","send_email"):
+            self.assertFalse(hasattr(review,forbidden))
+        self.assertEqual(review.verification["scheduled_no_consent"],1)
+        page,_=self.browser(review)
+        self.assertEqual(page.status_code,200)
+        self.assertNotIn(self.job,page.text)
+        self.assertEqual(self.client.sent,[])
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+        self.unchanged()
+
+    def test_original_sigkill_uncertainty_can_be_reviewed_from_new_core_without_send(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        def die_during_send(**kwargs):
+            if runtime.journal.read_original(original_job_id=self.job).state!="in_doubt":
+                os._exit(91)
+            os.kill(os.getpid(),signal.SIGKILL)
+        self.client.send_email=die_during_send
+        self.killed_child(lambda:runtime.worker.process_once())
+        review=self.review_only_reopen()
+        self.assertEqual(review.verification["quarantine_smtp_outcome_unknown"],1)
+        page,_=self.browser(review)
+        self.assertEqual(page.status_code,200)
+        self.assertIn("may already have been delivered",page.text)
+        _,result=self.browser(review,review=True)
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(review.consent.journal.read_original(
+            original_job_id=self.job,
+        ).state,"operator_review")
+        second=self.review_only_reopen()
+        self.assertEqual(second.verification["quarantine_operator_review"],1)
+        self.assertFalse(second.verification["automatic_restart_or_smtp_replay_allowed"])
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_original_sigkill_after_smtp_accepted_reopens_review_without_resend(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        def die_after_accepted():
+            def kill_finish(*args,**kwargs):
+                if runtime.journal.read_original(original_job_id=self.job).state!="accepted":
+                    os._exit(92)
+                os.kill(os.getpid(),signal.SIGKILL)
+            runtime.worker._finish=kill_finish
+            runtime.worker.process_once()
+        self.killed_child(die_after_accepted)
+        review=self.review_only_reopen()
+        self.assertEqual(review.verification["quarantine_server_accepted_before_local_finish"],1)
+        page,_=self.browser(review)
+        self.assertEqual(page.status_code,200)
+        self.assertIn("SMTP acceptance confirmed",page.text)
+        self.assertNotIn('action="/owner/v10/mail/review"',page.text)
+        self.assertFalse(runtime.worker.process_once())
+        self.assertFalse(hasattr(review,"worker"))
+        self.unchanged()
+
+    def test_review_only_reopen_refuses_forged_owner_and_tampered_host_secrets(self):
+        runtime=self.build()
+        review=self.review_only_reopen()
+        forged,_=self.browser(review,token="forged-original-Access-JWT")
+        self.assertEqual(forged.status_code,403)
+        with self.assertRaises(V10OriginalMailReviewReopenDenied):
+            self.review_only_reopen(owner_key=os.urandom(32))
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+        self.assertEqual(self.client.sent,[])
         self.unchanged()
 
     def test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp(self):
