@@ -54,21 +54,49 @@ def _entry_digest(root:Path)->tuple[str,int]:
         if len(name)>1024:
             _deny()
         sha.update(name.encode("utf-8")+b"\0")
-        sha.update(str(stat.S_IMODE(info.st_mode)).encode("ascii")+b"\0")
-        if item.is_symlink():
+        # Pin physical identity as well as bytes: equal-content inode swaps,
+        # metadata-only replacements and hardlink changes must fail admission.
+        for value in (
+            info.st_mode,info.st_dev,info.st_ino,info.st_uid,info.st_gid,
+            info.st_nlink,info.st_size,info.st_mtime_ns,info.st_ctime_ns,
+        ):
+            sha.update(str(value).encode("ascii")+b"\0")
+        if stat.S_ISLNK(info.st_mode):
             sha.update(b"symlink\0"+os.readlink(item).encode("utf-8")+b"\0")
         elif stat.S_ISDIR(info.st_mode):
             sha.update(b"directory\0")
         elif stat.S_ISREG(info.st_mode) and info.st_nlink==1:
             sha.update(b"file\0")
-            if info.st_size>512*1024*1024:
+            if info.st_size>512*1024*1024 or info.st_size<0:
                 _deny()
             size+=info.st_size
             if size>_MAX_BYTES:
                 _deny()
-            with item.open("rb") as reader:
+            # O_NOFOLLOW prevents a last-component symlink swap from
+            # escaping the frozen source during the content read.
+            fd=os.open(item,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
+            with os.fdopen(fd,"rb") as reader:
+                opened=os.fstat(reader.fileno())
+                if (opened.st_dev,opened.st_ino,opened.st_mode,
+                    opened.st_size,opened.st_mtime_ns,opened.st_ctime_ns)!=(
+                    info.st_dev,info.st_ino,info.st_mode,
+                    info.st_size,info.st_mtime_ns,info.st_ctime_ns):
+                    _deny()
+                read_count=0
                 while data:=reader.read(1024*1024):
+                    read_count+=len(data)
+                    if read_count>info.st_size:
+                        _deny()
                     sha.update(data)
+                closed=os.fstat(reader.fileno())
+                if read_count!=info.st_size or (
+                    opened.st_dev,opened.st_ino,opened.st_size,
+                    opened.st_mtime_ns,opened.st_ctime_ns
+                )!=(
+                    closed.st_dev,closed.st_ino,closed.st_size,
+                    closed.st_mtime_ns,closed.st_ctime_ns
+                ):
+                    _deny()
         else:
             _deny()
     return sha.hexdigest(),count
