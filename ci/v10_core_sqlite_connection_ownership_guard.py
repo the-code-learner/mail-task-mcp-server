@@ -129,11 +129,19 @@ def _raw_legacy_connect_calls_closed(tree:ast.AST)->bool:
     return bool(refs) and set(refs)==closed
 
 
+def _annotate_connect_enclosing_functions(tree:ast.AST)->None:
+    for node in ast.walk(tree):
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)):
+            for child in ast.walk(node):
+                if isinstance(child,ast.Call) and not hasattr(child,"parent_function"):
+                    child.parent_function=node
+
+
 def audit_source(relative:str,text:str)->int:
-    """Return number of verified sqlite3.connect calls or fail closed."""
+    """Audit an individual module in isolation for unit tests."""
     if (
         not isinstance(relative,str) or not relative.endswith(".py")
-        or "/" in relative or "\\" in relative or relative.startswith(".")
+        or relative.startswith("/") or ".." in Path(relative).parts
         or not isinstance(text,str) or len(text.encode("utf-8"))>_MAX_BYTES
     ):
         _deny()
@@ -141,49 +149,8 @@ def audit_source(relative:str,text:str)->int:
         tree=ast.parse(text,filename=relative)
     except (SyntaxError,ValueError,TypeError):
         _deny()
-    sqlite,connect,owned=_imported_aliases(tree)
-    # A dynamic alias is not accepted as an ownership contract.
-    owned_legacy=_owned_closing_class(tree,sqlite)
-    good=0
-    legacy=0
-    for node in ast.walk(tree):
-        if not isinstance(node,ast.Call) or not _is_sqlite_connect(node,sqlite,connect):
-            continue
-        good_factory=False
-        for kw in node.keywords:
-            if kw.arg=="factory" and isinstance(kw.value,ast.Name):
-                if kw.value.id in owned:
-                    good_factory=True
-                elif (
-                    kw.value.id=="_ClosingConnection"
-                    and relative=="structured_data_v980.py"
-                    and owned_legacy
-                ):
-                    good_factory=True
-        if good_factory:
-            good+=1
-            continue
-        # Exactly two existing legacy helper sources close every returned
-        # handle through contextlib.closing() in all their query/writer paths.
-        if (
-            relative in _LEGACY_CLOSING
-            and isinstance(node.parent_function,(ast.FunctionDef,ast.AsyncFunctionDef))
-            and node.parent_function.name=="_connect"
-        ):
-            legacy+=1
-            continue
-        _deny()
-    if legacy:
-        imported_closing=any(
-            isinstance(n,ast.ImportFrom)
-            and n.module=="contextlib"
-            and n.level==0
-            and any(x.name=="closing" and x.asname is None for x in n.names)
-            for n in tree.body
-        )
-        if legacy!=1 or not imported_closing or not _raw_legacy_connect_calls_closed(tree):
-            _deny()
-    return good+legacy
+    _annotate_connect_enclosing_functions(tree)
+    return _audit_parsed(relative,tree)
 
 
 def audit_tree(root:Path)->dict[str,int]:
@@ -196,11 +163,6 @@ def audit_tree(root:Path)->dict[str,int]:
     modules=0
     for path in paths:
         try:
-            if path.parent!=root:
-                # Any nested first-party SQLite connection needs an explicit
-                # new audit rule, not an unrestricted path exception.
-                if path.is_symlink():
-                    _deny()
             info=path.lstat()
             if (
                 not stat.S_ISREG(info.st_mode) or info.st_size>_MAX_BYTES
@@ -210,16 +172,9 @@ def audit_tree(root:Path)->dict[str,int]:
             content=path.read_text("utf-8")
         except (OSError,UnicodeError):
             _deny()
-        # parent_function is an analysis-only visitor annotation. This is
-        # never executed, persisted, imported, or serialized.
-        tree=ast.parse(content,filename=path.name)
-        for node in ast.walk(tree):
-            if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)):
-                for child in ast.walk(node):
-                    if isinstance(child,ast.Call) and not hasattr(child,"parent_function"):
-                        child.parent_function=node
-        # Pass AST nodes through a source-independent minimal helper below.
-        count=_audit_parsed(path.name,tree)
+        # Source-relative paths keep the legacy closing exception exact:
+        # a nested spoofed "email_search_v984.py" can never inherit it.
+        count=audit_source(path.relative_to(root).as_posix(),content)
         if count:
             total+=count
             modules+=1
