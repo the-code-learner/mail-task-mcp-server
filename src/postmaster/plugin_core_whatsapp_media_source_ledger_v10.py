@@ -40,7 +40,7 @@ from .plugin_tool_catalog_v10 import (
 from .plugin_core_egress_policy_v10 import _DEST
 
 _ABI="postmaster.whatsapp.media.source-handle.v1"
-_PLUGIN="com.postmaster.whatsapp"
+_PLUGIN="postmaster.whatsapp"
 _VERSION="postmaster.v10.core.whatsapp.verified-media-source.v1"
 _EVENT_DOMAIN=b"postmaster.v10.whatsapp.authenticated-provider-origin.v1\0"
 _AAD=b"postmaster.v10.whatsapp.source.encrypted.v1\0"
