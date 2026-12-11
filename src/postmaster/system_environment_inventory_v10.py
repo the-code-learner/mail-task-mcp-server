@@ -21,42 +21,83 @@ def _literal_string(expr: ast.AST) -> str | None:
     return None
 
 
-def _is_os_environ(node: ast.AST) -> bool:
+def _is_os_environ(
+    node: ast.AST, os_aliases: frozenset[str],
+    environ_aliases: frozenset[str],
+) -> bool:
     return (
+        isinstance(node, ast.Name) and node.id in environ_aliases
+    ) or (
         isinstance(node, ast.Attribute)
         and isinstance(node.value, ast.Name)
-        and node.value.id == "os"
+        and node.value.id in os_aliases
         and node.attr == "environ"
     )
 
 
 def environment_names_from_python(source: str) -> frozenset[str]:
-    """Recognize only explicit os.getenv / os.environ literal lookups."""
+    """Collect statically named Core environment keys, including os aliases.
+
+    This is a conservative source inventory, NOT an environment value reader
+    or a secure static analysis of all possible dynamically constructed keys.
+    Imports are only inspected as AST; they are never executed. Every
+    discovered unknown key remains protected bootstrap metadata until an
+    independently reviewed typed Core SettingSpec exists.
+    """
     tree = ast.parse(source)
-    aliases: set[str] = set()
+    os_aliases: set[str] = {"os"}
+    getenv_aliases: set[str] = set()
+    environ_aliases: set[str] = set()
+    # Collect ONLY syntactically explicit imports of the actual os module;
+    # os.path, imported functions from arbitrary packages and getattr(...)
+    # cannot authorize a setting.
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "os":
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                if item.name == "os":
+                    os_aliases.add(item.asname or "os")
+        elif isinstance(node, ast.ImportFrom) and node.module == "os":
             for item in node.names:
                 if item.name == "getenv":
-                    aliases.add(item.asname or "getenv")
+                    getenv_aliases.add(item.asname or "getenv")
+                elif item.name == "environ":
+                    environ_aliases.add(item.asname or "environ")
+    os_names = frozenset(os_aliases)
+    environ_names = frozenset(environ_aliases)
+
+    def is_os_attr(node: ast.AST, attr: str) -> bool:
+        return (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in os_names
+            and node.attr == attr
+        )
+
     found: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Subscript) and _is_os_environ(node.value):
+        if (
+            isinstance(node, ast.Subscript)
+            and _is_os_environ(node.value, os_names, environ_names)
+        ):
             name = _literal_string(node.slice)
             if name:
                 found.add(name)
         elif isinstance(node, ast.Call) and node.args:
             target = node.func
             getter = (
-                isinstance(target, ast.Attribute)
-                and isinstance(target.value, ast.Name)
-                and target.value.id == "os"
-                and target.attr == "getenv"
-            ) or (
-                isinstance(target, ast.Attribute)
-                and _is_os_environ(target.value)
-                and target.attr in {"get", "setdefault", "pop"}
-            ) or (isinstance(target, ast.Name) and target.id in aliases)
+                is_os_attr(target, "getenv")
+                or (isinstance(target, ast.Name)
+                    and target.id in getenv_aliases)
+                or (
+                    isinstance(target, ast.Attribute)
+                    and _is_os_environ(
+                        target.value, os_names, environ_names,
+                    )
+                    and target.attr in {
+                        "get", "setdefault", "pop", "__getitem__",
+                    }
+                )
+            )
             if getter:
                 name = _literal_string(node.args[0])
                 if name:
