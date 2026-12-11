@@ -65,6 +65,18 @@ jobs:
           ):
               assert forbidden not in code,forbidden
           PY
+      - name: Refuse restart-policy argument accidentally passed into real original SQLite holders
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("ci/v10_original_v9_multiwriter_host_handoff.py").read_text()
+          holder=code.split("def _start_holder(",1)[1].split("def _stop_holder(",1)[0]
+          intruder=code.split("def _intruder(",1)[1].split("def _clean(",1)[0]
+          assert '"--restart=no"' in holder
+          assert 'f"--restart={restart}"' not in holder
+          assert 'f"--restart={restart}"' in intruder
+          PY
       - name: Run 10 mandatory synthetic physical DATA+CODE digest negative tests
         run: |
           set -euo pipefail
