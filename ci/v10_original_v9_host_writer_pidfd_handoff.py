@@ -157,10 +157,13 @@ def _host_sqlite_fd_open(pid: int, expected: Path) -> bool:
 
 
 def _host_proof() -> None:
+    print("synthetic-host-stage=preflight",file=sys.stderr,flush=True)
     root,workspace,image=_source_host_root()
+    print("synthetic-host-stage=trusted-fixture",file=sys.stderr,flush=True)
     data=root/"data"
     code=root/"code"
     before=(_entry_digest(data),_entry_digest(code))
+    print("synthetic-host-stage=source-physical-witness",file=sys.stderr,flush=True)
     name=f"postmaster-v10-synthetic-sqlite-holder-{os.environ['GITHUB_RUN_ID']}"
     cid=""
     pidfd=-1
@@ -179,6 +182,7 @@ def _host_proof() -> None:
             "--mount",f"type=bind,source={root},target=/export",
             image,"/repo/ci/v10_original_v9_host_writer_pidfd_handoff.py","hold",
         )
+        print("synthetic-host-stage=container-created",file=sys.stderr,flush=True)
         if len(cid)!=64 or any(ch not in "0123456789abcdef" for ch in cid):
             _deny()
         deadline=time.monotonic()+15
@@ -198,6 +202,7 @@ def _host_proof() -> None:
             if diagnostic:
                 print(diagnostic[:350],file=sys.stderr)
             _deny()
+        print("synthetic-host-stage=guest-ready",file=sys.stderr,flush=True)
         pid,running,_exit_code=_inspect(cid)
         if pid<=1 or not running or not _host_sqlite_fd_open(pid,data/"analytics.db"):
             _deny()
