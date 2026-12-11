@@ -37,6 +37,24 @@ separate original `code` tree at `/original-v9-code:ro`. Both
 mounts must report the Linux VFS `ST_RDONLY` flag. There are no
 writable aliases in the test namespace.
 
+The verifier also parses the actual Linux `/proc/self/mountinfo`, requires
+three exact read-only mountpoints for DATA, CODE and private env, and
+refuses any visible writable bind alias of the same device/source subtree,
+nested writable overlay, duplicate mount target or malformed inventory.
+It SHA-256-pins the complete mount namespace inventory before backup,
+after application-stage verification, and after the final original SQLite
+HMAC audit. Any mount topology drift fails closed, even when original
+file bytes have not changed. The 15 synthetic mountinfo regression
+scenarios cover valid disjoint mounts, writable aliases, mount remaps and
+late unrelated namespace changes.
+
+**Boundary:** this proves properties of the disposable verifier's
+mount namespace only. It does not show that the host's v9 processes
+have stopped, prevent a privileged host writer from accessing a
+different namespace, or authorize read-only migration of live data.
+Production admission still requires verified host writer quiescence,
+exclusive kernel lifecycle ownership and independent rollback checks.
+
 The second Core host independently:
 - HMAC-pins all eight original SQLite database bytes and
   inode/WAL/SHM identities with
