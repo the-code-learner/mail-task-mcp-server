@@ -120,12 +120,13 @@ def _builder()->None:
         # The exact private v9 and candidate configuration files are
         # synthetic fixture values, never real Portainer or user secrets.
         # Export them independently, not as a writable alias to DATA.
+        (_EXPORT/"env").mkdir(mode=0o700)
         for source,name in (
             (fixture.original_env,"old.env"),
             (fixture.candidate_env,"candidate.env"),
         ):
-            shutil.copy2(source,_EXPORT/name)
-            (_EXPORT/name).chmod(0o600)
+            shutil.copy2(source,_EXPORT/"env"/name)
+            (_EXPORT/"env"/name).chmod(0o600)
         generated=tuple(sorted(
             p.name for p in (_EXPORT/"data").rglob("*")
             if p.is_file() and p.suffix.lower() in (
@@ -185,7 +186,7 @@ def _verifier()->None:
     from v10_state_transition import (
         stage_verified_upgrade,verify_upgrade_stage,
     )
-    private_env=(Path("/original-v9-old.env"),Path("/original-v9-candidate.env"))
+    private_env=(Path("/original-v9-env/old.env"),Path("/original-v9-env/candidate.env"))
     for source in private_env:
         metadata=source.lstat()
         if (
