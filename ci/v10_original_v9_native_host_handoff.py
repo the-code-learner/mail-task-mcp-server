@@ -125,23 +125,33 @@ def _start(
         close_fds=True,start_new_session=True,
         user=65532,group=65532,cwd=workspace,
     )
-    deadline=time.monotonic()+12
-    while time.monotonic()<deadline and not marker.exists() and child.poll() is None:
-        time.sleep(.04)
-    if (
-        child.poll() is not None
-        or not marker.is_file() or marker.is_symlink()
-        or marker.read_text()!="synthetic-native-original-v9-handle-open\n"
-    ):
-        _deny()
-    source=root/"data"/("scheduler.db" if role=="scheduler" else "analytics.db")
-    if not _host_sqlite_fd_open(child.pid,source):
-        _deny()
-    fd=os.pidfd_open(child.pid,0)
-    if _pidfd_exited(fd):
-        os.close(fd)
-        _deny()
-    return child,fd
+    try:
+        deadline=time.monotonic()+12
+        while time.monotonic()<deadline and not marker.exists() and child.poll() is None:
+            time.sleep(.04)
+        if (
+            child.poll() is not None
+            or not marker.is_file() or marker.is_symlink()
+            or marker.read_text()!="synthetic-native-original-v9-handle-open\n"
+        ):
+            print("synthetic-native-actor-not-ready="+role+
+                  " exit_code="+str(child.poll()),file=sys.stderr,flush=True)
+            _deny()
+        source=root/"data"/("scheduler.db" if role=="scheduler" else "analytics.db")
+        if not _host_sqlite_fd_open(child.pid,source):
+            _deny()
+        fd=os.pidfd_open(child.pid,0)
+        if _pidfd_exited(fd):
+            os.close(fd)
+            _deny()
+        return child,fd
+    except BaseException:
+        # Never leak an untracked synthetic child if first-party
+        # readiness, inode or pidfd attestation fails.
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=10)
+        raise
 
 
 def _stop(child:subprocess.Popen,pidfd:int)->None:
