@@ -73,10 +73,10 @@ class DetachedOriginalSqliteForensicsTests(unittest.TestCase):
     def test_only_detached_copy_is_opened_by_sqlite(self):
         real_connect=sqlite3.connect
         calls=[]
-        def checked(uri,*args,**kwargs):
-            calls.append(uri)
-            self.assertNotIn(str(self.root),str(uri))
-            return real_connect(uri,*args,**kwargs)
+        def checked(database_path,*args,**kwargs):
+            calls.append(database_path)
+            self.assertNotIn(str(self.root),str(database_path))
+            return real_connect(database_path,*args,**kwargs)
         with mock.patch(
             "v10_original_v9_sqlite_prequiescence_forensics.sqlite3.connect",
             side_effect=checked,
