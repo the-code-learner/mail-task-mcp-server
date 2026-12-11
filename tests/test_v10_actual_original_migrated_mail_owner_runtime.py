@@ -39,6 +39,7 @@ from postmaster.core_v10_asgi_assembly import (
 from postmaster.core_v10_smtp_handoff_journal import DurableSMTPHandoffJournalV10
 from postmaster.core_v10_authenticated_mail_consent import (
     AuthenticatedOriginalMailOwnerConsentV10,
+    V10OwnerMailConsentDenied,
 )
 from postmaster.core_v10_scheduled_mail_source_inventory import (
     SourcePinnedOriginalScheduledMailInventoryV10,
@@ -187,7 +188,7 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
             native_scope=core.native,explicit_development_opt_in=True,
         )
 
-    def browser(self,runtime,*,approve=False,revoke=False,token=None):
+    def browser(self,runtime,*,approve=False,revoke=False,review=False,token=None):
         app=self.signed_app(runtime)
         headers=dict(self.core.headers)
         if token is not None:
@@ -199,9 +200,9 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
                 timeout=httpx.Timeout(45.0),
             ) as client:
                 page=await client.get("/owner/v10/mail",headers=headers)
-                if not approve and not revoke:
+                if not approve and not revoke and not review:
                     return page,None
-                action="/revoke" if revoke else "/approve"
+                action="/review" if review else "/revoke" if revoke else "/approve"
                 form=re.search(
                     r'<form method="post" action="/owner/v10/mail'+action.replace("/","\\/")
                     +r'">(.*?)</form>',page.text,re.S,
@@ -596,6 +597,74 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
             self.audit_restart()
         self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
         self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_signed_core_owner_can_quarantine_only_genuinely_uncertain_original_smtp(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.client.error=TimeoutError("synthetic original SMTP uncertainty")
+        self.due(runtime)
+        self.assertTrue(runtime.worker.process_once())
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"failed")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"in_doubt")
+        page,_=self.browser(runtime)
+        self.assertEqual(page.status_code,200)
+        self.assertIn('action="/owner/v10/mail/review"',page.text)
+        self.assertIn("may already have been delivered",page.text)
+        self.assertNotIn(self.job,page.text)
+        self.assertNotIn(self.payload["message"]["subject"],page.text)
+        _,reviewed=self.browser(runtime,review=True)
+        self.assertEqual(reviewed.status_code,200)
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,
+                         "operator_review")
+        post=self.audit_restart()
+        self.assertEqual(post["quarantine_operator_review"],1)
+        self.assertEqual(post["quarantined_original_mail_count"],1)
+        self.assertFalse(post["automatic_restart_or_smtp_replay_allowed"])
+        after,_=self.browser(runtime)
+        self.assertEqual(after.status_code,200)
+        self.assertIn("quarantined for manual review",after.text)
+        self.assertNotIn('action="/owner/v10/mail/review"',after.text)
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(len(self.client.sent),1)
+        self.unchanged()
+
+    def test_signed_owner_cannot_review_held_or_already_accepted_mail(self):
+        runtime=self.build()
+        grant=runtime.inventory(self.ctx)[0]
+        with self.assertRaises(V10OwnerMailConsentDenied):
+            runtime.consent.hold_uncertain_for_signed_owner_review(
+                headers=self.core.headers,grant=grant,
+                verified_original_csrf=False,owner_clicked_review=True,
+                trusted_ui_event_id="f"*64,
+            )
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        with self.assertRaises(V10OwnerMailConsentDenied):
+            runtime.consent.hold_uncertain_for_signed_owner_review(
+                headers=self.core.headers,grant=grant,
+                verified_original_csrf=True,owner_clicked_review=True,
+                trusted_ui_event_id="f"*64,
+            )
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,
+                         "held")
+        self.due(runtime)
+        self.assertTrue(runtime.worker.process_once())
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,
+                         "accepted")
+        with self.assertRaises(V10OwnerMailConsentDenied):
+            runtime.consent.hold_uncertain_for_signed_owner_review(
+                headers=self.core.headers,grant=grant,
+                verified_original_csrf=True,owner_clicked_review=True,
+                trusted_ui_event_id="f"*64,
+            )
+        page,_=self.browser(runtime)
+        self.assertEqual(page.status_code,200)
+        self.assertIn("SMTP acceptance confirmed",page.text)
+        self.assertNotIn('action="/owner/v10/mail/review"',page.text)
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(len(self.client.sent),1)
         self.unchanged()
 
     def test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp(self):
