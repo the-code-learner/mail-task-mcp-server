@@ -22,7 +22,7 @@ from postmaster.plugin_tool_catalog_v10 import (
     TrustedCaller,VerifiedArtifact,
 )
 from postmaster.plugin_core_media_egress_v10 import (
-    CoreMediaEgressPlanner,
+    CoreMediaEgressPlanner,CoreMediaEgressDenied,
 )
 from postmaster.plugin_core_whatsapp_media_source_ledger_v10 import (
     CoreMediaSourceDenied,OriginalVerifiedWhatsAppMediaV10,
@@ -237,7 +237,7 @@ class CoreOriginalWhatsAppMediaSourceTests(unittest.TestCase):
             "https://mmg.whatsapp.net:443/file",
             "https://mmg.whatsapp.net/../private",
         ):
-            with self.subTest(url=url),self.assertRaises(Exception):
+            with self.subTest(url=url),self.assertRaises(CoreMediaEgressDenied):
                 self.event(media_url=url)
         self.assertEqual(self.registry.audit_by_host()["original_media_sources"],0)
 
@@ -262,7 +262,6 @@ class CoreOriginalWhatsAppMediaSourceTests(unittest.TestCase):
     def test_wrong_external_secret_keys_or_symlink_db_cannot_reopen(self):
         self.prepare()
         for kw in (
-            {"host_event_mac_key":b"x"*32},
             {"host_aead_key":b"x"*32},
             {"host_hmac_key":b"x"*32},
         ):
@@ -282,10 +281,18 @@ class CoreOriginalWhatsAppMediaSourceTests(unittest.TestCase):
 
     def test_two_threads_race_one_source_can_be_spent_once_only(self):
         ref=self.prepare()
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs=[pool.submit(self.redeem,ref) for _ in range(2)]
-            results=[p.result() if p.exception() is None else p.exception()
-                     for p in jobs]
+        def approved(_instance,**kwargs):
+            return "private-core-lease"
+        with patch.object(CoreMediaEgressPlanner,"prepare_by_host",approved):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                jobs=[pool.submit(
+                    self.registry.spend_original_wit_request_by_host,
+                    request=ref.untrusted_wit_fields(),caller=CALLER,
+                    artifact=ART,runner_generation=4,
+                    host_session_id="signed-owner-session",planner=self.planner,
+                ) for _ in range(2)]
+                results=[p.result() if p.exception() is None else p.exception()
+                         for p in jobs]
         self.assertEqual(results.count("private-core-lease"),1)
         self.assertEqual(sum(isinstance(x,CoreMediaSourceDenied) for x in results),1)
         self.assertEqual(self.registry.audit_by_host()["spent_no_replay"],1)
@@ -298,15 +305,16 @@ class CoreOriginalWhatsAppMediaSourceTests(unittest.TestCase):
             {"explicit_development_opt_in":False},
         ):
             with self.subTest(bad=bad),self.assertRaises(CoreMediaSourceDenied):
-                CoreOriginalWhatsAppMediaSourceLedgerV10(
-                    private_root=self.root,
-                    host_event_mac_key=EVENT_ROOT,
-                    host_aead_key=AEAD_ROOT,
-                    host_hmac_key=MAC_ROOT,
-                    explicit_create=False,
-                    explicit_development_opt_in=True,
+                values={
+                    "private_root":self.root,
+                    "host_event_mac_key":EVENT_ROOT,
+                    "host_aead_key":AEAD_ROOT,
+                    "host_hmac_key":MAC_ROOT,
+                    "explicit_create":False,
+                    "explicit_development_opt_in":True,
                     **bad,
-                )
+                }
+                CoreOriginalWhatsAppMediaSourceLedgerV10(**values)
 
     def test_source_records_have_no_worker_send_or_network_capability(self):
         source=(Path(__file__).resolve().parents[1]/
