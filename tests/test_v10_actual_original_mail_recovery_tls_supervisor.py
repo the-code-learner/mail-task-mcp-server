@@ -188,13 +188,13 @@ class RealOriginalMigratedMailTLSLockLifecycleTests(unittest.TestCase):
                             "from v10_original_migrated_mail_recovery_os_lease "
                             "import (acquire_original_core_mail_recovery_readonly_lease_v10,"
                             "OriginalCoreRecoveryOSDenied);"
-                            "\\ntry:\\n "
+                            "\ntry:\n "
                             "acquire_original_core_mail_recovery_readonly_lease_v10("
                             "lock_root=Path(sys.argv[1]),"
                             "original_workspace=Path(sys.argv[2]),"
                             "explicit_core_host_review_only=True)"
-                            "\\nexcept OriginalCoreRecoveryOSDenied:\\n sys.exit(0)"
-                            "\\nelse:\\n sys.exit(101)"
+                            "\nexcept OriginalCoreRecoveryOSDenied:\n sys.exit(0)"
+                            "\nelse:\n sys.exit(101)"
                         )
                         def probe():
                             return subprocess.run(
