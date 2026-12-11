@@ -25,18 +25,28 @@ startup. Do not extrapolate its receipt to an effectful plugin.
    broker check, then durably commits `prepared -> in_doubt` on the same
    Core event WAL *before any guest IPC*. If a crash occurs after this
    point, the attempt is quarantined, NOT retried.
-4. Only then does the existing `CoreWitExtensionDispatcher.propose`
+4. Before arming the attempt, the Core rereads the **original
+   committed source event** after verifying its full HMAC chain. The
+   original event's sealed payload SHA-256 must equal the canonical
+   digest of the numeric scalar, tenant, original authenticated actor,
+   WIT event surface and host-resolved resource. The scalar in the
+   integration test is read from the original Core domain contact row
+   inside the same transaction that signs the event. An agent cannot
+   choose a different, yet otherwise valid, scalar after that commit:
+   it is denied BEFORE a guest attempt is consumed. Original event
+   principal, tenant and schema are independently matched as well.
+5. Only then does the existing `CoreWitExtensionDispatcher.propose`
    call the actual native Rust/Wasmtime `com.postmaster.extensions`
    import-free `on_event` numeric WIT export over a peer-authenticated
    Unix socket. It rechecks original logged-in session, Core resource
    actor policy and selected scoped grants before AND after the awaited
    IPC. The fixture cannot mutate Core or access network/files.
-5. The trusted Core verifies the exact returned tenant, tool surface,
+6. The trusted Core verifies the exact returned tenant, tool surface,
    installation identity and bounded scalar. It repeats an independent
    broker/owner/session reservation and records a HMAC-bound digest of the
    pure WIT result as terminal `accepted`. No guest-provided receipt or
    payload digest alone can authorize an effect.
-6. If the Runner fails, times out, the request is cancelled, the plugin
+7. If the Runner fails, times out, the request is cancelled, the plugin
    or user permission is revoked, or the actor disappears after step 3,
    the WAL still records `in_doubt`. There is NO autonomous replay,
    queue restart or grant restoration. Owner/manual review is separate.
@@ -54,13 +64,14 @@ provider effect.
 
 The new GitHub workflow builds the real locked Rust Wasmtime Runner,
 requires non-root Linux, real `SO_PEERCRED` authentication, then runs
-ten **non-skipped** integration cases: actual source domain update +
+thirteen **non-skipped** integration cases: actual source domain update +
 event WAL + Core session + SQLite scoped grant + Rust WIT numeric
 execution + terminal durable ack; missing grant, wrong actor ACL,
 cross-tenant request, forged event source, missing owner approval,
 stale signed generation, lost Runner after pre-IPC arm, scoped-grant
-revocation after actual guest result, and asynchronous cancellation
-after the arm. It separately reruns all **25 existing original
+revocation after actual guest result, asynchronous cancellation after the arm, post-commit scalar
+tampering, source event SHA tampering, and actor/tenant/resource/schema
+canonical digest mismatches. It separately reruns all **25 existing original
 transactional source + actual SIGKILL handoff tests**.
 
 ## Critical remaining blockers
