@@ -91,6 +91,47 @@ def _owned_closing_class(tree:ast.AST,sqlite:set[str])->bool:
     return False
 
 
+def _has_contextlib_closing_import(tree:ast.AST)->bool:
+    return any(
+        isinstance(node,ast.ImportFrom)
+        and node.module=="contextlib" and node.level==0
+        and any(entry.name=="closing" and entry.asname is None for entry in node.names)
+        for node in tree.body
+    )
+
+
+def _direct_sqlite_calls_owned_by_closing(
+    tree:ast.AST,sqlite:set[str],connect:set[str],
+)->set[int]:
+    """Accept ONLY direct sqlite3.connect() wrapped by a real with closing().
+
+    Forensic original-source read-only validators use exact
+    `with closing(sqlite3.connect(uri, uri=True)) as db`. Standard
+    SQLite context manager alone is not sufficient. Neither a loose
+    `closing(sqlite3.connect(...))` expression nor an aliased/absent
+    contextlib import proves lifecycle ownership.
+    """
+    if not _has_contextlib_closing_import(tree):
+        return set()
+    owned=set()
+    for node in ast.walk(tree):
+        if not isinstance(node,(ast.With,ast.AsyncWith)):
+            continue
+        for item in node.items:
+            context=item.context_expr
+            if not (
+                isinstance(context,ast.Call)
+                and isinstance(context.func,ast.Name)
+                and context.func.id=="closing"
+                and len(context.args)==1 and not context.keywords
+            ):
+                continue
+            nested=context.args[0]
+            if isinstance(nested,ast.Call) and _is_sqlite_connect(nested,sqlite,connect):
+                owned.add(id(nested))
+    return owned
+
+
 def _raw_legacy_connect_calls_closed(tree:ast.AST)->bool:
     """Every use of the raw legacy helper must occur inside closing(...).
 
@@ -193,6 +234,7 @@ def audit_tree(root:Path)->dict[str,int]:
 def _audit_parsed(relative:str,tree:ast.AST)->int:
     sqlite,connect,owned=_imported_aliases(tree)
     owned_legacy=_owned_closing_class(tree,sqlite)
+    directly_closed=_direct_sqlite_calls_owned_by_closing(tree,sqlite,connect)
     passed=0
     legacy=0
     for node in ast.walk(tree):
@@ -204,6 +246,8 @@ def _audit_parsed(relative:str,tree:ast.AST)->int:
             (factory.id=="_ClosingConnection" and relative=="structured_data_v980.py" and owned_legacy)
         ):
             passed+=1
+        elif id(node) in directly_closed:
+            passed+=1
         elif (
             relative in _LEGACY_CLOSING and
             isinstance(getattr(node,"parent_function",None),(ast.FunctionDef,ast.AsyncFunctionDef)) and
@@ -213,12 +257,7 @@ def _audit_parsed(relative:str,tree:ast.AST)->int:
         else:
             _deny()
     if legacy:
-        imported_closing=any(
-            isinstance(n,ast.ImportFrom) and n.module=="contextlib" and n.level==0
-            and any(x.name=="closing" and x.asname is None for x in n.names)
-            for n in tree.body
-        )
-        if legacy!=1 or not imported_closing or not _raw_legacy_connect_calls_closed(tree):
+        if legacy!=1 or not _has_contextlib_closing_import(tree) or not _raw_legacy_connect_calls_closed(tree):
             _deny()
     return passed+legacy
 
