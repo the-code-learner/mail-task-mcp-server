@@ -36,6 +36,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Compile real original V3 nine-service TLS source tamper tests BEFORE OCI build
+        run: |
+          python -m py_compile tests/test_v10_actual_original_v9_source_freeze_tls_tamper.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("tests/test_v10_actual_original_v9_source_freeze_tls_tamper.py").read_text()
+          assert code.count("    def test_")==4
+          assert "status_code,503" in code and "denied.content,b\"\"" in code
+          assert "self.untouched" in code
+          PY
       - name: Build temporary exact original source test OCI (only build may download pinned test wheels)
         run: |
           docker build --pull --network=default \
