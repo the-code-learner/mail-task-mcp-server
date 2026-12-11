@@ -72,25 +72,50 @@ def _write_private_json(path: Path, value: dict[str, Any]) -> None:
 
 
 def _read_private_stage_intent(path: Path) -> dict[str, Any]:
-    """Fail closed on missing, interrupted or nonprivate stage records.
+    """Read the exact private stage marker from one pinned no-follow inode.
 
-    An OS crash may leave an empty or truncated JSON file. Never interpret
-    that as a recoverable approval or expose the original raw payload.
+    Reject symlinks, hardlinks, concurrent truncation/replacement, unsafe
+    owner/mode, missing files and incomplete crash writes. Neither a forged
+    fresh marker nor an interrupted upgrade is authorization for cutover.
     """
+    fd = None
     try:
-        if path.is_symlink() or not path.is_file():
+        meta = path.lstat()
+        if (
+            not stat.S_ISREG(meta.st_mode)
+            or not 1 <= meta.st_size <= 8192
+            or stat.S_IMODE(meta.st_mode) != 0o600
+            or meta.st_nlink != 1
+        ):
             raise V10StageDenied("incomplete private v10 state intent")
-        meta=path.stat()
-        if (not stat.S_ISREG(meta.st_mode)
-            or not 1<=meta.st_size<=8192
-            or stat.S_IMODE(meta.st_mode)&0o077):
+        flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+        fd = os.open(path, flags)
+        opened = os.fstat(fd)
+        identity = lambda st: (
+            st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid,
+            st.st_nlink, st.st_size, st.st_mtime_ns, st.st_ctime_ns,
+        )
+        if identity(opened) != identity(meta):
             raise V10StageDenied("incomplete private v10 state intent")
-        values=json.loads(path.read_bytes())
+        with os.fdopen(fd, "rb") as stream:
+            fd = None
+            raw = stream.read(8193)
+            closed = os.fstat(stream.fileno())
+        if (
+            len(raw) != opened.st_size
+            or identity(closed) != identity(opened)
+            or identity(path.lstat()) != identity(opened)
+        ):
+            raise V10StageDenied("incomplete private v10 state intent")
+        values = json.loads(raw)
         if type(values) is not dict:
             raise V10StageDenied("incomplete private v10 state intent")
         return values
-    except (OSError,ValueError,UnicodeError,TypeError,RecursionError) as exc:
+    except (OSError, ValueError, UnicodeError, TypeError, RecursionError) as exc:
         raise V10StageDenied("incomplete private v10 state intent") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def _require_manifest_hash(value: str | None) -> str:
@@ -269,16 +294,46 @@ def _compare_backup_records(backup_records: list[dict], stage_data: Path) -> int
 
 
 def verify_fresh(destination: Path) -> dict:
-    dest = destination.resolve(strict=True)
-    data = dest / "data"
-    if not data.is_dir() or data.is_symlink() or (data / MARKER).is_symlink():
-        raise V10StageDenied("invalid fresh v10 state root")
-    values = _read_private_stage_intent(data / MARKER)
-    if values != _stage_marker("fresh", backup_sha256=None):
-        raise V10StageDenied("fresh install intent/activation gate mutated")
-    other = [x.name for x in data.iterdir() if x.name != MARKER]
-    if other:
-        raise V10StageDenied("fresh installation contains foreign or existing state")
+    """Fail closed: only a private, wholly empty, unactivated fresh stage.
+
+    Fresh must not be mistaken for an upgrade, and a symlinked root or
+    foreign SQLite/secret file must NEVER be silently adopted as fresh.
+    """
+    if not isinstance(destination, Path) or not destination.is_absolute():
+        raise V10StageDenied("absolute fresh staging root required")
+    current = destination
+    while True:
+        if current.is_symlink():
+            raise V10StageDenied("fresh staging root contains a symbolic link")
+        if current == current.parent:
+            break
+        current = current.parent
+    try:
+        dest = destination.resolve(strict=True)
+        data = dest / "data"
+        original = dest.lstat()
+        directory = data.lstat()
+        if (
+            not stat.S_ISDIR(original.st_mode)
+            or not stat.S_ISDIR(directory.st_mode)
+            or stat.S_IMODE(original.st_mode) != 0o700
+            or stat.S_IMODE(directory.st_mode) != 0o700
+            or original.st_uid != directory.st_uid
+            or original.st_uid != os.geteuid()
+        ):
+            raise V10StageDenied("fresh state root is not private")
+        marker = data / MARKER
+        if marker.lstat().st_uid != original.st_uid:
+            raise V10StageDenied("fresh marker has an unrelated owner")
+        values = _read_private_stage_intent(marker)
+        if values != _stage_marker("fresh", backup_sha256=None):
+            raise V10StageDenied("fresh install intent/activation gate mutated")
+        # No legacy SQLite, encryption key, code tree, WAL sidecar,
+        # migration archive or third-party artifact may be adopted.
+        if set(data.iterdir()) != {marker} or set(dest.iterdir()) != {data}:
+            raise V10StageDenied("fresh installation contains foreign or existing state")
+    except OSError as exc:
+        raise V10StageDenied("fresh state root unavailable") from exc
     return {"ok": True, "install_mode": "fresh", "activation_allowed": False}
 
 
