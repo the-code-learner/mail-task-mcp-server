@@ -1,4 +1,4 @@
-"""19 mandatory source-level SQLite connection owner admission regressions.
+"""22 mandatory source-level SQLite connection owner admission regressions.
 
 AST only; no Postmaster runtime/module imports, SMTP, Docker or network.
 """
@@ -138,6 +138,42 @@ def inspect_original():
     with closing(sqlite3.connect("source")) as db:
         return db.execute("SELECT 1")
 """)
+
+    def test_cas_witnessed_broker_exact_finally_close_is_accepted(self):
+        source="""import sqlite3
+class _WitnessedConnection(sqlite3.Connection):
+    def __exit__(self,typ,val,tb):
+        try:
+            self.commit()
+        finally:
+            sqlite3.Connection.close(self)
+def open_witness(path):
+    return sqlite3.connect(path,factory=_WitnessedConnection)
+"""
+        self.assertEqual(audit_source("plugin_core_broker_witness_v10.py",source),1)
+
+    def test_cas_witnessed_broker_missing_finally_close_is_denied(self):
+        source="""import sqlite3
+class _WitnessedConnection(sqlite3.Connection):
+    def __exit__(self,typ,val,tb):
+        return super().__exit__(typ,val,tb)
+def open_witness(path):
+    return sqlite3.connect(path,factory=_WitnessedConnection)
+"""
+        self.deny("plugin_core_broker_witness_v10.py",source)
+
+    def test_cas_witnessed_broker_cannot_copy_exception_to_other_file(self):
+        source="""import sqlite3
+class _WitnessedConnection(sqlite3.Connection):
+    def __exit__(self,typ,val,tb):
+        try:
+            return super().__exit__(typ,val,tb)
+        finally:
+            sqlite3.Connection.close(self)
+def open_witness(path):
+    return sqlite3.connect(path,factory=_WitnessedConnection)
+"""
+        self.deny("plugin_other_broker.py",source)
 
     def test_bespoke_closing_class_must_close_in_finally(self):
         source="""import sqlite3
