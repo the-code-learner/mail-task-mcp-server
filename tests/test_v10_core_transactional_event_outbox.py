@@ -1,4 +1,4 @@
-"""12 actual Core SQLite same-domain HMAC event-outbox regression cases.
+"""13 actual Core SQLite same-domain HMAC event-outbox regression cases.
 
 No service import, provider, plugin installation, live data or outgoing event
 execution. Host-only synthetic domain writes share the *exact same* SQLite
@@ -146,6 +146,24 @@ class CoreTransactionalExtensionOutboxTests(unittest.TestCase):
                 with self.assertRaises(CoreV10EventOutboxDenied):
                     self.append(db,actor=caller)
                 db.rollback()
+        self.assertEqual(self.outbox.audit_all()["event_count"],0)
+
+    def test_core_domain_writer_without_wal_full_durability_cannot_queue(self):
+        # SQLite synchronous is per-connection. A host service that quietly
+        # opens this shared domain DB with NORMAL/OFF must fail before
+        # committing a misleading supposedly durable event.
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(CoreV10EventOutboxDenied):
+                self.append(db)
+            db.rollback()
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("PRAGMA synchronous=OFF")
+            db.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(CoreV10EventOutboxDenied):
+                self.append(db)
+            db.rollback()
         self.assertEqual(self.outbox.audit_all()["event_count"],0)
 
     def test_bad_resource_payload_and_operation_never_enter_journal(self):
