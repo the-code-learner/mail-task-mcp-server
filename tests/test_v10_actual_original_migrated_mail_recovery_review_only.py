@@ -17,6 +17,9 @@ import tempfile
 import unittest
 
 import test_v10_actual_original_migrated_mail_owner_runtime as _source_fixture
+from v10_original_v9_sqlite_physical_freeze_gate import (
+    OriginalV9SQLitePhysicalFreezeGateV10,
+)
 from v10_original_migrated_mail_recovery_os_lease import (
     OriginalCoreRecoveryOSDenied,
     acquire_original_core_mail_recovery_readonly_lease_v10,
@@ -50,6 +53,7 @@ class RealOriginalMigratedMailSourceUnderOSRecoveryTests(unittest.TestCase):
         self.mail_source=OriginalMigratedMailRecoverySourceV10(
             workspace=self.source.workspace,job_id=self.source.job,
             original_backup=self.source.backup,
+            original_v9_data_root=self.source.old.data,
             pinned_manifest_sha256=self.source.pin,
             old_environment=self.source.old_env,
             candidate_environment=self.source.candidate_env,
@@ -66,6 +70,12 @@ class RealOriginalMigratedMailSourceUnderOSRecoveryTests(unittest.TestCase):
                 ) else None,
             reliability_relative="analytics.db",
         )
+        self.frozen_original_source=OriginalV9SQLitePhysicalFreezeGateV10(
+            original_v9_data_root=self.source.old.data,
+            independent_host_hmac_key=os.urandom(32),
+            explicit_original_writers_stopped=True,
+            explicit_core_development_review_only=True,
+        )
         self.sent=self.fixture.client.sent
 
     def lease(self):
@@ -78,6 +88,7 @@ class RealOriginalMigratedMailSourceUnderOSRecoveryTests(unittest.TestCase):
     def supervise(self,lease):
         return OriginalCoreMailRecoveryOwnerReviewOnlyV10(
             lease=lease,source=self.mail_source,
+            frozen_original_source=self.frozen_original_source,
             explicit_core_host_review_only=True,
         )
 
