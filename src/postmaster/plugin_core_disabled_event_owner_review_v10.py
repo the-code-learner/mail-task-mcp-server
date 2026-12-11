@@ -55,6 +55,16 @@ class OriginalOwnerEventReviewIntentV10:
 
 
 @dataclass(frozen=True,repr=False)
+class OriginalOwnerReviewableEventV10:
+    """Only original actor's HMAC-authenticated in_doubt event."""
+    source_event_id:str
+    claim_hash:str
+    plugin_id:str
+    event_name:str
+    state:str="in_doubt"
+
+
+@dataclass(frozen=True,repr=False)
 class OriginalOwnerEventQuarantineReceiptV10:
     source_event_id:str
     claim_hash:str
@@ -190,6 +200,61 @@ class OriginalCoreDisabledEventOwnerReviewV10:
         except (sqlite3.Error,TypeError,ValueError):
             _deny()
 
+    def reviewable_attempts_by_authenticated_host(
+        self,*,caller:TrustedCaller,host_session_id:str,
+        max_results:int=20,
+    )->tuple[OriginalOwnerReviewableEventV10,...]:
+        """Safe small original-owner inventory; never global tenant counts.
+
+        This does NOT reveal guest payload, resource handle, owner login
+        secret or raw event values. It includes only uncertain old targets
+        originally created by this exact authenticated Core principal,
+        even if the corresponding guest installation has since vanished.
+        """
+        if type(max_results) is not int or not 1<=max_results<=20:
+            _deny()
+        self._session(caller,host_session_id)
+        self._handoff.audit_all()
+        candidates=[]
+        try:
+            with self._handoff._connect(readonly=True) as db:
+                _,targets=self._handoff._audit_locked(db)
+                principal_hash=self._handoff.source._seal(
+                    "principal",caller.tenant_id,caller.principal_id,
+                )
+                for row in targets.values():
+                    if (
+                        row["state"]!="in_doubt"
+                        or row["tenant"]!=caller.tenant_id
+                    ):
+                        continue
+                    event=db.execute(
+                        "SELECT principal_hash,event_name FROM "
+                        "v10_extension_events WHERE event_id=?",
+                        (row["source_event"],),
+                    ).fetchone()
+                    if (
+                        event is None
+                        or not hmac.compare_digest(
+                            event["principal_hash"],principal_hash,
+                        )
+                        or event["event_name"]!=row["surface_name"]
+                    ):
+                        continue
+                    candidates.append(OriginalOwnerReviewableEventV10(
+                        source_event_id=row["source_event"],
+                        claim_hash=row["claim_hash"],
+                        plugin_id=row["plugin_id"],
+                        event_name=row["surface_name"],
+                    ))
+            # Never return a cross-tenant count, or extra event entries
+            # that the host identity was not entitled to view.
+            candidates.sort(key=lambda item:(item.event_name,item.claim_hash))
+            self._session(caller,host_session_id)
+            return tuple(candidates[:max_results])
+        except (sqlite3.Error,TypeError,ValueError):
+            _deny()
+
     def issue_short_lived_review_intent_by_host(
         self,*,caller:TrustedCaller,host_session_id:str,
         event_id:str,claim_hash:str,
@@ -317,6 +382,7 @@ class OriginalCoreDisabledEventOwnerReviewV10:
 __all__=(
     "CoreOriginalOwnerEventReviewDenied",
     "OriginalOwnerEventReviewIntentV10",
+    "OriginalOwnerReviewableEventV10",
     "OriginalOwnerEventQuarantineReceiptV10",
     "OriginalCoreDisabledEventOwnerReviewV10",
 )
