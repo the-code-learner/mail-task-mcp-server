@@ -18,6 +18,7 @@ on:
       - 'ci/v10_original_v9_native_host_handoff.py'
       - 'ci/v10_original_v9_inotify_source_guard.py'
       - 'ci/test_v10_original_v9_inotify_source_guard.py'
+      - 'ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py'
       - 'ci/v10_original_v9_continuous_source_watch_handoff.py'
       - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
       - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
@@ -28,6 +29,7 @@ on:
       - 'docs/v10-original-v9-multiwriter-host-container-inventory.md'
       - 'docs/v10-original-v9-native-host-procfs-source-writers.md'
       - 'docs/v10-original-v9-continuous-inotify-watch-source.md'
+      - 'docs/v10-original-v9-sqlite-last-close-wal-forensics.md'
       - '.github/workflows/v10-original-nine-service-cross-oci-ro-source-ci.yml'
   workflow_dispatch:
 permissions:
@@ -45,7 +47,7 @@ jobs:
       - name: Static source/rollback/no-sender contract compiled before any containers
         run: |
           set -euo pipefail
-          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py
+          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py
           python3 - <<'PY'
           from pathlib import Path
           code=Path("ci/v10_original_v9_nine_service_ro_mount_handoff.py").read_text()
@@ -137,6 +139,15 @@ jobs:
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_inotify_source_guard")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==15 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Six mandatory SQLite WAL last-connection-close raw physical drift and detached SQL preservation cases
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_sqlite_last_close_wal_forensics")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==6 and not result.skipped and not result.expectedFailures
           PY
       - name: Build temporary exact original v9 nine-service fixture container (no operator data)
         run: |
