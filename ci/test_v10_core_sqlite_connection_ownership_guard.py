@@ -1,4 +1,4 @@
-"""15 mandatory source-level SQLite connection owner admission regressions.
+"""19 mandatory source-level SQLite connection owner admission regressions.
 
 AST only; no Postmaster runtime/module imports, SMTP, Docker or network.
 """
@@ -105,6 +105,39 @@ def run():
         self.deny("email_search_v984.py",LEGACY.replace(
             "from contextlib import closing","",
         ))
+
+    def test_direct_sqlite_readonly_forensics_with_closing_is_owned(self):
+        source="""from contextlib import closing
+import sqlite3
+def inspect_original(uri):
+    with closing(sqlite3.connect(uri,uri=True)) as db:
+        return db.execute("PRAGMA integrity_check").fetchone()
+"""
+        self.assertEqual(audit_source("core_candidate_copy_parity_v10.py",source),1)
+
+    def test_nested_with_closing_direct_sqlite_source_and_target_are_owned(self):
+        source="""from contextlib import closing
+import sqlite3
+def inspect_original(before,after):
+    with closing(sqlite3.connect(before,uri=True)) as old:
+        with closing(sqlite3.connect(after,uri=True)) as new:
+            return old.execute("SELECT 1").fetchone(),new.execute("SELECT 1").fetchone()
+"""
+        self.assertEqual(audit_source("core_candidate_copy_parity_v10.py",source),2)
+
+    def test_direct_closing_call_without_with_is_not_owner(self):
+        self.deny("unowned.py", """from contextlib import closing
+import sqlite3
+def open_original():
+    return closing(sqlite3.connect("source"))
+""")
+
+    def test_direct_with_closing_requires_contextlib_import(self):
+        self.deny("unowned.py", """import sqlite3
+def inspect_original():
+    with closing(sqlite3.connect("source")) as db:
+        return db.execute("SELECT 1")
+""")
 
     def test_bespoke_closing_class_must_close_in_finally(self):
         source="""import sqlite3
