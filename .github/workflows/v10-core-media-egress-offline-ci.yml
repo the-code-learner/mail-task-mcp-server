@@ -32,7 +32,7 @@ jobs:
       - name: Static Python 3.12 source compile for signed media network boundary
         run: |
           python -m py_compile src/postmaster/plugin_core_media_egress_v10.py tests/test_v10_core_media_egress.py
-      - name: Fifteen mandatory isolated zero-secret and zero-socket fake media tests
+      - name: Nineteen mandatory isolated zero-secret and zero-socket fake media tests
         run: |
           python - <<'PY'
           import sys,unittest
@@ -40,7 +40,7 @@ jobs:
           from test_v10_core_media_egress import CoreSourcePinnedMediaHttpsTests
           suite=unittest.defaultTestLoader.loadTestsFromTestCase(CoreSourcePinnedMediaHttpsTests)
           run=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert run.wasSuccessful() and run.testsRun==15
+          assert run.wasSuccessful() and run.testsRun==19
           assert not run.skipped and not run.expectedFailures
           PY
       - name: Independent source deny Core media bypass of original v9
@@ -52,7 +52,9 @@ jobs:
               "verify_authority_under_broker_fence(",
               "verify_decision_under_broker_fence(",
               "CorePinnedMediaHttpsTransport",
-              "_resolve_pinned(",
+              "resolve_records_in_subprocess(",
+              "CoreMonotonicHttpDeadline(",
+              "_validate_and_pin_dns_records(",
               "_PinnedHttpsConnection(",
               "ctx.check_hostname=True",
               "ctx.verify_mode=ssl.CERT_REQUIRED",
