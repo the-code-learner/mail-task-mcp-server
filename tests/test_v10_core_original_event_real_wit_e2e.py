@@ -134,8 +134,12 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
             db.commit()
             db.execute("BEGIN IMMEDIATE")
             db.execute(
-                "UPDATE original_core_domain SET score=9 WHERE key='contact_1'"
+                "UPDATE original_core_domain SET score=3 WHERE key='contact_1'"
             )
+            pinned_scalar=db.execute(
+                "SELECT score FROM original_core_domain WHERE key='contact_1'"
+            ).fetchone()[0]
+            self.assertEqual(pinned_scalar,3)
             original=self.source.append_under_domain_transaction(
                 db=db,core_caller=self.caller,
                 operation_id="op_original11111111",
@@ -143,7 +147,7 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
                 resource_handle="res_contact12345678",
                 payload_sha256=original_core_pure_numeric_event_input_digest_v10(
                     caller=self.caller,event_name=_EVENT,
-                    resource_id="contact_1",scalar_input=3,
+                    resource_id="contact_1",scalar_input=pinned_scalar,
                 ),
             )
         self.event_id=original.event_id
@@ -237,7 +241,7 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
         self.assertFalse(result.external_effects_authorized)
         self.assertFalse(result.auto_replay_allowed)
         self.assertFalse(result.production_ready)
-        self.assertEqual(self.source_score(),9)
+        self.assertEqual(self.source_score(),3)
         self.assertEqual(self.source.audit_all()["event_count"],1)
         self.assertEqual(self.handoff.audit_all()["accepted"],1)
         self.assertEqual(self.handoff.audit_all()["in_doubt"],0)
@@ -302,7 +306,7 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
         self.assertEqual(report["attempts_replayable_after_crash"],0)
         with self.assertRaises(CoreV10EventHandoffDenied):
             await self.invoke()
-        self.assertEqual(self.source_score(),9)
+        self.assertEqual(self.source_score(),3)
 
     async def test_revoke_original_grant_AFTER_real_wit_result_keeps_in_doubt(self):
         grant=self.grant()
@@ -333,7 +337,7 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
             await self.invoke(pure_scalar_input=7)
         self.assertEqual(self.handoff.audit_all()["distinct_target_count"],0)
         self.assertFalse(self.socket.exists())
-        self.assertEqual(self.source_score(),9)
+        self.assertEqual(self.source_score(),3)
 
     async def test_tampered_original_event_payload_sha_rejected_before_runner(self):
         self.grant()
@@ -349,7 +353,7 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
         with self.assertRaises(CoreV10EventOutboxDenied):
             await self.invoke()
         self.assertFalse(self.socket.exists())
-        self.assertEqual(self.source_score(),9)
+        self.assertEqual(self.source_score(),3)
 
     def test_numeric_source_digest_is_tenant_actor_schema_resource_and_value_bound(self):
         original=original_core_pure_numeric_event_input_digest_v10(
