@@ -66,8 +66,10 @@ def _run(*argv: str, timeout: int=35) -> str:
     return completed.stdout.strip()
 
 
-def _guest_hold() -> None:
+def _guest_hold(database_name: str="analytics.db") -> None:
     """Real read-write SQLite descriptor, but no UPDATE or SMTP."""
+    if database_name not in ("analytics.db","scheduler.db"):
+        _deny()
     if (
         os.name!="posix" or os.geteuid()!=65532 or os.getegid()!=65532
         or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
@@ -78,7 +80,7 @@ def _guest_hold() -> None:
         or os.statvfs(_SOURCE).f_flag & os.ST_RDONLY
     ):
         _deny()
-    original=_SOURCE/"analytics.db"
+    original=_SOURCE/database_name
     info=original.lstat()
     if (
         not stat.S_ISREG(info.st_mode) or info.st_uid!=65532
@@ -93,7 +95,9 @@ def _guest_hold() -> None:
     # This proves the host cannot assume quiescence just because
     # another container can bind-mount the same source as read-only.
     connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
-    ready=Path("/export/synthetic-writer.ready")
+    marker_name=("synthetic-writer.ready" if database_name=="analytics.db"
+                 else "synthetic-scheduler-writer.ready")
+    ready=Path("/export")/marker_name
     fd=os.open(ready,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,"w") as stream:
         stream.write("synthetic-original-v9-sqlite-handle-open\n")
@@ -290,6 +294,8 @@ def main() -> None:
         _deny()
     if sys.argv[1]=="hold":
         _guest_hold()
+    elif sys.argv[1]=="hold-scheduler":
+        _guest_hold("scheduler.db")
     elif sys.argv[1]=="host":
         _host_proof()
     else:
