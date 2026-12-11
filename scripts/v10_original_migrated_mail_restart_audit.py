@@ -33,7 +33,7 @@ from postmaster.core_v10_scheduled_smtp_guard import (
     grant_from_source_pinned_original_job,
 )
 from v10_original_complete_offline_install_workflow import (
-    verify_original_v10_complete_offline_install,
+    verify_original_v10_complete_offline_install_after_mail_claim,
 )
 from v10_original_migrated_mail_owner_runtime import (
     _DB,_ROOT,_WITNESS,_VERSION,_host,_private,_seal,
@@ -279,7 +279,7 @@ def audit_original_migrated_mail_restart(
             or not callable(original_owner_for_verified_identity)
         ):
             _deny()
-        verified=verify_original_v10_complete_offline_install(
+        verified=verify_original_v10_complete_offline_install_after_mail_claim(
             workspace,job_id,mode="upgrade",
             original_backup=original_backup,
             pinned_manifest_sha256=pinned_manifest_sha256,
