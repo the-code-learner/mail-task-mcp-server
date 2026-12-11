@@ -19,9 +19,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_v10_actual_original_mail_recovery_tls_supervisor import (
-    RealOriginalMigratedMailTLSLockLifecycleTests,
-)
 from v10_original_v9_sqlite_physical_freeze_gate import (
     OriginalV9SQLitePhysicalFreezeDenied,
 )
@@ -35,6 +32,12 @@ class RealOriginalV9PhysicalSourceOwnerTLSTamperTests(unittest.TestCase):
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
         ):
             self.fail("mandatory nonroot original v9 nine-service no-network OCI")
+        # Importing another unittest.TestCase class at MODULE level makes
+        # defaultTestLoader accidentally execute its five tests here.
+        # This adversarial suite must run exactly four independent cases.
+        from test_v10_actual_original_mail_recovery_tls_supervisor import (
+            RealOriginalMigratedMailTLSLockLifecycleTests,
+        )
         fixture=RealOriginalMigratedMailTLSLockLifecycleTests(
             "test_real_https_listener_prevents_releasing_kernel_owner_lock"
         )
@@ -141,9 +144,19 @@ class RealOriginalV9PhysicalSourceOwnerTLSTamperTests(unittest.TestCase):
                 async def run():
                     try:
                         await host.start()
-                        wal=self.data/"analytics.db-wal"
-                        self.assertFalse(wal.exists(),"nine-service original frozen fixture must be quiescent")
-                        wal.write_bytes(b"synthetic stale original WAL cannot be silently ignored")
+                        # Some genuine frozen original v9 databases
+                        # legitimately have WAL sidecars. Never discard one
+                        # just to make this test pass: add an EXTRA WAL to a
+                        # different source database with no baseline sidecar.
+                        candidates=sorted(
+                            p for p in self.data.rglob("*")
+                            if p.is_file() and p.suffix.lower() in (
+                                ".db",".sqlite",".sqlite3",
+                            ) and not p.with_name(p.name+"-wal").exists()
+                        )
+                        self.assertTrue(candidates,"need a real original DB without WAL")
+                        wal=candidates[0].with_name(candidates[0].name+"-wal")
+                        wal.write_bytes(b"synthetic extra original WAL cannot be silently ignored")
                         wal.chmod(0o600)
                         self.assert_recovery_source_denied(supervisor)
                         denied,_=await self.fx.fixture.request_real_review_tls(
