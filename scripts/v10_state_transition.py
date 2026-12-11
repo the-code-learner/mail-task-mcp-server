@@ -32,6 +32,11 @@ MARKER = ".postmaster-v10-state.json"
 ARCHIVE = ".postmaster-v10-migration"
 CODE_ARCHIVE = ARCHIVE + "/legacy-code"
 PREFERENCES = ARCHIVE + "/legacy-release-preference.json"
+# Optional, exact post-stage ORIGINAL Core first-install completion receipt.
+# verify_fresh checks ONLY structure and secrecy; independent signed/HMAC
+# Core installer must authenticate the content and owner before use.
+FRESH_COMPLETE_ADMISSION = "v10-offline-complete-admission"
+FRESH_COMPLETE_RECEIPT = "complete.v1.json"
 FORMAT_VERSION = 1
 _SHA_RE = re.compile(r"[a-f0-9]{64}")
 
@@ -332,8 +337,39 @@ def verify_fresh(destination: Path) -> dict:
             raise V10StageDenied("fresh install intent/activation gate mutated")
         # No legacy SQLite, encryption key, code tree, WAL sidecar,
         # migration archive or third-party artifact may be adopted.
-        if set(data.iterdir()) != {marker} or set(dest.iterdir()) != {data}:
+        if set(data.iterdir()) != {marker}:
             raise V10StageDenied("fresh installation contains foreign or existing state")
+        others = set(dest.iterdir()) - {data}
+        if others:
+            # The original complete offline installer writes one HMAC-
+            # authenticated no-mail completion receipt OUTSIDE data/,
+            # AFTER the initial first-install staging. Its distinct
+            # high-level verifier checks the actual HMAC and sources.
+            # No other directory or user data is accepted at this level.
+            completion = dest / FRESH_COMPLETE_ADMISSION
+            if others != {completion}:
+                raise V10StageDenied("fresh stage contains unexpected first-install files")
+            directory_meta = completion.lstat()
+            if (
+                not stat.S_ISDIR(directory_meta.st_mode)
+                or stat.S_IMODE(directory_meta.st_mode) != 0o700
+                or directory_meta.st_uid != original.st_uid
+                or set(completion.iterdir()) != {completion / FRESH_COMPLETE_RECEIPT}
+            ):
+                raise V10StageDenied("fresh completion receipt directory not private")
+            receipt = (completion / FRESH_COMPLETE_RECEIPT).lstat()
+            if (
+                not stat.S_ISREG(receipt.st_mode)
+                or receipt.st_uid != original.st_uid
+                or stat.S_IMODE(receipt.st_mode) != 0o600
+                or receipt.st_nlink != 1
+                or not 1 <= receipt.st_size <= 8192
+            ):
+                raise V10StageDenied("fresh completion receipt not private")
+            # This is NOT a valid authenticated receipt determination.
+            # No transport, plugin, worker or activation can follow from
+            # this low-level stage structure alone.
+
     except OSError as exc:
         raise V10StageDenied("fresh state root unavailable") from exc
     return {"ok": True, "install_mode": "fresh", "activation_allowed": False}
