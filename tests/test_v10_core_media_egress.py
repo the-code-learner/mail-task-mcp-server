@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import socket
 import ssl
+import time
 import unittest
 from unittest import mock
 
@@ -25,6 +26,9 @@ from postmaster.plugin_core_media_egress_v10 import (
     CorePinnedMediaHttpsTransport,CoreMediaEgressDenied,
 )
 from postmaster.plugin_core_pinned_https_v10 import CoreHttpsTransportDenied
+from postmaster.plugin_core_dns_deadline_v10 import (
+    CoreHttpDeadlineExceeded,CoreIsolatedDnsDenied,
+)
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from postmaster.plugin_core_egress_policy_v10 import EgressDenied
 
@@ -59,7 +63,7 @@ class CoreSourcePinnedMediaHttpsTests(unittest.TestCase):
             timeout_seconds=2,explicit_development_opt_in=True,
         )
         self.dns_mock=mock.patch(
-            "postmaster.plugin_core_pinned_https_v10.socket.getaddrinfo",
+            "postmaster.plugin_core_media_egress_v10.resolve_records_in_subprocess",
             return_value=[dns("8.8.8.8")],
         )
         self.lookup=self.dns_mock.start()
@@ -112,10 +116,9 @@ class CoreSourcePinnedMediaHttpsTests(unittest.TestCase):
         self.assertEqual(result.encrypted_content,BODY)
         self.assertEqual(result.encrypted_sha256,hashlib.sha256(BODY).hexdigest())
         self.assertNotIn("opaque-file",repr(result))
-        self.lookup.assert_called_once_with(
-            "mmg.whatsapp.net",443,
-            type=socket.SOCK_STREAM,proto=socket.IPPROTO_TCP,
-        )
+        self.lookup.assert_called_once()
+        self.assertEqual(self.lookup.call_args.args[0],"mmg.whatsapp.net")
+        self.assertGreater(self.lookup.call_args.args[1],0)
         self.assertIn(("new","mmg.whatsapp.net","8.8.8.8"),FakeConnection.events)
         self.assertIn((
             "request","GET","/v/t62.7118-24/opaque-file?auth=opaque",
@@ -315,6 +318,55 @@ class CoreSourcePinnedMediaHttpsTests(unittest.TestCase):
         self.assertEqual(sum(not isinstance(x,Exception) for x in outcomes),1)
         self.assertEqual(sum(isinstance(x,CoreMediaEgressDenied) for x in outcomes),1)
         self.assertEqual(len([x for x in FakeConnection.events if x[0]=="send"]),1)
+
+    def test_isolated_dns_subprocess_timeout_fails_closed_before_tcp(self):
+        self.grant()
+        self.lookup.side_effect=CoreHttpDeadlineExceeded(
+            "offline simulated resolver subprocess timed out",
+        )
+        with self.assertRaises(CoreMediaEgressDenied):
+            self.send()
+        self.assertEqual(FakeConnection.events,[])
+        self.assertEqual(self.planner.pending_count_by_host(),0)
+
+    def test_invalid_isolated_dns_output_is_denied_before_tls_connect(self):
+        self.grant()
+        self.lookup.side_effect=CoreIsolatedDnsDenied(
+            "offline simulated malformed isolated DNS response",
+        )
+        with self.assertRaises(CoreMediaEgressDenied):
+            self.send()
+        self.assertEqual(FakeConnection.events,[])
+
+    def test_trickling_media_body_exhausts_total_deadline_without_result(self):
+        self.grant()
+        self.transport=CorePinnedMediaHttpsTransport(
+            timeout_seconds=2,total_deadline_seconds=0.1,
+            explicit_development_opt_in=True,
+        )
+        original_read=FakeResponse.read
+        def delayed_read(obj,limit):
+            time.sleep(0.25)
+            return original_read(obj,limit)
+        with mock.patch.object(FakeResponse,"read",delayed_read):
+            with self.assertRaises(CoreMediaEgressDenied):
+                self.send()
+        self.assertEqual(self.planner.pending_count_by_host(),0)
+        self.assertEqual(len([v for v in FakeConnection.events if v[0]=="send"]),1)
+
+    def test_deadline_parameters_are_bounded_and_not_guest_controlled(self):
+        for timeout,deadline in (
+            (2,0),(2,31),(2,float("inf")),(2,float("nan")),
+            (0,10),(16,10),("2",10),(2,True),
+        ):
+            with self.subTest(timeout=timeout,deadline=deadline):
+                with self.assertRaises(CoreMediaEgressDenied):
+                    CorePinnedMediaHttpsTransport(
+                        timeout_seconds=timeout,total_deadline_seconds=deadline,
+                        explicit_development_opt_in=True,
+                    )
+        self.lookup.assert_not_called()
+        self.assertEqual(FakeConnection.events,[])
 
     def test_module_not_exposed_in_original_v9_production_runtime(self):
         for path in ("src/postmaster/server.py","src/postmaster/runtime.py",
