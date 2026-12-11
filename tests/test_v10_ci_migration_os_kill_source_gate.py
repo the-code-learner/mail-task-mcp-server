@@ -48,8 +48,16 @@ class OriginalMigrationSIGKILLWiringContract(unittest.TestCase):
         self.assertIn('values = _read_private_stage_intent(data / MARKER)',src)
         self.assertIn('record = _read_private_stage_intent(data / MARKER)',src)
         self.assertIn('preferences = _read_private_stage_intent(data / PREFERENCES)',src)
-        self.assertIn("not 1<=meta.st_size<=8192",src)
-        self.assertIn("stat.S_IMODE(meta.st_mode)&0o077",src)
+        self.assertIn("not 1 <= meta.st_size <= 8192",src)
+        self.assertIn("stat.S_IMODE(meta.st_mode) != 0o600",src)
+        self.assertIn("meta.st_nlink != 1",src)
+        # New marker reader uses a pinned nofollow FD. A source rewrite
+        # must preserve the older fail-closed crash behavior and the
+        # stronger inode/mtime/ctime checks, rather than a string-only
+        # public-mode bitmask test.
+        self.assertIn("os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW",src)
+        self.assertIn("identity(opened) != identity(meta)",src)
+        self.assertIn("identity(path.lstat()) != identity(opened)",src)
         self.assertIn('fresh destination already claimed',src)
         self.assertIn('upgrade destination already claimed',src)
         restored=self.read("scripts/v10_v9_restore_rehearsal.py")
