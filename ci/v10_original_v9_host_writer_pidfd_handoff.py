@@ -206,9 +206,11 @@ def _host_proof() -> None:
         pid,running,_exit_code=_inspect(cid)
         if pid<=1 or not running or not _host_sqlite_fd_open(pid,data/"analytics.db"):
             _deny()
+        print("synthetic-host-stage=sqlite-fd-matched",file=sys.stderr,flush=True)
         pidfd=os.pidfd_open(pid,0)
         if _pidfd_exited(pidfd):
             _deny()
+        print("synthetic-host-stage=live-pidfd-attested",file=sys.stderr,flush=True)
         refused=False
         try:
             _require_exited(pidfd,was_supervisor_observed_alive=True)
@@ -216,12 +218,14 @@ def _host_proof() -> None:
             refused=str(exc)==_DENIED
         if not refused:
             _deny()
+        print("synthetic-host-stage=live-writer-denied",file=sys.stderr,flush=True)
         # A separate host controller kills precisely the new synthetic
         # CID, never a production stack or another Docker container.
         _run("docker","kill","--signal=KILL",cid)
         result=_run("docker","wait",cid)
         if result!="137":
             _deny()
+        print("synthetic-host-stage=container-sigkill-exit137",file=sys.stderr,flush=True)
         deadline=time.monotonic()+10
         while not _pidfd_exited(pidfd) and time.monotonic()<deadline:
             time.sleep(.05)
@@ -229,6 +233,7 @@ def _host_proof() -> None:
         if running or exit_code!=137:
             _deny()
         _require_exited(pidfd,was_supervisor_observed_alive=True)
+        print("synthetic-host-stage=pidfd-confirmed-exit",file=sys.stderr,flush=True)
         if before!=(_entry_digest(data),_entry_digest(code)):
             _deny()
         print(json.dumps({
