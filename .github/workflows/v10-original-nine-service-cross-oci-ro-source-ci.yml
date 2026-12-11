@@ -1,0 +1,100 @@
+name: v10 full ORIGINAL nine-service V3 DATA+CODE on cross-OCI RO kernel bind mounts (draft)
+on:
+  pull_request:
+    paths:
+      - 'ci/v10_original_v9_nine_service_ro_mount_handoff.py'
+      - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
+      - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
+      - 'scripts/v10_migration_safety.py'
+      - 'scripts/v10_state_transition.py'
+      - 'docs/v10-original-nine-service-cross-oci-readonly-upgrade.md'
+      - '.github/workflows/v10-original-nine-service-cross-oci-ro-source-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-original-nine-service-cross-oci-ro-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  original-cross-oci-readonly:
+    name: 9-service real v9 eight SQLite DATA+CODE V3 backup+upgrade across 2 isolated RO source OCIs
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Static source/rollback/no-sender contract compiled before any containers
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("ci/v10_original_v9_nine_service_ro_mount_handoff.py").read_text()
+          for marker in (
+              "FullyPinnedOriginalNineServiceMailPreflightTests",
+              "OriginalV9SQLitePhysicalFreezeGateV10(",
+              "require_kernel_readonly_mount=True",
+              "os.ST_RDONLY", "create_offline_backup(",
+              "verify_backup(", "stage_verified_upgrade(",
+              "verify_upgrade_stage(", "_entry_digest(_SOURCE_DATA)",
+              "_entry_digest(_SOURCE_CODE)",
+              "original_database_count!=8",
+              "activation_allowed", "production_ready",
+          ):
+              assert marker in code,marker
+          for forbidden in (
+              "send_email(", "process_once(", "smtp.send",
+              "worker.start(", "postmaster_plugin_",
+              "import requests", "import httpx",
+              "os.unlink(", "subprocess.Popen(",
+          ):
+              assert forbidden not in code,forbidden
+          PY
+      - name: Build temporary exact original v9 nine-service fixture container (no operator data)
+        run: |
+          docker build --pull --network=default \
+            -f ci/v10_original_mail_recovery_networkless.Dockerfile \
+            -t postmaster-v10-original-nine-cross-oci:${{ github.run_id }} .
+          docker image inspect postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            --format '{{.Id}}'
+      - name: Create only disposable exported original v9 source root on Actions runner
+        run: |
+          set -euo pipefail
+          ORIGINAL_ROOT="$(mktemp -d "${RUNNER_TEMP}/postmaster-v10-original-nine-ro-XXXXXXXX")"
+          echo "ORIGINAL_ROOT=${ORIGINAL_ROOT}" >> "${GITHUB_ENV}"
+          sudo chown 65532:65532 "${ORIGINAL_ROOT}"
+          sudo chmod 0700 "${ORIGINAL_ROOT}"
+      - name: OCI A—build genuine nine-service synthetic original v9 DATA+CODE, then exit
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=128 \
+            --memory=2g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1073741824,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            --mount "type=bind,source=${ORIGINAL_ROOT},target=/export" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py build
+      - name: OCI B—NEW process, original DATA and CODE separate real VFS RO mounts; full V3 backup+stage
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=128 \
+            --memory=2g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1073741824,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            --mount "type=bind,source=${ORIGINAL_ROOT}/data,target=/original-v9-data,readonly" \
+            --mount "type=bind,source=${ORIGINAL_ROOT}/code,target=/original-v9-code,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py verify
+      - name: Remove ONLY the isolated synthetic test volume on ephemeral runner
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -n "${ORIGINAL_ROOT:-}" ]; then
+            case "${ORIGINAL_ROOT}" in
+              "${RUNNER_TEMP}"/postmaster-v10-original-nine-ro-*) sudo rm -rf -- "${ORIGINAL_ROOT}";;
+              *) echo "Refusing unexpected cleanup path" >&2; exit 1;;
+            esac
+          fi
