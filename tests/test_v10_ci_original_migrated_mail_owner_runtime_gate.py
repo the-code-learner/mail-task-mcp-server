@@ -108,9 +108,9 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
         ):
             self.assertIn(marker,test)
 
-    def test_real_original_nine_service_12_integration_cases_cover_suppression_and_race(self):
+    def test_real_original_nine_service_21_integration_cases_cover_crash_and_race(self):
         test=self.read("tests/test_v10_actual_original_migrated_mail_owner_runtime.py")
-        self.assertEqual(test.count("    def test_"),15)
+        self.assertEqual(test.count("    def test_"),21)
         for marker in (
             "RealOriginalCompleteOfflineInstallWorkflowTests",
             "test_durable_core_owner_revocation_refuses_fake_smtp_and_leaves_wal_held",
@@ -120,16 +120,58 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
             "test_no_background_worker_or_new_source_job_can_be_started",
             "test_modified_private_working_payload_is_denied_before_due_claim",
             "test_original_scheduled_instant_cannot_be_advanced_or_delayed",
+            "test_sigkill_after_scheduler_claim_before_core_mail_wal_is_quarantined",
+            "test_sigkill_after_durable_smtp_arm_before_provider_result_never_replays",
+            "test_sigkill_after_server_accepted_before_local_scheduler_finish_never_replays",
+            "test_readonly_restart_rejects_witness_or_owner_key_tamper",
+            "test_readonly_restart_rejects_extra_unapproved_scheduled_mail",
             "self.unchanged()",
         ):
             self.assertIn(marker,test)
 
-    def test_reimported_isolated_oci_mandatory_12_zero_skip_and_no_operator_host(self):
+    def test_original_crash_reconciliation_is_read_only_source_signed_and_non_replaying(self):
+        src=self.read("scripts/v10_original_migrated_mail_restart_audit.py")
+        for marker in (
+            "verify_original_v10_complete_offline_install_after_mail_claim(",
+            "audit_original_smtp_replay_fence_v10(",
+            "_read_original_witness(",
+            "AuthenticatedOriginalMailOwnerConsentV10(",
+            "initialize_mode=False",
+            "consent.status_for_grant(grant=grant)",
+            "journal.audit_all(",
+            "PRAGMA query_only=ON",
+            "quarantine_claimed_before_smtp_wal",
+            "quarantine_smtp_outcome_unknown",
+            "quarantine_server_accepted_before_local_finish",
+            '"automatic_restart_or_smtp_replay_allowed":False',
+            '"working_scheduler_write_performed":False',
+            '"live_cutover_authorized":False',
+        ):
+            self.assertIn(marker,src)
+        install=self.read("scripts/v10_original_complete_offline_install_workflow.py")
+        for marker in (
+            "def verify_original_v10_complete_offline_install_after_mail_claim(",
+            "verify_offline_transaction(",
+            "_verify_strict_original(",
+            "_read_adoption_receipt(",
+            "journal.audit_all(",
+            "kind='prepared'",
+            "prefix_hash",
+            "_read_once(completed,admission_host_key)",
+            '"mail_replay_or_restart_authorized"',
+        ):
+            self.assertIn(marker,install)
+        self.assertIn("verify_original_v10_complete_offline_install_after_mail_claim(",src)
+        self.assertNotIn(".process_once(",src)
+        self.assertNotIn(".send_email(",src)
+        self.assertNotIn(".start(",src)
+
+    def test_reimported_isolated_oci_mandatory_21_zero_skip_and_no_operator_host(self):
         boot=self.read("ci/v10_container_boot_probe.py")
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
         self.assertIn('["--ci-original-migrated-mail-owner-runtime"]',boot)
         self.assertIn("RealOriginalMigratedCoreOwnerMailRuntimeTests",boot)
-        self.assertIn("run.testsRun==15",boot)
+        self.assertIn("run.testsRun==21",boot)
         self.assertIn("instants[0]!=instants[2]",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("def start(self)->None:",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("status_for_grant(grant=grant)",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
