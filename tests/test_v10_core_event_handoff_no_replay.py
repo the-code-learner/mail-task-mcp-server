@@ -256,7 +256,10 @@ class CoreGenericNoReplayEventHandoffTests(unittest.TestCase):
 
     def test_valid_plugin_upgrade_cannot_retry_source_event_with_new_artifact(self):
         self.prepare()
-        other=VerifiedArtifact("example.crm","inst_98765432","b"*64)
+        # Upgrade replaces the same installation, changing its artifact
+        # digest and SurfaceRegistry generation; the original event must
+        # not become a fresh delivery on that replacement.
+        other=VerifiedArtifact("example.crm","inst_12345678","b"*64)
         self.surfaces.install(
             other,[Contribution("on_change",_EVENT,1)],tenant_id="tenant-a",
         )
