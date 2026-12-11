@@ -50,7 +50,7 @@ def _read_context(analytics: Any) -> dict[str, Any]:
     function's *classification output*.
     """
     try:
-        with analytics._connect() as conn:
+        with analytics._connect(read_only=True) as conn:
             count = int(conn.execute("SELECT COUNT(*) FROM tracking_opens").fetchone()[0])
             sql = """
                 SELECT o.id,o.delivery_id,o.recipient,o.opened_at,o.event_type,
