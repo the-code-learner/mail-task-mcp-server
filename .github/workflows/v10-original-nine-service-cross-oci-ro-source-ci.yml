@@ -37,6 +37,10 @@ jobs:
               "verify_backup(", "stage_verified_upgrade(",
               "verify_upgrade_stage(", "_entry_digest(_SOURCE_DATA)",
               "_entry_digest(_SOURCE_CODE)",
+              "audit_strict_nine_service_v10_backup(",
+              "strict_nine_service_source_pinned",
+              "original_active_suppressed_recipients",
+              "original_smtp_attempt_history_rows",
               "original_database_count!=8",
               "activation_allowed", "production_ready",
           ):
@@ -86,6 +90,7 @@ jobs:
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             --mount "type=bind,source=${ORIGINAL_ROOT}/data,target=/original-v9-data,readonly" \
             --mount "type=bind,source=${ORIGINAL_ROOT}/code,target=/original-v9-code,readonly" \
+            --mount "type=bind,source=${ORIGINAL_ROOT}/env,target=/original-v9-env,readonly" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py verify
       - name: Remove ONLY the isolated synthetic test volume on ephemeral runner
