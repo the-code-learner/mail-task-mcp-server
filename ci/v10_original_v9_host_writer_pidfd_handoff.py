@@ -284,9 +284,20 @@ def _host_proof() -> None:
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                 close_fds=True,timeout=20,
             )
-        # The marker is the only expected synthetic writer-created path.
-        # It is outside original DATA+CODE and stays within the bounded
-        # uniquely named temp fixture deleted by the workflow cleanup.
+        # Explicitly retire ONLY the CI-owned original holder marker,
+        # outside DATA/CODE, so the subsequent continuous source watcher
+        # can safely re-admit the same original synthetic fixture.
+        marker=root/"synthetic-writer.ready"
+        if marker.is_symlink():
+            _deny()
+        if marker.exists():
+            meta=marker.lstat()
+            if (
+                not stat.S_ISREG(meta.st_mode) or meta.st_uid!=65532
+                or marker.read_text()!="synthetic-original-v9-sqlite-handle-open\n"
+            ):
+                _deny()
+            marker.unlink()
 
 
 def main() -> None:
