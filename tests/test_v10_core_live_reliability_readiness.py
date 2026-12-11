@@ -56,7 +56,11 @@ class OriginalNineServiceDeliveryReliabilityTests(unittest.TestCase):
         self.reliability.unsuppress(
             "manual.person@example.test",source="v9-webgui",
         )
-        with old.analytics._connect() as db:
+        # The analytics Connection context manager does NOT close its
+        # handle. Close this test-owned live original selector explicitly
+        # BEFORE pinning source bytes; otherwise a later GC checkpoint
+        # can mutate analytics.db during supposedly read-only audits.
+        with closing(old.analytics._connect()) as db:
             row=db.execute(
                 "SELECT id,account_id,recipient FROM tracking_deliveries LIMIT 1"
             ).fetchone()
