@@ -8,6 +8,8 @@ on:
       - 'scripts/v10_original_migrated_mail_review_only_reopen.py'
       - 'tests/test_v10_actual_original_migrated_mail_recovery_review_only.py'
       - 'tests/test_v10_actual_original_mail_recovery_tls_supervisor.py'
+      - 'tests/test_v10_actual_original_v9_source_freeze_tls_tamper.py'
+      - 'docs/v10-original-source-tls-physical-tamper-review.md'
       - 'tests/test_v10_manifest_pinned_nine_service_preflight.py'
       - 'docs/v10-original-mail-recovery-tls-supervisor-lifetime.md'
       - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
@@ -114,6 +116,16 @@ jobs:
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             postmaster-v10-original-nine-recovery-local:${{ github.run_id }} \
             -c 'import sys,unittest;sys.path.insert(0,"tests");suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_actual_original_mail_recovery_tls_supervisor");result=unittest.TextTestRunner(verbosity=2).run(suite);assert result.wasSuccessful() and result.testsRun==5 and not result.skipped and not result.expectedFailures'
+      - name: FOUR real signed original v9 DATA+CODE TLS source-tamper fail-closed tests (no source-rewrite authority)
+        run: |
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=128 \
+            --memory=2g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1073741824,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-recovery-local:${{ github.run_id }} \
+            -c 'import sys,unittest;sys.path.insert(0,"tests");suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_actual_original_v9_source_freeze_tls_tamper");result=unittest.TextTestRunner(verbosity=2).run(suite);assert result.wasSuccessful() and result.testsRun==4 and not result.skipped and not result.expectedFailures'
       - name: Same real kernel fork/SIGKILL 17-case OS lease regressions inside networkless OCI
         run: |
           docker run --rm --pull=never --network=none --read-only \
