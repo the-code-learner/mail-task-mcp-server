@@ -60,8 +60,7 @@ class RealOriginalV9PhysicalSourceOwnerTLSTamperTests(unittest.TestCase):
         )
         self.assertTrue(self.analytics.is_file())
         self.assertEqual(
-            self.fx.frozen_original_source.
-                audit_exact_original_source_without_sqlite_by_host().
+            self.fx.frozen_original_source.audit_exact_original_source_without_sqlite_by_host().
                 original_database_count,8,
         )
         self.assertEqual(self.fx.original_wal(),"held")
