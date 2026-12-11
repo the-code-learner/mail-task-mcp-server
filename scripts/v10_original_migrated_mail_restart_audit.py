@@ -280,7 +280,7 @@ def audit_original_migrated_mail_restart(
         ):
             _deny()
         verified=verify_original_v10_complete_offline_install_after_mail_claim(
-            workspace,job_id,mode="upgrade",
+            workspace,job_id,
             original_backup=original_backup,
             pinned_manifest_sha256=pinned_manifest_sha256,
             old_environment=old_environment,
