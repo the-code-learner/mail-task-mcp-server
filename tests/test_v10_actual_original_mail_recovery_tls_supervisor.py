@@ -11,6 +11,8 @@ import asyncio
 import os
 from pathlib import Path
 import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -169,23 +171,45 @@ class RealOriginalMigratedMailTLSLockLifecycleTests(unittest.TestCase):
                 self.assertEqual(self.fixture.original_wal(),"held")
         self.fixture.prove_legacy_unchanged()
 
-    def test_original_real_tls_host_and_kernel_lock_stay_owner_only_after_child_fork(self):
+    def test_original_real_tls_host_and_independent_child_process_lock_contention(self):
+        # Never fork an active asyncio/TLS/SQLite-bearing process: a forked
+        # Python child inherits original v9 SQLite handles and can cause
+        # WAL checkpoint churn in the supposedly immutable source DB.
+        # An independently EXEC'd nonroot Python host is more realistic
+        # and inherits no open SQLite, network socket or recovery fd.
         with self.fixture.lease() as lease:
             with self.fixture.supervise(lease) as supervisor:
                 host=self.host(supervisor)
                 async def run():
                     try:
                         await host.start()
-                        pid=os.fork()
-                        if pid==0:
-                            try:
-                                self.fixture.lease()
-                            except OriginalCoreRecoveryOSDenied:
-                                os._exit(0)
-                            os._exit(100)
-                        _,status=os.waitpid(pid,0)
-                        self.assertTrue(os.WIFEXITED(status))
-                        self.assertEqual(os.WEXITSTATUS(status),0)
+                        script=(
+                            "import sys;from pathlib import Path;"
+                            "from v10_original_migrated_mail_recovery_os_lease "
+                            "import (acquire_original_core_mail_recovery_readonly_lease_v10,"
+                            "OriginalCoreRecoveryOSDenied);"
+                            "\\ntry:\\n "
+                            "acquire_original_core_mail_recovery_readonly_lease_v10("
+                            "lock_root=Path(sys.argv[1]),"
+                            "original_workspace=Path(sys.argv[2]),"
+                            "explicit_core_host_review_only=True)"
+                            "\\nexcept OriginalCoreRecoveryOSDenied:\\n sys.exit(0)"
+                            "\\nelse:\\n sys.exit(101)"
+                        )
+                        def probe():
+                            return subprocess.run(
+                                [sys.executable,"-c",script,
+                                 str(self.fixture.lock_root),
+                                 str(self.fixture.source.workspace)],
+                                stdin=subprocess.DEVNULL,
+                                capture_output=True,text=True,
+                                timeout=12,check=False,close_fds=True,
+                            )
+                        contender=await asyncio.to_thread(probe)
+                        self.assertEqual(
+                            contender.returncode,0,
+                            "Independent Core process must not acquire busy OS lock",
+                        )
                         page,_=await self.fixture.fixture.request_real_review_tls(
                             host,self.ca,
                         )
@@ -195,7 +219,6 @@ class RealOriginalMigratedMailTLSLockLifecycleTests(unittest.TestCase):
                         await host.stop()
                 asyncio.run(run())
         self.fixture.prove_legacy_unchanged()
-
 
 if __name__=="__main__":
     unittest.main()
