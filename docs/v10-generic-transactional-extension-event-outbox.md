@@ -35,9 +35,11 @@ The implementation re-verifies:
   typed, host-validated event payload. Neither plaintext resource ID
   nor untrusted message body is stored in this journal.
 - Registered, visible SurfaceRegistry event surface of kind event,
-  with after_commit or on_failure phase and original schema SHA.
-  Filter, guard, UI slot and service contributions cannot be enqueued
-  as events.
+  with **after_commit only** phase and original schema SHA. An on_failure
+  event would be rolled back together with the failing transaction and
+  therefore cannot use this mechanism; it needs a separate audited
+  post-rollback transaction. Filter, guard, UI slot and service
+  contributions likewise cannot be enqueued as events.
 - HMAC metadata root marker, per-tenant operation idempotency, append
   sequence, previous MAC and final sealed count/tail. On restart a
   separate read-only WAL-aware audit verifies all rows and detects
