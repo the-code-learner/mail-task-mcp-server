@@ -96,7 +96,7 @@ class OriginalCoreReliabilityOwnedSqliteHandleTests(unittest.TestCase):
         result=self.store.suppress(
             "synthetic.suppressed@example.test",reason="manual",source="test",
         )
-        self.assertTrue(result["ok"])
+        self.assertTrue(result["active"])
         self.assertEqual(self.open_original_source_file_handles(),[])
         another=ReliabilityStore(db_path=str(self.db))
         row=another.get_suppression("synthetic.suppressed@example.test")
@@ -137,6 +137,49 @@ class OriginalCoreReliabilityOwnedSqliteHandleTests(unittest.TestCase):
             len(self.store.list_suppressions(active_only=True,limit=50)),20
         )
         self.assertEqual(self.open_original_source_file_handles(),[])
+
+
+    def test_explicit_readonly_connection_cannot_mutate_sqlite_source(self):
+        with self.store._connect(read_only=True) as conn:
+            self.assertEqual(conn.execute("PRAGMA query_only").fetchone()[0],1)
+            with self.assertRaises(sqlite3.OperationalError):
+                conn.execute(
+                    "INSERT INTO suppression_events("
+                    "recipient,action,reason,source,created_at)"
+                    " VALUES('synthetic@example.test','suppress',"
+                    "'manual','synthetic','now')"
+                )
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+        self.assertEqual(self.open_original_source_file_handles(),[])
+
+    def test_query_only_read_does_not_checkpoint_other_open_writer_wal(self):
+        self.store.suppress(
+            "synthetic-keeper@example.test",
+            reason="manual",source="test",
+        )
+        writer=sqlite3.connect(self.db,timeout=2)
+        try:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0],"wal")
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.execute(
+                "INSERT INTO suppression_events("
+                "recipient,action,reason,source,created_at)"
+                " VALUES('synthetic-last-owner@example.test',"
+                "'suppress','manual','synthetic','now')"
+            )
+            writer.commit()
+            self.assertTrue((self.root/"analytics.db-wal").exists())
+            before=self.raw()
+            self.assertIsNotNone(
+                self.store.get_suppression("synthetic-keeper@example.test")
+            )
+            self.store.list_suppressions(limit=10)
+            self.store.metrics()
+            self.assertEqual(self.raw(),before)
+            self.assertTrue((self.root/"analytics.db-wal").exists())
+        finally:
+            writer.close()
 
 
 if __name__=="__main__":
