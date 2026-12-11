@@ -32,7 +32,9 @@ independent operator-grade source quiescence.
 ## New host-owned, raw-byte-only attestation
 
 `OriginalV9SQLitePhysicalFreezeGateV10` accepts a
-**trusted Core-provisioned 0700 nonroot original data root**,
+**trusted Core-provisioned nonroot original v9 data root** (preserving
+its original POSIX mode, e.g. 0755, while refusing any directory
+writable by group or others),
 an independent 256-bit HMAC key and an explicit, independently
 justified declaration that all v9 writers are stopped.
 
