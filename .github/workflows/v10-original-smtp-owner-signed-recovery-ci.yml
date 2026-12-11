@@ -83,6 +83,16 @@ jobs:
           for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
               assert "v10_original_migrated_mail_recovery_review_only_supervisor" not in Path(production).read_text()
           PY
+      - name: Fail fast on exact raw original v9 analytics/source checkpoint during REAL TLS+independent contender
+        run: |
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=128 \
+            --memory=2g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1073741824,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-recovery-local:${{ github.run_id }} \
+            -c 'import sys,unittest;sys.path.insert(0,"tests");suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_actual_original_mail_recovery_tls_supervisor.RealOriginalMigratedMailTLSLockLifecycleTests.test_original_real_tls_host_and_independent_child_process_lock_contention");result=unittest.TextTestRunner(verbosity=2).run(suite);assert result.wasSuccessful() and result.testsRun==1 and not result.skipped'
       - name: Original v9 nine-service 10 zero-skip tests inside disposable 65532 read-only networkless OCI
         run: |
           docker run --rm --pull=never --network=none --read-only \
