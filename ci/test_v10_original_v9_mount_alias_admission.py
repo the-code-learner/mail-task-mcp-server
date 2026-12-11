@@ -79,7 +79,7 @@ class OriginalSourceMountAliasTests(unittest.TestCase):
         original=audit_original_source_mounts(ROOTS,mountinfo=BASE)
         changed=audit_original_source_mounts(
             ROOTS,
-            mountinfo=BASE+"5 1 0:52 / /tmp/new-mount rw - tmpfs tmpfs rw\\n",
+            mountinfo=BASE+"5 1 0:52 / /tmp/new-mount rw - tmpfs tmpfs rw\n",
         )
         self.assertNotEqual(original,changed)
 
