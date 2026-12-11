@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 
 class FileStoreError(RuntimeError):
     pass
@@ -137,11 +139,34 @@ class FileStore:
     def text_max_chars(self) -> int:
         return self._limit("FILE_STORE_TEXT_MAX_CHARS", 200000, 2_000_000)
 
-    def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _conn(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """One owned SQLite handle per scope, no WAL checkpoint from reads.
+
+        Write transactions keep the original BEGIN IMMEDIATE/lock ordering.
+        SQLite's ordinary connection context commits or rolls back but does
+        NOT close; use the v10 owned connection and retire its FD in finally.
+        Pure lookup/list/status code uses a query-only file URI instead of
+        setting journal_mode=WAL on a nominal reader.
+        """
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, uri=True, factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -267,7 +292,7 @@ class FileStore:
         return deleted
 
     def _recover_pending_gc(self) -> None:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             pending = [row[0] for row in conn.execute(
                 "SELECT sha256 FROM file_store_pending_gc LIMIT 10000"
             )]
@@ -622,7 +647,7 @@ class FileStore:
         )
 
     def get_info(self, file_id: str) -> dict[str, Any]:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             row = conn.execute("SELECT * FROM stored_files WHERE id=?", (str(file_id),)).fetchone()
         if not row:
             raise FileStoreError("stored file not found")
@@ -656,7 +681,7 @@ class FileStore:
             " WHERE " + " AND ".join(where) if where else ""
         ) + " ORDER BY updated_at DESC"
         if not tag:
-            with self._conn() as conn:
+            with self._conn(read_only=True) as conn:
                 return [
                     self._snapshot(row) for row in conn.execute(
                         sql + " LIMIT ? OFFSET ?", (*args, requested_limit, requested_offset)
@@ -669,7 +694,7 @@ class FileStore:
         wanted = str(tag).strip().lower()
         matched = 0
         items: list[dict[str, Any]] = []
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             cursor = conn.execute(sql, args)
             while rows := cursor.fetchmany(256):
                 for record in rows:
@@ -851,7 +876,7 @@ class FileStore:
         return self._read_bytes(file_id)
 
     def status(self) -> dict[str, Any]:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             count, total, unique_blobs = conn.execute(
                 "SELECT COUNT(*),COALESCE(SUM(size_bytes),0),COUNT(DISTINCT sha256) FROM stored_files"
             ).fetchone()
