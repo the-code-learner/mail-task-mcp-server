@@ -104,13 +104,13 @@ class OriginalCorePureWitEventBridgeV10:
         ):
             _deny()
         dispatch=self._dispatcher
-        point=dispatch._authorize_surface(
-            caller,contribution,"event",resource_id,
-        )
-        if point.phase!="after_commit":
-            _deny()
-        capability=point.required_capability
         try:
+            point=dispatch._authorize_surface(
+                caller,contribution,"event",resource_id,
+            )
+            if point.phase!="after_commit":
+                _deny()
+            capability=point.required_capability
             service,operation=capability.rsplit(".",1)
             request=PermissionRequest(service,operation,resource_id)
             session_id=dispatch._session_for(caller)
