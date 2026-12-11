@@ -30,12 +30,19 @@ class V10CoreKnowledgeScopeSQLiteOwnerTests(unittest.TestCase):
         self.scopes=KnowledgeScopeStore(str(self.db))
 
     def item(self, *, kind="memory",owner="synthetic-owner",project="synthetic-project"):
-        return self.store.create_item(
+        item=self.store.create_item(
             kind=kind,owner_id=owner,project_id=project,
             title="Synthetic knowledge only",
             content="Synthetic scoped source and WAL migration protection.",
             tags=["synthetic","knowledge"],always_include=True,
         )
+        # The primary scope relation is maintained by its separate
+        # service/adapter; adding a knowledge item alone does not backfill
+        # the already constructed scope store automatically.
+        self.scopes.sync_primary(
+            item["id"],owner_id=owner,project_id=project,
+        )
+        return item
 
     def sha(self):
         return hashlib.sha256(self.db.read_bytes()).hexdigest()
