@@ -21,6 +21,24 @@ class ReliabilityError(RuntimeError):
     pass
 
 
+class _CloseOnExitSQLiteConnection(sqlite3.Connection):
+    """Commit/rollback AND deterministically close an owned SQLite handle.
+
+    sqlite3.Connection's standard context manager commits or rolls back
+    a transaction but deliberately does *not* close the connection.
+    A deferred last-connection GC close can checkpoint a WAL and change
+    the raw analytics.db bytes *after* original v9 DATA was frozen.
+    Keep the sqlite3.Connection return contract, but tie each owned
+    ReliabilityStore handle to its complete with-block lifetime.
+    """
+
+    def __exit__(self,exc_type,exc_value,traceback):
+        try:
+            return super().__exit__(exc_type,exc_value,traceback)
+        finally:
+            self.close()
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -184,7 +202,9 @@ class ReliabilityStore:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20)
+        conn = sqlite3.connect(
+            self.db_path, timeout=20, factory=_CloseOnExitSQLiteConnection,
+        )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=20000")
