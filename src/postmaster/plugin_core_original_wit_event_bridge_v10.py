@@ -40,7 +40,7 @@ from .plugin_wit_extension_dispatch_v10 import (
 
 _PURE_FIXTURE_PLUGIN="com.postmaster.extensions"
 _PURE_EVENT_EXPORT="on_event"
-_ORIGINAL_SOURCE_EVENT_ID=re.compile(r"evt_[a-f0-9]{32}\\Z")
+_ORIGINAL_SOURCE_EVENT_ID=re.compile(r"evt_[a-f0-9]{32}\Z")
 _NUMERIC_SOURCE_TYPE="postmaster.v10.pure-original-wit-event-input.v1"
 
 
