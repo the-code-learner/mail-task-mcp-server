@@ -1,0 +1,117 @@
+name: v10 original Core domain event -> WAL handoff -> real Rust/Wasmtime WIT (draft)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_original_wit_event_bridge_v10.py'
+      - 'src/postmaster/plugin_core_event_handoff_v10.py'
+      - 'src/postmaster/plugin_core_transactional_event_outbox_v10.py'
+      - 'src/postmaster/plugin_wit_extension_dispatch_v10.py'
+      - 'tests/test_v10_core_original_event_real_wit_e2e.py'
+      - 'tests/test_v10_core_event_handoff_no_replay.py'
+      - 'tests/test_v10_core_transactional_event_outbox.py'
+      - 'docs/v10-core-original-event-wal-real-wit-bridge.md'
+      - '.github/workflows/v10-original-event-wal-real-wit-e2e-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-original-event-wit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  original-real-wit:
+    name: 10 required real Linux Wasmtime IPC event E2E + 25 signed SQLite source/attempt cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+      PYTHONDONTWRITEBYTECODE: "1"
+      POSTMASTER_V10_DEV_ONLY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Confirm no provider binaries or actual Core startup in pure WIT event bridge
+        run: |
+          python -m py_compile src/postmaster/plugin_core_original_wit_event_bridge_v10.py tests/test_v10_core_original_event_real_wit_e2e.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_original_wit_event_bridge_v10.py").read_text()
+          for value in ("CoreWitExtensionDispatcher","CoreGenericEventHandoffV10",
+                        "verify_authority_under_broker_fence","ScopedInstallation.from_host",
+                        "arm_before_any_guest_ipc_by_host","await self._dispatcher.propose(",
+                        "acknowledge_only_after_verified_result_by_host",
+                        "auto_replay_allowed:bool=False",
+                        "external_effects_authorized:bool=False"):
+              assert value in code, value
+          for forbidden in ("import httpx","import requests","import subprocess",
+                            "postmaster_plugin_","send_email(","docker run",
+                            "asyncio.create_task","--smtp"):
+              assert forbidden not in code, forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_original_wit_event_bridge_v10" not in Path(production).read_text()
+          PY
+      - name: Compile real Wasmtime WIT IPC runner with locked original Rust graph
+        run: cargo build --locked --manifest-path plugin-runner/Cargo.toml
+      - name: Verify genuine import-free native Rust WIT fixture identity
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python - <<'PY'
+          import json,os,subprocess
+          data=json.loads(subprocess.check_output(
+              [os.environ["POSTMASTER_V10_RUNNER_BIN"],"--extension-fixture-info"],
+              env=dict(os.environ,POSTMASTER_V10_DEV_ONLY="1"),
+          ))
+          assert data["plugin_id"]=="com.postmaster.extensions"
+          assert data["generation"]==3
+          assert "event" in data["supported_kinds"]
+          assert len(data["artifact_sha256"])==64
+          PY
+      - name: 10 zero-skip actual signed Core event→broker→WAL→real native WIT IPC integration cases
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_core_original_event_real_wit_e2e")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==10
+          assert not result.skipped and not result.expectedFailures
+          print("10 actual Rust+WIT signed source, scoped grant, late revoke, crash/retry cases passed")
+          PY
+      - name: Exactly 25 prior source-backed same-domain and WAL no-replay regressions
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          loader=unittest.defaultTestLoader
+          suite=unittest.TestSuite([
+              loader.loadTestsFromName("test_v10_core_transactional_event_outbox"),
+              loader.loadTestsFromName("test_v10_core_event_handoff_no_replay"),
+          ])
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==25
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Original brokered WIT Core authority, session and owner grant regressions
+        run: |
+          python -m unittest discover -s tests -p test_v10_extension_surfaces.py -v
+          python -m unittest discover -s tests -p test_v10_scoped_permissions.py -v
+          python -m unittest discover -s tests -p test_v10_core_authority_fence.py -v
+      - name: Runner remains inert without explicit development-only opt-in
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0
