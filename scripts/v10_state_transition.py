@@ -325,7 +325,9 @@ def verify_fresh(destination: Path) -> dict:
         marker = data / MARKER
         if marker.lstat().st_uid != original.st_uid:
             raise V10StageDenied("fresh marker has an unrelated owner")
-        values = _read_private_stage_intent(marker)
+        # Preserve the reviewed fresh-vs-upgrade source contract while
+        # the caller separately pins the marker owner above.
+        values = _read_private_stage_intent(data / MARKER)
         if values != _stage_marker("fresh", backup_sha256=None):
             raise V10StageDenied("fresh install intent/activation gate mutated")
         # No legacy SQLite, encryption key, code tree, WAL sidecar,
