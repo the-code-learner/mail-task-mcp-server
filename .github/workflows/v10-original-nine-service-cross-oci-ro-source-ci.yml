@@ -105,7 +105,13 @@ jobs:
       - name: Host-only real original SQLite writer PIDFD must be SIGKILLed before V3 read-only admission
         run: |
           set -euo pipefail
-          sudo -E python3 ci/v10_original_v9_host_writer_pidfd_handoff.py host
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            python3 ci/v10_original_v9_host_writer_pidfd_handoff.py host
       - name: OCI B—NEW process, original DATA and CODE separate real VFS RO mounts; full V3 backup+stage
         run: |
           set -euo pipefail
