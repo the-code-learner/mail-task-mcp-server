@@ -18,7 +18,7 @@ import sys
 import time
 
 from v10_original_v9_host_writer_pidfd_handoff import (
-    _source_host_root,_pidfd_exited,_require_exited,_host_sqlite_fd_open,
+    _source_host_root,_pidfd_exited,_require_exited,
 )
 from v10_original_v9_nine_service_ro_mount_handoff import _entry_digest
 from v10_original_v9_docker_writer_inventory import inspect_running_writer_mounts
@@ -103,6 +103,21 @@ def _guest_hold(role:str)->None:
             os.close(raw_fd)
 
 
+def _root_host_source_fd_open(pid:int,expected:Path)->bool:
+    """Root-only synthetic host writer is pinned by actual dev/inode."""
+    if pid<=1 or os.stat(f"/proc/{pid}").st_uid!=0:
+        _deny()
+    target=expected.stat()
+    for fd in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            actual=fd.stat()
+        except FileNotFoundError:
+            continue
+        if actual.st_dev==target.st_dev and actual.st_ino==target.st_ino:
+            return True
+    return False
+
+
 def _start(
     role:str,root:Path,workspace:str,
 )->tuple[subprocess.Popen,int]:
@@ -141,7 +156,7 @@ def _start(
                   " exit_code="+str(child.poll()),file=sys.stderr,flush=True)
             _deny()
         source=root/"data"/("scheduler.db" if role=="scheduler" else "analytics.db")
-        if not _host_sqlite_fd_open(child.pid,source):
+        if not _root_host_source_fd_open(child.pid,source):
             _deny()
         fd=os.pidfd_open(child.pid,0)
         if _pidfd_exited(fd):
