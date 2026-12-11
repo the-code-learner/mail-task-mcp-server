@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import closing,redirect_stdout
 from io import StringIO
+import gc
 import hashlib
 import json
 import os
@@ -79,6 +80,14 @@ class FullyPinnedOriginalNineServiceMailPreflightTests(unittest.TestCase):
         )
         self.original_env=previous.old_env
         self.candidate_env=previous.new_env
+        # The ORIGINAL v9 test process is now quiescent, *before* any
+        # immutable DATA+CODE V3 source snapshot is taken. ReliabilityStore
+        # uses "with connection" for commits, which does NOT close the
+        # sqlite3.Connection on context exit. Collect unreachable fixture
+        # connections and let SQLite finish any legitimate WAL checkpoint
+        # BEFORE source hashes/backup are frozen. Do not mask mutations in
+        # subsequent original source/rollback assertions.
+        gc.collect()
         self.repin("nine-complete-v3-source")
 
     def repin(self,tag):

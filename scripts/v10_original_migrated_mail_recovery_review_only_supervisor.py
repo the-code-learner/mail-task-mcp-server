@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import hmac
 import os
 from pathlib import Path
+import threading
 from typing import Callable,Any
 
 from postmaster.plugin_access_jwt_v10 import (
@@ -123,6 +124,8 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
         self._lease=lease
         self._source=source
         self._closed=False
+        self._state_lock=threading.RLock()
+        self._review_tls_host=None
         self._original_count=None
         self._original_history=None
         # The real original nine-service first read and signed SMTP
@@ -204,6 +207,11 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
                 _deny()
 
     def audit_readonly(self)->OriginalCoreMailRecoveryReadOnlyV10:
+        """Serialize original source readback with TLS construction and close."""
+        with self._state_lock:
+            return self._audit_readonly_while_locked()
+
+    def _audit_readonly_while_locked(self)->OriginalCoreMailRecoveryReadOnlyV10:
         """Always re-read true original scheduler+owner WAL, no stale token."""
         self._active()
         source=self._source
@@ -253,6 +261,21 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
         tls_cert_file:Path,tls_key_file:Path,
         explicit_core_host_review_only:bool=False,
     )->OriginalV10OwnerReviewOnlyLoopbackHTTPSHost:
+        """Exactly one managed review TLS host per kernel recovery lease."""
+        with self._state_lock:
+            return self._make_original_owner_review_tls_host_locked(
+                original_public_host=original_public_host,
+                csrf_host_key=csrf_host_key,
+                tls_cert_file=tls_cert_file,tls_key_file=tls_key_file,
+                explicit_core_host_review_only=explicit_core_host_review_only,
+            )
+
+    def _make_original_owner_review_tls_host_locked(
+        self,*,original_public_host:str,
+        csrf_host_key:bytes,
+        tls_cert_file:Path,tls_key_file:Path,
+        explicit_core_host_review_only:bool=False,
+    )->OriginalV10OwnerReviewOnlyLoopbackHTTPSHost:
         """Construct only preexisting isolated owner HTML review TLS host.
 
         Caller explicitly starts and stops it while retaining THIS lease.
@@ -261,7 +284,8 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
         """
         self._active()
         if (
-            explicit_core_host_review_only is not True
+            self._review_tls_host is not None
+            or explicit_core_host_review_only is not True
             or type(csrf_host_key) is not bytes
             or len(csrf_host_key)!=32
             or any(hmac.compare_digest(csrf_host_key,x) for x in (
@@ -290,16 +314,30 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
                 explicit_development_opt_in=True,
             )
             self._active()
+            self._review_tls_host=host
             return host
         except Exception:
             _deny()
 
     def close(self)->None:
-        """Review host MUST stop before releasing this kernel reservation."""
-        if self._closed:
-            return
-        self._closed=True
-        self._lease.release()
+        """Real TLS host MUST stop BEFORE the exclusive recovery lock releases.
+
+        This check remains mandatory on an exception path; the parent must
+        explicitly await host.stop() before closing the supervisor.
+        """
+        with self._state_lock:
+            if self._closed:
+                return
+            host=self._review_tls_host
+            if host is not None and any((
+                host.task is not None,
+                host.server is not None,
+                host.sock is not None,
+                host.port is not None,
+            )):
+                _deny()
+            self._closed=True
+            self._lease.release()
 
     def __enter__(self)->"OriginalCoreMailRecoveryOwnerReviewOnlyV10":
         self._active()

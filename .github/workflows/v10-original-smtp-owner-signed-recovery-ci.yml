@@ -7,6 +7,9 @@ on:
       - 'scripts/v10_original_migrated_mail_restart_audit.py'
       - 'scripts/v10_original_migrated_mail_review_only_reopen.py'
       - 'tests/test_v10_actual_original_migrated_mail_recovery_review_only.py'
+      - 'tests/test_v10_actual_original_mail_recovery_tls_supervisor.py'
+      - 'tests/test_v10_manifest_pinned_nine_service_preflight.py'
+      - 'docs/v10-original-mail-recovery-tls-supervisor-lifetime.md'
       - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
       - 'docs/v10-first-original-full-source-under-recovery-flock.md'
       - '.github/workflows/v10-original-smtp-owner-signed-recovery-ci.yml'
@@ -18,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   original-real-source:
-    name: 10 FULL original V3 nine-service DATA+CODE→owner WAL under flock and real SIGKILL (nonroot)
+    name: 10 full original V3 source+5 REAL TLS owner lifetime+17 kernel SIGKILL (nonroot)
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -68,6 +71,9 @@ jobs:
               "self.fixture.unchanged()",
           ):
               assert marker in tests, marker
+          assert "threading.RLock()" in code, "Core TLS/recovery lease closing must be serialized"
+          assert "host.task is not None" in code, "cannot close while TLS actually runs"
+          assert "self._review_tls_host is not None" in code, "only one TLS owner host"
           for forbidden in (
               "process_once(","send_email(","worker.start(",
               "import requests","import httpx","postmaster_plugin_",
@@ -78,6 +84,16 @@ jobs:
           for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
               assert "v10_original_migrated_mail_recovery_review_only_supervisor" not in Path(production).read_text()
           PY
+      - name: Fail fast on exact raw original v9 analytics/source checkpoint during REAL TLS+independent contender
+        run: |
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=128 \
+            --memory=2g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1073741824,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-recovery-local:${{ github.run_id }} \
+            -c 'import sys,unittest;sys.path.insert(0,"tests");suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_actual_original_mail_recovery_tls_supervisor.RealOriginalMigratedMailTLSLockLifecycleTests.test_original_real_tls_host_and_independent_child_process_lock_contention");result=unittest.TextTestRunner(verbosity=2).run(suite);assert result.wasSuccessful() and result.testsRun==1 and not result.skipped'
       - name: Original v9 nine-service 10 zero-skip tests inside disposable 65532 read-only networkless OCI
         run: |
           docker run --rm --pull=never --network=none --read-only \
@@ -88,6 +104,16 @@ jobs:
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             postmaster-v10-original-nine-recovery-local:${{ github.run_id }} \
             -c 'import sys,unittest;sys.path.insert(0,"tests");suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_actual_original_migrated_mail_recovery_review_only");result=unittest.TextTestRunner(verbosity=2).run(suite);assert result.wasSuccessful() and result.testsRun==10 and not result.skipped and not result.expectedFailures'
+      - name: Five actual original Core signed owner HTTPS + OS lock lifetime and SIGKILL recovery cases
+        run: |
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=128 \
+            --memory=2g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1073741824,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-recovery-local:${{ github.run_id }} \
+            -c 'import sys,unittest;sys.path.insert(0,"tests");suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_actual_original_mail_recovery_tls_supervisor");result=unittest.TextTestRunner(verbosity=2).run(suite);assert result.wasSuccessful() and result.testsRun==5 and not result.skipped and not result.expectedFailures'
       - name: Same real kernel fork/SIGKILL 17-case OS lease regressions inside networkless OCI
         run: |
           docker run --rm --pull=never --network=none --read-only \
