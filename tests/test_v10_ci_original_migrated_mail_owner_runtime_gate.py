@@ -108,9 +108,9 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
         ):
             self.assertIn(marker,test)
 
-    def test_real_original_nine_service_23_integration_cases_cover_owner_review_and_crash(self):
+    def test_real_original_nine_service_27_integration_cases_cover_review_only_restart(self):
         test=self.read("tests/test_v10_actual_original_migrated_mail_owner_runtime.py")
-        self.assertEqual(test.count("    def test_"),23)
+        self.assertEqual(test.count("    def test_"),27)
         for marker in (
             "RealOriginalCompleteOfflineInstallWorkflowTests",
             "test_durable_core_owner_revocation_refuses_fake_smtp_and_leaves_wal_held",
@@ -127,6 +127,10 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
             "test_readonly_restart_rejects_extra_unapproved_scheduled_mail",
             "test_signed_core_owner_can_quarantine_only_genuinely_uncertain_original_smtp",
             "test_signed_owner_cannot_review_held_or_already_accepted_mail",
+            "test_reopened_original_owner_review_has_no_scheduler_mail_client_or_worker",
+            "test_original_sigkill_uncertainty_can_be_reviewed_from_new_core_without_send",
+            "test_original_sigkill_after_smtp_accepted_reopens_review_without_resend",
+            "test_review_only_reopen_refuses_forged_owner_and_tampered_host_secrets",
             "self.unchanged()",
         ):
             self.assertIn(marker,test)
@@ -195,12 +199,32 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
         for forbidden in (".send_email(", ".process_once(", ".start()"):
             self.assertNotIn(forbidden,browser)
 
-    def test_reimported_isolated_oci_mandatory_23_zero_skip_and_no_operator_host(self):
+    def test_review_only_reopen_has_source_pins_and_never_assembles_scheduler(self):
+        src=self.read("scripts/v10_original_migrated_mail_review_only_reopen.py")
+        for marker in (
+            "audit_original_migrated_mail_restart(",
+            "audit_original_smtp_replay_fence_v10(",
+            "AuthenticatedOriginalMailOwnerConsentV10(",
+            "SourcePinnedOriginalScheduledMailInventoryV10(",
+            "initialize_mode=False",
+            "original_smtp_sender_available:bool=False",
+            "actual_worker_started:bool=False",
+            "automatic_delivery_allowed:bool=False",
+            "live_cutover_authorized:bool=False",
+        ):
+            self.assertIn(marker,src)
+        for forbidden in (
+            "ScheduledEmailService(", "SchedulerEngine(",
+            ".process_once(", ".send_email(", ".start(",
+        ):
+            self.assertNotIn(forbidden,src)
+
+    def test_reimported_isolated_oci_mandatory_27_zero_skip_and_no_operator_host(self):
         boot=self.read("ci/v10_container_boot_probe.py")
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
         self.assertIn('["--ci-original-migrated-mail-owner-runtime"]',boot)
         self.assertIn("RealOriginalMigratedCoreOwnerMailRuntimeTests",boot)
-        self.assertIn("run.testsRun==23",boot)
+        self.assertIn("run.testsRun==27",boot)
         self.assertIn("instants[0]!=instants[2]",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("def start(self)->None:",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("status_for_grant(grant=grant)",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
