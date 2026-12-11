@@ -70,9 +70,15 @@ synthetic keys/certificates:
    its lock. An independently resumed parent process
    reacquires the **same lock inode**, re-audits nine
    original v9 services, and still has no mail replay.
-5. A fork child cannot acquire the parent's still-live
-   OS exclusive recovery lock while the original signed
-   HTTPS owner UI is serving an actual request.
+5. An independently exec'd, fresh nonroot Python Core process
+   (with NO inherited SQLite or TLS descriptors) cannot acquire
+   the parent's still-live OS exclusive recovery lock while
+   the original signed HTTPS owner UI serves a real request.
+   A first CI attempt using raw os.fork() from a live asyncio/
+   TLS process exposed byte-level source analytics.db churn;
+   rather than weakening immutable v9 source assertions,
+   this test now models the safe independently started process
+   boundary and retains exact original byte-for-byte checks.
 
 These cases are additional to the 10 full original
 nine-service SMTP crash/source/owner tests and 17
