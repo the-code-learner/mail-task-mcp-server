@@ -1,0 +1,102 @@
+name: v10 original v9 DATA source OS kernel read-only bind-mount admission (draft)
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
+      - 'ci/v10_original_v9_kernel_readonly_mount_probe.py'
+      - 'docs/v10-original-v9-readonly-mount-runtime-boundary.md'
+      - '.github/workflows/v10-original-v9-kernel-readonly-source-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-original-v9-os-readonly-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  original-real-vfs-ro:
+    name: 8 real kernel RO bind-mount SQLite owner UID65532 no network + no SMTP
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Static source/compiled gate is read-only and no provider included
+        run: |
+          python3 -m py_compile scripts/v10_original_v9_sqlite_physical_freeze_gate.py ci/v10_original_v9_kernel_readonly_mount_probe.py
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("scripts/v10_original_v9_sqlite_physical_freeze_gate.py").read_text()
+          tests=Path("ci/v10_original_v9_kernel_readonly_mount_probe.py").read_text()
+          assert "os.statvfs(root).f_flag & os.ST_RDONLY" in code
+          assert "require_kernel_readonly_mount:bool=False" in code
+          assert "kernel_readonly_source_mount_verified:bool=False" in code
+          assert code.count("_require_kernel_readonly_mount(self._root)")>=2
+          assert tests.count("    def test_")==8
+          for forbidden in (
+              "import requests", "import httpx", "import sqlite3",
+              "send_email(", "process_once(", "os.O_WRONLY",
+              "os.O_RDWR", "os.O_CREAT", "postmaster_plugin_",
+          ):
+              assert forbidden not in code,forbidden
+          PY
+      - name: Build ONLY synthetic v9 SQLite data on disposable GitHub runner BEFORE RO mount
+        env:
+          RUNNER_TEST_ROOT: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          ORIGINAL_ROOT="$(mktemp -d "${RUNNER_TEST_ROOT}/postmaster-v10-original-ro-XXXXXXXX")"
+          export ORIGINAL_ROOT
+          echo "ORIGINAL_ROOT=${ORIGINAL_ROOT}" >> "${GITHUB_ENV}"
+          python3 - <<'PY'
+          import os,sqlite3
+          from pathlib import Path
+          root=Path(os.environ["ORIGINAL_ROOT"])
+          for name,table in (("analytics.db","analytics"),("scheduler.db","jobs")):
+              file=root/name
+              db=sqlite3.connect(str(file))
+              try:
+                  db.execute("PRAGMA journal_mode=DELETE")
+                  db.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY,score INTEGER)")
+                  db.execute(f"INSERT INTO {table}(id,score) VALUES (1,17)")
+                  db.commit()
+              finally:
+                  db.close()
+              file.chmod(0o600)
+          root.chmod(0o700)
+          assert not any(root.glob("*-wal"))
+          assert not any(root.glob("*-shm"))
+          assert sorted(p.name for p in root.iterdir())==["analytics.db","scheduler.db"]
+          PY
+          sudo chown -R 65532:65532 "${ORIGINAL_ROOT}"
+      - name: Pull isolated nonrelease Python test base; NO network granted to runtime
+        run: |
+          docker pull python:3.12.16-slim-bookworm
+          docker image inspect python:3.12.16-slim-bookworm --format '{{.Id}}'
+      - name: 8 real OCI test cases prove Linux VFS RO mount (not chmod), DB and WAL writes denied
+        env:
+          ORIGINAL_ROOT: ${{ env.ORIGINAL_ROOT }}
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=768m --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=134217728,mode=1777,uid=65532,gid=65532 \
+            -e PYTHONPATH=/repo/scripts:/repo/ci \
+            -e POSTMASTER_V10_DEV_ONLY=1 \
+            -e POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            --mount "type=bind,source=${ORIGINAL_ROOT},target=/original-v9,readonly" \
+            python:3.12.16-slim-bookworm \
+            python -c 'import unittest; suite=unittest.defaultTestLoader.loadTestsFromName("v10_original_v9_kernel_readonly_mount_probe"); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==8 and not result.skipped and not result.expectedFailures'
+      - name: Remove only disposable synthetic fixture; never access user data
+        if: always()
+        env:
+          ORIGINAL_ROOT: ${{ env.ORIGINAL_ROOT }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ORIGINAL_ROOT:-}" ]; then
+            case "${ORIGINAL_ROOT}" in
+              "${RUNNER_TEMP}"/postmaster-v10-original-ro-*) sudo rm -rf -- "${ORIGINAL_ROOT}";;
+              *) echo "Unexpected synthetic test root; refusing cleanup" >&2; exit 1;;
+            esac
+          fi
