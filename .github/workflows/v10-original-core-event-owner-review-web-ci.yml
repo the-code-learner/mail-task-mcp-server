@@ -1,0 +1,91 @@
+name: v10 original owner HTTPS WSGI review of uncertain disabled plugin events (draft)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_event_owner_review_web_v10.py'
+      - 'src/postmaster/plugin_core_disabled_event_owner_review_v10.py'
+      - 'tests/test_v10_core_event_owner_review_web.py'
+      - 'tests/test_v10_core_disabled_event_owner_review.py'
+      - 'docs/v10-first-core-event-owner-review-web.md'
+      - '.github/workflows/v10-original-core-event-owner-review-web-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-original-event-owner-web-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  owner-https-review:
+    name: 15 real session-bound WSGI owner review+15 WAL disabled review+25 no-replay source
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      PYTHONPATH: src:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax, no default production registration, only locally authenticated owner
+        run: |
+          python -m py_compile src/postmaster/plugin_core_event_owner_review_web_v10.py src/postmaster/plugin_core_disabled_event_owner_review_v10.py tests/test_v10_core_event_owner_review_web.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_event_owner_review_web_v10.py").read_text()
+          for value in ("OriginalCoreDisabledEventOwnerReviewV10",
+                        "reviewable_attempts_by_authenticated_host(",
+                        "issue_short_lived_review_intent_by_host(",
+                        "quarantine_original_ambiguous_after_disable_by_host(",
+                        "wsgi.url_scheme", "HTTP_ORIGIN",
+                        "HTTP_HOST", "HTTP_SEC_FETCH_SITE",
+                        "Content-Security-Policy", "X-Frame-Options",
+                        "hmac.compare_digest(", "strict_parsing=True",
+                        "Content-Length","no-store, private"):
+              assert value in code, value
+          for forbidden in ("import httpx","import requests","import subprocess",
+                            "postmaster_plugin_","send_email(","process_once(",
+                            "asyncio.create_task","docker run","<script"):
+              assert forbidden not in code, forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_event_owner_review_web_v10" not in Path(production).read_text()
+          print("No public owner route or guest/replay/network in default runtime")
+          PY
+      - name: Exactly 15 non-skipped in-process HTTPS WSGI Core owner review regression cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_core_event_owner_review_web")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==15
+          assert not result.skipped and not result.expectedFailures
+          print("15 original Core owner HTML/WSGI session/CSRF/no-replay cases passed")
+          PY
+      - name: Exactly 15 non-skipped original Core login and disabled-plugin WAL review tests
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_core_disabled_event_owner_review")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==15
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Original 25 signed same-domain event and SIGKILL no-replay regressions
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          loader=unittest.defaultTestLoader
+          suite=unittest.TestSuite([
+              loader.loadTestsFromName("test_v10_core_transactional_event_outbox"),
+              loader.loadTestsFromName("test_v10_core_event_handoff_no_replay"),
+          ])
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==25
+          assert not result.skipped and not result.expectedFailures
+          PY
