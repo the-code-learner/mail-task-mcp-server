@@ -16,6 +16,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+
+from v10_original_v9_docker_event_lifecycle_guard import (
+    ro_name,require_expected_single_ro_oci,
+    prove_transient_rw_docker_alias_denied,
+)
 
 from v10_original_v9_docker_writer_inventory import inspect_running_writer_mounts
 from v10_original_v9_host_writer_pidfd_handoff import _source_host_root
@@ -84,6 +90,7 @@ def _verify_across_independent_oci(
     # neither Docker socket nor network nor operator data enters OCI B.
     args=[
         "docker","run","--rm","--pull=never","--network=none",
+        "--name",ro_name(os.environ["GITHUB_RUN_ID"]),
         "--read-only","--user","65532:65532","--cap-drop=ALL",
         "--security-opt","no-new-privileges","--pids-limit=128",
         "--memory=2g","--cpus=2",
@@ -132,6 +139,10 @@ def _host() -> None:
     root,workspace,image=_source_host_root()
     if not _race_closed_native_writer(root):
         _deny()
+    if not prove_transient_rw_docker_alias_denied(
+        root,workspace,image,run_id=os.environ["GITHUB_RUN_ID"],
+    ):
+        _deny()
     data=root/"data"
     code=root/"code"
     roots=(data,code)
@@ -164,8 +175,16 @@ def _host() -> None:
             watcher.assert_quiet()
             _require_quiet_host(roots)
             watcher.assert_quiet()
+            docker_window_started=time.time_ns()
             evidence=_verify_across_independent_oci(
                 root,workspace,image,roots,
+            )
+            docker_window_finished=time.time_ns()
+            # Docker daemon lifecycle covers even a newly created,
+            # source-bound RW container removed before the next scan.
+            require_expected_single_ro_oci(
+                docker_window_started,docker_window_finished,
+                image=image,run_id=os.environ["GITHUB_RUN_ID"],
             )
             watcher.assert_quiet()
             _require_quiet_host(roots)
@@ -176,6 +195,8 @@ def _host() -> None:
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.original-v9-continuous-source-watch.v1",
             "native_after_first_scan_writer_exited_before_second_scan_denied":True,
+            "ephemeral_docker_rw_alias_create_start_removed_denied":True,
+            "only_original_ro_oci_docker_create_start_admitted":True,
             "original_source_kernel_inotify_monitored_during_entire_ro_oci":True,
             "linux_source_file_directory_metadata_and_rename_events_denied":True,
             "docker_and_native_host_writer_inventories_clear_before_and_after":True,
