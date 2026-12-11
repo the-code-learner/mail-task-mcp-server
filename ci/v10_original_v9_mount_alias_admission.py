@@ -6,6 +6,7 @@ writer shutdown or production mount namespace admission.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -32,12 +33,14 @@ def audit_original_source_mounts(
     paths: tuple[str,...],
     *,
     mountinfo: str | None=None,
-) -> None:
+) -> str:
     if os.name!="posix" or not paths:
         raise OriginalSourceMountDenied("original source mount admission denied")
     try:
         if mountinfo is None:
             mountinfo=Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+        if len(mountinfo)>8*1024*1024 or "\x00" in mountinfo:
+            raise ValueError("invalid oversized mount inventory")
         mounts=[]
         for line in mountinfo.splitlines():
             left,separator,_right=line.partition(" - ")
@@ -78,6 +81,9 @@ def audit_original_source_mounts(
                     underlying,other_root
                 ):
                     raise ValueError("writable alias of original source")
+        # Bind the successful admission to the entire contemporaneous kernel
+        # namespace inventory; callers must repeat after the upgrade stage.
+        return hashlib.sha256(mountinfo.encode("utf-8")).hexdigest()
     except (OSError,ValueError,UnicodeError) as exc:
         raise OriginalSourceMountDenied(
             "original source mount admission denied"
