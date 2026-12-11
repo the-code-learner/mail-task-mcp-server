@@ -14,8 +14,10 @@ A crash at any moment after (3) is in_doubt, never automatically repeated.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
+import re
 from dataclasses import dataclass
 
 from .plugin_authority_ledger_v10 import (
@@ -38,6 +40,41 @@ from .plugin_wit_extension_dispatch_v10 import (
 
 _PURE_FIXTURE_PLUGIN="com.postmaster.extensions"
 _PURE_EVENT_EXPORT="on_event"
+_ORIGINAL_SOURCE_EVENT_ID=re.compile(r"evt_[a-f0-9]{32}\\Z")
+_NUMERIC_SOURCE_TYPE="postmaster.v10.pure-original-wit-event-input.v1"
+
+
+def original_core_pure_numeric_event_input_digest_v10(
+    *,caller:TrustedCaller,event_name:str,resource_id:str,
+    scalar_input:int,
+)->str:
+    """Canonical source payload fingerprint; host calls this at DOMAIN COMMIT.
+
+    No raw scalar or source payload is retained by the generic event WAL.
+    The host must independently verify a source data mutation and calculate
+    this digest in its ORIGINAL domain transaction; guest values never choose
+    an authenticated event payload.
+    """
+    if (
+        not isinstance(caller,TrustedCaller)
+        or type(caller.tenant_id) is not str
+        or not caller.tenant_id
+        or type(caller.principal_id) is not str
+        or not caller.principal_id
+        or type(event_name) is not str
+        or not event_name
+        or type(resource_id) is not str
+        or not 1<=len(resource_id)<=128
+        or type(scalar_input) is not int
+        or not 0<=scalar_input<=7
+    ):
+        _deny()
+    body=json.dumps(
+        [_NUMERIC_SOURCE_TYPE,caller.tenant_id,
+         caller.principal_id,event_name,resource_id,scalar_input],
+        ensure_ascii=True,separators=(",",":"),allow_nan=False,
+    ).encode("ascii")
+    return hashlib.sha256(body).hexdigest()
 
 
 class CoreOriginalWitEventDenied(PermissionError):
@@ -143,6 +180,57 @@ class OriginalCorePureWitEventBridgeV10:
                 "original Core v10 signed WIT resource grant denied; no replay"
             ) from exc
 
+    def _assert_original_numeric_source(
+        self,*,caller:TrustedCaller,
+        contribution:ActiveContribution,event_id:str,
+        resource_id:str,scalar_input:int,
+    )->None:
+        """Bind actual WIT scalar to ORIGINAL committed Core source event.
+
+        A pre-authorized actor cannot pick a different numeric payload after
+        the Core domain record + HMAC event were committed. The source outbox
+        independently authenticates the payload SHA via its complete chain.
+        """
+        if (
+            type(event_id) is not str
+            or _ORIGINAL_SOURCE_EVENT_ID.fullmatch(event_id) is None
+        ):
+            _deny()
+        digest=original_core_pure_numeric_event_input_digest_v10(
+            caller=caller,event_name=contribution.declaration.surface_name,
+            resource_id=resource_id,scalar_input=scalar_input,
+        )
+        source=self._handoff.source
+        source.audit_all()
+        try:
+            point=self._dispatcher._surfaces.surface(
+                caller,contribution.declaration.surface_name,
+            )
+            with source._connect(readonly=True) as db:
+                row=db.execute(
+                    "SELECT tenant,event_name,schema_digest,principal_hash,"
+                    "payload_sha256 FROM v10_extension_events WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+            expected_actor=source._seal(
+                "principal",caller.tenant_id,caller.principal_id,
+            )
+            if (
+                row is None
+                or row["tenant"]!=caller.tenant_id
+                or row["event_name"]!=point.name
+                or row["schema_digest"]!=point.schema_digest
+                or not hmac.compare_digest(
+                    row["principal_hash"],expected_actor,
+                )
+                or not hmac.compare_digest(row["payload_sha256"],digest)
+            ):
+                _deny()
+        except (TypeError,ValueError,KeyError,SurfaceDenied) as exc:
+            raise CoreOriginalWitEventDenied(
+                "original Core v10 source event fingerprint denied"
+            ) from exc
+
     async def evaluate_original_after_commit_once(
         self,*,caller:TrustedCaller,
         contribution:ActiveContribution,
@@ -168,6 +256,11 @@ class OriginalCorePureWitEventBridgeV10:
             _deny()
         self._broker_fence(
             caller,contribution,resource_id=original_host_resource_id,
+        )
+        self._assert_original_numeric_source(
+            caller=caller,contribution=contribution,event_id=event_id,
+            resource_id=original_host_resource_id,
+            scalar_input=pure_scalar_input,
         )
         generation=self._dispatcher._generation
         prepared=self._handoff.prepare_once_by_host(
@@ -240,4 +333,5 @@ __all__=(
     "CoreOriginalWitEventDenied",
     "OriginalPureWitEventReceiptV10",
     "OriginalCorePureWitEventBridgeV10",
+    "original_core_pure_numeric_event_input_digest_v10",
 )
