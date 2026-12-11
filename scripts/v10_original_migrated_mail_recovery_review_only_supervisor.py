@@ -23,6 +23,9 @@ from typing import Callable,Any
 from postmaster.plugin_access_jwt_v10 import (
     CoreAccessSessionBridge,CoreRequestIdentity,
 )
+from v10_original_v9_sqlite_physical_freeze_gate import (
+    OriginalV9SQLitePhysicalFreezeGateV10,
+)
 from v10_original_migrated_mail_recovery_os_lease import (
     OriginalCoreRecoveryOSDenied,
     OriginalCoreMailOSRecoveryLeaseV10,
@@ -66,6 +69,7 @@ class OriginalMigratedMailRecoverySourceV10:
     workspace:Path
     job_id:str
     original_backup:Path
+    original_v9_data_root:Path
     pinned_manifest_sha256:str
     old_environment:Path
     candidate_environment:Path
@@ -93,6 +97,7 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
     def __init__(
         self,*,lease:OriginalCoreMailOSRecoveryLeaseV10,
         source:OriginalMigratedMailRecoverySourceV10,
+        frozen_original_source:OriginalV9SQLitePhysicalFreezeGateV10,
         explicit_core_host_review_only:bool=False,
     )->None:
         if (
@@ -103,6 +108,8 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
             or not isinstance(lease,OriginalCoreMailOSRecoveryLeaseV10)
             or not isinstance(source,OriginalMigratedMailRecoverySourceV10)
             or source.workspace!=lease._workspace
+            or not isinstance(frozen_original_source,OriginalV9SQLitePhysicalFreezeGateV10)
+            or frozen_original_source._root!=source.original_v9_data_root
             or not isinstance(source.access_bridge,CoreAccessSessionBridge)
             or not callable(source.original_owner_for_verified_identity)
             or type(source.job_id) is not str
@@ -123,6 +130,8 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
         lease._active()
         self._lease=lease
         self._source=source
+        self._source_physical=frozen_original_source
+        self._source_physical.audit_exact_original_source_without_sqlite_by_host()
         self._closed=False
         self._state_lock=threading.RLock()
         self._review_tls_host=None
@@ -214,6 +223,10 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
     def _audit_readonly_while_locked(self)->OriginalCoreMailRecoveryReadOnlyV10:
         """Always re-read true original scheduler+owner WAL, no stale token."""
         self._active()
+        # The source guard uses ONLY O_RDONLY/O_NOFOLLOW, not sqlite3;
+        # it detects physical file/inode/WAL churn by independent host
+        # operations before and AFTER every multi-DB owner source audit.
+        self._source_physical.audit_exact_original_source_without_sqlite_by_host()
         source=self._source
         report=self._lease.verify_original_mail_restart_readonly_by_host(
             job_id=source.job_id,
@@ -232,6 +245,7 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
             scheduler_relative=source.scheduler_relative,
             reliability_relative=source.reliability_relative,
         )
+        self._source_physical.audit_exact_original_source_without_sqlite_by_host()
         if (
             self._original_count is not None
             and report.original_mail_count!=self._original_count
