@@ -201,12 +201,25 @@ class ReliabilityStore:
         self._lock = threading.RLock()
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(
-            self.db_path, timeout=20, factory=_CloseOnExitSQLiteConnection,
-        )
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        # A query-only source read MUST NOT be the last writable SQLite
+        # owner that final-checkpoints an uncheckpointed v9 analytics WAL
+        # while a Core host is auditing a source pinned as immutable.
+        # Read-only connections do not execute PRAGMA journal_mode=WAL.
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, uri=True,
+                factory=_CloseOnExitSQLiteConnection,
+            )
+            conn.execute("PRAGMA query_only=ON")
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20,
+                factory=_CloseOnExitSQLiteConnection,
+            )
+            conn.execute("PRAGMA journal_mode=WAL")
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=20000")
         return conn
 
@@ -295,7 +308,7 @@ class ReliabilityStore:
             return int(cursor.lastrowid)
 
     def operation_sent(self, operation_id: str, message_id: str = "") -> bool:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute("SELECT 1 FROM delivery_attempts WHERE operation_id=? AND state='sent' AND (?='' OR message_id=?) LIMIT 1", (operation_id, message_id, message_id)).fetchone()
         return row is not None
 
@@ -307,7 +320,7 @@ class ReliabilityStore:
             params.append(delivery_id)
         query += " ORDER BY id DESC LIMIT ?"
         params.append(max(1, min(int(limit), 1000)))
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             return [dict(row) for row in conn.execute(query, params).fetchall()]
 
     def suppress(self, recipient: str, *, reason: str, source: str = "manual", related_delivery_id: str = "", soft_bounce_count: int | None = None) -> dict[str, Any]:
@@ -341,7 +354,7 @@ class ReliabilityStore:
         return {"ok": True, "recipient": address, "active": False}
 
     def get_suppression(self, recipient: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute("SELECT * FROM recipient_suppressions WHERE recipient=?", (recipient.strip().lower(),)).fetchone()
         if not row:
             return None
@@ -354,7 +367,7 @@ class ReliabilityStore:
         if active_only:
             query += " WHERE active=1"
         query += " ORDER BY updated_at DESC LIMIT ?"
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(query, (max(1, min(int(limit), 5000)),)).fetchall()
         result = [dict(row) for row in rows]
         for row in result:
@@ -408,7 +421,7 @@ class ReliabilityStore:
         envelope_id = str(correlation.get("envelope_id") or "").strip()
         message_id = str(correlation.get("message_id") or "").strip()
         recipient = str((dsn.get("derived") or {}).get("recipient") or "").strip().lower()
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             if envelope_id:
                 row = conn.execute("SELECT id FROM tracking_deliveries WHERE id=?", (envelope_id,)).fetchone()
                 if row:
@@ -453,7 +466,7 @@ class ReliabilityStore:
         return {"kind": "unmatched", "auto_reply": auto}
 
     def _find_delivery_by_message_ids(self, message_ids: list[str]) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             for value in message_ids:
                 row = conn.execute("SELECT id,recipient,message_id FROM tracking_deliveries WHERE message_id=? ORDER BY sent_at DESC LIMIT 1", (value,)).fetchone()
                 if row:
@@ -477,7 +490,7 @@ class ReliabilityStore:
             where.append("campaign_id=?")
             params.append(campaign_id)
         clause = " WHERE " + " AND ".join(where) if where else ""
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             try:
                 rows = conn.execute("SELECT * FROM tracking_deliveries" + clause, params).fetchall()
             except sqlite3.OperationalError:
