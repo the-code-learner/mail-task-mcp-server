@@ -23,6 +23,8 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 import stat
 from typing import Iterator
 
@@ -154,6 +156,7 @@ class DurableSMTPHandoffJournalV10:
         connection=sqlite3.connect(
             "file:"+self.path.as_posix()+"?mode=rw",uri=True,
             timeout=10.0,isolation_level=None,
+            factory=OwnedSQLiteConnection,
         )
         try:
             connection.row_factory=sqlite3.Row

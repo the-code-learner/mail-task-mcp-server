@@ -16,6 +16,8 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 import stat
 import time
 
@@ -75,7 +77,7 @@ class DurablePublisherTrustStore(CorePublisherTrustStore):
     def _db(self) -> sqlite3.Connection:
         # External connection caching is forbidden: every authorization
         # must observe SQLite-committed changes from other Core processes.
-        db = sqlite3.connect(str(self._dbpath), timeout=5.0)
+        db = sqlite3.connect(str(self._dbpath), timeout=5.0, factory=OwnedSQLiteConnection)
         db.row_factory = sqlite3.Row
         return db
 

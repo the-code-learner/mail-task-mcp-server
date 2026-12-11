@@ -22,6 +22,7 @@ import time
 from typing import Iterator
 
 from .core_v10_smtp_handoff_journal import DurableSMTPHandoffJournalV10
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 from .core_v10_smtp_rollback_mail_fence import (
     V10LegacyMailRollbackQuarantineReceipt,
     audit_v10_legacy_mail_rollback_quarantine,
@@ -188,6 +189,7 @@ class OriginalLegacyRollbackProcessFenceV10:
         try:
             db=sqlite3.connect(
                 str(self.path),timeout=10.0,isolation_level=None,
+                factory=OwnedSQLiteConnection,
             )
             db.row_factory=sqlite3.Row
             db.execute("PRAGMA busy_timeout=10000")

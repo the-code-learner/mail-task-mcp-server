@@ -12,6 +12,8 @@ import json
 import os
 import re
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -197,7 +199,7 @@ class SystemSettingsV10:
             self.specs[spec.key] = spec
 
     def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = sqlite3.connect(self.db_path, timeout=30, factory=OwnedSQLiteConnection)
         conn.execute("PRAGMA busy_timeout=30000")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.row_factory = sqlite3.Row

@@ -23,6 +23,8 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 import stat
 import threading
 import time
@@ -270,6 +272,7 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
         try:
             db=sqlite3.connect(
                 str(self._path),timeout=2,isolation_level=None,
+                factory=OwnedSQLiteConnection,
             )
         except sqlite3.Error as exc:
             raise DurableWitReviewDenied("private WIT SQLite connection unavailable") from exc

@@ -22,6 +22,8 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 from .plugin_permissions_v10 import PermissionBroker, PluginPermissionDenied
 
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -373,7 +375,7 @@ class WitnessedPermissionBroker(PermissionBroker):
                 # read, spuriously refusing a legitimate concurrent worker.
                 # mode=rw refuses missing files without creating a new one.
                 uri = target.resolve(strict=True).as_uri() + "?mode=rw"
-                with sqlite3.connect(uri, uri=True, timeout=10.0) as db:
+                with sqlite3.connect(uri, uri=True, timeout=10.0, factory=OwnedSQLiteConnection) as db:
                     db.execute("BEGIN IMMEDIATE")
                     _verify(db, witness)
             except (OSError, sqlite3.Error) as exc:
@@ -385,7 +387,7 @@ class WitnessedPermissionBroker(PermissionBroker):
         if remote.sequence == 0:
             # Parent's original table schema is complete. First seal must
             # persist locally only IF remote CAS confirms first initialization.
-            with sqlite3.connect(str(target)) as db:
+            with sqlite3.connect(str(target), factory=OwnedSQLiteConnection) as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute(
                     f"CREATE TABLE {_GUARD} ("
@@ -409,7 +411,7 @@ class WitnessedPermissionBroker(PermissionBroker):
                 if success is not True or _read_witness(witness) != first:
                     raise BrokerWitnessDenied("permission witness bootstrap rejected")
         else:
-            with sqlite3.connect(str(target), timeout=10.0) as db:
+            with sqlite3.connect(str(target), timeout=10.0, factory=OwnedSQLiteConnection) as db:
                 # The post-schema handshake must also be coherent across
                 # simultaneous authenticated Core worker startups/updates.
                 db.execute("BEGIN IMMEDIATE")

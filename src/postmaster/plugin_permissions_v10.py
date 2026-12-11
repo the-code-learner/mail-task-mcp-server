@@ -18,6 +18,8 @@ import hmac
 import json
 import re
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 import threading
 import time
 from pathlib import Path
@@ -253,7 +255,7 @@ class PermissionBroker:
             """)
 
     def _connect(self) -> sqlite3.Connection:
-        con = sqlite3.connect(str(self._path), timeout=5.0)
+        con = sqlite3.connect(str(self._path), timeout=5.0, factory=OwnedSQLiteConnection)
         con.row_factory = sqlite3.Row
         return con
 
