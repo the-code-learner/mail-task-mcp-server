@@ -20,6 +20,11 @@ on:
       - 'ci/test_v10_original_v9_inotify_source_guard.py'
       - 'ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py'
       - 'ci/test_v10_core_reliability_explicit_sqlite_close.py'
+      - 'ci/test_v10_core_analytics_explicit_sqlite_close.py'
+      - 'src/postmaster/email_analytics.py'
+      - 'src/postmaster/sqlite_owned_connection_v10.py'
+      - 'tests/test_v9_4_link_tracking_store.py'
+      - 'tests/test_generic_tracking_v982.py'
       - 'src/postmaster/delivery_reliability.py'
       - 'tests/test_v9_5_reliability.py'
       - 'ci/v10_original_v9_continuous_source_watch_handoff.py'
@@ -34,6 +39,7 @@ on:
       - 'docs/v10-original-v9-continuous-inotify-watch-source.md'
       - 'docs/v10-original-v9-sqlite-last-close-wal-forensics.md'
       - 'docs/v10-core-reliability-explicit-sqlite-close.md'
+      - 'docs/v10-core-analytics-sqlite-owned-wal-audit.md'
       - '.github/workflows/v10-original-nine-service-cross-oci-ro-source-ci.yml'
   workflow_dispatch:
 permissions:
@@ -51,7 +57,7 @@ jobs:
       - name: Static source/rollback/no-sender contract compiled before any containers
         run: |
           set -euo pipefail
-          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py ci/test_v10_core_reliability_explicit_sqlite_close.py src/postmaster/delivery_reliability.py
+          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py ci/test_v10_core_reliability_explicit_sqlite_close.py src/postmaster/delivery_reliability.py ci/test_v10_core_analytics_explicit_sqlite_close.py src/postmaster/email_analytics.py src/postmaster/sqlite_owned_connection_v10.py
           python3 - <<'PY'
           from pathlib import Path
           code=Path("ci/v10_original_v9_nine_service_ro_mount_handoff.py").read_text()
@@ -171,6 +177,17 @@ jobs:
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             -c 'import unittest; suites=("test_v10_core_reliability_explicit_sqlite_close","test_v9_5_reliability"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==37 and not result.skipped and not result.expectedFailures'
+      - name: Fifteen mandatory analytics owned-SQLite WAL tests plus six original link and generic tracking regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_analytics_explicit_sqlite_close","test_v9_4_link_tracking_store","test_generic_tracking_v982"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==21 and not result.skipped and not result.expectedFailures'
       - name: Create only disposable exported original v9 source root on Actions runner
         run: |
           set -euo pipefail
