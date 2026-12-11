@@ -117,6 +117,15 @@ def _builder()->None:
                 copy_function=shutil.copy2,
             )
             (_EXPORT/entry).chmod(0o700)
+        # The exact private v9 and candidate configuration files are
+        # synthetic fixture values, never real Portainer or user secrets.
+        # Export them independently, not as a writable alias to DATA.
+        for source,name in (
+            (fixture.original_env,"old.env"),
+            (fixture.candidate_env,"candidate.env"),
+        ):
+            shutil.copy2(source,_EXPORT/name)
+            (_EXPORT/name).chmod(0o600)
         generated=tuple(sorted(
             p.name for p in (_EXPORT/"data").rglob("*")
             if p.is_file() and p.suffix.lower() in (
@@ -169,9 +178,26 @@ def _verifier()->None:
         OriginalV9SQLitePhysicalFreezeGateV10,
     )
     from v10_migration_safety import create_offline_backup,verify_backup
+    from v10_external_config_audit import read_private_env_values
+    from v10_strict_nine_service_preflight import (
+        audit_strict_nine_service_v10_backup,
+    )
     from v10_state_transition import (
         stage_verified_upgrade,verify_upgrade_stage,
     )
+    private_env=(Path("/original-v9-old.env"),Path("/original-v9-candidate.env"))
+    for source in private_env:
+        metadata=source.lstat()
+        if (
+            source.is_symlink() or not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid!=65532 or metadata.st_nlink!=1
+            or stat.S_IMODE(metadata.st_mode)!=0o600
+            or os.statvfs(source).f_flag & os.ST_RDONLY != os.ST_RDONLY
+        ):
+            _deny()
+    original_environment=read_private_env_values(private_env[0])
+    candidate_environment=read_private_env_values(private_env[1])
+    env_before=tuple(hashlib.sha256(x.read_bytes()).digest() for x in private_env)
     guard=OriginalV9SQLitePhysicalFreezeGateV10(
         original_v9_data_root=_SOURCE_DATA,
         independent_host_hmac_key=os.urandom(32),
@@ -229,11 +255,37 @@ def _verifier()->None:
                 or result.get("application_restore_test_passed") is not False
             ):
                 _deny()
+        # This is not just eight SQLite copies: inspect the ORIGINAL
+        # nine first-party applications, raw secret/key identity, SMTP
+        # replay attempt history, recipient suppression and original
+        # unsubscribe state with the same independently pinned manifest.
+        nine=audit_strict_nine_service_v10_backup(
+            backup=backup,stage=staged,
+            expected_manifest_sha256=digest,
+            old_environment=original_environment,
+            candidate_environment=candidate_environment,
+        )
+        if (
+            nine.get("strict_four_store_source_pinned") is not True
+            or nine.get("strict_five_store_source_pinned") is not True
+            or nine.get("strict_eight_store_source_pinned") is not True
+            or nine.get("strict_nine_service_source_pinned") is not True
+            or nine.get("strict_original_smtp_replay_fence_source_pinned")
+                is not True
+            or nine.get("original_active_suppressed_recipients")!=1
+            or nine.get("original_smtp_attempt_history_rows")!=1
+            or nine.get("original_pending_smtp_replay_safe_jobs")!=1
+            or nine.get("live_cutover_authorized") is not False
+            or nine.get("requires_real_v10_runtime_test") is not True
+        ):
+            _deny()
     after_data=_entry_digest(_SOURCE_DATA)
     after_code=_entry_digest(_SOURCE_CODE)
     last=guard.audit_exact_original_source_without_sqlite_by_host()
     if (
         before_data!=after_data or before_code!=after_code
+        or env_before!=tuple(hashlib.sha256(x.read_bytes()).digest()
+                              for x in private_env)
         or pinned.source_physical_hmac_sha256
             !=last.source_physical_hmac_sha256
     ):
@@ -245,6 +297,7 @@ def _verifier()->None:
         "original_nine_service_eight_sqlite_database_count":8,
         "source_raw_bytes_code_files_modes_and_inodes_unchanged":True,
         "verified_original_v3_data_code_backup_and_stage":True,
+        "strict_original_nine_service_crypto_suppression_smtp_no_replay_verified":True,
         "v9_original_source_and_v10_target_are_disjoint":True,
         "original_smtp_worker_started":False,
         "real_provider_network_used":False,
