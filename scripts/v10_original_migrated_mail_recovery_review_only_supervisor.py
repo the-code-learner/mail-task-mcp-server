@@ -12,6 +12,7 @@ delivered; a new Core can review and quarantine but NEVER re-send it.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import hmac
 import os
@@ -173,7 +174,7 @@ class OriginalCoreMailRecoveryOwnerReviewOnlyV10:
             or review.owner_only_uncertain_review_available is not True
             or review.production_ready is not False
             or review.live_cutover_authorized is not False
-            or type(review.verification) is not dict
+            or not isinstance(review.verification,Mapping)
         ):
             _deny()
         original=review.verification
