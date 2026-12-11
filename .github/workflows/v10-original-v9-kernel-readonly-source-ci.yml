@@ -70,7 +70,7 @@ jobs:
       - name: Pull isolated nonrelease Python test base; NO network granted to runtime
         run: |
           docker pull python:3.12.16-slim-bookworm
-          docker image inspect python:3.12.16-slim-bookworm --format '{{.Id}} {{.Config.User}}'
+          docker image inspect python:3.12.16-slim-bookworm --format '{{.Id}}'
       - name: 8 real OCI test cases prove Linux VFS RO mount (not chmod), DB and WAL writes denied
         env:
           ORIGINAL_ROOT: ${{ env.ORIGINAL_ROOT }}
