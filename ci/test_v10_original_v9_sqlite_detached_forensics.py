@@ -57,6 +57,9 @@ class DetachedOriginalSqliteForensicsTests(unittest.TestCase):
         self.assertEqual(delta["changed_files"],["analytics.db"])
         self.assertEqual(delta["analytics_before_raw_sha256"],
                          delta["analytics_after_raw_sha256"])
+        self.assertFalse(delta["analytics_shm_raw_changed"])
+        self.assertIsNone(delta["analytics_wal_before_raw_sha256"])
+        self.assertIsNone(delta["analytics_wal_after_raw_sha256"])
 
     def test_symlink_db_rejected_not_followed(self):
         original=self.root/"renamed-original"
