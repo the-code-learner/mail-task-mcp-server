@@ -332,7 +332,9 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
         self.assertFalse(value["authorized_for_live_cutover"])
         self.assertEqual(marker.stat().st_mode & 0o777,0o600)
         self.assertEqual(marker.stat().st_nlink,1)
-        os.link(marker,self.workspace/"fresh"/"forged-hardlink-marker")
+        # Place the alias outside the job, so denial is specifically
+        # caused by the marker inode link count, not the job entry allowlist.
+        os.link(marker,self.workspace/"outside-job-hardlink-marker")
         with self.assertRaises(V10OriginalCompleteOfflineInstallDenied):
             verify_original_v10_complete_offline_install(
                 self.workspace,"fresh",mode="fresh",
