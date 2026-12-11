@@ -54,6 +54,19 @@ The second Core host independently:
   and preserve all eight original SQLite stores and release
   preferences. Both explicitly retain
   `activation_allowed=False`.
+- Mounts the original synthetic **old and candidate** private
+  environment files via a *third independent VFS-read-only mount*,
+  outside the DATA and CODE trees; checks 0600 ownership and
+  reads only the strict literal environment mapping (no shell/eval).
+- Runs the REAL `audit_strict_nine_service_v10_backup` against
+  the newly pinned V3 backup and staged candidate. It must attest
+  all original four-, five-, eight- and nine-service source
+  identities, original encrypted mail/account and tracking keys,
+  original recipient suppression and unsubscribe history, and
+  the original queued SMTP replay fence across scheduler and
+  reliability SQLite. Original active suppressions, sent-attempt
+  history and pending replay-safe source job counts are verified
+  without sending, retrying or disclosing a recipient.
 - Rechecks the original SQLite HMAC and original full DATA/CODE
   tree digests after the entire backup and stage. **Any** original
   data/code/permission change fails the workflow.
