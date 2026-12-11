@@ -157,7 +157,12 @@ class OriginalV9SQLitePhysicalFreezeTests(unittest.TestCase):
             self.pin(explicit_original_writers_stopped=False)
         with self.assertRaises(OriginalV9SQLitePhysicalFreezeDenied):
             self.pin(explicit_core_development_review_only=False)
+        # Existing v9 directories may legitimately be 0755; do NOT
+        # rewrite original modes. 0777 is unsafe because outsiders can
+        # replace SQLite files during read-only recovery.
         self.root.chmod(0o755)
+        self.pin().audit_exact_original_source_without_sqlite_by_host()
+        self.root.chmod(0o777)
         with self.assertRaises(OriginalV9SQLitePhysicalFreezeDenied):
             self.pin()
 
