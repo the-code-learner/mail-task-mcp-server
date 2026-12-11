@@ -20,6 +20,9 @@ import sys
 import time
 
 from v10_original_v9_nine_service_ro_mount_handoff import _entry_digest
+from v10_original_v9_sqlite_prequiescence_forensics import (
+    synthetic_original_sqlite_witness,original_sqlite_witness_delta,
+)
 
 _DENIED="v10 original synthetic host writer quiescence admission denied"
 _SOURCE=Path("/original-v9-data")
@@ -166,6 +169,7 @@ def _host_proof() -> None:
     # original writer remains allowed to run, SQLite may update WAL/SHM
     # or the database. Do NOT pin the immutable migration baseline yet.
     pre_writer_source=(_entry_digest(data),_entry_digest(code))
+    pre_writer_sqlite=synthetic_original_sqlite_witness(data)
     print("synthetic-host-stage=pre-writer-diagnostic",file=sys.stderr,flush=True)
     name=f"postmaster-v10-synthetic-sqlite-holder-{os.environ['GITHUB_RUN_ID']}"
     cid=""
@@ -243,6 +247,14 @@ def _host_proof() -> None:
         # weaken any *post-quiescence* physical/rollback verification.
         frozen=(_entry_digest(data),_entry_digest(code))
         pre_freeze_changed=pre_writer_source!=frozen
+        post_writer_sqlite=synthetic_original_sqlite_witness(data)
+        sqlite_forensics=original_sqlite_witness_delta(
+            pre_writer_sqlite,post_writer_sqlite,
+        )
+        # The holder opens SQLite and executes SELECT only. A logical
+        # row/content delta would be an independently observed hazard.
+        if not sqlite_forensics["analytics_logically_equal"]:
+            _deny()
         if frozen!=(_entry_digest(data),_entry_digest(code)):
             _deny()
         print(json.dumps({
@@ -252,6 +264,7 @@ def _host_proof() -> None:
             "real_independent_container_sigkill_exit_137_verified":True,
             "writer_may_modify_source_before_quiescence":True,
             "pre_quiescence_source_physical_change_observed":pre_freeze_changed,
+            "pre_quiescence_sqlite_detached_forensics":sqlite_forensics,
             "post_writer_exit_source_data_and_code_pinned":True,
             "fresh_readonly_verifier_may_start_only_after_writer_exit":True,
             "production_ready":False,
