@@ -1,0 +1,201 @@
+"""5 mandatory real original nine-service TLS+PID flock lifecycle cases.
+
+Every test independently stages the genuine original V3 v9 DATA+CODE,
+immutable rollback, original Core SMTP FULL-WAL, signed RS256 owner and
+cloned SchedulerEngine. Actual HTTPS requests run ONLY inside a
+networkless nonroot read-only ephemeral OCI, never on a user host.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+import signal
+import tempfile
+import unittest
+
+import test_v10_actual_original_migrated_mail_recovery_review_only as _full
+from v10_original_migrated_mail_recovery_os_lease import (
+    OriginalCoreRecoveryOSDenied,
+)
+from v10_original_migrated_mail_recovery_review_only_supervisor import (
+    OriginalCoreRecoveryReviewOnlyDenied,
+)
+
+
+class RealOriginalMigratedMailTLSLockLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        if (
+            os.name!="posix" or os.geteuid()==0
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            self.fail("real nonroot original networkless migrated V3 source required")
+        self.fixture=_full.RealOriginalMigratedMailSourceUnderOSRecoveryTests(
+            "test_real_original_nine_service_held_and_no_owner_consent_review_only"
+        )
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        temp=tempfile.TemporaryDirectory(
+            prefix="v10-real-original-supervised-owner-tls-",dir="/tmp",
+        )
+        self.addCleanup(temp.cleanup)
+        self.tlsroot=Path(temp.name)
+        from v10_container_real_loopback_tls_core import _make_ephemeral_tls
+        self.ca,self.cert,self.key=_make_ephemeral_tls(self.tlsroot)
+        from test_v10_signed_wit_access_gateway import HOST
+        self.host_header=HOST
+
+    def host(self,supervisor):
+        return supervisor.make_original_owner_review_only_tls_host(
+            original_public_host=self.host_header,
+            csrf_host_key=os.urandom(32),
+            tls_cert_file=self.cert,tls_key_file=self.key,
+            explicit_core_host_review_only=True,
+        )
+
+    def make_uncertain(self):
+        _,signed=self.fixture.fixture.browser(self.fixture.runtime,approve=True)
+        self.assertEqual(signed.status_code,200)
+        self.fixture.fixture.due(self.fixture.runtime)
+        def kill_send(**kwargs):
+            if self.fixture.original_wal()!="in_doubt":
+                os._exit(96)
+            os.kill(os.getpid(),signal.SIGKILL)
+        self.fixture.fixture.client.send_email=kill_send
+        self.fixture.fixture.killed_child(
+            lambda:self.fixture.runtime.worker.process_once(),
+        )
+        self.assertEqual(self.fixture.original_wal(),"in_doubt")
+
+    def test_real_https_signed_owner_quarantines_only_after_os_lock_and_sigkill(self):
+        self.make_uncertain()
+        with self.fixture.lease() as lease:
+            with self.fixture.supervise(lease) as supervisor:
+                host=self.host(supervisor)
+                async def run():
+                    try:
+                        actual=await host.start()
+                        self.assertTrue(actual["real_owner_rs256_access_required"])
+                        self.assertFalse(actual["smtp_sender_or_scheduler_instantiated"])
+                        page,posted=await self.fixture.fixture.request_real_review_tls(
+                            host,self.ca,post_review=True,
+                        )
+                        self.assertEqual(page.status_code,200,page.text)
+                        self.assertEqual(posted.status_code,200,posted.text)
+                        self.assertEqual(self.fixture.original_wal(),"operator_review")
+                        self.assertTrue(supervisor.host_may_serve_review_only_now())
+                    finally:
+                        await host.stop()
+                asyncio.run(run())
+                self.assertIsNone(host.port)
+                self.assertEqual(
+                    dict(supervisor.audit_readonly().classification_counts)[
+                        "quarantine_operator_review"],1,
+                )
+        self.assertFalse(self.fixture.runtime.worker.process_once())
+        self.fixture.prove_legacy_unchanged()
+
+    def test_real_https_listener_prevents_releasing_kernel_owner_lock(self):
+        with self.fixture.lease() as lease:
+            with self.fixture.supervise(lease) as supervisor:
+                host=self.host(supervisor)
+                async def run():
+                    try:
+                        await host.start()
+                        with self.assertRaises(
+                            OriginalCoreRecoveryReviewOnlyDenied,
+                        ):
+                            supervisor.close()
+                        lease._active()
+                        with self.assertRaises(OriginalCoreRecoveryOSDenied):
+                            self.fixture.lease()
+                    finally:
+                        await host.stop()
+                asyncio.run(run())
+                supervisor.close()
+                self.assertFalse(supervisor.host_may_serve_review_only_now())
+        with self.fixture.lease() as new:
+            new._active()
+        self.fixture.prove_legacy_unchanged()
+
+    def test_no_second_tls_server_may_attach_same_original_recovery_lease(self):
+        with self.fixture.lease() as lease:
+            with self.fixture.supervise(lease) as supervisor:
+                host=self.host(supervisor)
+                with self.assertRaises(OriginalCoreRecoveryReviewOnlyDenied):
+                    self.host(supervisor)
+                async def run():
+                    try:
+                        await host.start()
+                        fake,other=await self.fixture.fixture.request_real_review_tls(
+                            host,self.ca,forged=True,
+                        )
+                        self.assertEqual(fake.status_code,403)
+                        self.assertIsNone(other)
+                        self.assertEqual(self.fixture.original_wal(),"held")
+                    finally:
+                        await host.stop()
+                asyncio.run(run())
+        self.fixture.prove_legacy_unchanged()
+
+    def test_real_sigkill_of_recovery_supervisor_process_leaves_source_unchanged(self):
+        reader,writer=os.pipe()
+        pid=os.fork()
+        if pid==0:
+            os.close(reader)
+            try:
+                with self.fixture.lease() as lease:
+                    with self.fixture.supervise(lease) as supervisor:
+                        if not supervisor.host_may_serve_review_only_now():
+                            os._exit(97)
+                        os.write(writer,b"READY")
+                        os.kill(os.getpid(),signal.SIGKILL)
+            except BaseException:
+                os._exit(98)
+            os._exit(99)
+        os.close(writer)
+        try:
+            self.assertEqual(os.read(reader,5),b"READY")
+        finally:
+            os.close(reader)
+        _,status=os.waitpid(pid,0)
+        self.assertTrue(os.WIFSIGNALED(status))
+        self.assertEqual(os.WTERMSIG(status),signal.SIGKILL)
+        with self.fixture.lease() as lease:
+            with self.fixture.supervise(lease) as reopened:
+                self.assertTrue(reopened.host_may_serve_review_only_now())
+                self.assertFalse(reopened.audit_readonly().automatic_replay_allowed)
+                self.assertEqual(self.fixture.original_wal(),"held")
+        self.fixture.prove_legacy_unchanged()
+
+    def test_original_real_tls_host_and_kernel_lock_stay_owner_only_after_child_fork(self):
+        with self.fixture.lease() as lease:
+            with self.fixture.supervise(lease) as supervisor:
+                host=self.host(supervisor)
+                async def run():
+                    try:
+                        await host.start()
+                        pid=os.fork()
+                        if pid==0:
+                            try:
+                                self.fixture.lease()
+                            except OriginalCoreRecoveryOSDenied:
+                                os._exit(0)
+                            os._exit(100)
+                        _,status=os.waitpid(pid,0)
+                        self.assertTrue(os.WIFEXITED(status))
+                        self.assertEqual(os.WEXITSTATUS(status),0)
+                        page,_=await self.fixture.fixture.request_real_review_tls(
+                            host,self.ca,
+                        )
+                        self.assertEqual(page.status_code,200)
+                        self.assertTrue(supervisor.host_may_serve_review_only_now())
+                    finally:
+                        await host.stop()
+                asyncio.run(run())
+        self.fixture.prove_legacy_unchanged()
+
+
+if __name__=="__main__":
+    unittest.main()
