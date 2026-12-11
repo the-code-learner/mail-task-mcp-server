@@ -252,7 +252,7 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==6 and not result.skipped and not result.expectedFailures
           PY
-      - name: Compile v10 fresh/upgrade state code and 27 hostile fresh private-stage tests
+      - name: Compile v10 fresh/upgrade state code and 30 hostile fresh private-stage tests
         run: |
           set -euo pipefail
           python3 -m py_compile scripts/v10_state_transition.py ci/test_v10_fresh_install_private_state_admission.py tests/test_v10_state_transition.py
@@ -263,7 +263,7 @@ jobs:
             -t postmaster-v10-original-nine-cross-oci:${{ github.run_id }} .
           docker image inspect postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             --format '{{.Id}}'
-      - name: Twenty-seven mandatory genuine fresh v10 private-state tests plus ten historical fresh/upgrade migration regressions
+      - name: Thirty mandatory genuine fresh v10 private-state tests plus ten historical fresh/upgrade migration regressions
         run: |
           set -euo pipefail
           docker run --rm --pull=never --network=none --read-only \
@@ -273,7 +273,7 @@ jobs:
             --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
-            -c 'import unittest; suites=("test_v10_fresh_install_private_state_admission","test_v10_state_transition"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==37 and not result.skipped and not result.expectedFailures'
+            -c 'import unittest; suites=("test_v10_fresh_install_private_state_admission","test_v10_state_transition"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==40 and not result.skipped and not result.expectedFailures'
       - name: Eleven mandatory Core ReliabilityStore SQLite read-only and close tests + 26 original v9.5 regressions
         run: |
           set -euo pipefail
