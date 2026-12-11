@@ -1,0 +1,72 @@
+name: v10 generic Core transactional extension outbox, no plugin execution (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_transactional_event_outbox_v10.py'
+      - 'src/postmaster/plugin_extension_surfaces_v10.py'
+      - 'tests/test_v10_core_transactional_event_outbox.py'
+      - 'tests/test_v10_extension_surfaces.py'
+      - 'docs/v10-generic-transactional-extension-event-outbox.md'
+      - '.github/workflows/v10-core-generic-transactional-event-outbox-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-core-extension-outbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-outbox:
+    name: 13 real same-DB Core SQLite rollback, HMAC integrity and WAL FULL cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile Core-only outbox and independent extension surface owner
+        run: |
+          python -m py_compile src/postmaster/plugin_core_transactional_event_outbox_v10.py src/postmaster/plugin_extension_surfaces_v10.py tests/test_v10_core_transactional_event_outbox.py
+      - name: 13 zero-skip actual same-domain SQLite transaction/HMAC/restart cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_core_transactional_event_outbox"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==13
+          assert not result.skipped and not result.expectedFailures
+          print("13 same-domain transaction/HMAC/WAL test cases complete")
+          PY
+      - name: Core existing event, filter, service and UI slot registry regression
+        run: python -m unittest discover -s tests -p test_v10_extension_surfaces.py -v
+      - name: Prevent hidden guest event execution or async replay in Core mutation
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_transactional_event_outbox_v10.py").read_text()
+          for value in ("append_under_domain_transaction(", "db.in_transaction",
+                        'db.execute("PRAGMA journal_mode")',
+                        'db.execute("PRAGMA synchronous")',
+                        "self._surfaces.surface(core_caller,event_name)",
+                        "row_mac=self._seal(", "mode_mac=?",
+                        '"automatic_dispatch_or_retry_allowed":False',
+                        '"plugin_executed":False',
+                        '"production_ready":False'):
+              assert value in code, value
+          for forbidden in ("import httpx","import requests","import subprocess",
+                            "postmaster_plugin_","send_email(",
+                            "process_once(", "begin_autonomous_worker("):
+              assert forbidden not in code, forbidden
+          print("Core event outbox has no sender/guest/network/auto-retry")
+          PY
