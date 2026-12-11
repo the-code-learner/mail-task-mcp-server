@@ -17,7 +17,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
     def test_exact_complete_source_backup_and_original_core_wal_reverified(self):
         src=self.read("scripts/v10_original_migrated_mail_owner_runtime.py")
         for marker in (
-            "verify_original_v10_complete_offline_install_after_mail_claim(",
+            "verify_original_v10_complete_offline_install(",
             "audit_original_smtp_replay_fence_v10(",
             "grant_from_source_pinned_original_job(",
             "journal.assert_prepared_original(",
@@ -132,7 +132,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
     def test_original_crash_reconciliation_is_read_only_source_signed_and_non_replaying(self):
         src=self.read("scripts/v10_original_migrated_mail_restart_audit.py")
         for marker in (
-            "verify_original_v10_complete_offline_install(",
+            "verify_original_v10_complete_offline_install_after_mail_claim(",
             "audit_original_smtp_replay_fence_v10(",
             "_read_original_witness(",
             "AuthenticatedOriginalMailOwnerConsentV10(",
