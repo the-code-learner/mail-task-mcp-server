@@ -1,6 +1,8 @@
 """Adversarial Docker source mount/restart inventory; no Docker required."""
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 import unittest
 from v10_original_v9_docker_writer_inventory import (
     OriginalWriterInventoryDenied,audit_container_records,
@@ -99,6 +101,46 @@ class OriginalWriterDockerInventoryTests(unittest.TestCase):
 
     def test_invalid_container_id_denied(self):
         self.deny([record(cid="container-name-not-an-id")])
+
+
+    def test_external_symlink_writable_alias_denied(self):
+        with tempfile.TemporaryDirectory(prefix="v10-alias-") as tmp:
+            protected=Path(tmp)/"source-data"
+            protected.mkdir()
+            alias=Path(tmp)/"outside-hidden-link"
+            alias.symlink_to(protected,target_is_directory=True)
+            with self.assertRaises(OriginalWriterInventoryDenied):
+                audit_container_records(
+                    (str(protected),),
+                    [record(mounts=[mount(str(alias))])],
+                )
+
+    def test_symlink_alias_known_writer_needs_exact_identity(self):
+        with tempfile.TemporaryDirectory(prefix="v10-alias-") as tmp:
+            protected=Path(tmp)/"source-data"
+            protected.mkdir()
+            alias=Path(tmp)/"outside-hidden-link"
+            alias.symlink_to(protected,target_is_directory=True)
+            self.assertEqual(
+                audit_container_records(
+                    (str(protected),),
+                    [record(mounts=[mount(str(alias))])],
+                    allowed_live=frozenset((A,)),
+                ),1,
+            )
+
+    def test_symlink_alias_read_only_is_not_a_writable_owner(self):
+        with tempfile.TemporaryDirectory(prefix="v10-alias-") as tmp:
+            protected=Path(tmp)/"source-data"
+            protected.mkdir()
+            alias=Path(tmp)/"outside-hidden-link"
+            alias.symlink_to(protected,target_is_directory=True)
+            self.assertEqual(
+                audit_container_records(
+                    (str(protected),),
+                    [record(mounts=[mount(str(alias),rw=False)])],
+                ),0,
+            )
 
 
 if __name__=="__main__":
