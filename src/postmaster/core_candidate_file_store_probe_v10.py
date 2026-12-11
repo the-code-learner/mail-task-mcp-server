@@ -10,6 +10,7 @@ floor by itself. NEVER run it on a live writable v9/v10 FileStore.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -129,7 +130,7 @@ def audit_original_frozen_filestore_v10(
     before,_=_hash_inode(database,max_bytes=max_read_bytes)
     uri="file:"+quote(str(database),safe="/")+"?mode=ro&immutable=1"
     try:
-        with sqlite3.connect(uri,uri=True,timeout=3) as db:
+        with closing(sqlite3.connect(uri,uri=True,timeout=3)) as db:
             db.execute("PRAGMA query_only=ON")
             if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
                 raise FrozenFileStoreDenied("FileStore SQLite integrity check failed")
