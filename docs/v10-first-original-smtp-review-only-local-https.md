@@ -1,0 +1,13 @@
+# First real HTTPS-only original migrated SMTP owner review host
+
+**OSS preproduction, no production deployment or mail provider.** Builds on the separately reviewed, original immutable v9 DATA+CODE, nine-service migration, signed Core RS256 owner review and SIGKILL restart audits (#378–#386).
+
+The new first-party original owner review-only ASGI/Uvicorn host binds **only 127.0.0.1** on an ephemeral port with a private test TLS certificate. It never binds an external interface and rejects any non-loopback container interface, mounted operator /data, Docker socket or provider/Cloudflare secrets. No SMTP sender, scheduler, FileStore, admin settings, MCP or plugin route is mounted.
+
+A single dedicated original owner WSGI instance is bound to the exact existing signed RS256 Access bridge, original V3 source-attested owner inventory and native HMAC-sealed SMTP WAL consent. The review-only mode **hides and refuses** owner approve/revoke actions that could change an unspent scheduled operation. The only possible POST actions are an inert original message preview or the one-way already-uncertain SMTP quarantine. Unknown routes, including /mcp, /admin, /owner/v10/mail/approve and /owner/v10/mail/revoke return 404.
+
+Every HTTP request rechecks a trusted Core-only source/rollback/journal admission callback. The bridge independently authenticates the JWT before entering WSGI, and the original WSGI authenticates again before and after the action. The server requires exact HTTPS Host, rejects proxy/forwarded headers and duplicate/unsafe header bytes, applies bounded Content-Length to forms, and never copies headers into a provider call. Uvicorn runs a single worker, no access logging, no proxy-header trust, with an explicit bounded stop.
+
+The source-backed **31-case** original nine-service immutable OCI acceptance adds four genuine loopback TLS/HTTPX tests: signed GET and unsigned denial, absent MCP/admin/rearm routes, actual Linux SIGKILL after native in_doubt WAL followed by signed HTTPS owner manual-review quarantine without replay, forged owner actions rejected, and original private scheduler tamper causing immediate HTTPS 503 before any WSGI action. Source HMAC original v9 backup and rollback remain unchanged.
+
+This is developer-only isolated local TLS evidence. No externally exposed URL, public Access ingress, production Portainer image, signed release feed, real provider transport, autonomous worker or live machine migration is enabled. Actual production host supervisor, static network confinement and external owner routing remain release blockers #130, #136 and #381.
