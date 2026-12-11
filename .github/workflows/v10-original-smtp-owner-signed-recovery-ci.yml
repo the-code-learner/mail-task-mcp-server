@@ -8,6 +8,7 @@ on:
       - 'scripts/v10_original_migrated_mail_review_only_reopen.py'
       - 'tests/test_v10_actual_original_migrated_mail_recovery_review_only.py'
       - 'tests/test_v10_actual_original_mail_recovery_tls_supervisor.py'
+      - 'tests/test_v10_manifest_pinned_nine_service_preflight.py'
       - 'docs/v10-original-mail-recovery-tls-supervisor-lifetime.md'
       - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
       - 'docs/v10-first-original-full-source-under-recovery-flock.md'
