@@ -44,6 +44,7 @@ _PLUGIN_IMPORT=re.compile(
     re.IGNORECASE,
 )
 _MAX_SOURCE_BYTES=2*1024*1024
+_V10_ARTIFACT=re.compile(r"(?:^|[-_])v10(?:[-_.]|$)",re.IGNORECASE)
 
 
 class CoreProviderBoundaryDenied(RuntimeError):
@@ -110,6 +111,15 @@ def audit_core_plugin_boundary(root:Path)->dict[str,object]:
     """Fail closed on any vendor-owned runtime in Core; no writes/network."""
     if not isinstance(root,Path) or not root.is_dir():
         _reject("Core checkout unavailable")
+    source=root/"src"/"postmaster"
+    # Check every source inode, including JavaScript assets, ABI resources
+    # and empty provider package directories. A Python-only rglob would
+    # miss a future vendor JS/TS helper or an empty plugin extraction tree.
+    for entry in source.rglob("*"):
+        if entry.is_symlink():
+            _reject("core source symlink cannot be verified")
+        if _PROVIDER_PATH.search(entry.relative_to(root).as_posix()):
+            _reject("external provider runtime/resource must not be in Core")
     count=0
     for path in _paths(root):
         if path.is_symlink() or not path.is_file():
@@ -133,8 +143,7 @@ def audit_core_plugin_boundary(root:Path)->dict[str,object]:
                 _reject("source/control symlink cannot be verified")
             if (
                 path.is_file() and _PROVIDER_PATH.search(path.name)
-                and (prefix=="tests" and path.name.startswith("test_v10")
-                     or prefix!="tests" and path.name.startswith("v10"))
+                and _V10_ARTIFACT.search(path.name)
             ):
                 _reject("provider-specific v10 Core feature path: "+path.relative_to(root).as_posix())
     return {
