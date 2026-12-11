@@ -27,6 +27,8 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -57,6 +59,11 @@ jobs:
                            "https://web.whatsapp.com"):
               assert required in code, required
           assert "follow_redirects=True" not in code
-          for production in ("src/postmaster/runtime.py","src/postmaster/server.py","postmaster-mcp.yml"):
-              assert "whatsapp_v990" not in Path(production).read_text(), production
           PY
+      - name: Preserve historical v9 runtime and Portainer unchanged
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$BASE_SHA" HEAD -- src/postmaster/runtime.py src/postmaster/server.py postmaster-mcp.yml
