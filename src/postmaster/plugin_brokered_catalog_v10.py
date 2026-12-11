@@ -218,8 +218,7 @@ class BrokeredToolHost:
             # between the last grant witness and the returned result.
             # An external provider may already have accepted an effect:
             # this check DOES NOT undo one or authorize an automatic retry.
-            if not is_current() or not self.may_invoke(caller, entry):
-                raise CatalogDenied("tool was retired or owner access revoked")
+            self._check_grants(caller, entry, args, is_current)
             self._audit("completed", caller, entry)
             return result
         except BaseException:
