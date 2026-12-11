@@ -492,8 +492,196 @@ def verify_original_v10_complete_offline_install(
         _deny()
 
 
+def verify_original_v10_complete_offline_install_after_mail_claim(
+    workspace:Path,job_id:str,*,
+    candidate_environment:Path,runtime_uid:int,
+    admission_host_key:bytes,original_backup:Path,
+    pinned_manifest_sha256:str,old_environment:Path,
+    no_send_host_key:bytes,adoption_host_key:bytes,
+    runtime_generation_sha256:str,
+    scheduler_relative:str="scheduler.db",
+    reliability_relative:str="analytics.db",
+)->dict:
+    """Verify immutable original install AFTER legitimate SMTP WAL transitions.
+
+    Normal verify_original_v10_complete_offline_install is strictly
+    installation-time only: it requires every Core SMTP WAL row to be
+    unarmed ('held'). That verifier must NEVER be weakened for promotion.
+    On an existing, once-assembled private runtime, this separate
+    *read-only* host verifier validates the independently signed ORIGINAL
+    complete-install receipt, V3 source+rollback, 9 services, original
+    secrets and no-send adoption witness, while allowing only a verified
+    append-only suffix after the signed all-held journal prefix.
+    It cannot approve, create or send mail; it authorizes NO restart.
+    """
+    try:
+        from postmaster.core_v10_smtp_handoff_journal import (
+            DurableSMTPHandoffJournalV10,
+        )
+        from v10_original_scheduled_mail_core_wal_adoption import (
+            _admitted as _source_grants,
+            _journal as _adoption_paths,
+            _private as _private_adoption,
+            _read_receipt as _read_adoption_receipt,
+            _expected as _adoption_expected,
+        )
+        _key_guard(
+            "upgrade",admission_host_key,no_send_host_key,
+            adoption_host_key,runtime_generation_sha256,
+        )
+        if runtime_uid!=os.geteuid():
+            _deny()
+        stage,root,completed=_paths(workspace,job_id)
+        tx=verify_offline_transaction(
+            workspace,job_id,mode="upgrade",
+            original_backup=original_backup,
+            pinned_manifest_sha256=pinned_manifest_sha256,
+        )
+        config=audit_original_offline_candidate_configuration(
+            workspace,job_id,mode="upgrade",
+            candidate_environment=candidate_environment,
+            runtime_uid=runtime_uid,
+            original_backup=original_backup,
+            pinned_manifest_sha256=pinned_manifest_sha256,
+            old_environment=old_environment,
+        )
+        if (
+            tx["verified_stage"] is not True
+            or tx["original_v9_data_and_code_restore_verified"] is not True
+            or config["source_backed_sqlite_and_crypto_preflight_verified"] is not True
+            or config["original_external_passwords_and_settings_preserved"] is not True
+            or config["live_cutover_authorized"] is not False
+        ):
+            _deny()
+        strict=_verify_strict_original(
+            backup=original_backup,stage=stage,
+            manifest=pinned_manifest_sha256,
+            old_env=old_environment,candidate_env=candidate_environment,
+        )
+        if strict["original_sqlite_databases_classified"]<8:
+            _deny()
+        grants,holds,replay=_source_grants(
+            backup=original_backup,stage=stage,
+            expected_manifest_sha256=pinned_manifest_sha256,
+            no_send_host_key=no_send_host_key,
+            adoption_host_key=adoption_host_key,
+            runtime_generation_sha256=runtime_generation_sha256,
+            scheduler_relative=scheduler_relative,
+            reliability_relative=reliability_relative,
+        )
+        orig_root,store,adoption_marker=_adoption_paths(stage)
+        _private_adoption(orig_root)
+        _private_adoption(store)
+        if {p.name for p in orig_root.iterdir()}!={"original-core-smtp","complete.v1.json"}:
+            _deny()
+        initial=_read_adoption_receipt(adoption_marker,adoption_host_key)
+        journal=DurableSMTPHandoffJournalV10(store)
+        current=journal.audit_all(
+            expected_source_manifest_sha256=pinned_manifest_sha256,
+        )
+        n=len(grants)
+        if current["operation_count"]!=n or current["event_count"]<n:
+            _deny()
+        # The signed adoption receipt binds the EXACT initial 'prepared'
+        # event-chain prefix. A post-claim event suffix may be appended, but
+        # can never alter, replace, reorder or remove any source grant.
+        with journal._connect() as db:
+            meta=db.execute("SELECT salt FROM journal_meta WHERE id=1").fetchone()
+            if meta is None:
+                _deny()
+            ops={
+                journal._hash(meta["salt"],"original-v9-scheduled-job",g.original_job_id)
+                for g in grants
+            }
+            prefix=db.execute(
+                "SELECT op_hash,kind,event_hash FROM smtp_handoff_events "
+                "ORDER BY seq LIMIT ?",(n,),
+            ).fetchall()
+            if (
+                len(prefix)!=n
+                or any(row["kind"]!="prepared" for row in prefix)
+                or {row["op_hash"] for row in prefix}!=ops
+                or db.execute(
+                    "SELECT COUNT(*) FROM smtp_handoff_events "
+                    "WHERE kind='prepared'"
+                ).fetchone()[0]!=n
+            ):
+                _deny()
+            prefix_hash=prefix[-1]["event_hash"] if n else "0"*64
+            for grant in grants:
+                op=journal._hash(
+                    meta["salt"],"original-v9-scheduled-job",grant.original_job_id,
+                )
+                composer=journal._hash(
+                    meta["salt"],"composer-idempotency",
+                    grant.original_composer_idempotency_key,
+                )
+                row=db.execute(
+                    "SELECT * FROM smtp_handoffs WHERE op_hash=?",(op,),
+                ).fetchone()
+                if row is None or any(
+                    not hmac.compare_digest(row[name],value)
+                    for name,value in (
+                        ("composer_hash",composer),
+                        ("source_manifest",grant.original_manifest_sha256),
+                        ("original_replay_sha",grant.original_replay_sha256),
+                        ("approved_payload_sha",grant.original_approved_payload_sha256),
+                        ("active_generation",grant.original_generation_sha256),
+                    )
+                ):
+                    _deny()
+        signed_initial=_adoption_expected(
+            manifest=pinned_manifest_sha256,
+            generation=runtime_generation_sha256,replay=replay,
+            no_send=holds,
+            journal={
+                "held":n,"event_count":n,
+                "journal_event_chain_sha256":prefix_hash,
+            },
+        )
+        if initial!={**signed_initial,
+                    "hmac_sha256":initial.get("hmac_sha256")}:
+            _deny()
+        # Preserve EXACT original install HMAC receipt semantics. Its mail
+        # count is a signed genesis fact, not a mutable post-SMTP held count.
+        if (
+            root.is_symlink() or not root.is_dir()
+            or root.lstat().st_uid!=os.geteuid()
+            or stat.S_IMODE(root.lstat().st_mode)!=0o700
+            or {p.name for p in root.iterdir()}!={_MARKER}
+        ):
+            _deny()
+        expected={
+            "kind":_VERSION,
+            "mode":"upgrade",
+            "original_manifest_sha256":pinned_manifest_sha256,
+            "runtime_generation_sha256":runtime_generation_sha256,
+            "private_application_config_hmac_sha256":_config_fingerprint(
+                workspace,candidate_environment,old_environment,admission_host_key,
+            ),
+            "all_original_v9_data_code_restore_verified":True,
+            "full_original_nine_service_and_unknown_db_secret_gate":True,
+            "full_original_private_env_and_crypto_verified":True,
+            "scheduled_legacy_jobs_held_in_real_core_wal":n,
+            "historical_mail_only_in_lossless_source":
+                holds["historical_jobs_retained_not_requeued"],
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+        if _read_once(completed,admission_host_key)!=expected:
+            _deny()
+        output=_receipt(expected)
+        output["postclaim_native_smtp_wal_event_suffix_verified"]=True
+        output["mail_replay_or_restart_authorized"]=False
+        return output
+    except Exception:
+        _deny()
+
+
 __all__=[
     "V10OriginalCompleteOfflineInstallDenied",
     "complete_original_v10_offline_install",
     "verify_original_v10_complete_offline_install",
+    "verify_original_v10_complete_offline_install_after_mail_claim",
 ]
