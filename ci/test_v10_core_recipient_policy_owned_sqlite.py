@@ -98,7 +98,7 @@ class V10RecipientPolicyOwnedSqliteTests(unittest.TestCase):
         status=self.client.recipient_authorization_status(
             ["unknown@example.test"],
         )
-        self.assertFalse(status["recipients"][0]["authorized_for_automated_send"])
+        self.assertFalse(status["results"][0]["authorized_for_automated_send"])
         self.assertEqual(self.db_fds(),0)
 
     def test_exact_recipient_auth_persists_but_is_not_global_domain(self):
@@ -107,8 +107,8 @@ class V10RecipientPolicyOwnedSqliteTests(unittest.TestCase):
         status=self.client.recipient_authorization_status([
             "synthetic@example.test","other@example.test",
         ])
-        self.assertTrue(status["recipients"][0]["authorized_for_automated_send"])
-        self.assertFalse(status["recipients"][1]["authorized_for_automated_send"])
+        self.assertTrue(status["results"][0]["authorized_for_automated_send"])
+        self.assertFalse(status["results"][1]["authorized_for_automated_send"])
         self.assertEqual(self.db_fds(),0)
 
     def test_recipient_revoke_removes_smtp_authorization(self):
@@ -118,7 +118,7 @@ class V10RecipientPolicyOwnedSqliteTests(unittest.TestCase):
         self.assertFalse(
             self.client.recipient_authorization_status([
                 "synthetic@example.test",
-            ])["recipients"][0]["authorized_for_automated_send"],
+            ])["results"][0]["authorized_for_automated_send"],
         )
         self.assertEqual(self.db_fds(),0)
 
@@ -126,10 +126,14 @@ class V10RecipientPolicyOwnedSqliteTests(unittest.TestCase):
         self.init()
         self.client.authorize_domain("synthetic-parent.example.test")
         before=self.client.recipient_authorization_status([
-            "sub.synthetic-parent.example.test@example.test",
+            "synthetic@sub.synthetic-parent.example.test",
         ])
-        self.assertFalse(before["recipients"][0]["authorized_for_automated_send"])
+        self.assertTrue(before["results"][0]["authorized_for_automated_send"])
         self.client.revoke_domain("synthetic-parent.example.test")
+        after=self.client.recipient_authorization_status([
+            "synthetic@sub.synthetic-parent.example.test",
+        ])
+        self.assertFalse(after["results"][0]["authorized_for_automated_send"])
         self.assertNotIn(
             "synthetic-parent.example.test",self.client._authorized_domains(),
         )
