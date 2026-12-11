@@ -138,17 +138,22 @@ class CoreGenericEventHandoffV10:
         ).encode("ascii")
         return hmac.new(self._key,raw,"sha256").hexdigest()
 
-    def _connect(self):
+    def _connect(self,*,readonly:bool=False):
         # A caller cannot supply a path; it is the exact trusted source
         # Core domain SQLite, opened through the host-only original object.
         from contextlib import contextmanager,closing
         @contextmanager
         def use():
-            with closing(self.source._connect()) as db:
-                db.execute("PRAGMA synchronous=FULL")
-                if db.execute("PRAGMA journal_mode").fetchone()[0].lower()!="wal":
-                    _deny()
-                yield db
+            with closing(self.source._connect(readonly=readonly)) as db:
+                # The SQLite connection context commits successful host-only
+                # bootstrap or arm and rolls back a failed transition before
+                # the descriptor is closed. Reader opens in query_only mode.
+                with db:
+                    if not readonly:
+                        db.execute("PRAGMA synchronous=FULL")
+                    if db.execute("PRAGMA journal_mode").fetchone()[0].lower()!="wal":
+                        _deny()
+                    yield db
         return use()
 
     def _authorize(
@@ -485,7 +490,7 @@ class CoreGenericEventHandoffV10:
     def audit_all(self)->dict[str,object]:
         self.source.audit_all()
         try:
-            with self._connect() as db:
+            with self._connect(readonly=True) as db:
                 if (
                     db.execute("PRAGMA integrity_check").fetchone()[0]!="ok"
                     or db.execute("PRAGMA foreign_key_check").fetchone() is not None
