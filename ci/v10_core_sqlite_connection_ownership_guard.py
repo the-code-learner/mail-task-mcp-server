@@ -91,6 +91,51 @@ def _owned_closing_class(tree:ast.AST,sqlite:set[str])->bool:
     return False
 
 
+def _witnessed_broker_connection_closes_in_finally(
+    tree:ast.AST,sqlite:set[str],
+)->bool:
+    """The broker's custom __exit__ executes REMOTE CAS then closes raw FD.
+
+    Its authorizer, explicit remote-witness compare-and-set and rollback
+    MUST remain in the original subclass. Replacing it with a generic
+    SQLite context manager could bypass the independent permission seal.
+    Recognize this exact custom class ONLY if __exit__ calls the base
+    sqlite3.Connection.close(self) inside a finally block.
+    """
+    for cls in ast.walk(tree):
+        if not isinstance(cls,ast.ClassDef) or cls.name!="_WitnessedConnection":
+            continue
+        if not any(
+            isinstance(base,ast.Attribute) and base.attr=="Connection"
+            and isinstance(base.value,ast.Name) and base.value.id in sqlite
+            for base in cls.bases
+        ):
+            continue
+        for method in cls.body:
+            if not isinstance(method,ast.FunctionDef) or method.name!="__exit__":
+                continue
+            for section in ast.walk(method):
+                if not isinstance(section,ast.Try):
+                    continue
+                for statement in section.finalbody:
+                    for call in ast.walk(statement):
+                        if not isinstance(call,ast.Call):
+                            continue
+                        fn=call.func
+                        if (
+                            isinstance(fn,ast.Attribute) and fn.attr=="close"
+                            and isinstance(fn.value,ast.Attribute)
+                            and fn.value.attr=="Connection"
+                            and isinstance(fn.value.value,ast.Name)
+                            and fn.value.value.id in sqlite
+                            and len(call.args)==1 and isinstance(call.args[0],ast.Name)
+                            and call.args[0].id=="self"
+                            and not call.keywords
+                        ):
+                            return True
+    return False
+
+
 def _has_contextlib_closing_import(tree:ast.AST)->bool:
     return any(
         isinstance(node,ast.ImportFrom)
@@ -241,6 +286,10 @@ def audit_tree(root:Path)->dict[str,int]:
 def _audit_parsed(relative:str,tree:ast.AST)->int:
     sqlite,connect,owned=_imported_aliases(tree)
     owned_legacy=_owned_closing_class(tree,sqlite)
+    trusted_broker_close=(
+        relative=="plugin_core_broker_witness_v10.py"
+        and _witnessed_broker_connection_closes_in_finally(tree,sqlite)
+    )
     directly_closed=_direct_sqlite_calls_owned_by_closing(tree,sqlite,connect)
     passed=0
     legacy=0
@@ -250,7 +299,8 @@ def _audit_parsed(relative:str,tree:ast.AST)->int:
         factory=next((kw.value for kw in node.keywords if kw.arg=="factory"),None)
         if isinstance(factory,ast.Name) and (
             factory.id in owned or
-            (factory.id=="_ClosingConnection" and relative=="structured_data_v980.py" and owned_legacy)
+            (factory.id=="_ClosingConnection" and relative=="structured_data_v980.py" and owned_legacy) or
+            (factory.id=="_WitnessedConnection" and trusted_broker_close)
         ):
             passed+=1
         elif id(node) in directly_closed:
