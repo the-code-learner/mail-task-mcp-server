@@ -33,7 +33,11 @@ from .plugin_core_egress_policy_v10 import (
     EgressDenied,_DEST,
 )
 from .plugin_core_pinned_https_v10 import (
-    _resolve_pinned,_PinnedHttpsConnection,CoreHttpsTransportDenied,
+    _validate_and_pin_dns_records,_PinnedHttpsConnection,CoreHttpsTransportDenied,
+)
+from .plugin_core_dns_deadline_v10 import (
+    CoreHttpDeadlineExceeded,CoreIsolatedDnsDenied,
+    CoreMonotonicHttpDeadline,resolve_records_in_subprocess,
 )
 from .plugin_permissions_v10 import PermissionRequest,PluginPermissionDenied
 from .plugin_scoped_permissions_v10 import (
@@ -352,10 +356,16 @@ class CoreMediaEgressPlanner:
 
 
 class CorePinnedMediaHttpsTransport:
-    """DNS/IP-pinned, TLS-verified no-redirect single-use encrypted-media GET."""
+    """Isolated DNS, pinned TLS and deadline-bounded encrypted-media GET.
+
+    A source/grant-verified lease is consumed exactly once, even if DNS,
+    TLS, HTTP or digest validation times out. There is NO retry or URL
+    fallback and no plugin-controlled network authority.
+    """
 
     def __init__(
         self,*,timeout_seconds:float=4.0,
+        total_deadline_seconds:float=10.0,
         explicit_development_opt_in:bool=False,
     )->None:
         if (
@@ -364,9 +374,13 @@ class CorePinnedMediaHttpsTransport:
             or type(timeout_seconds) not in (int,float)
             or not math.isfinite(timeout_seconds)
             or not 0.1<=timeout_seconds<=15.0
+            or type(total_deadline_seconds) not in (int,float)
+            or not math.isfinite(total_deadline_seconds)
+            or not 0.1<=total_deadline_seconds<=30.0
         ):
             _deny()
         self.timeout=float(timeout_seconds)
+        self.total_deadline=float(total_deadline_seconds)
 
     def execute_by_host(
         self,*,planner:CoreMediaEgressPlanner,lease:str,
@@ -375,84 +389,117 @@ class CorePinnedMediaHttpsTransport:
             _deny()
         pending=planner.redeem_by_host(lease)
         planner.recheck_by_host(pending)
-        # Reuse the production-reviewed public A/AAAA validation for all
-        # records and pin *one* address. TLS will use the reviewed DNS name
-        # for SNI/certificate verification; no DNS lookup during connect.
-        pinned_ip=_resolve_pinned(pending.hostname)
-        planner.recheck_by_host(pending)
-        ctx=ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
-        ctx.minimum_version=ssl.TLSVersion.TLSv1_2
-        ctx.check_hostname=True
-        ctx.verify_mode=ssl.CERT_REQUIRED
-        ctx.options|=ssl.OP_NO_COMPRESSION
         connection=None
+        # The monotonic deadline begins before DNS. An isolated resolver
+        # child is killed on timeout instead of blocking the Core process.
         try:
-            connection=_PinnedHttpsConnection(
-                hostname=pending.hostname,pinned_ip=pinned_ip,
-                timeout=self.timeout,context=ctx,
-            )
-            connection.connect()
-            planner.recheck_by_host(pending)
-            connection.putrequest(
-                "GET",pending.request_target,
-                skip_host=True,skip_accept_encoding=True,
-            )
-            connection.putheader("Host",pending.hostname)
-            connection.putheader("Accept","application/octet-stream")
-            connection.putheader("Cache-Control","no-store")
-            connection.putheader("Connection","close")
-            planner.recheck_by_host(pending)
-            connection.endheaders(None)
-            response=connection.getresponse()
-            if type(response.status) is not int or response.status!=200:
-                _deny()
-            headers=response.getheaders()
-            if (
-                len(headers)>_MAX_HEADERS
-                or sum(len(k)+len(v) for k,v in headers)>_MAX_HEADER_BYTES
-            ):
-                _deny()
-            seen={}
-            for key,value in headers:
-                name=key.lower()
-                if name in seen:
+            with CoreMonotonicHttpDeadline(self.total_deadline) as deadline:
+                records=resolve_records_in_subprocess(
+                    pending.hostname,deadline.remaining(),
+                )
+                deadline.check()
+                # Enforce public address and strict A/AAAA safety for ALL
+                # returned records before opening any socket. The selected
+                # numeric address is pinned; connection.connect() never
+                # performs another DNS resolution.
+                pinned_ip=_validate_and_pin_dns_records(records)
+                planner.recheck_by_host(pending)
+                deadline.check()
+                ctx=ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+                ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+                ctx.check_hostname=True
+                ctx.verify_mode=ssl.CERT_REQUIRED
+                ctx.options|=ssl.OP_NO_COMPRESSION
+                connection=_PinnedHttpsConnection(
+                    hostname=pending.hostname,pinned_ip=pinned_ip,
+                    timeout=min(self.timeout,deadline.remaining()),
+                    context=ctx,
+                )
+                connection.connect()
+                # The watchdog can terminate a stalled TLS socket while
+                # waiting for remote headers or a slow body response.
+                deadline.arm_socket(
+                    getattr(connection,"sock",None),
+                    idle_seconds=self.timeout,
+                )
+                planner.recheck_by_host(pending)
+                deadline.check()
+                connection.putrequest(
+                    "GET",pending.request_target,
+                    skip_host=True,skip_accept_encoding=True,
+                )
+                connection.putheader("Host",pending.hostname)
+                connection.putheader("Accept","application/octet-stream")
+                connection.putheader("Cache-Control","no-store")
+                connection.putheader("Connection","close")
+                planner.recheck_by_host(pending)
+                deadline.check()
+                connection.endheaders(None)
+                deadline.arm_socket(
+                    getattr(connection,"sock",None),
+                    idle_seconds=self.timeout,
+                )
+                response=connection.getresponse()
+                deadline.check()
+                if type(response.status) is not int or response.status!=200:
                     _deny()
-                seen[name]=value
-            if seen.get("content-encoding","identity").lower()!="identity":
-                _deny()
-            media=seen.get("content-type","").split(";",1)[0].strip().lower()
-            if media not in _MIME:
-                _deny()
-            advertised=seen.get("content-length")
-            if (
-                advertised is not None and (
-                    not advertised.isdecimal() or len(advertised)>10
-                    or int(advertised)>pending.max_response_bytes
+                headers=response.getheaders()
+                if (
+                    len(headers)>_MAX_HEADERS
+                    or sum(len(k)+len(v) for k,v in headers)>_MAX_HEADER_BYTES
+                ):
+                    _deny()
+                seen={}
+                for key,value in headers:
+                    name=key.lower()
+                    if name in seen:
+                        _deny()
+                    seen[name]=value
+                if seen.get("content-encoding","identity").lower()!="identity":
+                    _deny()
+                media=seen.get("content-type","").split(";",1)[0].strip().lower()
+                if media not in _MIME:
+                    _deny()
+                advertised=seen.get("content-length")
+                if (
+                    advertised is not None and (
+                        not advertised.isdecimal() or len(advertised)>10
+                        or int(advertised)>pending.max_response_bytes
+                    )
+                ):
+                    _deny()
+                deadline.arm_socket(
+                    getattr(connection,"sock",None),
+                    idle_seconds=self.timeout,
                 )
-            ):
-                _deny()
-            raw=response.read(pending.max_response_bytes+1)
-            if (
-                type(raw) is not bytes
-                or not 1<=len(raw)<=pending.max_response_bytes
-                or not hmac.compare_digest(
-                    hashlib.sha256(raw).digest(),
-                    pending.expected_encrypted_sha256,
+                # At most max_response_bytes + 1 untrusted bytes are read.
+                # A hostile server trickling indefinitely is interrupted by
+                # the monotonic TLS socket watchdog, not the idle timeout
+                # resetting on every received byte.
+                raw=response.read(pending.max_response_bytes+1)
+                deadline.check()
+                if (
+                    type(raw) is not bytes
+                    or not 1<=len(raw)<=pending.max_response_bytes
+                    or not hmac.compare_digest(
+                        hashlib.sha256(raw).digest(),
+                        pending.expected_encrypted_sha256,
+                    )
+                ):
+                    _deny()
+                return CoreMediaResponse(
+                    tenant_id=pending.caller.tenant_id,
+                    resource_id=pending.policy.resource_id,
+                    status=200,encrypted_content=raw,
+                    encrypted_sha256=hashlib.sha256(raw).hexdigest(),
                 )
-            ):
-                _deny()
-            return CoreMediaResponse(
-                tenant_id=pending.caller.tenant_id,
-                resource_id=pending.policy.resource_id,
-                status=200,encrypted_content=raw,
-                encrypted_sha256=hashlib.sha256(raw).hexdigest(),
-            )
         except EgressDenied:
             raise
-        except (CoreHttpsTransportDenied,ssl.SSLError,OSError,TimeoutError,
+        except (CoreHttpsTransportDenied,CoreHttpDeadlineExceeded,
+                CoreIsolatedDnsDenied,ssl.SSLError,OSError,TimeoutError,
                 http.client.HTTPException,ValueError,RuntimeError) as exc:
             raise CoreMediaEgressDenied(
-                "Core pinned media HTTPS destination or TLS failed"
+                "Core pinned media HTTPS, DNS or total deadline denied"
             ) from exc
         finally:
             if connection is not None:
