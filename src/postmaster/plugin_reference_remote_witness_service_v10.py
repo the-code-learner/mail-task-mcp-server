@@ -19,6 +19,8 @@ from pathlib import Path
 import re
 import socket
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 import ssl
 import stat
 from typing import Mapping
@@ -98,7 +100,7 @@ class ReferenceWitnessStore:
                 raise BrokerWitnessDenied("unsafe remote witness sync")
 
     def _connect(self):
-        db = sqlite3.connect(str(self._path), timeout=5.0)
+        db = sqlite3.connect(str(self._path), timeout=5.0, factory=OwnedSQLiteConnection)
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA synchronous=FULL")
         return db
