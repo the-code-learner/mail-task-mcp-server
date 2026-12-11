@@ -274,7 +274,7 @@ def _host()->None:
                 _deny()
             if marker.exists():
                 info=marker.lstat()
-                if not stat.S_ISREG(info.st_mode) or info.st_uid!=65532:
+                if not stat.S_ISREG(info.st_mode) or info.st_uid!=0:
                     _deny()
                 marker.unlink()
         if alias.is_symlink():
