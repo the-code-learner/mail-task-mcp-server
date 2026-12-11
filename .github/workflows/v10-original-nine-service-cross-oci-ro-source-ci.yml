@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'ci/v10_original_v9_nine_service_ro_mount_handoff.py'
+      - 'ci/test_v10_original_v9_cross_oci_physical_digest.py'
       - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
       - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
       - 'scripts/v10_migration_safety.py'
@@ -53,6 +54,10 @@ jobs:
           ):
               assert forbidden not in code,forbidden
           PY
+      - name: Run 6 mandatory synthetic physical DATA+CODE digest negative tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 -m unittest -v test_v10_original_v9_cross_oci_physical_digest
       - name: Build temporary exact original v9 nine-service fixture container (no operator data)
         run: |
           docker build --pull --network=default \
