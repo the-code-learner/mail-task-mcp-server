@@ -245,5 +245,137 @@ class BrokeredCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.effects)
 
 
+    async def test_missing_pre_effect_callback_fails_closed_even_after_broker_grant(self):
+        self._grant()
+        self.host._dispatch=lambda caller,entry,args,check: {"saved": True}
+        with self.assertRaises(CatalogDenied):
+            await self._invoke()
+        self.assertEqual(self.effects, [])
+        self.assertEqual([x[0] for x in self.events], [
+            "attempt", "authorized", "dispatch_failed",
+        ])
+
+    async def test_missing_pre_effect_after_async_delay_fails_closed(self):
+        self._grant()
+        started,release=asyncio.Event(),asyncio.Event()
+        async def unguarded(caller,entry,args,check):
+            started.set()
+            await release.wait()
+            return {"saved": True}
+        self.host._dispatch=unguarded
+        task=asyncio.create_task(self._invoke())
+        await asyncio.wait_for(started.wait(),2)
+        release.set()
+        with self.assertRaises(CatalogDenied):
+            await task
+        self.assertFalse(self.effects)
+        self.assertEqual(self.events[-1][0],"dispatch_failed")
+
+    async def test_failed_pre_effect_audit_cannot_count_as_successful_fence(self):
+        self._grant()
+        def silent_corruption(caller,entry,args,check):
+            self.audit_broken=True
+            check()
+            return {"saved": True}
+        self.host._dispatch=silent_corruption
+        with self.assertRaises(RuntimeError):
+            await self._invoke()
+        self.assertEqual(self.effects, [])
+        # No completed event is possible if the durability audit failed.
+        self.assertNotIn("completed",[e[0] for e in self.events])
+
+    async def test_async_cancellation_is_audited_as_uncertain_dispatch(self):
+        self._grant()
+        ready=asyncio.Event()
+        async def pending(caller,entry,args,check):
+            check()
+            ready.set()
+            await asyncio.Event().wait()
+        self.host._dispatch=pending
+        task=asyncio.create_task(self._invoke())
+        await asyncio.wait_for(ready.wait(),2)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual([e[0] for e in self.events],[
+            "attempt","authorized","pre_effect","dispatch_failed",
+        ])
+
+    async def test_grant_revoked_after_pre_effect_before_result_is_never_completed(self):
+        grant=self._grant()
+        ready,release=asyncio.Event(),asyncio.Event()
+        async def deferred(caller,entry,args,check):
+            check()
+            ready.set()
+            await release.wait()
+            return {"saved": True}
+        self.host._dispatch=deferred
+        task=asyncio.create_task(self._invoke())
+        await asyncio.wait_for(ready.wait(),2)
+        self.broker.revoke_by_host(grant,authorized_actor="alice",user_confirmed=True)
+        release.set()
+        with self.assertRaises(CatalogDenied):
+            await task
+        self.assertFalse(self.effects)
+        self.assertEqual(self.events[-1][0],"dispatch_failed")
+        self.assertNotIn("completed",[e[0] for e in self.events])
+
+    async def test_core_acl_revoked_after_pre_effect_before_return_is_not_completed(self):
+        self._grant()
+        ready,release=asyncio.Event(),asyncio.Event()
+        async def deferred(caller,entry,args,check):
+            check()
+            ready.set()
+            await release.wait()
+            return {"saved": True}
+        self.host._dispatch=deferred
+        task=asyncio.create_task(self._invoke())
+        await asyncio.wait_for(ready.wait(),2)
+        self.authorized_contacts.clear()
+        release.set()
+        with self.assertRaises(CatalogDenied):
+            await task
+        self.assertEqual(self.effects,[])
+        self.assertNotIn("completed",[e[0] for e in self.events])
+
+    async def test_broker_dispatch_failures_are_audited_even_after_valid_grant(self):
+        self._grant()
+        def failed(caller,entry,args,check):
+            check()
+            raise OSError("synthetic transport offline")
+        self.host._dispatch=failed
+        with self.assertRaises(OSError):
+            await self._invoke()
+        self.assertEqual([e[0] for e in self.events],[
+            "attempt","authorized","pre_effect","dispatch_failed",
+        ])
+
+    async def test_scoped_concurrent_async_invocations_have_separate_pre_effect_witnesses(self):
+        self._grant()
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        calls=0
+        async def mixed(caller,entry,args,check):
+            nonlocal calls
+            calls+=1
+            if calls==1:
+                check()
+                entered.set()
+                await release.wait()
+            else:
+                await entered.wait()
+                return {"saved": True}
+            return {"saved": True}
+        self.host._dispatch=mixed
+        first=asyncio.create_task(self._invoke())
+        await asyncio.wait_for(entered.wait(),2)
+        with self.assertRaises(CatalogDenied):
+            await self._invoke()
+        release.set()
+        self.assertTrue((await first)["saved"])
+        self.assertEqual([e[0] for e in self.events].count("completed"),1)
+        self.assertEqual([e[0] for e in self.events].count("dispatch_failed"),1)
+
+
 if __name__ == "__main__":
     unittest.main()

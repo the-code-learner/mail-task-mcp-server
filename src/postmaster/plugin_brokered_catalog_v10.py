@@ -188,20 +188,44 @@ class BrokeredToolHost:
             raise
         self._audit("authorized", caller, entry)
 
+        # The Core host may never silently report a successful invocation
+        # when its transport omitted the mandatory point-of-effect recheck.
+        # Track the callback per invocation, not on the host or catalog:
+        # concurrent tenant/plugin jobs must have independent witnesses.
+        # This is defense-in-depth for an accidentally miswired trusted
+        # dispatch adapter, NOT a substitute for Core-side atomic grants.
+        pre_effect_verified = False
+
         def pre_effect() -> tuple[PermissionDecision | ScopedPermissionDecision, ...]:
-            # Call AFTER any await, ideally under the Core transaction lock.
+            nonlocal pre_effect_verified
+            # Call AFTER every await and inside the domain transaction's
+            # independent Core permission/installation lock.
             decisions = self._check_grants(caller, entry, args, is_current)
             self._audit("pre_effect", caller, entry)
+            pre_effect_verified = True  # only AFTER durable audit succeeds
             return decisions
 
-        # Handler is trusted Core transport only; never plugin Python.
-        # The handler is contractually required to call pre_effect before any
-        # irreversible mutation, including after awaits or queuing.
-        result = self._dispatch(caller, entry, args, pre_effect)
-        if inspect.isawaitable(result):
-            result = await result
-        self._audit("completed", caller, entry)
-        return result
+        try:
+            # Handler is trusted Core transport only; never plugin Python.
+            result = self._dispatch(caller, entry, args, pre_effect)
+            if inspect.isawaitable(result):
+                result = await result
+            if not pre_effect_verified:
+                raise CatalogDenied(
+                    "Runner transport omitted mandatory Core pre-effect grant fence"
+                )
+            # Never mark a successful dispatch if the tool was disabled
+            # between the last grant witness and the returned result.
+            # An external provider may already have accepted an effect:
+            # this check DOES NOT undo one or authorize an automatic retry.
+            self._check_grants(caller, entry, args, is_current)
+            self._audit("completed", caller, entry)
+            return result
+        except BaseException:
+            # Includes asyncio.CancelledError: cancellation of an in-flight
+            # brokered effect must leave an auditable uncertain outcome.
+            self._audit("dispatch_failed", caller, entry)
+            raise
 
 
 __all__ = ["BrokeredToolHost"]
