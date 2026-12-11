@@ -18,6 +18,8 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 import stat
 import threading
 import time
@@ -223,7 +225,7 @@ class CoreAeadSealedCredentialStore:
             return self._check_guard(db)
 
     def _connect(self):
-        db=sqlite3.connect(str(self._path),timeout=2,isolation_level=None)
+        db=sqlite3.connect(str(self._path),timeout=2,isolation_level=None,factory=OwnedSQLiteConnection)
         db.row_factory=sqlite3.Row
         db.execute("PRAGMA busy_timeout=2000")
         db.execute("PRAGMA secure_delete=ON")
