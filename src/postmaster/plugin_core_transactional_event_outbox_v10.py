@@ -176,11 +176,15 @@ class CoreGenericTransactionalEventOutboxV10:
             db.execute("PRAGMA query_only=ON")
         return db
 
-    def _meta(self,db:sqlite3.Connection)->sqlite3.Row:
-        row=db.execute(
+    def _meta(self,db:sqlite3.Connection)->dict[str,object]:
+        raw=db.execute(
             "SELECT origin,count,tail_mac,mode_mac "
             "FROM v10_extension_meta WHERE id=1"
         ).fetchone()
+        # A domain service is allowed to use SQLite's default TUPLE row
+        # factory. This Core-owned helper must not replace its row_factory.
+        row=(dict(zip(("origin","count","tail_mac","mode_mac"),raw))
+             if raw is not None else None)
         if (
             row is None
             or not isinstance(row["origin"],str)
@@ -290,7 +294,7 @@ class CoreGenericTransactionalEventOutboxV10:
                 event_id=event_id,event_name=event_name,
                 schema_digest=surface.schema_digest,
             )
-        except (sqlite3.Error,SurfaceDenied,ValueError,TypeError):
+        except (sqlite3.Error,SurfaceDenied,ValueError,TypeError,OSError,RuntimeError):
             _deny()
 
     def audit_all(self)->dict[str,object]:
