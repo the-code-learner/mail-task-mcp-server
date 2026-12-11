@@ -274,7 +274,9 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
 
     async def test_forged_source_event_id_does_not_consume_original_WIT_runner(self):
         self.grant()
-        with self.assertRaises(CoreV10EventHandoffDenied):
+        # The new source-HMAC/value fence refuses unknown event IDs BEFORE
+        # the handoff module ever needs to create a prepared attempt.
+        with self.assertRaises(CoreOriginalWitEventDenied):
             await self.invoke(event_id="evt_"+"a"*32)
         self.assertEqual(self.handoff.audit_all()["distinct_target_count"],0)
         self.assertFalse(self.socket.exists())
