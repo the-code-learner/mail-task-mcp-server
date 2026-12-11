@@ -1,0 +1,83 @@
+name: v10 original Core owner quarantines uncertain WIT event after plugin disable (draft)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_disabled_event_owner_review_v10.py'
+      - 'src/postmaster/plugin_core_event_handoff_v10.py'
+      - 'src/postmaster/plugin_core_transactional_event_outbox_v10.py'
+      - 'src/postmaster/plugin_authority_ledger_v10.py'
+      - 'tests/test_v10_core_disabled_event_owner_review.py'
+      - 'docs/v10-owner-original-event-quarantine-after-disable.md'
+      - '.github/workflows/v10-original-event-owner-quarantine-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-core-owner-event-review-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  owner-review:
+    name: 15 real Core session+WAL HMAC owner-review cases incl disabled plugin, revoked login, SIGKILL
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax and forbidden guest access / default startup gate
+        run: |
+          python -m py_compile src/postmaster/plugin_core_disabled_event_owner_review_v10.py tests/test_v10_core_disabled_event_owner_review.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_disabled_event_owner_review_v10.py").read_text()
+          for value in ("v10_core_sessions", "BEGIN IMMEDIATE",
+                        "issue_short_lived_review_intent_by_host",
+                        "quarantine_original_ambiguous_after_disable_by_host",
+                        "source._seal" if False else "self._handoff.source._seal(",
+                        'old["state"]!="in_doubt"',
+                        'operator_review', "session_sha256",
+                        "hmac.compare_digest(", "explicit_second_owner_confirmation",
+                        "original_source_verified:bool=True",
+                        "auto_replay_allowed:bool=False"):
+              assert value in code, value
+          for forbidden in ("import httpx","import requests","import subprocess",
+                            "postmaster_plugin_","send_email(","process_once(",
+                            "asyncio.create_task","RunnerProbeClient"):
+              assert forbidden not in code, forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_core_disabled_event_owner_review_v10" not in Path(production).read_text()
+          print("No WIT execution, guest code, SMTP, network, auto replay or v9 startup")
+          PY
+      - name: Exactly 15 non-skipped real Core session/2-confirmation WAL quarantine cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_core_disabled_event_owner_review")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==15
+          assert not result.skipped and not result.expectedFailures
+          print("15 source-backed original Core tenant/login+HMAC review including real SIGKILL")
+          PY
+      - name: Original 12 state-machine SIGKILL and 13 Core domain same-WAL regressions
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          loader=unittest.defaultTestLoader
+          suite=unittest.TestSuite([
+              loader.loadTestsFromName("test_v10_core_event_handoff_no_replay"),
+              loader.loadTestsFromName("test_v10_core_transactional_event_outbox"),
+          ])
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==25
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Previous real Core session/actor/installer authority regressions
+        run: python -m unittest discover -s tests -p test_v10_core_authority_fence.py -v
