@@ -172,6 +172,16 @@ class RealOriginalMigratedMailTLSLockLifecycleTests(unittest.TestCase):
         self.fixture.prove_legacy_unchanged()
 
     def test_original_real_tls_host_and_independent_child_process_lock_contention(self):
+        def assert_original_unchanged(checkpoint):
+            # Report only the bounded step name, NEVER a user row, account,
+            # path, source key or historical analytics content in CI.
+            try:
+                self.fixture.prove_legacy_unchanged()
+            except AssertionError as exc:
+                raise AssertionError(
+                    "original v9 source bytes changed at checkpoint: "+checkpoint
+                ) from exc
+        assert_original_unchanged("before_tls")
         # Never fork an active asyncio/TLS/SQLite-bearing process: a forked
         # Python child inherits original v9 SQLite handles and can cause
         # WAL checkpoint churn in the supposedly immutable source DB.
@@ -183,6 +193,7 @@ class RealOriginalMigratedMailTLSLockLifecycleTests(unittest.TestCase):
                 async def run():
                     try:
                         await host.start()
+                        assert_original_unchanged("after_tls_start")
                         script=(
                             "import sys;from pathlib import Path;"
                             "from v10_original_migrated_mail_recovery_os_lease "
@@ -210,15 +221,19 @@ class RealOriginalMigratedMailTLSLockLifecycleTests(unittest.TestCase):
                             contender.returncode,0,
                             "Independent Core process must not acquire busy OS lock",
                         )
+                        assert_original_unchanged("after_exec_contender")
                         page,_=await self.fixture.fixture.request_real_review_tls(
                             host,self.ca,
                         )
                         self.assertEqual(page.status_code,200)
+                        assert_original_unchanged("after_https_get")
                         self.assertTrue(supervisor.host_may_serve_review_only_now())
+                        assert_original_unchanged("after_source_reaudit")
                     finally:
                         await host.stop()
                 asyncio.run(run())
-        self.fixture.prove_legacy_unchanged()
+                assert_original_unchanged("after_tls_stop_before_release")
+        assert_original_unchanged("after_release")
 
 if __name__=="__main__":
     unittest.main()
