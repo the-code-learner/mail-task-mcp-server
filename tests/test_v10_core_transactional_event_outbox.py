@@ -42,6 +42,8 @@ class CoreTransactionalExtensionOutboxTests(unittest.TestCase):
                 Surface(_EVENT,"event",1,"after_commit",_DIGEST,"contacts.events.read"),
                 Surface("contacts.before_commit","guard",1,"before_commit",_DIGEST,
                         "contacts.write.guard"),
+                Surface("contacts.failed","event",1,"on_failure",_DIGEST,
+                        "contacts.events.read"),
             ],
             can_publish=lambda *args:True,
             can_view=lambda caller,point:isinstance(caller,TrustedCaller)
@@ -127,11 +129,14 @@ class CoreTransactionalExtensionOutboxTests(unittest.TestCase):
         self.assertEqual(self.outbox.audit_all()["event_count"],2)
 
     def test_non_event_surface_never_leaves_a_delivery_queue(self):
-        with sqlite3.connect(str(self.path)) as db:
-            db.execute("BEGIN IMMEDIATE")
-            with self.assertRaises(CoreV10EventOutboxDenied):
-                self.append(db,event="contacts.before_commit")
-            db.rollback()
+        # Even a legitimate on_failure EVENT cannot be persisted in
+        # the same transaction that will be rolled back on failure.
+        for event in ("contacts.before_commit","contacts.failed"):
+            with sqlite3.connect(str(self.path)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                with self.assertRaises(CoreV10EventOutboxDenied):
+                    self.append(db,event=event)
+                db.rollback()
         self.assertEqual(self.outbox.audit_all()["event_count"],0)
 
     def test_outbox_cannot_use_untrusted_plugin_identity_or_tenant(self):
