@@ -1,0 +1,105 @@
+name: v10 full original nine-service v9 scheduled mail crash owner review UNDER OS lease (draft)
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_original_migrated_mail_recovery_review_only_supervisor.py'
+      - 'scripts/v10_original_migrated_mail_recovery_os_lease.py'
+      - 'scripts/v10_original_migrated_mail_restart_audit.py'
+      - 'scripts/v10_original_migrated_mail_review_only_reopen.py'
+      - 'tests/test_v10_actual_original_migrated_mail_recovery_review_only.py'
+      - 'docs/v10-first-original-full-source-under-recovery-flock.md'
+      - '.github/workflows/v10-original-smtp-owner-signed-recovery-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-original-smtp-owner-full-source-os-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  original-real-source:
+    name: 10 FULL original V3 nine-service DATA+CODE→owner WAL under flock and real SIGKILL (nonroot)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: src:scripts:ci:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original pinned API/crypto test deps, no production credentials
+        run: |
+          python -m pip install --only-binary=:all: \
+            'cryptography==50.0.2' 'httpx==0.29.0' \
+            'uvicorn==0.56.0' 'mcp==2.3.0' \
+            'croniter==6.2.4' 'pypdf==6.21.4' \
+            'dnspython==2.9.2' 'bleach==6.4.0' \
+            'mistune==3.4.0' 'PyYAML==6.0.4'
+      - name: Confirm nonroot original source and forbid any mail retry or background service
+        run: |
+          python -m py_compile scripts/v10_original_migrated_mail_recovery_review_only_supervisor.py tests/test_v10_actual_original_migrated_mail_recovery_review_only.py
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("scripts/v10_original_migrated_mail_recovery_review_only_supervisor.py").read_text()
+          tests=Path("tests/test_v10_actual_original_migrated_mail_recovery_review_only.py").read_text()
+          assert os.name=="posix" and os.geteuid()!=0
+          for marker in (
+              "OriginalMailReviewOnlyReopenV10",
+              "reopen_original_migrated_mail_owner_review_only(",
+              "verify_original_mail_restart_readonly_by_host(",
+              "self._lease._active()",
+              "self.host_may_serve_review_only_now",
+              "OriginalV10OwnerReviewOnlyLoopbackHTTPSHost(",
+              "report.automatic_replay_allowed is False",
+              "source.original_backup",
+          ):
+              assert marker in code, marker
+          for marker in (
+              "RealOriginalMigratedCoreOwnerMailRuntimeTests(",
+              "self.fixture.build()",
+              "self.fixture.killed_child(",
+              '"quarantine_claimed_before_smtp_wal"',
+              '"quarantine_smtp_outcome_unknown"',
+              '"quarantine_server_accepted_before_local_finish"',
+              "self.fixture.unchanged()",
+          ):
+              assert marker in tests, marker
+          for forbidden in (
+              "process_once(","send_email(","worker.start(",
+              "import requests","import httpx","postmaster_plugin_",
+              "subprocess.Popen","docker run","os.unlink(",
+              "schedule(","smtp.send",
+          ):
+              assert forbidden not in code, forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "v10_original_migrated_mail_recovery_review_only_supervisor" not in Path(production).read_text()
+          PY
+      - name: 10 actual original fully staged v9 V3 nine-service upgrade+rollback+owner WAL under OS lock
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_actual_original_migrated_mail_recovery_review_only")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==10
+          assert not result.skipped and not result.expectedFailures
+          print("10 full source-backed nine-service Core v9→v10 source/owner OS recovery cases passed")
+          PY
+      - name: Original 17 actual nonroot Linux kernel-lock+fork+SIGKILL regressions
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_original_migrated_mail_recovery_os_lease")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==17
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Original migrated mail full nine-service 31-case source review contracts
+        run: python -m unittest discover -s tests -p test_v10_ci_original_migrated_mail_owner_runtime_gate.py -v
