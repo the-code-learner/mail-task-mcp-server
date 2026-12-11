@@ -88,7 +88,7 @@ def install_runtime_tracking_v984(base: Any, core: Any, *, store: Any) -> dict[s
         }:
             return {"ok": False, "error": "Unknown event kind"}
         try:
-            with analytics._connect() as conn:
+            with analytics._connect(read_only=True) as conn:
                 if event_kind.startswith("email_"):
                     event_kind_db = "open" if event_kind == "email_open" else "click"
                     q = conn.execute(

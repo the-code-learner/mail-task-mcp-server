@@ -203,7 +203,7 @@ def _persist_sensitive(
 
 
 def _latest_open_event_id(analytics: Any, *, delivery_id: str, opened_at: str) -> tuple[int, str] | None:
-    with analytics._connect() as conn:
+    with analytics._connect(read_only=True) as conn:
         row = conn.execute(
             """
             SELECT id,account_id

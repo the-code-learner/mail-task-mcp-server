@@ -198,7 +198,7 @@ def persist_generic_network(
 def generic_details(analytics: Any, event_ids: list[int]) -> dict[int, dict[str, Any]]:
     if not event_ids:
         return {}
-    with analytics._connect() as conn:
+    with analytics._connect(read_only=True) as conn:
         exists = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='generic_tracking_network_v984'"
         ).fetchone()
