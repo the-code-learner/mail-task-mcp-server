@@ -24,6 +24,8 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 import stat
 from urllib.parse import quote
 
@@ -178,9 +180,9 @@ class CoreGenericTransactionalEventOutboxV10:
         # be honored for cross-process audit after abrupt Core crashes.
         if readonly:
             uri="file:"+quote(str(self.path),safe="/")+"?mode=ro"
-            db=sqlite3.connect(uri,uri=True,timeout=10)
+            db=sqlite3.connect(uri,uri=True,timeout=10,factory=OwnedSQLiteConnection)
         else:
-            db=sqlite3.connect(str(self.path),timeout=10)
+            db=sqlite3.connect(str(self.path),timeout=10,factory=OwnedSQLiteConnection)
         db.row_factory=sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         if readonly:
