@@ -165,19 +165,25 @@ def _require_native_denial(roots:tuple[Path,...])->None:
 
 
 def _host()->None:
+    print("synthetic-native-stage=host-start",file=sys.stderr,flush=True)
     root,workspace,_image=_source_host_root()
+    print("synthetic-native-stage=fixture-verified",file=sys.stderr,flush=True)
     data,code=root/"data",root/"code"
     roots=(data,code)
     if inspect_running_writer_mounts(roots)!=0:
         _deny()
+    print("synthetic-native-stage=docker-inventory-clear",file=sys.stderr,flush=True)
     require_no_native_original_writers(roots)
+    print("synthetic-native-stage=procfs-inventory-clear",file=sys.stderr,flush=True)
     children:list[tuple[subprocess.Popen,int]]=[]
     alias=root/"synthetic-native-alias-source"
     try:
         first=_start("analytics",root,workspace)
         children.append(first)
+        print("synthetic-native-stage=first-sqlite-fd-ready",file=sys.stderr,flush=True)
         second=_start("scheduler",root,workspace)
         children.append(second)
+        print("synthetic-native-stage=second-sqlite-fd-ready",file=sys.stderr,flush=True)
         found=set(native_original_writers(roots))
         if not {first[0].pid,second[0].pid}.issubset(found):
             _deny()
@@ -187,11 +193,13 @@ def _host()->None:
         if inspect_running_writer_mounts(roots)!=0:
             _deny()
         _stop(*first)
+        print("synthetic-native-stage=first-pidfd-exited",file=sys.stderr,flush=True)
         found=set(native_original_writers(roots))
         if first[0].pid in found or second[0].pid not in found:
             _deny()
         _require_native_denial(roots)
         _stop(*second)
+        print("synthetic-native-stage=second-pidfd-exited",file=sys.stderr,flush=True)
         require_no_native_original_writers(roots)
         frozen=(_entry_digest(data),_entry_digest(code))
         if alias.exists() or alias.is_symlink():
@@ -199,11 +207,13 @@ def _host()->None:
         alias.symlink_to(data/"analytics.db")
         intruder=_start("alias",root,workspace)
         children.append(intruder)
+        print("synthetic-native-stage=third-alias-fd-ready",file=sys.stderr,flush=True)
         found=set(native_original_writers(roots))
         if intruder[0].pid not in found:
             _deny()
         _require_native_denial(roots)
         _stop(*intruder)
+        print("synthetic-native-stage=third-pidfd-exited",file=sys.stderr,flush=True)
         require_no_native_original_writers(roots)
         if inspect_running_writer_mounts(roots)!=0:
             _deny()
