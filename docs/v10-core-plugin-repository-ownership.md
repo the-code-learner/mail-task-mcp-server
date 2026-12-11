@@ -68,7 +68,7 @@ the separate external plugin repository. The test suite contains both
 positive generic-core cases and negative adversarial examples.
 
 Workflow .github/workflows/v10-core-plugin-repository-boundary-ci.yml
-compiles the source gate, runs 11 offline tests and verifies the actual
+compiles the source gate, runs 13 offline tests and verifies the actual
 v10 checkout. All checks use an isolated runner; no plugin install,
 network connection, WhatsApp pairing, user data or v9 deployment is required.
 
