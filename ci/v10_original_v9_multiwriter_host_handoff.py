@@ -49,7 +49,7 @@ def _start_holder(
     if marker.exists() or marker.is_symlink():
         _deny()
     cid=_run(
-        "docker","run","--detach","--pull=never","--restart=no",
+        "docker","run","--detach","--pull=never",f"--restart={restart}",
         "--name",name,"--network=none","--read-only",
         "--user","65532:65532","--cap-drop=ALL",
         "--security-opt","no-new-privileges",
@@ -99,7 +99,9 @@ def _stop_holder(cid:str,pidfd:int) -> None:
     _run("docker","rm",cid)
 
 
-def _intruder(root:Path,workspace:str,image:str)->str:
+def _intruder(root:Path,workspace:str,image:str,*,restart:str="no")->str:
+    if restart not in ("no","always"):
+        _deny()
     name=f"postmaster-v10-unknown-alias-{os.environ['GITHUB_RUN_ID']}"
     cid=_run(
         "docker","run","--detach","--pull=never","--restart=no",
@@ -177,6 +179,22 @@ def _host() -> None:
         invader=""
         if inspect_running_writer_mounts(protected)!=0:
             _deny()
+        # Even if the operator mistakenly trust-listed this exact
+        # container identity, an always-restart Docker policy can
+        # reactivate the source bind after it appears stopped.
+        invader=_intruder(root,workspace,image,restart="always")
+        try:
+            inspect_running_writer_mounts(
+                protected,allowed_live=frozenset((invader,)),
+            )
+        except OriginalWriterInventoryDenied:
+            pass
+        else:
+            _deny()
+        _clean(invader)
+        invader=""
+        if inspect_running_writer_mounts(protected)!=0:
+            _deny()
         if frozen!=(_entry_digest(data),_entry_digest(code)):
             _deny()
         print(json.dumps({
@@ -186,6 +204,7 @@ def _host() -> None:
             "all_writers_must_stop_before_admission":True,
             "one_remaining_writer_denied_after_first_sigkill":True,
             "unknown_third_writable_alias_denied":True,
+            "real_restart_always_writer_denied_even_if_identity_allowed":True,
             "no_docker_source_writable_mounts_after_cleanup":True,
             "post_quiescence_original_data_code_bytes_and_inodes_pinned":True,
             "original_mail_worker_sent":False,
