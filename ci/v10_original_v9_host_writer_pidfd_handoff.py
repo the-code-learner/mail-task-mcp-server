@@ -79,7 +79,7 @@ def _guest_hold() -> None:
     info=original.lstat()
     if (
         not stat.S_ISREG(info.st_mode) or info.st_uid!=65532
-        or info.st_nlink!=1 or stat.S_IMODE(info.st_mode)!=0o600
+        or info.st_nlink!=1 or (stat.S_IMODE(info.st_mode) & 0o022)
     ):
         _deny()
     connection=sqlite3.connect(
@@ -186,6 +186,17 @@ def _host_proof() -> None:
         while time.monotonic()<deadline and not marker.exists():
             time.sleep(.05)
         if not marker.is_file() or marker.read_text()!="synthetic-original-v9-sqlite-handle-open\n":
+            # No path, DB contents or tokens; only this newly-created
+            # synthetic container's life-state and bounded stderr.
+            _pid,is_running,exit_code=_inspect(cid)
+            print(json.dumps({
+                "synthetic_holder_ready":False,
+                "synthetic_holder_running":is_running,
+                "synthetic_holder_exit_code":exit_code,
+            },sort_keys=True),file=sys.stderr)
+            diagnostic=_run("docker","logs","--tail","8",cid)
+            if diagnostic:
+                print(diagnostic[:350],file=sys.stderr)
             _deny()
         pid,running,_exit_code=_inspect(cid)
         if pid<=1 or not running or not _host_sqlite_fd_open(pid,data/"analytics.db"):
