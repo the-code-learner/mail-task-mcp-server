@@ -1,0 +1,75 @@
+name: v10 independent offline Ed25519 metadata candidate, never legacy v9 GitHub feed (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'ci/v10_offline_independent_feed_candidate.py'
+      - 'tests/test_v10_offline_independent_feed_candidate.py'
+      - 'src/postmaster/core_v10_signed_release_feed.py'
+      - 'scripts/v10_signed_oci_layout_preflight.py'
+      - 'ci/v10_legacy_release_feed_major_guard.py'
+      - 'docs/v10-first-host-trusted-independent-signed-release-feed.md'
+      - 'docs/v10-offline-independent-feed-candidate.md'
+      - '.github/workflows/v10-independent-offline-feed-candidate-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-offline-separate-feed-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-feed:
+    name: 12 real archive+ephemeral Ed25519 candidate tests; original v9 feed major ceiling
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src:scripts:ci
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original pinned Ed25519 cryptographic library for synthetic fixtures only
+        run: python -m pip install 'cryptography==50.0.2'
+      - name: Compile v10 release candidate, source-backed guards and independent feed verifier
+        run: |
+          python -m py_compile ci/v10_offline_independent_feed_candidate.py tests/test_v10_offline_independent_feed_candidate.py src/postmaster/core_v10_signed_release_feed.py scripts/v10_signed_oci_layout_preflight.py
+      - name: Exactly 12 real ephemeral independently signed archive-bound preparation cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_offline_independent_feed_candidate")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==12
+          assert not result.skipped and not result.expectedFailures
+          print("12 signed separate-feed candidates checked: no real publication")
+          PY
+      - name: Existing independent v10 signed policy and legacy v9 feed protection remain green
+        run: |
+          python -m unittest discover -s tests -p test_v10_core_signed_release_feed.py -v
+          python -m unittest discover -s tests -p test_v10_ci_legacy_release_feed_major_guard.py -v
+      - name: Verify sender cannot publish, deploy, read secrets or call legacy GitHub releases
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("ci/v10_offline_independent_feed_candidate.py").read_text()
+          for value in ("explicit_synthetic_ci_only", "POSTMASTER_V10_DEV_ONLY",
+                        "verified_synthetic_oci.synthetic_only is not True",
+                        "os.O_NOFOLLOW", "hmac.compare_digest",
+                        "private_ci_signer.sign(manifest)",
+                        "verify_original_v10_independent_signed_release(",
+                        "legacy_v9_release_feed_mutated:bool=False",
+                        "published:bool=False"):
+              assert value in code, value
+          for forbidden in ("import requests","import httpx","import subprocess",
+                            "github.com/repos/","GH_TOKEN","GITHUB_TOKEN",
+                            "docker push","postmaster-mcp.yml"):
+              assert forbidden not in code,forbidden
+          print("Core v9 GitHub release feed never accessed; offline candidate only")
+          PY
