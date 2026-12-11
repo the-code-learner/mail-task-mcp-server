@@ -121,7 +121,18 @@ class CoreGenericTransactionalEventOutboxV10:
                     os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600,
                 )
                 os.close(fd)
-                _regular(self.path)
+                # O_EXCL creates an EMPTY inode. Validate its identity and
+                # mode before SQLite initializes the header; the stronger
+                # nonempty _regular check applies once bootstrap completes.
+                created=self.path.lstat()
+                if (
+                    not stat.S_ISREG(created.st_mode)
+                    or created.st_uid!=os.geteuid()
+                    or stat.S_IMODE(created.st_mode)!=0o600
+                    or created.st_nlink!=1
+                    or created.st_size!=0
+                ):
+                    _deny()
                 with self._connect() as db:
                     db.execute("PRAGMA journal_mode=WAL")
                     db.execute("PRAGMA synchronous=FULL")
