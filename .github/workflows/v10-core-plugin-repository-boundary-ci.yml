@@ -1,0 +1,44 @@
+name: v10 Core/provider plugin repository ownership fence (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/**'
+      - 'scripts/**'
+      - 'ci/**'
+      - 'tests/**'
+      - '.github/workflows/v10-core-plugin-repository-boundary-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provider-neutral-core:
+    name: Refuse external plugin source in Core checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile strict first-party source owner audit and regression
+        run: |
+          python -m py_compile scripts/v10_core_plugin_repository_boundary.py tests/test_v10_core_plugin_repository_boundary.py
+      - name: Eleven exact provider-ownership, imports, CDN, workflow, symlink checks
+        run: python -m unittest discover -s tests -p 'test_v10_core_plugin_repository_boundary.py' -v
+      - name: Reject vendor implementations inside actual v10 Core source tree
+        run: python scripts/v10_core_plugin_repository_boundary.py
+      - name: Assert no v9 machine, deployment or release mutation
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          assert Path("VERSION").read_text().strip() == "9.8.11-beta.2"
+          assert "plugin_core_whatsapp_media_source_ledger_v10.py" not in "\n".join(
+              str(p) for p in Path("src/postmaster").rglob("*")
+          )
+          print("v9 VERSION unmodified; no WhatsApp source ledger inside Core")
+          PY
