@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .mail_bridge import MailBridgeError, _message_to_dict
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 
 
 _SYNC_INTERVAL_SECONDS = 300.0
@@ -74,12 +75,32 @@ class MailboxCacheStore:
         self._lock = threading.RLock()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
-        conn.execute("PRAGMA foreign_keys=ON")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Own SQLite handle; never promote a cache reader to WAL owner.
+
+        Only the IMAP synchronizer's actual cache mutations remain writable.
+        All successful or failed transaction scopes retire their own FD.
+        """
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, uri=True, factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+            conn.execute("PRAGMA foreign_keys=ON")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -168,7 +189,7 @@ class MailboxCacheStore:
             )
 
     def list_mailboxes(self, account_id: str) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT name,role,flags_json,last_sync_at FROM mailbox_cache_mailboxes "
                 "WHERE account_id=? ORDER BY CASE role WHEN 'received' THEN 0 WHEN 'sent' THEN 1 "
@@ -209,7 +230,7 @@ class MailboxCacheStore:
                 )
 
     def state(self, account_id: str, mailbox: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM mailbox_cache_state WHERE account_id=? AND mailbox=?",
                 (account_id, mailbox),
@@ -248,7 +269,7 @@ class MailboxCacheStore:
             )
 
     def cached_uids(self, account_id: str, mailbox: str) -> set[int]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT uid_int FROM mailbox_cache_messages WHERE account_id=? AND mailbox=?",
                 (account_id, mailbox),
@@ -420,7 +441,7 @@ class MailboxCacheStore:
             values.append(cutoff)
         where = " AND ".join(clauses)
         offset = (page - 1) * page_size
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             total = int(conn.execute(f"SELECT COUNT(*) FROM mailbox_cache_messages WHERE {where}", values).fetchone()[0])
             rows = conn.execute(
                 f"SELECT * FROM mailbox_cache_messages WHERE {where} ORDER BY uid_int DESC LIMIT ? OFFSET ?",
@@ -471,7 +492,7 @@ class MailboxCacheStore:
             clauses.append("(date_value IS NULL OR date_value='' OR date_value>=?)")
             values.append(cutoff)
         where = " AND ".join(clauses)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             total = int(conn.execute(
                 f"SELECT COUNT(*) FROM mailbox_cache_messages WHERE {where}", values
             ).fetchone()[0])
@@ -523,7 +544,7 @@ class MailboxCacheStore:
         return result
 
     def get_message(self, account_id: str, mailbox: str, uid: str, *, include_body: bool = True) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM mailbox_cache_messages WHERE account_id=? AND mailbox=? AND uid=?",
                 (account_id, mailbox, str(uid)),
@@ -531,7 +552,7 @@ class MailboxCacheStore:
         return self._public_message(row, include_body=include_body) if row else None
 
     def raw_message(self, account_id: str, mailbox: str, uid: str) -> bytes | None:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT raw_bytes FROM mailbox_cache_messages WHERE account_id=? AND mailbox=? AND uid=?",
                 (account_id, mailbox, str(uid)),
@@ -568,7 +589,7 @@ class MailboxCacheStore:
         return f"{account_id}\x1f{mailbox}\x1f{uid}\x1f{url_hash}"
 
     def get_resource(self, cache_key: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM mailbox_cache_remote_resources WHERE cache_key=?", (cache_key,)
             ).fetchone()
