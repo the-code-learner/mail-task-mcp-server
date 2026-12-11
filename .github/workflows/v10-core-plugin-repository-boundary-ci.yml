@@ -28,7 +28,7 @@ jobs:
       - name: Compile strict first-party source owner audit and regression
         run: |
           python -m py_compile scripts/v10_core_plugin_repository_boundary.py tests/test_v10_core_plugin_repository_boundary.py
-      - name: Eleven exact provider-ownership, imports, CDN, workflow, symlink checks
+      - name: Thirteen exact provider-ownership, imports, CDN, resource, workflow, symlink checks
         run: python -m unittest discover -s tests -p 'test_v10_core_plugin_repository_boundary.py' -v
       - name: Reject vendor implementations inside actual v10 Core source tree
         run: python scripts/v10_core_plugin_repository_boundary.py
