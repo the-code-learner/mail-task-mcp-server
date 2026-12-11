@@ -18,9 +18,9 @@ from postmaster.plugin_core_event_owner_review_web_v10 import (
     OriginalCoreEventOwnerReviewWSGI,
 )
 from postmaster.plugin_tool_catalog_v10 import TrustedCaller
-from test_v10_core_disabled_event_owner_review import (
-    CoreOriginalOwnerQuarantineAfterPluginDisableTests,
-)
+# Import the original TestCase THROUGH the module so unittest discovery
+# does not accidentally register and rerun its 15 tests as this module's.
+import test_v10_core_disabled_event_owner_review as _original_core_test_fixture
 
 _ORIGIN="https://127.0.0.1:8443"
 _PATH="/v10/core-event-review"
@@ -41,7 +41,7 @@ class RealOriginalCoreOwnerWebReviewTests(unittest.TestCase):
     def setUp(self):
         # Reuse actual CoreAuthorityLedger+two original HMAC WAL fixtures,
         # not a mocked owner or fake in-memory event/consent ledger.
-        self.core=CoreOriginalOwnerQuarantineAfterPluginDisableTests(
+        self.core=_original_core_test_fixture.CoreOriginalOwnerQuarantineAfterPluginDisableTests(
             "test_owner_can_permanently_quarantine_in_doubt_after_plugin_removed",
         )
         self.core.setUp()
