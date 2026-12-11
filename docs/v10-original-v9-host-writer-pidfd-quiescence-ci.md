@@ -28,7 +28,14 @@ Seven no-skip negative/positive tests enforce this boundary.
 
 The first live CI exercise observed **physical source drift before
 quiescence**, so the originally attempted comparison against the
-pre-writer bytes correctly refused. The corrected migration boundary
+pre-writer bytes correctly refused. With detached SQLite logical
+forensics in all-green [Actions run 48825864886](https://github.com/the-code-learner/mail-task-mcp-server/actions/runs/48825864886),
+the controlled change is now narrowed to **`analytics.db-shm`**:
+the raw `analytics.db` SHA-256 is identical before and after the
+writer, the independent SQL logical hash is identical, and the WAL and
+SHM both exist before and after. This is **not** a reproduction of
+the earlier independent observation that `analytics.db` itself
+changed SHA-256 in issue #405, whose exact cause remains open. The corrected migration boundary
 pins the ORIGINAL raw source only AFTER the final writer exit and
 continues to require bitwise and inode invariance from that moment
 through real V3 read-only backup and staging. We do not change,
