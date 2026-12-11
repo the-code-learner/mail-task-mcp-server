@@ -39,7 +39,7 @@ jobs:
                         "issue_short_lived_review_intent_by_host",
                         "quarantine_original_ambiguous_after_disable_by_host",
                         "source._seal" if False else "self._handoff.source._seal(",
-                        'old["state"]!="in_doubt"',
+                        'row["state"]!="in_doubt"',
                         'operator_review', "session_sha256",
                         "hmac.compare_digest(", "explicit_second_owner_confirmation",
                         "original_source_verified:bool=True",
