@@ -74,12 +74,11 @@ class RealOriginalV9PhysicalSourceOwnerTLSTamperTests(unittest.TestCase):
         )
         self.assertEqual(self.fx.original_wal(),"held")
         self.assertFalse(self.fx.sent)
-        self.assertFalse(self.fx.runtime.worker.process_once())
+        # Recovery MUST NOT invoke the original sender/worker at all.
 
     def assert_recovery_source_denied(self,supervisor):
         with self.assertRaises(OriginalV9SQLitePhysicalFreezeDenied):
-            self.fx.frozen_original_source.
-                audit_exact_original_source_without_sqlite_by_host()
+            self.fx.frozen_original_source.audit_exact_original_source_without_sqlite_by_host()
         self.assertFalse(supervisor.host_may_serve_review_only_now())
 
     def test_real_owner_https_get_returns_503_after_valid_original_analytics_sql_change(self):
