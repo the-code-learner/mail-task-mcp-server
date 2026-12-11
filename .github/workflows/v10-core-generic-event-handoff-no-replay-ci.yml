@@ -1,0 +1,71 @@
+name: v10 Core generic event no-retry WAL handoff after crash (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_event_handoff_v10.py'
+      - 'src/postmaster/plugin_core_transactional_event_outbox_v10.py'
+      - 'src/postmaster/plugin_extension_surfaces_v10.py'
+      - 'tests/test_v10_core_event_handoff_no_replay.py'
+      - 'tests/test_v10_core_transactional_event_outbox.py'
+      - 'docs/v10-generic-event-handoff-no-replay.md'
+      - '.github/workflows/v10-core-generic-event-handoff-no-replay-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-core-event-no-replay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-event-handoff:
+    name: 12 actual Core SQLite event→WAL attempt tests, 2 real SIGKILL, zero guest retries
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile signed event handoff and original transactional event source
+        run: |
+          python -m py_compile src/postmaster/plugin_core_event_handoff_v10.py tests/test_v10_core_event_handoff_no_replay.py src/postmaster/plugin_core_transactional_event_outbox_v10.py
+      - name: Exactly 12 real SQLite and Linux process crash/no-replay cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_core_event_handoff_no_replay"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==12
+          assert not result.skipped and not result.expectedFailures
+          print("12 signed generic event pre-guest WAL handoff cases passed")
+          PY
+      - name: Original 13 strict same-domain HMAC source event regressions
+        run: python -m unittest discover -s tests -p test_v10_core_transactional_event_outbox.py -v
+      - name: Static deny no worker or plugin code in original Core handoff
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_event_handoff_v10.py").read_text()
+          for value in ("arm_before_any_guest_ipc_by_host",
+                        "operator_review","attempts_replayable_after_crash",
+                        'source.audit_all()', '"in_doubt"',
+                        "self._surfaces" if False else "self.source._surfaces",
+                        "CoreGenericTransactionalEventOutboxV10",
+                        "signed_source_event_verified"):
+              assert value in code, value
+          for forbidden in ("import httpx","import requests","import subprocess",
+                            "postmaster_plugin_","send_email(","process_once(",
+                            "asyncio.create_task","docker run"):
+              assert forbidden not in code, forbidden
+          print("No provider, plugin worker, SMTP, egress or automatic retries")
+          PY
