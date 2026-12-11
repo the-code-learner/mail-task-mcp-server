@@ -20,7 +20,43 @@ Tests use the **actual PermissionBroker/SQLite** and **actual ToolCatalog** with
 - **Audit is only a callback:** tests verify that audit failure at preflight denies execution. Production requires durable, reliable outbox-style auditing of all authorization attempts, including those rejected upstream by the catalog, and consistent terminal outcome records. No argument/body/secret data is logged by this bridge.
 - **No installed-plugin ownership or persistent tenant store:** these are mandatory host-injected policies in the prototype. Broad or cross-plugin data reads/writes require the richer scoped grants, resource owner resolution and separately authorized interfaces in PRs #142/#143. The broker v1 has an intentionally narrower capability vocabulary and does not implement full WebSocket/OAuth/egress.
 - **No production MCP auth binding, WebGUI, hook executor, CRM, filesystem/Portainer deployment, Core SQLite migration or release.** `attach_to_mcp` is never called here. Core event surfaces from PR #146 remain metadata only. Permission Broker grant mutation API must not be exposed on the Runner socket.
-- The synthetic trusted transport calls `pre_effect()`; the Python bridge cannot force a non-cooperative executor to call it. Production transport must enforce this and use transaction fencing before enabling any real side effect.
+- The synthetic trusted transport calls `pre_effect()`; the Python bridge now DENIES successful completion if a transport omits it, but cannot undo an effect maliciously committed before checking. Production transport must enforce this and use transaction fencing before enabling any real side effect.
+
+## Strengthened v10 generic broker outcome fence (2026-12-11)
+
+The signed Core-host catalogue execution bridge now enforces a missing
+**mandatory point-of-effect recheck** even if a trusted transport adapter
+accidentally returns a valid-looking JSON result without calling
+the supplied synchronous pre-effect callback. The per-call verification
+witness is set only *after* the actual SQLite permission/ACL decision and
+the mandatory audit sink both succeed. It is local to each invocation,
+not a shared host flag that concurrent tenants can accidentally reuse.
+
+- Zero pre-effect callback executions => **deny and log dispatch_failed**,
+  never a successful completed event.
+- A recheck callback that fails on a revoked grant, stale installation,
+  denied actor ACL or failed audit => **deny**, including if an awaited
+  transport resumes later.
+- Cancelled async calls and raised transport errors => **dispatch_failed**
+  even when an initial grant existed. No automatic retry is authorized
+  because the remote effect may have happened already.
+- After the transport returns, the exact installation, grant and owner ACL
+  are checked **again** before recording a successful completed event.
+- Per-invocation gate witnesses prevent a concurrent tenant's valid
+  callback from authorizing another request that never checked permissions.
+
+Eight additional source-backed tests cover synchronous and async dispatch
+without a callback, audit failure inside a callback, cancellation,
+post-callback grant revocation, owner ACL revocation, transport failure
+and concurrent per-call separation. The offline GitHub Actions workflow
+requires **exactly 20 passing tests, zero skips**.
+
+**Important limitation:** this is a *fail-closed Core adapter outcome fence*,
+not cryptographic proof that a malicious or buggy transport never performed a
+side effect before calling the gate. A real Core service still needs its own
+atomic transaction fencing (or a provider-specific no-replay handoff record)
+and independent kernel isolation. This does not start a Runner, install
+a plugin or change the v9 MCP catalog.
 
 ## Follow-on real integration
 
