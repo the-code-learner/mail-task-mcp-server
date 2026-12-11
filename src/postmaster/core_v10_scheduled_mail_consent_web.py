@@ -310,7 +310,6 @@ class CoreOriginalScheduledMailOwnerWSGI:
             elif method=="POST" and path in (
                 _MAIL+"/approve",_MAIL+"/revoke",_MAIL+"/preview",
                 _MAIL+"/review",
-):
             ):
                 if (self._review_only_mode and path not in (
                     _MAIL+"/preview",_MAIL+"/review",
