@@ -130,6 +130,7 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
                 "CREATE TABLE original_core_domain (key TEXT PRIMARY KEY,score INTEGER)"
             )
             db.execute("INSERT INTO original_core_domain VALUES('contact_1',0)")
+            db.commit()
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "UPDATE original_core_domain SET score=9 WHERE key='contact_1'"
