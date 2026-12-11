@@ -202,6 +202,7 @@ def audit_tree(root:Path)->dict[str,int]:
         _deny()
     total=0
     modules=0
+    offending=[]
     for path in paths:
         try:
             info=path.lstat()
@@ -217,15 +218,21 @@ def audit_tree(root:Path)->dict[str,int]:
         # a nested spoofed "email_search_v984.py" can never inherit it.
         try:
             count=audit_source(path.relative_to(root).as_posix(),content)
-        except SQLiteOwnershipAdmissionDenied as exc:
-            # First-party repository paths are not secrets. Report only
-            # this file name so the new unowned factory can be repaired.
-            raise SQLiteOwnershipAdmissionDenied(
-                f"{_DENIED}: {path.relative_to(root).as_posix()}"
-            ) from None
+        except SQLiteOwnershipAdmissionDenied:
+            # Report all offending first-party filenames in a single CI
+            # scan. Never print DB names, addresses, tokens or file contents.
+            # Continue auditing every Python module; NO offending entry
+            # may be ignored or bypassed during migration admission.
+            offending.append(path.relative_to(root).as_posix())
+            continue
         if count:
             total+=count
             modules+=1
+    if offending:
+        raise SQLiteOwnershipAdmissionDenied(
+            f"{_DENIED}: " + ", ".join(offending[:64])
+            + (f" (and {len(offending)-64} more)" if len(offending)>64 else "")
+        )
     if not total:
         _deny()
     return {"sqlite_connect_calls_verified":total,"modules_with_sqlite":modules,"python_modules_scanned":len(paths)}
