@@ -29,6 +29,12 @@ on:
       - 'ci/test_v10_core_outbound_safety_sqlite_owner.py'
       - 'ci/test_v10_core_outbound_correlation_sqlite_owned.py'
       - 'ci/test_v10_core_approval_confirmation_sqlite_owned.py'
+      - 'ci/test_v10_core_privacy_contacts_owned_sqlite.py'
+      - 'src/postmaster/email_privacy_v963.py'
+      - 'src/postmaster/contacts_v984.py'
+      - 'tests/test_contacts_v984.py'
+      - 'tests/test_v9_6_3_high_noise.py'
+      - 'tests/test_v9_6_6_privacy_provisioning.py'
       - 'src/postmaster/pending_approval_v969.py'
       - 'src/postmaster/confirmation_v967.py'
       - 'tests/test_v9_6_9_pending_ambiguity.py'
@@ -89,6 +95,7 @@ on:
       - 'docs/v10-core-outbound-safety-sqlite-owned-no-replay.md'
       - 'docs/v10-core-outbound-correlation-sqlite-owned-close.md'
       - 'docs/v10-core-one-use-approval-confirmation-sqlite-owned.md'
+      - 'docs/v10-core-privacy-contacts-sqlite-owned-close.md'
       - '.github/workflows/v10-original-nine-service-cross-oci-ro-source-ci.yml'
   workflow_dispatch:
 permissions:
@@ -106,7 +113,7 @@ jobs:
       - name: Static source/rollback/no-sender contract compiled before any containers
         run: |
           set -euo pipefail
-          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py ci/test_v10_core_reliability_explicit_sqlite_close.py src/postmaster/delivery_reliability.py ci/test_v10_core_analytics_explicit_sqlite_close.py src/postmaster/email_analytics.py src/postmaster/sqlite_owned_connection_v10.py ci/test_v10_tracking_extension_wal_nonmutating.py src/postmaster/link_tracking.py src/postmaster/generic_tracking_v982.py src/postmaster/tracking_geoip_v984.py src/postmaster/tracking_telemetry_v971.py src/postmaster/runtime_tracking_v984.py src/postmaster/open_origin_evidence_v98112.py ci/test_v10_core_scheduler_mailaccount_sqlite_owned.py src/postmaster/scheduler_engine.py src/postmaster/account_store.py ci/test_v10_core_file_store_sqlite_owned.py src/postmaster/file_store.py ci/test_v10_core_mailbox_cache_sqlite_owned.py src/postmaster/mailbox_cache_v963.py ci/test_v10_core_knowledge_scope_sqlite_owned.py src/postmaster/knowledge_store.py src/postmaster/knowledge_scopes.py ci/test_v10_core_outbound_safety_sqlite_owner.py src/postmaster/outbound_safety.py ci/test_v10_core_outbound_correlation_sqlite_owned.py src/postmaster/outbound_operations_v969.py ci/test_v10_core_approval_confirmation_sqlite_owned.py src/postmaster/pending_approval_v969.py src/postmaster/confirmation_v967.py
+          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py ci/test_v10_core_reliability_explicit_sqlite_close.py src/postmaster/delivery_reliability.py ci/test_v10_core_analytics_explicit_sqlite_close.py src/postmaster/email_analytics.py src/postmaster/sqlite_owned_connection_v10.py ci/test_v10_tracking_extension_wal_nonmutating.py src/postmaster/link_tracking.py src/postmaster/generic_tracking_v982.py src/postmaster/tracking_geoip_v984.py src/postmaster/tracking_telemetry_v971.py src/postmaster/runtime_tracking_v984.py src/postmaster/open_origin_evidence_v98112.py ci/test_v10_core_scheduler_mailaccount_sqlite_owned.py src/postmaster/scheduler_engine.py src/postmaster/account_store.py ci/test_v10_core_file_store_sqlite_owned.py src/postmaster/file_store.py ci/test_v10_core_mailbox_cache_sqlite_owned.py src/postmaster/mailbox_cache_v963.py ci/test_v10_core_knowledge_scope_sqlite_owned.py src/postmaster/knowledge_store.py src/postmaster/knowledge_scopes.py ci/test_v10_core_outbound_safety_sqlite_owner.py src/postmaster/outbound_safety.py ci/test_v10_core_outbound_correlation_sqlite_owned.py src/postmaster/outbound_operations_v969.py ci/test_v10_core_approval_confirmation_sqlite_owned.py src/postmaster/pending_approval_v969.py src/postmaster/confirmation_v967.py ci/test_v10_core_privacy_contacts_owned_sqlite.py src/postmaster/email_privacy_v963.py src/postmaster/contacts_v984.py
           python3 - <<'PY'
           from pathlib import Path
           code=Path("ci/v10_original_v9_nine_service_ro_mount_handoff.py").read_text()
@@ -321,6 +328,17 @@ jobs:
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             -c 'import unittest; suites=("test_v10_core_approval_confirmation_sqlite_owned","test_v9_6_9_pending_ambiguity","test_v9_6_9_privacy_pending","test_v9_6_7_mcp_lifecycle.McpLifecycleV967Tests","test_v9_6_7_mcp_lifecycle.PersistentConfirmationV967Tests","test_v9_6_7_mcp_lifecycle.ReleaseBoundaryV967Tests.test_release_metadata_requirements_and_single_yaml_boundary","test_v9_6_7_mcp_lifecycle.ReleaseBoundaryV967Tests.test_v967_layer_does_not_remove_or_reregister_legacy_tool_names","test_tracking_policy_v984"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==52 and not result.skipped and not result.expectedFailures'
+      - name: Twelve real privacy secret and contacts WAL owner tests plus 24 original contacts and privacy regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_privacy_contacts_owned_sqlite","test_contacts_v984","test_v9_6_3_high_noise","test_v9_6_6_privacy_provisioning"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==36 and not result.skipped and not result.expectedFailures'
       - name: Create only disposable exported original v9 source root on Actions runner
         run: |
           set -euo pipefail
