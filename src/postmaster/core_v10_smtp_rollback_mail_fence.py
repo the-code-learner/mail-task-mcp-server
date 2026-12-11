@@ -14,6 +14,8 @@ import hashlib
 import hmac
 from pathlib import Path
 import sqlite3
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 from urllib.parse import quote
 
 from .core_v10_smtp_handoff_journal import (
@@ -77,7 +79,7 @@ def _original_snapshot(path:Path,expected:str,max_bytes:int)->sqlite3.Connection
     if not hmac.compare_digest(digest,expected):
         _deny("original v9 scheduler was not identical to pinned backup manifest")
     uri="file:"+quote(str(path.resolve(strict=True)),safe="/")+"?mode=ro&immutable=1"
-    db=sqlite3.connect(uri,uri=True,timeout=3.0)
+    db=sqlite3.connect(uri,uri=True,timeout=3.0,factory=OwnedSQLiteConnection)
     db.execute("PRAGMA query_only=ON")
     db.execute("PRAGMA trusted_schema=OFF")
     return db
