@@ -147,6 +147,26 @@ class RealOriginalMigratedMailTLSLockLifecycleTests(unittest.TestCase):
         if pid==0:
             os.close(reader)
             try:
+                # The physical source attestation is intentionally PID
+                # bound. An inherited parent witness MUST be unusable;
+                # a NEW owner process creates its own raw-byte seal
+                # before taking the original OS-exclusive review lock.
+                from v10_original_v9_sqlite_physical_freeze_gate import (
+                    OriginalV9SQLitePhysicalFreezeDenied,
+                    OriginalV9SQLitePhysicalFreezeGateV10,
+                )
+                try:
+                    self.fixture.frozen_original_source.audit_exact_original_source_without_sqlite_by_host()
+                except OriginalV9SQLitePhysicalFreezeDenied:
+                    pass
+                else:
+                    os._exit(94)
+                self.fixture.frozen_original_source=OriginalV9SQLitePhysicalFreezeGateV10(
+                    original_v9_data_root=self.fixture.source.old.data,
+                    independent_host_hmac_key=os.urandom(32),
+                    explicit_original_writers_stopped=True,
+                    explicit_core_development_review_only=True,
+                )
                 with self.fixture.lease() as lease:
                     with self.fixture.supervise(lease) as supervisor:
                         if not supervisor.host_may_serve_review_only_now():
