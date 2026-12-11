@@ -160,7 +160,7 @@ jobs:
             -t postmaster-v10-original-nine-cross-oci:${{ github.run_id }} .
           docker image inspect postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             --format '{{.Id}}'
-      - name: Nine mandatory deterministic Core ReliabilityStore SQLite connection-close tests + 26 original v9.5 regressions
+      - name: Eleven mandatory Core ReliabilityStore SQLite read-only and close tests + 26 original v9.5 regressions
         run: |
           set -euo pipefail
           docker run --rm --pull=never --network=none --read-only \
@@ -170,7 +170,7 @@ jobs:
             --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
             --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
-            -c 'import unittest; suites=("test_v10_core_reliability_explicit_sqlite_close","test_v9_5_reliability"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==35 and not result.skipped and not result.expectedFailures'
+            -c 'import unittest; suites=("test_v10_core_reliability_explicit_sqlite_close","test_v9_5_reliability"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==37 and not result.skipped and not result.expectedFailures'
       - name: Create only disposable exported original v9 source root on Actions runner
         run: |
           set -euo pipefail
