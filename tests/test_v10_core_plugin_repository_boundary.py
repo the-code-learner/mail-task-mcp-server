@@ -131,6 +131,37 @@ class CorePluginRepositoryBoundaryTests(unittest.TestCase):
                     with self.assertRaises(CoreProviderBoundaryDenied):
                         audit_core_plugin_boundary(root)
 
+    def test_non_python_vendor_resource_in_core_is_denied(self):
+        for relative in (
+            "src/postmaster/plugin_whatsapp.js",
+            "src/postmaster/whatsapp_v990/legacy.wasm",
+            "src/postmaster/plugin_whatsapp/assets/player.ts",
+            "src/postmaster/webgui_whatsapp_v990.svg",
+        ):
+            with self.subTest(path=relative):
+                with tempfile.TemporaryDirectory() as folder:
+                    root=self._minimal_root(Path(folder))
+                    path=root/relative
+                    path.parent.mkdir(parents=True,exist_ok=True)
+                    path.write_text("vendor runtime or asset",encoding="utf-8")
+                    with self.assertRaises(CoreProviderBoundaryDenied):
+                        audit_core_plugin_boundary(root)
+
+    def test_nonleading_v10_provider_artifact_names_are_also_denied(self):
+        for relative in (
+            "tests/test_whatsapp_v10_media.py",
+            "scripts/whatsapp_v10_runtime.py",
+            "ci/whatsapp_v10_probe.py",
+            ".github/workflows/whatsapp-v10-media-ci.yml",
+        ):
+            with self.subTest(path=relative):
+                with tempfile.TemporaryDirectory() as folder:
+                    root=self._minimal_root(Path(folder))
+                    path=root/relative
+                    path.write_text("vendor feature",encoding="utf-8")
+                    with self.assertRaises(CoreProviderBoundaryDenied):
+                        audit_core_plugin_boundary(root)
+
     def test_full_source_gate_rejects_provider_module_and_symlink(self):
         with tempfile.TemporaryDirectory() as folder:
             root=self._minimal_root(Path(folder))
