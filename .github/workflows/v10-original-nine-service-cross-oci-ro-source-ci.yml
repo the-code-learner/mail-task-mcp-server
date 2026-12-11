@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           PYTHONPATH=ci python3 -m unittest -v test_v10_original_v9_cross_oci_physical_digest
-      - name: Run 11 fail-closed synthetic mount alias admission tests
+      - name: Run 15 fail-closed mount alias and namespace drift admission tests
         run: |
           set -euo pipefail
           PYTHONPATH=ci python3 -m unittest -v test_v10_original_v9_mount_alias_admission
