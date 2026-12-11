@@ -19,6 +19,7 @@ import sqlite3
 from typing import Any
 from urllib.parse import quote
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 from .plugin_access_jwt_v10 import CoreRequestIdentity
 from .core_v10_authenticated_mail_consent import (
     AuthenticatedOriginalMailOwnerConsentV10,
@@ -143,8 +144,11 @@ class SourcePinnedOriginalScheduledMailInventoryV10:
         uri="file:"+quote(
             str(self.snapshot.resolve(strict=True)),safe="/",
         )+"?mode=ro&immutable=1"
+        db=None
         try:
-            db=sqlite3.connect(uri,uri=True,timeout=3.0)
+            db=sqlite3.connect(
+                uri,uri=True,timeout=3.0,factory=OwnedSQLiteConnection,
+            )
             db.row_factory=sqlite3.Row
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
@@ -159,10 +163,16 @@ class SourcePinnedOriginalScheduledMailInventoryV10:
             }.issubset(columns):
                 _deny("original scheduler identity schema has unsupported version")
             return db
-        except (sqlite3.Error,OSError) as exc:
-            raise V10OriginalMailSourceInventoryDenied(
-                "original v9 immutable scheduled source unavailable"
-            ) from exc
+        except BaseException as exc:
+            # Even a trusted frozen-source validation refusal must never
+            # leave a SQLite FD that can outlive the source byte pin.
+            if db is not None:
+                db.close()
+            if isinstance(exc,(sqlite3.Error,OSError)):
+                raise V10OriginalMailSourceInventoryDenied(
+                    "original v9 immutable scheduled source unavailable"
+                ) from exc
+            raise
 
     def _owner(self,ctx:CoreRequestIdentity)->str:
         if not isinstance(ctx,CoreRequestIdentity):
