@@ -178,7 +178,11 @@ class V10ApprovalConfirmationSQLiteOwnedTests(unittest.TestCase):
 
     def test_confirmation_tampered_signature_never_consumes_nonce(self):
         token=self.confirm.issue(self.binding)
-        token=token[:-1]+("A" if token[-1]!="A" else "B")
+        # Tamper a non-padding, high-significance signature character,
+        # not a trailing base64url bit that might decode identically.
+        prefix,payload,signature=token.split(".")
+        signature=("A" if signature[0]!="A" else "B")+signature[1:]
+        token=".".join((prefix,payload,signature))
         self.assertFalse(self.confirm.consume(token,self.binding))
         self.assertEqual(self.confirm.consumed_count(),0)
         self.assert_closed()
