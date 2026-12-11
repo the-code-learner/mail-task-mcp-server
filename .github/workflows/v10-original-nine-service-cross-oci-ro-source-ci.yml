@@ -198,7 +198,7 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
           PY
-      - name: Fifteen mandatory AST fail-closed owned-SQLite source scans and spoof-negative regressions
+      - name: Nineteen mandatory AST fail-closed owned-SQLite source scans and forensic-closing regressions
         run: |
           set -euo pipefail
           PYTHONPATH=ci python3 - <<'PY'
@@ -210,7 +210,7 @@ jobs:
                   "test_v10_core_sqlite_connection_ownership_guard"
               )
           )
-          assert result.wasSuccessful() and result.testsRun==15 and not result.skipped and not result.expectedFailures
+          assert result.wasSuccessful() and result.testsRun==19 and not result.skipped and not result.expectedFailures
           print(audit_tree(Path("src/postmaster").resolve()))
           PY
       - name: Fifteen mandatory Docker event create-start ephemeral RW alias and trusted-name spoof negative tests
