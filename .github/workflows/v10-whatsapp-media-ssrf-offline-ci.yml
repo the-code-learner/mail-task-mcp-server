@@ -1,0 +1,62 @@
+name: v10 WhatsApp extraction source media SSRF offline acceptance (draft)
+
+on:
+  pull_request:
+    branches:
+      - feat/v9.9.0-r4
+    paths:
+      - 'src/postmaster/whatsapp_v990/media.py'
+      - 'tests/test_whatsapp_media_v990.py'
+      - 'docs/v10-whatsapp-media-source-ssrf-preextraction.md'
+      - '.github/workflows/v10-whatsapp-media-ssrf-offline-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-wa-source-ssrf-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original offline crypto/media test dependencies only
+        run: python -m pip install -r requirements.txt
+      - name: Compile isolated original WhatsApp source without live provider
+        run: |
+          python -m py_compile src/postmaster/whatsapp_v990/media.py tests/test_whatsapp_media_v990.py
+      - name: Run thirteen original + hostile-source media tests, zero skips
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          from test_whatsapp_media_v990 import WhatsAppMediaV990Tests
+          suite=unittest.defaultTestLoader.loadTestsFromTestCase(WhatsAppMediaV990Tests)
+          run=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert run.wasSuccessful() and run.testsRun==13 and not run.skipped and not run.expectedFailures
+          PY
+      - name: Static deny unrestricted WhatsApp download and SSRF redirects
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/whatsapp_v990/media.py").read_text()
+          for required in ("_checked_cdn_host(", "_checked_media_url(",
+                           "_checked_direct_path(", "follow_redirects=False",
+                           "trust_env=False", "_MAX_MEDIA_BYTES",
+                           "response.aiter_bytes(", "response.is_redirect",
+                           "https://web.whatsapp.com"):
+              assert required in code, required
+          assert "follow_redirects=True" not in code
+          for production in ("src/postmaster/runtime.py","src/postmaster/server.py","postmaster-mcp.yml"):
+              assert "whatsapp_v990" not in Path(production).read_text(), production
+          PY
