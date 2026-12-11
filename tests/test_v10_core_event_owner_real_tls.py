@@ -128,7 +128,9 @@ class RealOriginalEventOwnerTLSAndRS256Tests(unittest.IsolatedAsyncioTestCase):
         self,method="GET",path=_PATH,*,fields=None,token=None,
         send_jwt=True,origin=None,context=None,extra_headers=None,
     ):
-        headers={"Connection":"close"}
+        # The strict original ASGI rejects hop-by-hop Connection headers:
+        # close the actual TLS transport explicitly in finally instead.
+        headers={}
         if send_jwt:
             headers["Cf-Access-Jwt-Assertion"]=(
                 self.fixture.token if token is None else token
