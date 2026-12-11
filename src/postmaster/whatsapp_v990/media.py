@@ -5,9 +5,10 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 import json
+import re
 import time
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -28,6 +29,11 @@ MEDIA_PATH_MAP = {
     "sticker": "/mms/image",
 }
 OUTER_MESSAGE_FIELD = {"image": 3, "document": 7, "audio": 8, "video": 9, "sticker": 26}
+
+_MAX_MEDIA_BYTES = 64 * 1024 * 1024
+_MAX_MEDIA_URL = 8192
+_MEDIA_CDN_SUFFIXES = (".whatsapp.net", ".fbcdn.net")
+_MEDIA_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +78,72 @@ class MediaDescriptor:
     caption: str = ""
 
 
+def _checked_cdn_host(host: str) -> str:
+    """Only DNS names in reviewed Meta-owned WhatsApp media CDN zones.
+
+    This parser is not DNS pinning. Final v10 plugin egress MUST additionally
+    be Core-brokered with IP/redirect rules enforced at the connection layer.
+    """
+    if (
+        type(host) is not str
+        or not 1 <= len(host) <= 253
+        or host != host.strip()
+        or not host.isascii()
+    ):
+        raise WhatsAppMediaError("Untrusted WhatsApp media CDN hostname")
+    canonical = host.lower()
+    if (
+        not any(canonical.endswith(zone) for zone in _MEDIA_CDN_SUFFIXES)
+        or any(_MEDIA_LABEL.fullmatch(label) is None
+               for label in canonical.split("."))
+    ):
+        raise WhatsAppMediaError("WhatsApp media CDN hostname is not approved")
+    return canonical
+
+
+def _checked_media_url(url: str) -> str:
+    if (
+        type(url) is not str
+        or not 1 <= len(url) <= _MAX_MEDIA_URL
+        or any(ord(char) <= 32 or ord(char) == 127 for char in url)
+        or "\\" in url
+        or not url.startswith("https://")
+    ):
+        raise WhatsAppMediaError("Unsafe WhatsApp media download URL")
+    try:
+        split = urlsplit(url)
+        if (
+            split.scheme != "https"
+            or split.username is not None or split.password is not None
+            or split.port is not None
+            or split.fragment
+            or not split.hostname
+            or split.netloc.lower() != split.hostname.lower()
+        ):
+            raise WhatsAppMediaError("WhatsApp media URL has unsafe authority")
+        _checked_cdn_host(split.hostname)
+    except ValueError as exc:
+        raise WhatsAppMediaError("Malformed WhatsApp media URL authority") from exc
+    return url
+
+
+def _checked_direct_path(value: str) -> str:
+    if (
+        type(value) is not str
+        or not 1 <= len(value) <= _MAX_MEDIA_URL - 256
+        or not value.startswith("/")
+        or value.startswith("//")
+        or "\\" in value
+        or any(ord(char) <= 32 or ord(char) == 127 for char in value)
+        or "#" in value
+    ):
+        raise WhatsAppMediaError("Unsafe WhatsApp media direct path")
+    split = urlsplit(value)
+    if split.scheme or split.netloc or split.fragment:
+        raise WhatsAppMediaError("WhatsApp media direct path has unsafe authority")
+    return value
+
+
 def infer_media_type(*, mimetype: str, filename: str = "") -> str:
     mime = str(mimetype or "").split(";", 1)[0].strip().lower()
     name = str(filename or "").lower()
@@ -108,7 +180,9 @@ def parse_media_conn(node: BinaryNode) -> MediaConn:
     hosts: list[MediaHost] = []
     for child in media.children("host"):
         hostname = str(child.attrs.get("hostname") or "").strip()
-        if not hostname or "/" in hostname or ":" in hostname:
+        try:
+            hostname = _checked_cdn_host(hostname)
+        except WhatsAppMediaError:
             continue
         raw_limit = child.attrs.get("maxContentLengthBytes")
         try:
@@ -143,24 +217,28 @@ async def upload_media_bytes(
     if kind not in MEDIA_PATH_MAP:
         raise WhatsAppMediaError(f"Unsupported WhatsApp media type: {media_type}")
     data = bytes(plaintext)
+    if len(data) > _MAX_MEDIA_BYTES - 1024:
+        raise WhatsAppMediaError("WhatsApp media exceeds strict encrypted-size budget")
     encrypted = encrypt_media(data, kind)
     token = upload_token(encrypted["file_enc_sha256"])
     own_client = client is None
     http = client or httpx.AsyncClient(
         timeout=httpx.Timeout(timeout_seconds),
-        follow_redirects=True,
+        follow_redirects=False,
+        trust_env=False,
         headers={"Origin": "https://web.whatsapp.com"},
     )
     last_error: Exception | None = None
     try:
         for host in media_conn.hosts:
+            cdn_host = _checked_cdn_host(host.hostname)
             if host.max_content_length_bytes is not None and len(data) > host.max_content_length_bytes:
                 last_error = WhatsAppMediaError(
                     f"Stored File exceeds WhatsApp upload host limit ({host.max_content_length_bytes} bytes)"
                 )
                 continue
             url = (
-                f"https://{host.hostname}{MEDIA_PATH_MAP[kind]}/{token}"
+                f"https://{cdn_host}{MEDIA_PATH_MAP[kind]}/{token}"
                 f"?auth={quote(media_conn.auth, safe='')}&token={token}"
             )
             try:
@@ -171,13 +249,20 @@ async def upload_media_bytes(
                         "Content-Type": "application/octet-stream",
                         "Origin": "https://web.whatsapp.com",
                     },
+                    follow_redirects=False,
                 )
+                if response.is_redirect:
+                    raise WhatsAppMediaError("WhatsApp media upload redirect denied")
                 response.raise_for_status()
                 value = response.json()
                 if not isinstance(value, dict):
                     raise WhatsAppMediaError("WhatsApp media upload returned non-object JSON")
                 media_url = str(value.get("url") or "").strip() or None
                 direct_path = str(value.get("direct_path") or "").strip() or None
+                if media_url:
+                    media_url = _checked_media_url(media_url)
+                if direct_path:
+                    direct_path = _checked_direct_path(direct_path)
                 if not media_url and not direct_path:
                     raise WhatsAppMediaError("WhatsApp media upload returned no URL/direct path")
                 return (
@@ -198,7 +283,7 @@ async def upload_media_bytes(
                 )
             except Exception as exc:
                 last_error = exc
-        raise WhatsAppMediaError(f"WhatsApp media upload failed on all hosts: {last_error}")
+        raise WhatsAppMediaError("WhatsApp media upload failed; no destination or credential disclosed")
     finally:
         if own_client:
             await http.aclose()
@@ -355,26 +440,58 @@ async def download_media(
     default_host: str = "mmg.whatsapp.net",
     timeout_seconds: float = 30.0,
 ) -> bytes:
+    """Bounded, no-redirect media fetch.
+
+    Enforces transport URL policy before *any* request; a final isolated
+    v10 Core network broker is still required for DNS/IP/egress enforcement.
+    """
+    if (
+        type(descriptor.file_length) is not int
+        or not 0 <= descriptor.file_length <= _MAX_MEDIA_BYTES - 1024
+    ):
+        raise WhatsAppMediaError("Unbounded WhatsApp media descriptor size")
     if descriptor.direct_path:
-        url = f"https://{default_host}{descriptor.direct_path}"
+        host = _checked_cdn_host(default_host)
+        url = _checked_media_url(
+            "https://" + host + _checked_direct_path(descriptor.direct_path)
+        )
     elif descriptor.url:
-        url = descriptor.url
+        url = _checked_media_url(descriptor.url)
     else:
         raise WhatsAppMediaError("WhatsApp media message has no URL/direct path")
-    if not url.startswith("https://"):
-        raise WhatsAppMediaError("WhatsApp media download URL must use HTTPS")
+    cap = min(_MAX_MEDIA_BYTES, descriptor.file_length + 1024)
     own_client = client is None
-    http = client or httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds), follow_redirects=True)
+    http = client or httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout_seconds),
+        follow_redirects=False,
+        trust_env=False,
+    )
     try:
-        response = await http.get(url, headers={"Origin": "https://web.whatsapp.com"})
-        response.raise_for_status()
-        encrypted = bytes(response.content)
+        async with http.stream(
+            "GET", url,
+            headers={"Origin": "https://web.whatsapp.com"},
+            follow_redirects=False,
+        ) as response:
+            if response.is_redirect:
+                raise WhatsAppMediaError("WhatsApp media download redirect denied")
+            response.raise_for_status()
+            claimed = response.headers.get("content-length")
+            if claimed is not None and (
+                not claimed.isdecimal() or int(claimed) > cap
+            ):
+                raise WhatsAppMediaError("WhatsApp encrypted media response exceeds bound")
+            pieces: list[bytes] = []
+            size = 0
+            async for piece in response.aiter_bytes(chunk_size=65536):
+                size += len(piece)
+                if size > cap:
+                    raise WhatsAppMediaError("WhatsApp media stream exceeded size bound")
+                pieces.append(piece)
+            encrypted = b"".join(pieces)
         if __import__("hashlib").sha256(encrypted).digest() != descriptor.file_enc_sha256:
             raise WhatsAppMediaError("Downloaded WhatsApp media encrypted SHA-256 mismatch")
         plaintext = decrypt_media(
-            encrypted,
-            descriptor.media_type,
-            descriptor.media_key,
+            encrypted, descriptor.media_type, descriptor.media_key,
             expected_file_sha256=descriptor.file_sha256,
         )
         if len(plaintext) != descriptor.file_length:
