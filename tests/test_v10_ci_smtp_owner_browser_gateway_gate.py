@@ -190,7 +190,9 @@ class OriginalSignedMailOwnerBrowserAdmission(unittest.TestCase):
         for needle in (
             'if method=="GET" and path==_MAIL:',
             "self._authority.status_for_grant(grant=g)",
-            'if action is not None:',
+            'if action is not None and not self._review_only_mode:',
+            'if (self._review_only_mode and path not in (',
+            'original owner crash review cannot rearm mail',
             '"/approve" if state=="not-approved"',
             '"/revoke" if state=="approved"',
             "if method==\"GET\" and path==_MAIL:",
