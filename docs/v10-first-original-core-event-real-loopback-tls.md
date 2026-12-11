@@ -18,8 +18,10 @@ or additional mail/MCP/admin/file route, no guest Wasmtime execution,
 no external network destinations, no send, no background scheduler.
 
 Startup checks original environment POSTMASTER_V10_DEV_ONLY=1 and
-POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1, nonroot POSIX, no /data,
-no Docker socket and no inherited live mail/cloud credentials.
+POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1, nonroot POSIX, no mounted /data and no inherited live
+mail/cloud credentials. The host never imports, opens or addresses
+Docker sockets; an otherwise isolated GitHub-hosted CI runner may
+have an unrelated Docker daemon available on its host.
 The private certificate and key must be original non-symlinked
 owner-0600 single-link files in owner-0700 directories, with
 O_NOFOLLOW and original inode/mtime/size revalidation.
