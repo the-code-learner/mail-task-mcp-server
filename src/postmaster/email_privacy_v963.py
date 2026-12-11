@@ -16,6 +16,8 @@ from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Iterable
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import bleach
@@ -354,11 +356,27 @@ class PrivacyProxyStore:
             pass
         return key
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """One owned encrypted proxy state transaction or query-only audit."""
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, uri=True, factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -449,7 +467,7 @@ class PrivacyProxyStore:
         return self.status()
 
     def _secret(self) -> str:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute("SELECT secret_enc FROM privacy_proxy_config WHERE singleton=1").fetchone()
         encoded = str(row[0] or "") if row else ""
         if not encoded:
@@ -460,7 +478,7 @@ class PrivacyProxyStore:
             raise RuntimeError("Privacy Proxy secret cannot be decrypted with the persistent key") from exc
 
     def status(self) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute("SELECT * FROM privacy_proxy_config WHERE singleton=1").fetchone()
         value = dict(row or {})
         secret_configured = bool(value.get("secret_enc"))
@@ -520,7 +538,7 @@ class PrivacyProxyStore:
             )
 
     def decoy_events(self, *, account_id: str, mailbox: str, uid: str, limit: int = 20) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT url_hash,domain,http_status,response_bytes,redirect_location,error_state,fetched_at "
                 "FROM privacy_proxy_decoy_events WHERE account_id=? AND mailbox=? AND uid=? "
@@ -540,7 +558,7 @@ class PrivacyProxyStore:
             )
 
     def onboarding(self, account_count: int) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute("SELECT key,value FROM privacy_onboarding_state").fetchall()
         state = {str(row["key"]): str(row["value"]) for row in rows}
         established = int(account_count) > 0
