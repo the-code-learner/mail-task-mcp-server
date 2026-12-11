@@ -174,7 +174,14 @@ def audit_tree(root:Path)->dict[str,int]:
             _deny()
         # Source-relative paths keep the legacy closing exception exact:
         # a nested spoofed "email_search_v984.py" can never inherit it.
-        count=audit_source(path.relative_to(root).as_posix(),content)
+        try:
+            count=audit_source(path.relative_to(root).as_posix(),content)
+        except SQLiteOwnershipAdmissionDenied as exc:
+            # First-party repository paths are not secrets. Report only
+            # this file name so the new unowned factory can be repaired.
+            raise SQLiteOwnershipAdmissionDenied(
+                f"{_DENIED}: {path.relative_to(root).as_posix()}"
+            ) from None
         if count:
             total+=count
             modules+=1
