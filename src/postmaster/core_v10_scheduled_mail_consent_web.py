@@ -55,6 +55,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
         ],
         allowed_origin:str,csrf_host_key:bytes,
         trusted_source_inventory:SourcePinnedOriginalScheduledMailInventoryV10|None=None,
+        review_only_mode:bool=False,
         explicit_development_opt_in:bool=False,
     ):
         if (
@@ -69,6 +70,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
             or type(csrf_host_key) is not bytes
             or len(csrf_host_key)!=32
             or explicit_development_opt_in is not True
+            or type(review_only_mode) is not bool
             or (trusted_source_inventory is not None
                 and (not isinstance(
                     trusted_source_inventory,SourcePinnedOriginalScheduledMailInventoryV10
@@ -83,6 +85,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
         self._origin=allowed_origin
         self._csrf_key=csrf_host_key
         self._source=trusted_source_inventory
+        self._review_only_mode=review_only_mode
 
     def _seal(self,domain:str,ctx:CoreRequestIdentity,*values:str)->str:
         data=json.dumps(
@@ -282,7 +285,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
                             '<button type="submit">Preview approved message safely</button>'
                             '</form>'
                         )
-                    if action is not None:
+                    if action is not None and not self._review_only_mode:
                         # Bound to THIS one original job + signed owner session.
                         event=self._seal("explicit-owner-event",ctx,claim)
                         fields.append(
@@ -308,6 +311,12 @@ class CoreOriginalScheduledMailOwnerWSGI:
                 _MAIL+"/approve",_MAIL+"/revoke",_MAIL+"/preview",
                 _MAIL+"/review",
             ):
+                if (self._review_only_mode and path not in (
+                    _MAIL+"/preview",_MAIL+"/review",
+                )):
+                    raise V10ScheduledMailPageDenied(
+                        "original owner crash review cannot rearm mail"
+                    )
                 form=self._fields(environ,ctx)
                 found=[g for g in grants if hmac.compare_digest(
                     self._claim(ctx,g),form["claim"],
