@@ -91,14 +91,14 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==7 and not result.skipped and not result.expectedFailures
           PY
-      - name: Twenty mandatory Docker bind-alias, multi-writer, restart-policy negative tests
+      - name: Twenty-three mandatory Docker bind-alias, multi-writer, restart-policy negative tests
         run: |
           set -euo pipefail
           PYTHONPATH=ci python3 - <<'PY'
           import unittest
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_writer_inventory")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==20 and not result.skipped and not result.expectedFailures
+          assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
           PY
       - name: Build temporary exact original v9 nine-service fixture container (no operator data)
         run: |
