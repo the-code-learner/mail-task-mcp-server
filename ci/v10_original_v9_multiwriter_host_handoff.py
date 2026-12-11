@@ -49,7 +49,7 @@ def _start_holder(
     if marker.exists() or marker.is_symlink():
         _deny()
     cid=_run(
-        "docker","run","--detach","--pull=never",f"--restart={restart}",
+        "docker","run","--detach","--pull=never","--restart=no",
         "--name",name,"--network=none","--read-only",
         "--user","65532:65532","--cap-drop=ALL",
         "--security-opt","no-new-privileges",
@@ -104,7 +104,7 @@ def _intruder(root:Path,workspace:str,image:str,*,restart:str="no")->str:
         _deny()
     name=f"postmaster-v10-unknown-alias-{os.environ['GITHUB_RUN_ID']}"
     cid=_run(
-        "docker","run","--detach","--pull=never","--restart=no",
+        "docker","run","--detach","--pull=never",f"--restart={restart}",
         "--name",name,"--network=none","--read-only",
         "--user","65532:65532","--cap-drop=ALL",
         "--security-opt","no-new-privileges",
