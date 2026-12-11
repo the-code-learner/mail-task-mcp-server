@@ -1,0 +1,19 @@
+# v10 original v9 multi-writer handoff, Docker aliases and restart admission
+
+**Preproduction CI only. OSS Core, provider-neutral. No production v9, Portainer, real user DATA/CODE, mail credentials, SMTP, release or operator cutover.**
+
+This stage builds on the original v9 nine-service/eight-SQLite-store V3 DATA+CODE upgrade rehearsal and the actual pidfd stop-before-read-only handoff. A proof that **one** known writer has exited does not prove that **all** writers have exited. A new container with a writable bind mount of frozen original data may not yet have opened SQLite and is still unsafe.
+
+## Actual independent CI process/namespace acceptance
+
+1. An existing nonroot, networkless OCI builds the full original synthetic nine-service v9 fixture and exits.
+2. The GitHub Actions host starts two distinct independently supervised UID/GID 65532 containers, each with a genuine SQLite `mode=rw` descriptor: `analytics.db` and `scheduler.db`. Both have `--network=none --read-only --cap-drop=ALL --security-opt no-new-privileges --restart=no`. The host verifies each exact kernel device/inode through `/proc/<pid>/fd`, and pins separate Linux pidfds.
+3. On the host, a bounded `docker ps -aq --no-trunc` inventory inspects **every** container, not just known names. `docker inspect --format` returns only ID, running/restarting state, restart-policy name and mount topology: never environment/secrets. A writable mount of the DATA or CODE subtree or any ancestor/descendant is rejected unless it belongs to the exact authorized currently observed synthetic pidfd set. A stopped RW-source-bound container is also rejected until removed; `restart=always`, `on-failure`, and restarting containers cannot be admitted.
+4. While both independent SQLite handles are live, cutover admission fails. After SIGKILL and pidfd-verified exit of the **first** container, admission still fails because the second remains alive. The terminated container is removed from Docker's namespace inventory before retesting.
+5. The host SIGKILLs the **second** container and requires the same pidfd to confirm exit. Only with no remaining source-write mounts in the complete Docker inventory does it establish the post-quiescent DATA+CODE physical source witness.
+6. It launches an independently named third container that has no SQLite handle but mounts original synthetic DATA as a different *writable* alias. The full inventory detects this untracked writer opportunity and rejects admission. After this third container is killed/removed, it confirms the source's physical witness has not changed.
+7. The existing independent single-writer detached-SQLite forensic suite then runs. A new RO OCI mounts the full original DATA/CODE/env tree, validates kernel `ST_RDONLY`, Linux mount namespace alias/identity, immutable source byte/inode witnesses, full V3 backup+upgrade staging, all eight SQL databases, and nine-service owner/SMTP no-replay source integrity.
+
+Twenty mandatory negative/positive pure policy cases cover dual writer identities, unknown containers, stopped RW aliases, missing identities, restartable/still-restarting processes, path component overlaps, mode/type forgery, duplicate identifiers and readonly source mounts. Test suites fail on skips.
+
+**Boundaries and remaining blockers:** This is Docker-container inventory of a **CI-owned ephemeral synthetic source**, not a host-global lock on production. It cannot see ordinary host writers, other container engines, privileged host aliases, unrelated namespaces, external Portainer supervisors or new writers racing between inventory and the next OCI. A real installer must enforce one host-owned exclusive lifecycle, list and stop all original v9 services, disable all restart paths, establish immutability outside their namespaces, prove WAL-aware parity, and retain independently signed rollback. None of these CI receipts authorizes v10 production activation. Keep #405, #381, #130 open.
