@@ -172,6 +172,13 @@ def original_sqlite_witness_delta(before: dict,after: dict) -> dict:
         "analytics_wal_after":new["analytics.db-wal"]["present"],
         "analytics_shm_before":old["analytics.db-shm"]["present"],
         "analytics_shm_after":new["analytics.db-shm"]["present"],
+        "analytics_wal_before_raw_sha256":old["analytics.db-wal"].get("sha256"),
+        "analytics_wal_after_raw_sha256":new["analytics.db-wal"].get("sha256"),
+        "analytics_shm_before_raw_sha256":old["analytics.db-shm"].get("sha256"),
+        "analytics_shm_after_raw_sha256":new["analytics.db-shm"].get("sha256"),
+        "analytics_shm_raw_changed":
+            old["analytics.db-shm"].get("sha256")!=
+            new["analytics.db-shm"].get("sha256"),
         "analytics_logical_before_sha256":before["analytics_logical_sha256"],
         "analytics_logical_after_sha256":after["analytics_logical_sha256"],
     }
