@@ -18,7 +18,10 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
+import ssl
 import sqlite3
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -59,6 +62,12 @@ from v10_original_migrated_mail_review_only_reopen import (
     V10OriginalMailReviewReopenDenied,
     reopen_original_migrated_mail_owner_review_only,
 )
+from v10_original_mail_owner_review_only_https import (
+    OriginalV10OwnerReviewOnlyASGI,
+    OriginalV10OwnerReviewOnlyLoopbackHTTPSHost,
+    V10OriginalOwnerReviewTLSHostDenied,
+)
+from v10_container_real_loopback_tls_core import _make_ephemeral_tls
 
 
 class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
@@ -194,6 +203,66 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
             ),
             reliability_relative="analytics.db",
         )
+
+    def real_review_tls_host(self,review,*,revalidate=None,csrf_key=None):
+        home=tempfile.TemporaryDirectory(prefix="v10-owner-review-tls-",dir="/tmp")
+        self.addCleanup(home.cleanup)
+        root=Path(home.name)
+        ca,cert,key=_make_ephemeral_tls(root)
+        app=OriginalV10OwnerReviewOnlyASGI(
+            review=review,access_bridge=self.core.fixture.bridge,
+            original_public_host=HOST,
+            csrf_host_key=csrf_key or os.urandom(32),
+            host_revalidate=revalidate or (
+                lambda:self.audit_restart()[
+                    "signed_original_owner_wal_integrity_verified"
+                ] is True
+            ),
+            explicit_development_opt_in=True,
+        )
+        host=OriginalV10OwnerReviewOnlyLoopbackHTTPSHost(
+            app=app,tls_cert_file=cert,tls_key_file=key,
+            explicit_development_opt_in=True,
+        )
+        return host,ca,key
+
+    def request_real_review_tls(self,host,ca,*,post_review=False,forged=False,
+                                hostile_path=None):
+        async def run():
+            trust=ssl.create_default_context(cafile=str(ca))
+            async with httpx.AsyncClient(
+                base_url=f"https://127.0.0.1:{host.port}",
+                verify=trust,trust_env=False,timeout=httpx.Timeout(30.0),
+                http2=False,
+            ) as client:
+                headers={
+                    "Host":HOST,
+                    "Cf-Access-Jwt-Assertion":
+                        "forged-source-token" if forged else self.core.fixture.token,
+                }
+                page=await client.get(
+                    hostile_path or "/owner/v10/mail",headers=headers,
+                )
+                if not post_review:
+                    return page,None
+                form=re.search(
+                    r'<form method="post" action="/owner/v10/mail/review">(.*?)</form>',
+                    page.text,re.S,
+                )
+                if form is None:
+                    raise AssertionError("real signed TLS owner review form missing")
+                values=dict(re.findall(
+                    r'<input type="hidden" name="([^"]+)" value="([^"]+)"',
+                    form.group(1),
+                ))
+                values["confirm"]="yes"
+                posted=await client.post(
+                    "/owner/v10/mail/review",data=values,
+                    headers={**headers,"Origin":ORIGIN,
+                             "Sec-Fetch-Site":"same-origin"},
+                )
+                return page,posted
+        return asyncio.run(run())
 
     def signed_app(self,runtime):
         core=self.core
@@ -773,6 +842,125 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
         self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
         self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_real_https_only_signed_source_owner_review_exposes_no_other_core_routes(self):
+        self.build()
+        review=self.review_only_reopen()
+        host,ca,_=self.real_review_tls_host(review)
+        async def run():
+            await host.start()
+            return host.port
+        port=asyncio.run(run())
+        self.assertTrue(1<=port<=65535)
+        page,_=self.request_real_review_tls(host,ca)
+        self.assertEqual(page.status_code,200)
+        self.assertNotIn(self.job,page.text)
+        self.assertNotIn('action="/owner/v10/mail/approve"',page.text)
+        unsigned,_=self.request_real_review_tls(host,ca,forged=True)
+        self.assertEqual(unsigned.status_code,403)
+        for route in ("/mcp","/admin/v10/files",
+                      "/owner/v10/mail/approve","/"):
+            hidden,_=self.request_real_review_tls(host,ca,hostile_path=route)
+            self.assertEqual(hidden.status_code,404)
+        self.assertEqual(self.client.sent,[])
+        asyncio.run(host.stop())
+        self.assertIsNone(host.port)
+        self.unchanged()
+
+    def test_real_https_original_sigkill_in_doubt_owner_can_only_quarantine(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        def kill_provider(**kwargs):
+            if runtime.journal.read_original(original_job_id=self.job).state!="in_doubt":
+                os._exit(91)
+            os.kill(os.getpid(),signal.SIGKILL)
+        self.client.send_email=kill_provider
+        self.killed_child(lambda:runtime.worker.process_once())
+        review=self.review_only_reopen()
+        host,ca,_=self.real_review_tls_host(review)
+        asyncio.run(host.start())
+        try:
+            page,submitted=self.request_real_review_tls(
+                host,ca,post_review=True,
+            )
+            self.assertEqual(page.status_code,200)
+            self.assertIn("may already have been delivered",page.text)
+            self.assertEqual(submitted.status_code,200)
+            self.assertEqual(review.consent.journal.read_original(
+                original_job_id=self.job,
+            ).state,"operator_review")
+            after,_=self.request_real_review_tls(host,ca)
+            self.assertEqual(after.status_code,200)
+            self.assertIn("quarantined for manual review",after.text)
+            self.assertNotIn('action="/owner/v10/mail/review"',after.text)
+            self.assertFalse(runtime.worker.process_once())
+            self.assertEqual(self.client.sent,[])
+        finally:
+            asyncio.run(host.stop())
+        self.unchanged()
+
+    def test_real_https_review_only_denies_owner_approval_and_untrusted_post(self):
+        runtime=self.build()
+        review=self.review_only_reopen()
+        host,ca,_=self.real_review_tls_host(review)
+        asyncio.run(host.start())
+        async def call():
+            trust=ssl.create_default_context(cafile=str(ca))
+            async with httpx.AsyncClient(
+                base_url=f"https://127.0.0.1:{host.port}",verify=trust,
+                trust_env=False,timeout=httpx.Timeout(30.0),
+            ) as client:
+                headers={
+                    "Host":HOST,
+                    "Cf-Access-Jwt-Assertion":self.core.fixture.token,
+                    "Origin":ORIGIN,"Sec-Fetch-Site":"same-origin",
+                }
+                forged=await client.post(
+                    "/owner/v10/mail/approve",data={"confirm":"yes"},
+                    headers=headers,
+                )
+                missing=await client.post(
+                    "/owner/v10/mail/review",data={"confirm":"yes"},
+                    headers=headers,
+                )
+                return forged.status_code,missing.status_code
+        try:
+            denied,missing=asyncio.run(call())
+            self.assertEqual(denied,404)
+            self.assertEqual(missing,403)
+            self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+            self.assertEqual(runtime.journal.read_original(
+                original_job_id=self.job,
+            ).state,"held")
+            self.assertEqual(self.client.sent,[])
+        finally:
+            asyncio.run(host.stop())
+        self.unchanged()
+
+    def test_real_https_owner_host_source_tamper_fails_closed_before_request(self):
+        runtime=self.build()
+        review=self.review_only_reopen()
+        host,ca,_=self.real_review_tls_host(review)
+        asyncio.run(host.start())
+        try:
+            page,_=self.request_real_review_tls(host,ca)
+            self.assertEqual(page.status_code,200)
+            with runtime.scheduler._connect() as db:
+                db.execute(
+                    "UPDATE jobs SET status='cancelled' WHERE id=?",
+                    (self.job,),
+                )
+            denied,_=self.request_real_review_tls(host,ca)
+            self.assertEqual(denied.status_code,503)
+            self.assertEqual(runtime.journal.read_original(
+                original_job_id=self.job,
+            ).state,"held")
+            self.assertEqual(self.client.sent,[])
+        finally:
+            asyncio.run(host.stop())
         self.unchanged()
 
     def test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp(self):
