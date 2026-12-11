@@ -266,9 +266,11 @@ class CoreGenericTransactionalEventOutboxV10:
         self._check_domain_connection(db)
         try:
             surface=self._surfaces.surface(core_caller,event_name)
-            if surface.kind!="event" or surface.phase not in (
-                "after_commit","on_failure",
-            ):
+            # on_failure events cannot be persisted in the transaction
+            # that is ABOUT to roll back. They require a separate, explicit
+            # post-rollback audit protocol; accepting them here would
+            # silently lose the event exactly when it matters.
+            if surface.kind!="event" or surface.phase!="after_commit":
                 _deny()
             current=self._meta(db)
             if current["count"]>=_LIMIT:
