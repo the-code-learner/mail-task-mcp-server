@@ -548,11 +548,13 @@ class CoreOriginalWhatsAppMediaSourceLedgerV10:
             )
         except CoreMediaSourceDenied:
             raise
-        except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,
-                CoreMediaEgressDenied,InvalidTag) as exc:
+        except Exception:
+            # Even a trusted Core broker may raise an exception containing
+            # provider-sensitive context. Suppress the cause and never
+            # expose a URL, source owner or token through the guest path.
             raise CoreMediaSourceDenied(
                 "Core signed original media handle cannot be redeemed"
-            ) from exc
+            ) from None
 
     def audit_by_host(self)->dict[str,Any]:
         """No raw source, URL, recipient, identity, key or resumable handle."""
