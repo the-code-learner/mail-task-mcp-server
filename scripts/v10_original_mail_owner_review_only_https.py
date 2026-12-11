@@ -226,7 +226,14 @@ class OriginalV10OwnerReviewOnlyASGI:
             await _reject(send,404)
             return
         try:
-            if self._revalidate() is not True:
+            # Host source/HMAC/rollback revalidation is a SERVICE-readiness
+            # decision. A tampered original source must emit 503, not be
+            # misreported as an ordinary unsigned-owner 403 response.
+            try:
+                admitted=self._revalidate() is True
+            except Exception:
+                admitted=False
+            if not admitted:
                 await _reject(send,503)
                 return
             headers=_headers(scope,self._host)
@@ -257,7 +264,11 @@ class OriginalV10OwnerReviewOnlyASGI:
             for key,val in headers.items():
                 env["HTTP_"+key.upper().replace("-","_")]=val
             code,reply,rendered=await asyncio.to_thread(self._invoke,env)
-            if self._revalidate() is not True:
+            try:
+                admitted=self._revalidate() is True
+            except Exception:
+                admitted=False
+            if not admitted:
                 await _reject(send,503)
                 return
             await send({
