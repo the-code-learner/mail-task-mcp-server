@@ -24,6 +24,14 @@ class V10OriginalAnalyticsOwnedSqliteTests(unittest.TestCase):
             prefix="v10-core-analytics-source-sqlite-",
         )
         self.addCleanup(self.temp.cleanup)
+        original_url=os.environ.get("PUBLIC_EMAIL_BASE_URL")
+        os.environ["PUBLIC_EMAIL_BASE_URL"]="https://synthetic.example.test"
+        def restore_url():
+            if original_url is None:
+                os.environ.pop("PUBLIC_EMAIL_BASE_URL",None)
+            else:
+                os.environ["PUBLIC_EMAIL_BASE_URL"]=original_url
+        self.addCleanup(restore_url)
         self.root=Path(self.temp.name)
         self.db=self.root/"analytics.db"
         self.key=self.root/"analytics.key"
