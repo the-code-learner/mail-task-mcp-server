@@ -80,6 +80,8 @@ on:
       - 'ci/v10_original_v9_continuous_source_watch_handoff.py'
       - 'ci/v10_original_v9_docker_event_lifecycle_guard.py'
       - 'ci/test_v10_original_v9_docker_event_lifecycle_guard.py'
+      - 'ci/v10_core_sqlite_connection_ownership_guard.py'
+      - 'ci/test_v10_core_sqlite_connection_ownership_guard.py'
       - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
       - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
       - 'scripts/v10_migration_safety.py'
@@ -90,6 +92,7 @@ on:
       - 'docs/v10-original-v9-native-host-procfs-source-writers.md'
       - 'docs/v10-original-v9-continuous-inotify-watch-source.md'
       - 'docs/v10-original-v9-docker-event-ephemeral-alias-freeze-ci.md'
+      - 'docs/v10-core-sqlite-connection-ownership-ast-admission.md'
       - 'docs/v10-original-v9-sqlite-last-close-wal-forensics.md'
       - 'docs/v10-core-reliability-explicit-sqlite-close.md'
       - 'docs/v10-core-analytics-sqlite-owned-wal-audit.md'
@@ -120,7 +123,7 @@ jobs:
       - name: Static source/rollback/no-sender contract compiled before any containers
         run: |
           set -euo pipefail
-          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py ci/v10_original_v9_docker_event_lifecycle_guard.py ci/test_v10_original_v9_docker_event_lifecycle_guard.py ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py ci/test_v10_core_reliability_explicit_sqlite_close.py src/postmaster/delivery_reliability.py ci/test_v10_core_analytics_explicit_sqlite_close.py src/postmaster/email_analytics.py src/postmaster/sqlite_owned_connection_v10.py ci/test_v10_tracking_extension_wal_nonmutating.py src/postmaster/link_tracking.py src/postmaster/generic_tracking_v982.py src/postmaster/tracking_geoip_v984.py src/postmaster/tracking_telemetry_v971.py src/postmaster/runtime_tracking_v984.py src/postmaster/open_origin_evidence_v98112.py ci/test_v10_core_scheduler_mailaccount_sqlite_owned.py src/postmaster/scheduler_engine.py src/postmaster/account_store.py ci/test_v10_core_file_store_sqlite_owned.py src/postmaster/file_store.py ci/test_v10_core_mailbox_cache_sqlite_owned.py src/postmaster/mailbox_cache_v963.py ci/test_v10_core_knowledge_scope_sqlite_owned.py src/postmaster/knowledge_store.py src/postmaster/knowledge_scopes.py ci/test_v10_core_outbound_safety_sqlite_owner.py src/postmaster/outbound_safety.py ci/test_v10_core_outbound_correlation_sqlite_owned.py src/postmaster/outbound_operations_v969.py ci/test_v10_core_approval_confirmation_sqlite_owned.py src/postmaster/pending_approval_v969.py src/postmaster/confirmation_v967.py ci/test_v10_core_privacy_contacts_owned_sqlite.py src/postmaster/email_privacy_v963.py src/postmaster/contacts_v984.py ci/test_v10_core_recipient_policy_owned_sqlite.py src/postmaster/mail_extensions.py
+          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py ci/v10_original_v9_docker_event_lifecycle_guard.py ci/test_v10_original_v9_docker_event_lifecycle_guard.py ci/v10_core_sqlite_connection_ownership_guard.py ci/test_v10_core_sqlite_connection_ownership_guard.py ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py ci/test_v10_core_reliability_explicit_sqlite_close.py src/postmaster/delivery_reliability.py ci/test_v10_core_analytics_explicit_sqlite_close.py src/postmaster/email_analytics.py src/postmaster/sqlite_owned_connection_v10.py ci/test_v10_tracking_extension_wal_nonmutating.py src/postmaster/link_tracking.py src/postmaster/generic_tracking_v982.py src/postmaster/tracking_geoip_v984.py src/postmaster/tracking_telemetry_v971.py src/postmaster/runtime_tracking_v984.py src/postmaster/open_origin_evidence_v98112.py ci/test_v10_core_scheduler_mailaccount_sqlite_owned.py src/postmaster/scheduler_engine.py src/postmaster/account_store.py ci/test_v10_core_file_store_sqlite_owned.py src/postmaster/file_store.py ci/test_v10_core_mailbox_cache_sqlite_owned.py src/postmaster/mailbox_cache_v963.py ci/test_v10_core_knowledge_scope_sqlite_owned.py src/postmaster/knowledge_store.py src/postmaster/knowledge_scopes.py ci/test_v10_core_outbound_safety_sqlite_owner.py src/postmaster/outbound_safety.py ci/test_v10_core_outbound_correlation_sqlite_owned.py src/postmaster/outbound_operations_v969.py ci/test_v10_core_approval_confirmation_sqlite_owned.py src/postmaster/pending_approval_v969.py src/postmaster/confirmation_v967.py ci/test_v10_core_privacy_contacts_owned_sqlite.py src/postmaster/email_privacy_v963.py src/postmaster/contacts_v984.py ci/test_v10_core_recipient_policy_owned_sqlite.py src/postmaster/mail_extensions.py
           python3 - <<'PY'
           from pathlib import Path
           code=Path("ci/v10_original_v9_nine_service_ro_mount_handoff.py").read_text()
@@ -194,6 +197,21 @@ jobs:
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_writer_inventory")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Fifteen mandatory AST fail-closed owned-SQLite source scans and spoof-negative regressions
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          from pathlib import Path
+          from v10_core_sqlite_connection_ownership_guard import audit_tree
+          result=unittest.TextTestRunner(verbosity=2).run(
+              unittest.defaultTestLoader.loadTestsFromName(
+                  "test_v10_core_sqlite_connection_ownership_guard"
+              )
+          )
+          assert result.wasSuccessful() and result.testsRun==15 and not result.skipped and not result.expectedFailures
+          print(audit_tree(Path("src/postmaster").resolve()))
           PY
       - name: Fifteen mandatory Docker event create-start ephemeral RW alias and trusted-name spoof negative tests
         run: |
