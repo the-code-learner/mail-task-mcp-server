@@ -25,6 +25,7 @@ from postmaster.plugin_core_event_handoff_v10 import (
 )
 from postmaster.plugin_core_original_wit_event_bridge_v10 import (
     CoreOriginalWitEventDenied,OriginalCorePureWitEventBridgeV10,
+    original_core_pure_numeric_event_input_digest_v10,
 )
 from postmaster.plugin_core_transactional_event_outbox_v10 import (
     CoreGenericTransactionalEventOutboxV10,
@@ -140,7 +141,10 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
                 operation_id="op_original11111111",
                 event_name=_EVENT,
                 resource_handle="res_contact12345678",
-                payload_sha256=_SOURCE_PAYLOAD,
+                payload_sha256=original_core_pure_numeric_event_input_digest_v10(
+                    caller=self.caller,event_name=_EVENT,
+                    resource_id="contact_1",scalar_input=3,
+                ),
             )
         self.event_id=original.event_id
         self.assertEqual(self.source.audit_all()["event_count"],1)
@@ -320,6 +324,63 @@ class RealOriginalCoreWitEventAfterCommitTests(unittest.IsolatedAsyncioTestCase)
         with self.assertRaises(CoreOriginalWitEventDenied):
             await self.invoke()
         await asyncio.to_thread(self.proc.wait,5)
+
+    async def test_modified_numeric_scalar_cannot_rewrite_original_committed_event(self):
+        self.grant()
+        # Owner, session, resource, scoped grant and WIT are all VALID,
+        # but the scalar is different from the one HMAC-sealed at source.
+        with self.assertRaises(CoreOriginalWitEventDenied):
+            await self.invoke(pure_scalar_input=7)
+        self.assertEqual(self.handoff.audit_all()["distinct_target_count"],0)
+        self.assertFalse(self.socket.exists())
+        self.assertEqual(self.source_score(),9)
+
+    async def test_tampered_original_event_payload_sha_rejected_before_runner(self):
+        self.grant()
+        with sqlite3.connect(str(self.source.path)) as db:
+            db.execute(
+                "UPDATE v10_extension_events SET payload_sha256=? "
+                "WHERE event_id=?",
+                ("f"*64,self.event_id),
+            )
+        from postmaster.plugin_core_transactional_event_outbox_v10 import (
+            CoreV10EventOutboxDenied,
+        )
+        with self.assertRaises(CoreV10EventOutboxDenied):
+            await self.invoke()
+        self.assertFalse(self.socket.exists())
+        self.assertEqual(self.source_score(),9)
+
+    def test_numeric_source_digest_is_tenant_actor_schema_resource_and_value_bound(self):
+        original=original_core_pure_numeric_event_input_digest_v10(
+            caller=self.caller,event_name=_EVENT,
+            resource_id="contact_1",scalar_input=3,
+        )
+        with self.source._connect(readonly=True) as db:
+            event=db.execute(
+                "SELECT payload_sha256 FROM v10_extension_events WHERE event_id=?",
+                (self.event_id,),
+            ).fetchone()
+        self.assertEqual(event["payload_sha256"],original)
+        for actor,kind,resource,value in (
+            (self.caller,_EVENT,"contact_1",4),
+            (self.caller,_EVENT,"contact_2",3),
+            (self.caller,"crm.other","contact_1",3),
+            (TrustedCaller("bob","tenant-a"),_EVENT,"contact_1",3),
+            (TrustedCaller("alice","tenant-b"),_EVENT,"contact_1",3),
+        ):
+            with self.subTest(actor=actor,kind=kind,resource=resource,value=value):
+                changed=original_core_pure_numeric_event_input_digest_v10(
+                    caller=actor,event_name=kind,resource_id=resource,
+                    scalar_input=value,
+                )
+                self.assertNotEqual(changed,original)
+        for bad in (True,"3",8,-1):
+            with self.assertRaises(CoreOriginalWitEventDenied):
+                original_core_pure_numeric_event_input_digest_v10(
+                    caller=self.caller,event_name=_EVENT,
+                    resource_id="contact_1",scalar_input=bad,
+                )
 
     async def test_cancel_after_durable_arm_preserves_uncertain_one_use_state(self):
         self.grant()
