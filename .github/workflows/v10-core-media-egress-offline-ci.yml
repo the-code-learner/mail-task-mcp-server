@@ -1,0 +1,72 @@
+name: v10 Core signed binary media HTTPS SSRF and permission fence (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_media_egress_v10.py'
+      - 'tests/test_v10_core_media_egress.py'
+      - 'docs/v10-core-brokered-media-binary-egress.md'
+      - '.github/workflows/v10-core-media-egress-offline-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-media-broker-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  media-auth-ssrf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static Python 3.12 source compile for signed media network boundary
+        run: |
+          python -m py_compile src/postmaster/plugin_core_media_egress_v10.py tests/test_v10_core_media_egress.py
+      - name: Fifteen mandatory isolated zero-secret and zero-socket fake media tests
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          from test_v10_core_media_egress import CoreSourcePinnedMediaHttpsTests
+          suite=unittest.defaultTestLoader.loadTestsFromTestCase(CoreSourcePinnedMediaHttpsTests)
+          run=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert run.wasSuccessful() and run.testsRun==15
+          assert not run.skipped and not run.expectedFailures
+          PY
+      - name: Independent source deny Core media bypass of original v9
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_media_egress_v10.py").read_text()
+          for marker in (
+              "verify_authority_under_broker_fence(",
+              "verify_decision_under_broker_fence(",
+              "CorePinnedMediaHttpsTransport",
+              "_resolve_pinned(",
+              "_PinnedHttpsConnection(",
+              "ctx.check_hostname=True",
+              "ctx.verify_mode=ssl.CERT_REQUIRED",
+              "response.status!=200",
+              "hmac.compare_digest(",
+              "response.read(pending.max_response_bytes+1)",
+          ):
+              assert marker in code,marker
+          for forbidden in (
+              "follow_redirects=True", "requests.get(", "urllib.request",
+              "os.environ['MAIL_", "mail_bridge", "send_email(",
+              "socket.create_connection(",
+          ):
+              assert forbidden not in code,forbidden
+          for legacy in ("src/postmaster/server.py","src/postmaster/runtime.py","postmaster-mcp.yml"):
+              assert "plugin_core_media_egress_v10" not in Path(legacy).read_text(),legacy
+          PY
