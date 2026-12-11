@@ -13,6 +13,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 
 _OUTBOUND_DB_ENV = "POSTMASTER_OUTBOUND_OPERATION_DB_PATH"
 _DEFAULT_OUTBOUND_DB = Path("/data/outbound_operations_v969.db")
@@ -60,11 +62,32 @@ class OutboundOperationStore:
         self._lock = threading.RLock()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Own one sender-correlation transaction or immutable SQL read.
+
+        Keep durable recipient mappings and real delivery IDs unchanged:
+        historical pseudo delivery IDs are migrated only by the explicit
+        schema/writer path, never during a lookup.
+        """
+        if read_only:
+            uri = self.db_path.absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, uri=True, factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -273,7 +296,7 @@ class OutboundOperationStore:
         return value
 
     def get_operation(self, operation_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM outbound_operations_v969 WHERE operation_id=?",
                 (str(operation_id or ""),),
@@ -307,7 +330,7 @@ class OutboundOperationStore:
         mid = str(message_id or "").strip()
         if not mid:
             return []
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT d.delivery_id,d.message_id,d.recipient,
@@ -340,7 +363,7 @@ class OutboundOperationStore:
         mid = str(message_id or "").strip()
         if not mid:
             return []
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT m.message_id,m.recipient,m.recipient_role AS role,
@@ -363,7 +386,7 @@ class OutboundOperationStore:
         mid = str(message_id or "").strip()
         if not mid:
             return None
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT operation_id FROM outbound_operations_v969
