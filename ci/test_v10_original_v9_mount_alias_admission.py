@@ -69,5 +69,34 @@ class OriginalSourceMountAliasTests(unittest.TestCase):
         )
 
 
+    def test_namespace_witness_is_repeatable(self):
+        self.assertEqual(
+            audit_original_source_mounts(ROOTS,mountinfo=BASE),
+            audit_original_source_mounts(ROOTS,mountinfo=BASE),
+        )
+
+    def test_new_unrelated_mount_changes_namespace_witness(self):
+        original=audit_original_source_mounts(ROOTS,mountinfo=BASE)
+        changed=audit_original_source_mounts(
+            ROOTS,
+            mountinfo=BASE+"5 1 0:52 / /tmp/new-mount rw - tmpfs tmpfs rw\\n",
+        )
+        self.assertNotEqual(original,changed)
+
+    def test_existing_ro_mount_remap_changes_namespace_witness(self):
+        original=audit_original_source_mounts(ROOTS,mountinfo=BASE)
+        changed=audit_original_source_mounts(
+            ROOTS,mountinfo=BASE.replace(
+                "/synthetic/code /original-v9-code",
+                "/synthetic/other-code /original-v9-code",
+            ),
+        )
+        self.assertNotEqual(original,changed)
+
+    def test_oversized_mountinfo_is_denied(self):
+        self.assert_denied(BASE+"x"*(8*1024*1024))
+
+
+
 if __name__=="__main__":
     unittest.main()
