@@ -71,7 +71,11 @@ def _root_info(root:Path)->os.stat_result:
         if (
             not stat.S_ISDIR(info.st_mode)
             or info.st_uid!=os.geteuid()
-            or stat.S_IMODE(info.st_mode)!=0o700
+            # This is the ORIGINAL v9 tree. Legacy valid installs may
+            # have 0755 or 0750 directories. Preserving their POSIX
+            # modes is essential; forbid writable-by-others paths,
+            # never chmod the source to satisfy a v10 expectation.
+            or (stat.S_IMODE(info.st_mode)&0o022)!=0
         ):
             _deny()
         return info
