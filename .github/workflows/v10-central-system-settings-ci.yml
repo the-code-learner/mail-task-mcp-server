@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/postmaster/system_settings_v10.py'
       - 'src/postmaster/system_environment_inventory_v10.py'
+      - 'tests/test_v10_system_environment_inventory_aliases.py'
       - 'src/postmaster/webgui_system_settings_v10.py'
       - 'src/postmaster/webgui_file_stream_v10.py'
       - 'src/postmaster/remote_file_stream_v10.py'
@@ -73,6 +74,7 @@ jobs:
           python -m py_compile \
             src/postmaster/system_settings_v10.py \
             src/postmaster/system_environment_inventory_v10.py \
+            tests/test_v10_system_environment_inventory_aliases.py \
             src/postmaster/webgui_system_settings_v10.py \
             src/postmaster/webgui_file_stream_v10.py \
             src/postmaster/remote_file_stream_v10.py \
@@ -129,6 +131,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_v10_tracking_hmac_restart_continuity.py' -v
           python -m unittest discover -s tests -p 'test_v10_core_live_reliability_readiness.py' -v
           python -m unittest discover -s tests -p 'test_v10_system_settings_file_store.py' -v
+          python -m unittest discover -s tests -p 'test_v10_system_environment_inventory_aliases.py' -v
           python -m unittest discover -s tests -p 'test_v10_settings_preflight.py' -v
           python -m unittest discover -s tests -p 'test_v10_cutover_audit.py' -v
           python -m unittest discover -s tests -p 'test_v10_configured_storage_audit.py' -v
