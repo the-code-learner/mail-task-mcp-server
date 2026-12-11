@@ -214,6 +214,16 @@ class CoreGenericTransactionalEventOutboxV10:
             or Path(main[0][2]).resolve(strict=True)!=self.path
         ):
             _deny()
+        # WAL mode is persisted for the database, but synchronous is a
+        # PER-CONNECTION SQLite setting. A Core service that set OFF/NORMAL
+        # can lose supposedly committed outbox records on OS power failure.
+        # Fail before insertion; require the host domain writer to enable
+        # FULL durability before BEGIN IMMEDIATE (not inside this callback).
+        if (
+            db.execute("PRAGMA journal_mode").fetchone()[0].lower()!="wal"
+            or db.execute("PRAGMA synchronous").fetchone()[0]!=2
+        ):
+            _deny()
         _regular(self.path)
 
     def append_under_domain_transaction(
