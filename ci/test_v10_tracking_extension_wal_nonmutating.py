@@ -18,7 +18,7 @@ from postmaster.email_analytics import EmailAnalyticsStore
 from postmaster.link_tracking import LinkTrackingStore
 from postmaster.generic_tracking_v982 import GenericTrackedLinkStore
 from postmaster.tracking_geoip_v984 import generic_details
-from postmaster.tracking_telemetry_v971 import _latest_open_event_id
+from postmaster.tracking_telemetry_v971 import _latest_open_event_id,_ensure_schema
 from postmaster.open_origin_evidence_v98112 import _read_context
 
 
@@ -134,7 +134,7 @@ class TrackingExtensionWalReadOnlyTests(unittest.TestCase):
             status=self.generic.status()
             found=self.generic.get_by_token(token)
         self.assertEqual(events["count"],0)
-        self.assertTrue(status["generic_tracking"])
+        self.assertTrue(status["enabled"])
         self.assertEqual(found["id"],item["id"])
         self.assertTrue(opened.call_args.kwargs["read_only"])
         self.assertEqual(self.db_fds(),0)
@@ -173,6 +173,7 @@ class TrackingExtensionWalReadOnlyTests(unittest.TestCase):
         self.assertEqual(self.db_fds(),0)
 
     def test_telemetry_open_event_lookup_is_readonly(self):
+        _ensure_schema(self.analytics)
         with patch.object(self.analytics,"_connect",wraps=self.analytics._connect) as opened:
             result=_latest_open_event_id(
                 self.analytics,delivery_id="synthetic-no-event",
