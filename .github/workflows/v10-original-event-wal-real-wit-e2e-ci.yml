@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   original-real-wit:
-    name: 10 required real Linux Wasmtime IPC event E2E + 25 signed SQLite source/attempt cases
+    name: 13 required real Linux Wasmtime IPC event E2E + 25 signed SQLite source/attempt cases
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -48,6 +48,10 @@ jobs:
                         "verify_authority_under_broker_fence","ScopedInstallation.from_host",
                         "arm_before_any_guest_ipc_by_host","await self._dispatcher.propose(",
                         "acknowledge_only_after_verified_result_by_host",
+                        "original_core_pure_numeric_event_input_digest_v10(",
+                        "self._assert_original_numeric_source(",
+                        "row[\"payload_sha256\"]",
+                        "row[\"principal_hash\"]",
                         "auto_replay_allowed:bool=False",
                         "external_effects_authorized:bool=False"):
               assert value in code, value
@@ -75,7 +79,7 @@ jobs:
           assert "event" in data["supported_kinds"]
           assert len(data["artifact_sha256"])==64
           PY
-      - name: 10 zero-skip actual signed Core event→broker→WAL→real native WIT IPC integration cases
+      - name: 13 zero-skip actual signed Core event→broker→WAL→real native WIT IPC integration cases
         env:
           POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
         run: |
@@ -85,9 +89,9 @@ jobs:
           suite=unittest.defaultTestLoader.loadTestsFromName(
               "test_v10_core_original_event_real_wit_e2e")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==10
+          assert result.wasSuccessful() and result.testsRun==13
           assert not result.skipped and not result.expectedFailures
-          print("10 actual Rust+WIT signed source, scoped grant, late revoke, crash/retry cases passed")
+          print("13 actual Rust+WIT HMAC source-value, scoped grant, late revoke, crash/retry cases passed")
           PY
       - name: Exactly 25 prior source-backed same-domain and WAL no-replay regressions
         run: |
