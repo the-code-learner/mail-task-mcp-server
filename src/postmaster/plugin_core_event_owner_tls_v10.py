@@ -139,7 +139,10 @@ class OriginalCoreEventOwnerLoopbackTLSV10:
             or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
             or Path("/data").exists()
-            or Path("/var/run/docker.sock").exists()
+            # A GitHub-hosted CI machine may expose a Docker daemon path.
+            # This server never imports, opens or addresses that socket:
+            # it binds only an independently pinned 127.0.0.1 TLS port.
+            # Reject deployment credentials and mounted v9 /data instead.
             or any(os.environ.get(key) for key in (
                 "MAIL_PASSWORD","MAIL_EMAIL","SMTP_HOST","IMAP_HOST",
                 "CF_ACCESS_CLIENT_SECRET","CLOUDFLARE_API_TOKEN",
