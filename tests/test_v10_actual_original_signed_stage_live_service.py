@@ -50,6 +50,10 @@ from v10_original_migrated_knowledge_core_binding import (
     bind_real_original_migrated_knowledge_to_core,
 )
 
+from v10_original_eight_service_strict_core_assembly import (
+    V10OriginalEightStoreCoreAssemblyDenied,
+    assemble_original_eight_service_readonly_core,
+)
 from v10_original_migrated_contacts_approvals_core_binding import (
     OriginalV10MigratedReadOnlyContactBook,
     OriginalV10MigratedReadOnlyTrackingApprovalStore,
@@ -1436,6 +1440,99 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             path=mount._stores["contacts"].path
             with path.open("ab") as out:
                 out.write(b"contacts-tampered-approvals-remain-unconsumed")
+                out.flush()
+                os.fsync(out.fileno())
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(task,90)
+            self.assertTrue(service._supervisor.failed_closed)
+            self.assertIsNone(service._supervisor.child_pid)
+            self.assert_no_send(service)
+        asyncio.run(run())
+
+    def complete_signed_staged_original_core(self,store,mount,real,base,*,optin=True):
+        gateway=base.fixture.new_gateway(
+            settings=store._settings,
+            file_store_status=store.status,
+            file_upload=store,
+        )
+        return assemble_original_eight_service_readonly_core(
+            mount=mount,
+            mounted_file_store=store,
+            access_bridge=base.fixture.bridge,
+            signed_gateway=gateway,
+            public_host=gateway._host,
+            signed_access_assertion_by_host=base.fixture.token,
+            verified_broker_by_host=real.knowledge.original.broker_policy,
+            verified_operational_by_host=real.op,
+            explicit_development_opt_in=optin,
+        )
+
+    def test_strict_original_eight_services_share_signed_core_source_and_no_sender(self):
+        store,mount,real,base=self.mounted_real_file_store()
+        assembly=self.complete_signed_staged_original_core(store,mount,real,base)
+        proof=assembly.verify_by_host()
+        self.assertEqual(proof["actual_staged_original_sqlite_store_classes_bound"],8)
+        self.assertTrue(proof["same_original_source_mount_for_all_services"])
+        self.assertTrue(proof["original_file_store_bound_to_signed_core_mcp"])
+        self.assertTrue(proof["all_other_original_services_host_only"])
+        self.assertFalse(proof["secret_decryption_or_migration_enabled"])
+        self.assertFalse(proof["historical_contacts_or_approvals_can_authorize_send"])
+        self.assertFalse(proof["smtp_or_imap_network_started"])
+        self.assertFalse(proof["scheduler_worker_or_mail_sender_started"])
+        self.assertFalse(proof["production_ready"])
+        self.assertEqual(asyncio.run(asyncio.to_thread(assembly.verify_by_host)),proof)
+        self.assertIs(assembly.app.state.v10_migrated_original_file_store_source,store)
+        self.assertIs(assembly.app.state.v10_migrated_original_contacts_approvals,
+                      assembly.contacts_approvals)
+        self.assertIsNone(assembly.accounts.store._fernet)
+        self.assert_no_send_before_start()
+
+    def test_strict_eight_service_assembly_missing_host_optin_denied_before_app(self):
+        store,mount,real,base=self.mounted_real_file_store()
+        with self.assertRaises(V10OriginalEightStoreCoreAssemblyDenied):
+            self.complete_signed_staged_original_core(
+                store,mount,real,base,optin=False,
+            )
+        self.assert_no_send_before_start()
+
+    def test_strict_original_eight_service_assembly_refuses_bad_source_sidecar(self):
+        store,mount,real,base=self.mounted_real_file_store()
+        path=mount._stores["tracking_approvals"].path
+        path.with_name(path.name+"-wal").write_bytes(b"synthetic stale approval WAL")
+        with self.assertRaises(V10OriginalEightStoreCoreAssemblyDenied):
+            self.complete_signed_staged_original_core(store,mount,real,base)
+        self.assert_no_send_before_start()
+
+    def test_real_strict_eight_original_services_signed_https_rust_fence(self):
+        async def run():
+            store,mount,real,base=self.mounted_real_file_store()
+            assembly=self.complete_signed_staged_original_core(
+                store,mount,real,base,
+            )
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=assembly.app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(service.wait_until_ready(),90)
+            receipt=assembly.app.state.v10_core_live_readiness_receipt
+            self.assertTrue(receipt.read_only_ingress)
+            self.assertEqual(receipt.actual_sdk_tool_count,1)
+            await self.core.fixture.original.actual_https(port)
+            self.assertEqual(
+                assembly.verify_by_host()["actual_staged_original_sqlite_store_classes_bound"],
+                8,
+            )
+            path=mount._stores["tracking_approvals"].path
+            with path.open("ab") as out:
+                out.write(b"eight-original-service-source-changed-no-replay")
                 out.flush()
                 os.fsync(out.fileno())
             with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
