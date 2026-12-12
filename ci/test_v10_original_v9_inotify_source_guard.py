@@ -1,4 +1,4 @@
-"""15 mandatory actual Linux inotify source-watch no-gap regressions."""
+"""18 mandatory actual Linux inotify source-watch no-gap regressions."""
 from __future__ import annotations
 
 import os
@@ -143,6 +143,46 @@ class OriginalV9InotifySourceTests(unittest.TestCase):
             self.assertEqual(completed.returncode,0)
             with self.assertRaises(OriginalSourceWatchDenied):
                 w.assert_quiet()
+
+
+    def test_external_hardlink_creation_to_watched_inode_refuses(self):
+        external=self.root/"outside-link"
+        with self.guard() as watcher:
+            os.link(self.source,external,follow_symlinks=False)
+            self.assertEqual(self.source.stat().st_nlink,2)
+            self.assertEqual(external.stat().st_ino,self.source.stat().st_ino)
+            with self.assertRaises(OriginalSourceWatchDenied):
+                watcher.assert_quiet()
+
+    def test_external_hardlink_create_unlink_never_becomes_quiet(self):
+        external=self.root/"invisible-between-inventories"
+        raw=self.source.read_bytes()
+        inode=self.source.stat().st_ino
+        with self.guard() as watcher:
+            os.link(self.source,external,follow_symlinks=False)
+            external.unlink()
+            self.assertEqual(self.source.stat().st_nlink,1)
+            self.assertEqual(self.source.stat().st_ino,inode)
+            self.assertEqual(self.source.read_bytes(),raw)
+            with self.assertRaises(OriginalSourceWatchDenied):
+                watcher.assert_quiet()
+
+    def test_exited_native_process_outside_hardlink_is_still_seen(self):
+        external=self.root/"exited-process-alias"
+        with self.guard() as watcher:
+            completed=subprocess.run(
+                [sys.executable,"-c",
+                 "import os,sys; os.link(sys.argv[1],sys.argv[2]); "
+                 "os.unlink(sys.argv[2])",
+                 str(self.source),str(external)],
+                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,close_fds=True,timeout=5,
+            )
+            self.assertEqual(completed.returncode,0)
+            self.assertFalse(external.exists())
+            self.assertEqual(self.source.stat().st_nlink,1)
+            with self.assertRaises(OriginalSourceWatchDenied):
+                watcher.assert_quiet()
 
 
 if __name__=="__main__":
