@@ -1266,7 +1266,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 64 signed Core/Rust, 10 private SQLite, 7 StoredFile, 9 encrypted opaque v9 files and 4 exact original V3 DATA no-omission cases + 7 actual first-party private writable FileStore/Access/MCP SDK/WebUI CRUD cases + 5 REAL original writable Knowledge/Scopes FTS5+revision cases + 6 REAL original private Scheduler owner/project/reminder writable tests + 8 ONE signed JWT/ASGI MCP three-domain runtime and historical owner-adoption tests + 2 ACTUAL real loopback TLS/HTTPS signed 3-domain Core tests + 2 HMAC clean-generation writable reboot/unsealed-crash quarantines
+      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 64 signed Core/Rust, 10 private SQLite, 7 StoredFile, 9 encrypted opaque v9 files and 4 exact original V3 DATA no-omission cases + 7 actual first-party private writable FileStore/Access/MCP SDK/WebUI CRUD cases + 5 REAL original writable Knowledge/Scopes FTS5+revision cases + 6 REAL original private Scheduler owner/project/reminder writable tests + 8 ONE signed JWT/ASGI MCP three-domain runtime and historical owner-adoption tests + 2 ACTUAL real loopback TLS/HTTPS signed 3-domain Core tests + 3 HMAC one/two-generation reboots, stale-witness/tamper refusal and unsealed-crash quarantines
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1319,7 +1319,11 @@ jobs:
           assert row["real_original_first_writable_scheduler_registry_cases"]==6
           assert row["real_original_one_signed_three_domain_core_cases"]==8
           assert row["real_original_three_domain_core_live_tls_host_cases"]==2
-          assert row["real_original_hmac_clean_generation_recovery_cases"]==2
+          assert row["real_original_hmac_clean_generation_recovery_cases"]==3
+          assert row["original_multiple_clean_generation_hmac_ancestry_checked"] is True
+          assert row["second_real_signed_core_restart_reuses_previous_original_private_writes"] is True
+          assert row["stale_generation_external_SHA_witness_fails_closed"] is True
+          assert row["ancestor_generation_tamper_revokes_live_mcp_503"] is True
           assert row["original_three_domain_clean_shutdown_hmac_sealed_8_sqlite_and_blobs"] is True
           assert row["original_private_generation_reopened_with_new_signed_mcp_sdk"] is True
           assert row["unsealed_crash_writes_preserved_but_auto_restart_forbidden"] is True
