@@ -22,6 +22,7 @@ from v10_original_stage_sqlite_core_mount import (
 from v10_original_eight_db_private_derivative import (
     OriginalV10EightDBDerivativeDenied,
     derive_private_original_eight_sqlite,
+    _locked_root,
     verify_private_original_eight_sqlite,
 )
 
@@ -191,6 +192,16 @@ class RealOriginalEightSQLitePrivateDerivativeTests(unittest.TestCase):
         with self.assertRaises(OriginalV10EightDBDerivativeDenied):
             self.derive()
         self.assertEqual(list(self.root.iterdir()),[])
+        self.unchanged()
+
+    def test_kernel_exclusive_directory_lock_refuses_second_derivative_writer(self):
+        with _locked_root(self.root,exclusive=True):
+            with self.assertRaises(OriginalV10EightDBDerivativeDenied):
+                self.derive()
+        self.assertEqual(list(self.root.iterdir()),[])
+        self.assertEqual(self.derive()[
+            "actual_first_party_original_sqlite_copies_verified"
+        ],8)
         self.unchanged()
 
     def test_sealed_derivative_manifest_tamper_fails_closed(self):
