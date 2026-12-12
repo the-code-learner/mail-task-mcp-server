@@ -50,6 +50,10 @@ from v10_original_migrated_knowledge_core_binding import (
     bind_real_original_migrated_knowledge_to_core,
 )
 
+from v10_original_migrated_mail_account_core_binding import (
+    OriginalV10MigratedReadOnlyMailAccountStore,
+    bind_original_migrated_mail_account_metadata_to_core,
+)
 from v10_original_migrated_scheduler_core_binding import (
     OriginalV10MigratedReadOnlySchedulerEngine,
     bind_original_migrated_scheduler_to_core,
@@ -413,7 +417,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         )
         return store,mount,real,base
 
-    def signed_migrated_file_store_app(self,store,real,base,knowledge=None,mail_read_model=None,scheduler=None):
+    def signed_migrated_file_store_app(self,store,real,base,knowledge=None,mail_read_model=None,scheduler=None,accounts=None):
         gateway=base.fixture.new_gateway(
             settings=store._settings,
             file_store_status=store.status,
@@ -433,6 +437,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             verified_operational_by_host=real.op,
             verified_mail_read_model_by_host=mail_read_model,
             verified_scheduler_by_host=scheduler,
+            verified_mail_accounts_by_host=accounts,
             explicit_development_opt_in=True,
         )
 
@@ -1116,6 +1121,142 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             path=mount._stores["scheduler"].path
             with path.open("ab") as out:
                 out.write(b"scheduler-tampered-no-send-while-core-live")
+                out.flush()
+                os.fsync(out.fileno())
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(task,90)
+            self.assertTrue(service._supervisor.failed_closed)
+            self.assertIsNone(service._supervisor.child_pid)
+            self.assert_no_send(service)
+        asyncio.run(run())
+
+    def test_real_original_migrated_mail_accounts_first_party_metadata_only(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_mail_account_metadata_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        self.assertIsInstance(binding.store,OriginalV10MigratedReadOnlyMailAccountStore)
+        proof=binding.verify_by_host()
+        self.assertTrue(proof["actual_first_party_original_mail_account_store"])
+        self.assertFalse(proof["credential_decryption_or_key_load_enabled"])
+        self.assertFalse(proof["external_mail_account_routes_authorized"])
+        self.assertFalse(proof["smtp_or_imap_network_enabled"])
+        self.assertNotIn(str(mount._stage),str(proof))
+        threaded=asyncio.run(asyncio.to_thread(binding.verify_by_host))
+        self.assertEqual(threaded,proof)
+        rows=binding.store.list_accounts()
+        enabled=binding.store.list_accounts(include_disabled=False)
+        self.assertEqual(proof["original_mail_accounts"],len(rows))
+        self.assertEqual(proof["original_enabled_mail_accounts"],len(enabled))
+        self.assertIsNone(binding.store._fernet)
+        self.assertIsNone(binding.store.key_path)
+        for row in rows:
+            self.assertFalse(any("password" in key and not key.endswith("_saved") for key in row))
+            self.assertFalse(any("token" in key or "secret" in key for key in row))
+        for row in enabled:
+            result=binding.store.get_account(row["id"])
+            self.assertEqual(result["id"],row["id"])
+            self.assertFalse(any("password" in key and not key.endswith("_saved") for key in result))
+        self.assert_no_send_before_start()
+
+    def test_original_migrated_mail_account_write_and_key_interfaces_refuse(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_mail_account_metadata_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["mail_accounts"].path
+        before=hashlib.sha256(path.read_bytes()).digest()
+        for op in (
+            lambda:binding.store._connect(read_only=False),
+            lambda:binding.store._init_db(),
+            lambda:binding.store._migrate_legacy_env(),
+            lambda:binding.store._load_or_create_key(),
+            lambda:binding.store._enc("never"),
+            lambda:binding.store._dec("never"),
+            lambda:binding.store.save_account(),
+            lambda:binding.store.set_amp_state(),
+            lambda:binding.store.set_default("a"),
+            lambda:binding.store.delete_account("a"),
+            lambda:binding.store.settings(),
+            lambda:binding.store.get_account(include_secrets=True),
+            lambda:binding.store.list_accounts(include_disabled="yes"),
+        ):
+            with self.assertRaises(V10OriginalMigratedReadModelDenied):
+                op()
+        self.assertEqual(before,hashlib.sha256(path.read_bytes()).digest())
+        self.assertEqual(proof:=binding.verify_by_host(),binding.verify_by_host())
+        self.assertFalse(proof["credential_decryption_or_key_load_enabled"])
+        self.assert_no_send_before_start()
+
+    def test_original_migrated_mail_accounts_explicit_owner_mount_required(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            bind_original_migrated_mail_account_metadata_to_core(
+                mount=mount,explicit_development_opt_in=False,
+            )
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            bind_original_migrated_mail_account_metadata_to_core(
+                mount=object(),explicit_development_opt_in=True,
+            )
+        self.assert_no_send_before_start()
+
+    def test_original_migrated_mail_account_identical_bytes_new_inode_refused(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_mail_account_metadata_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["mail_accounts"].path
+        alternate=path.with_name("accounts-physical-original-pinned.sqlite3")
+        os.rename(path,alternate)
+        path.write_bytes(alternate.read_bytes())
+        path.chmod(0o600)
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.store.list_accounts()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.verify_by_host()
+        self.assert_no_send_before_start()
+
+    def test_live_original_migrated_mail_account_source_fences_https_rust(self):
+        async def run():
+            store,mount,real,base=self.mounted_real_file_store()
+            knowledge=bind_real_original_migrated_knowledge_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            mail=bind_original_migrated_mailbox_and_analytics_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            scheduler=bind_original_migrated_scheduler_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            accounts=bind_original_migrated_mail_account_metadata_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            app=self.signed_migrated_file_store_app(
+                store,real,base,knowledge=knowledge,
+                mail_read_model=mail,scheduler=scheduler,accounts=accounts,
+            )
+            self.assertIs(app.state.v10_migrated_original_mail_accounts,accounts)
+            self.assertIs(app.state.v10_live_readiness_policy._original_mail_accounts,accounts)
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(service.wait_until_ready(),90)
+            await self.core.fixture.original.actual_https(port)
+            self.assertTrue(accounts.verify_by_host()[
+                "actual_first_party_original_mail_account_store"
+            ])
+            path=mount._stores["mail_accounts"].path
+            with path.open("ab") as out:
+                out.write(b"mail-account-metadata-changed-no-decrypt-no-smtp")
                 out.flush()
                 os.fsync(out.fileno())
             with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
