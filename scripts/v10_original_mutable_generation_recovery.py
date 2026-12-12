@@ -320,7 +320,7 @@ class OriginalV10CleanGeneration:
     owner_pid:int
     spent:bool=False
 
-    def prove_unmodified_for_boot(self)->None:
+    def _prove_unmodified_for_boot(self)->None:
         if self.spent or self.owner_pid!=os.getpid():
             _deny()
         raw=_pinned_private_file(self.journal/_ENTRY,minimum=100)
@@ -347,13 +347,19 @@ class OriginalV10CleanGeneration:
         if actual!=self.payload:
             _deny()
 
+    def prove_unmodified_for_boot(self)->None:
+        try:
+            self._prove_unmodified_for_boot()
+        except BaseException:
+            _deny()
+
     def spend_by_host_before_mutation(self)->dict:
         self.prove_unmodified_for_boot()
         self.spent=True
         return self.payload
 
 
-def seal_original_clean_mutable_generation_by_host(
+def _seal_original_clean_mutable_generation_by_host(
     *,core,root_db:Path,root_blobs:Path,journal:Path,candidate:str,
     host_key:bytes,explicit_development_opt_in:bool=False,
 )->dict[str,Any]:
@@ -436,7 +442,7 @@ def seal_original_clean_mutable_generation_by_host(
     }
 
 
-def load_original_clean_mutable_generation_by_host(
+def _load_original_clean_mutable_generation_by_host(
     *,source:OriginalV10MigratedCoreReadOnlyFileStore,
     root_db:Path,root_blobs:Path,journal:Path,candidate:str,
     host_key:bytes,expected_sha256:str,explicit_development_opt_in:bool=False,
@@ -482,3 +488,35 @@ def load_original_clean_mutable_generation_by_host(
     )
     proof.prove_unmodified_for_boot()
     return proof
+
+
+def seal_original_clean_mutable_generation_by_host(
+    *,core,root_db:Path,root_blobs:Path,journal:Path,candidate:str,
+    host_key:bytes,explicit_development_opt_in:bool=False,
+)->dict[str,Any]:
+    """Trusted one-use clean generation seal with uniform redacted refusal."""
+    try:
+        return _seal_original_clean_mutable_generation_by_host(
+            core=core,root_db=root_db,root_blobs=root_blobs,
+            journal=journal,candidate=candidate,host_key=host_key,
+            explicit_development_opt_in=explicit_development_opt_in,
+        )
+    except BaseException:
+        _deny()
+
+
+def load_original_clean_mutable_generation_by_host(
+    *,source:OriginalV10MigratedCoreReadOnlyFileStore,
+    root_db:Path,root_blobs:Path,journal:Path,candidate:str,
+    host_key:bytes,expected_sha256:str,explicit_development_opt_in:bool=False,
+)->OriginalV10CleanGeneration:
+    """Trusted externally SHA-pinned restore; never reveal private metadata."""
+    try:
+        return _load_original_clean_mutable_generation_by_host(
+            source=source,root_db=root_db,root_blobs=root_blobs,
+            journal=journal,candidate=candidate,host_key=host_key,
+            expected_sha256=expected_sha256,
+            explicit_development_opt_in=explicit_development_opt_in,
+        )
+    except BaseException:
+        _deny()
