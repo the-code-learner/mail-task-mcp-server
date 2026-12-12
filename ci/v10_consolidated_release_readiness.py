@@ -29,6 +29,7 @@ _MANDATORY_SOURCE = (
     "scripts/v10_state_transition.py",
     "scripts/v10_original_migrated_mail_restart_audit.py",
     "scripts/v10_original_core_no_live_fork_gate.py",
+    "scripts/v10_original_eight_db_private_derivative.py",
     "ci/v10_original_v9_nine_service_ro_mount_handoff.py",
     "ci/v10_original_v9_continuous_source_watch_handoff.py",
     "ci/v10_original_v9_source_hardlink_gate.py",
