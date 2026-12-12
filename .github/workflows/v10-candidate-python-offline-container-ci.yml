@@ -1,6 +1,17 @@
 name: v10 actual signed Wasmtime guest through authenticated MCP SDK and full offline v9 rollback (draft only)
 
 on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'ci/v10_consolidated_source_provenance.json'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'scripts/v10_*'
+      - 'tests/test_v10_*'
+      - 'ci/v10_*'
   pull_request:
     paths:
       - 'ci/v10-python312-trixie-amd64-base.pin.json'

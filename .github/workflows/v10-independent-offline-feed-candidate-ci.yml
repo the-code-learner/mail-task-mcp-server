@@ -1,6 +1,17 @@
 name: v10 independent offline Ed25519 metadata candidate, never legacy v9 GitHub feed (draft)
 
 on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '.github/workflows/v10-independent-offline-feed-candidate-ci.yml'
+      - 'ci/v10_consolidated_source_provenance.json'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'scripts/v10_*'
+      - 'tests/test_v10_*'
+      - 'ci/v10_*'
   pull_request:
     paths:
       - 'ci/v10_offline_independent_feed_candidate.py'

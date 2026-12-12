@@ -1,6 +1,17 @@
 name: "v10 offline Compose normalized config refusal gate (no image, no container, no release)"
 
 on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '.github/workflows/v10-ci-isolated-compose-config-gate.yml'
+      - 'ci/v10_consolidated_source_provenance.json'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'scripts/v10_*'
+      - 'tests/test_v10_*'
+      - 'ci/v10_*'
   pull_request:
     paths:
       - 'ci/v10-offline-operator-compose-smoke.yml'

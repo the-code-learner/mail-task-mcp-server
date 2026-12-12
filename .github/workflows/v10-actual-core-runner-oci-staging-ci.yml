@@ -1,6 +1,17 @@
 name: v10 signed native ELF glibc byte-closure + original Core wheel OCI staging (draft)
 
 on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '.github/workflows/v10-actual-core-runner-oci-staging-ci.yml'
+      - 'ci/v10_consolidated_source_provenance.json'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'scripts/v10_*'
+      - 'tests/test_v10_*'
+      - 'ci/v10_*'
   pull_request:
     paths:
       - 'scripts/v10_actual_core_runner_dev_oci.py'

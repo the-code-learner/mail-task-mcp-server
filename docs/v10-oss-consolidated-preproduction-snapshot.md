@@ -63,3 +63,26 @@ Their completion must be reported individually; a green fast static audit
 is not equivalent to four independent green integrated workflows. The
 full Core/Runner OCI supply-chain build remains independently tracked and
 is not declared green by this source-only gate.
+
+## Original offline Compose and native OCI acceptance on same Git SHA
+
+Next consolidated acceptance extends the five existing green source/migration,
+Core-WIT, SMTP review, owner-permission and signed-feed results with four
+additional real source-backed CI workflows on the exact candidate commit:
+
+1. Actual normalized Docker Compose denial gate: malformed service, volume,
+   network, mount and environment attempts must fail before any container.
+2. Full candidate Python 3.12.16 and signed Rust/Wasmtime OCI offline
+   lifecycle, including the five declarative stateful Compose phases
+   `v9-seed`, `v10-stage`, `v9-reopen`, `stage-tamper`, `fresh`,
+   with synthetic rollback/SMTP no-send guarantees.
+3. Original native C/ELF/glibc and Python wheel dependency closure; build
+   the signed exact-source OCI Core and separate Rust Runner artifacts twice.
+4. Independent Ed25519 v10 offline release candidate that cannot land
+   in the legacy GitHub v9 `latest`/`beta` feed.
+
+Each workflow checks the same immutable integrated source SHA. Existing OCI
+and Compose checks are still **CI-disposable only**: no real operator v9
+mounts, production secrets, network mail transport, Portainer deployment
+or authorization of a live cutover. Green tests distinguish this integrated
+candidate from the still-unimplemented operator-owned final activation.
