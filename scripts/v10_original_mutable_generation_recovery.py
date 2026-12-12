@@ -435,6 +435,7 @@ class OriginalV10CleanGeneration:
     owner_pid:int
     generation_index:int=1
     spent:bool=False
+    host_head_guard:Any|None=None
 
     def _prove_unmodified_for_boot(self)->None:
         if self.spent or self.owner_pid!=os.getpid():
@@ -473,6 +474,11 @@ class OriginalV10CleanGeneration:
             )
             if current!=self.payload:
                 _deny()
+            if self.host_head_guard is not None:
+                # The host-provisioned separately HMAC-signed generation
+                # HEAD is required to remain immutable for the ENTIRE
+                # resumed live Core/SDK lifespan, not just at admission.
+                self.host_head_guard.assert_active()
         except BaseException:
             _deny()
 
