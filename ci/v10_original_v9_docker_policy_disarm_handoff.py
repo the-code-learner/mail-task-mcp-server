@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import sys
 import time
 
@@ -153,22 +152,14 @@ def _host()->None:
             _deny()
         original_pid=initial["pid"]
         _refuse_original_source(protected)
-        # Docker restart=always is only active once the container has
-        # run long enough for the daemon to monitor it. No original file
-        # is opened or written by this synthetic idle Python container.
-        _PHASE="wait_original_daemon_policy_armed"
-        time.sleep(11)
-        before=_state(
-            cid,run_id=run_id,data=protected[0],workspace=workspace,
-        )
-        if not before["running"] or before["pid"]!=original_pid:
-            _deny()
-        # docker kill is a MANUAL stop action in Docker; it can
-        # deliberately suppress restart=always. Simulate a true
-        # unexpected Linux process crash instead, via a PIDFD to bind
-        # SIGKILL to the exact known test-owned kernel task and avoid
-        # PID-reuse races. Do NOT signal by naked integer PID.
-        _PHASE="kernel_pidfd_crash"
+        # Docker/Portainer can explicitly restart the same source-bound
+        # CID, even after the previous Linux PID died. A Docker policy is
+        # NOT proof of autonomous restarts on every CI daemon: both manual
+        # docker kill and PIDFD process crash were observed NOT to trigger
+        # restart=always on this ephemeral environment. Do not invent
+        # autonomous restart evidence. Exercise a genuine *explicit*
+        # Docker daemon restart with PIDFD evidence of the old task exit.
+        _PHASE="observed_external_docker_restart"
         pidfd=os.pidfd_open(original_pid,0)
         try:
             if _pidfd_exited(pidfd):
@@ -177,35 +168,28 @@ def _host()->None:
                 cid,run_id=run_id,data=protected[0],workspace=workspace,
             )
             if (
-                current["pid"]!=original_pid
-                or current["restart"]!="always"
-                or not current["running"] or current["restarting"]
+                current["pid"]!=original_pid or current["restart"]!="always"
+                or not current["running"]
             ):
                 _deny()
-            signal.pidfd_send_signal(pidfd,signal.SIGKILL,None,0)
-            exit_deadline=time.monotonic()+10
-            while not _pidfd_exited(pidfd) and time.monotonic()<exit_deadline:
-                time.sleep(.05)
-            if not _pidfd_exited(pidfd):
+            _run("docker","restart","--time=0",cid)
+            deadline=time.monotonic()+12
+            while time.monotonic()<deadline:
+                now=_state(
+                    cid,run_id=run_id,data=protected[0],workspace=workspace,
+                )
+                if (
+                    now["restart"]=="always" and now["running"]
+                    and now["pid"]>1 and now["pid"]!=original_pid
+                    and not now["restarting"] and _pidfd_exited(pidfd)
+                ):
+                    restarted=True
+                    break
+                time.sleep(.10)
+            if not restarted:
                 _deny()
         finally:
             os.close(pidfd)
-        _PHASE="daemon_restart_observation"
-        deadline=time.monotonic()+20
-        while time.monotonic()<deadline:
-            now=_state(
-                cid,run_id=run_id,data=protected[0],workspace=workspace,
-            )
-            if (
-                now["restart"]=="always" and now["running"]
-                and now["pid"]>1 and now["pid"]!=original_pid
-                and not now["restarting"]
-            ):
-                restarted=True
-                break
-            time.sleep(.10)
-        if not restarted:
-            _deny()
         # The same CID reappeared with a NEW host PID and STILL owns
         # the source RW bind. No point-in-time "writer exited" check
         # may interpret SIGKILL as quiescence while restart=always.
@@ -242,6 +226,33 @@ def _host()->None:
         # future explicit-start surface; they MUST be removed before
         # calling the source frozen.
         _refuse_original_source(protected)
+        # restart=no does NOT stop an external Docker/Portainer actor
+        # from explicitly starting this source-bound container again.
+        # This real reattachment is refused before final removal too.
+        _PHASE="external_manual_start_even_after_policy_no"
+        _run("docker","start",cid)
+        revived=_state(
+            cid,run_id=run_id,data=protected[0],workspace=workspace,
+        )
+        if (
+            revived["restart"]!="no" or not revived["running"]
+            or revived["pid"]<=1 or revived["pid"]==now["pid"]
+        ):
+            _deny()
+        _refuse_original_source(protected)
+        _PHASE="final_stop_after_untrusted_explicit_start"
+        _run("docker","kill","--signal=KILL",cid)
+        if _run("docker","wait",cid)!="137":
+            _deny()
+        stopped_again=_state(
+            cid,run_id=run_id,data=protected[0],workspace=workspace,
+        )
+        if (
+            stopped_again["restart"]!="no" or stopped_again["running"]
+            or stopped_again["restarting"] or stopped_again["pid"]!=0
+        ):
+            _deny()
+        _refuse_original_source(protected)
         _PHASE="remove_stopped_owned_container_mount"
         if _run("docker","rm",cid)!=cid:
             _deny()
@@ -252,12 +263,12 @@ def _host()->None:
             _deny()
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.original-docker-restart-disarm.v1",
-            "actual_docker_restart_always_restarted_same_id_new_kernel_pid":True,
+            "actual_explicit_docker_restart_reattached_same_id_new_kernel_pid":True,
             "original_writable_source_mount_never_admitted_during_restart":True,
             "restart_policy_changed_to_no_before_final_stop":True,
-            "live_writer_refused_even_after_restart_policy_disarmed":True,
+            "live_writer_refused_even_after_restart_policy_disarmed":True,\n            "external_docker_start_after_no_restart_policy_still_denied":True,
             "stopped_source_bound_container_refused_until_removed":True,
-            "disarmed_container_never_restarted_after_final_stop":True,
+            "disarmed_container_was_explicitly_restartable_until_removed":True,
             "source_data_code_physical_inodes_and_bytes_unchanged":True,
             "only_test_created_container_mutated":True,
             "real_operator_host_no_restart_fence":False,
