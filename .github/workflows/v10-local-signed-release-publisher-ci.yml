@@ -5,11 +5,15 @@ on:
       - integration/v10-oss-consolidated-preproduction-20261212
     paths:
       - 'scripts/v10_local_signed_release_publisher.py'
+      - 'scripts/v10_local_release_cli.py'
+      - 'tests/test_v10_local_release_cli.py'
       - 'tests/test_v10_local_signed_release_publisher.py'
       - '.github/workflows/v10-local-signed-release-publisher-ci.yml'
   pull_request:
     paths:
       - 'scripts/v10_local_signed_release_publisher.py'
+      - 'scripts/v10_local_release_cli.py'
+      - 'tests/test_v10_local_release_cli.py'
       - 'tests/test_v10_local_signed_release_publisher.py'
       - '.github/workflows/v10-local-signed-release-publisher-ci.yml'
 permissions:
@@ -33,6 +37,7 @@ jobs:
       - name: Compile real local offline publisher and all test sources
         run: |
           python -m py_compile scripts/v10_local_signed_release_publisher.py \
+            scripts/v10_local_release_cli.py tests/test_v10_local_release_cli.py \
             tests/test_v10_local_signed_release_publisher.py
       - name: Thirty-three actual Ed25519 local publish, readback, atomic and monotonic tests
         run: |
@@ -44,6 +49,18 @@ jobs:
           )
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==33
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Eleven real offline operator CLI key-custody and subprocess tests
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_local_release_cli"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==11
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Ensure publisher has no network, GitHub Release or Docker side effects

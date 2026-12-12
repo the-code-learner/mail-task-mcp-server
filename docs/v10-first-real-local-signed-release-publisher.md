@@ -86,3 +86,34 @@ together are a **locally functional v10 signed metadata feed**:
 neither component fetches an image nor alters the v9 GitHub feed.
 Seven additional on-disk consumer tests exercise the success path and
 public-key, source, archive, rollback and pointer refusal cases.
+
+## Human-operated offline CLI (signing key never enters Core or Runner)
+
+The independent offline command `scripts/v10_local_release_cli.py`
+supports two strict actions:
+
+- `--action publish` requires `--explicit-offline-sign`, an
+  operator-owned 0600 Ed25519 **private PKCS8 PEM** in a private 0700
+  directory outside the release root, and a **separately preprovisioned**
+  owner-private 0600 raw 32-byte Ed25519 **public trust anchor**.
+  The signer file is read through `O_NOFOLLOW` with inode, permission,
+  ownership and hardlink checks and is never echoed, copied into the
+  release directory, put in the image, obtained from a network provider,
+  or passed through command-line secret bytes.
+- `--action verify` explicitly rejects **any** private signing key,
+  publication opt-in, or caller-selected signed release version/digest;
+  it re-verifies the durable local signed feed and original archive
+  against the operator's independent public key and source/rollback
+  policy. It cannot authorize Docker, Portainer or live cutover.
+
+Both actions print only the redacted safe receipt or a fixed redacted
+error. An offline nonroot host must supply all exact paths and pinned
+source/image values; no self-generated trust anchor or key recovery
+is offered. This still does not publish to any remote registry or
+supersede the official external signer/HSM and provenance requirements.
+
+**Eleven further real Linux/cryptography tests**, including an actual
+separate Python subprocess CLI invocation, test key mismatch, public
+anchor mismatch, owner-private modes, hardlink/symlink, signer kept outside
+release root, invalid PEM, required manual opt-in, and read-only
+verification that refuses even an accidental private-key argument.
