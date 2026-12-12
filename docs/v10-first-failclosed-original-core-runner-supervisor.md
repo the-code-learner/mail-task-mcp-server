@@ -274,3 +274,38 @@ SIGKILL/quarantine assertions remain unchanged: one successful
 adoption wins, the other refuses, a failed/crashed winner cannot be
 silently resumed, and no mail is ever sent. The lock does not
 quiesce any running operator v9 writer or authorize production cutover.
+
+## Original migrated FileStore served through first-party signed Core MCP
+
+The new host-only scripts/v10_original_migrated_file_store_core_binding.py
+defines OriginalV10MigratedCoreReadOnlyFileStore, a REAL first-party
+FileStore subclass bound to the previously verified original V3 DATA+CODE
+stage file SQLite and its original content-addressed blobs. No FileStore
+constructor touches the stage: its normal initialization mutates files,
+directories and GC. Original SQLite is read immutable/query_only with
+per-handle inode/owner and WAL refusal, all original blob SHA256 and
+metadata rows are validated; save/import/edit/delete/GC and writable
+database connections are denied before any side effect. Browser status
+redacts private source/backup filesystem paths.
+
+The source-backed OriginalV10MigratedCoreFileReadiness extends the
+genuine CoreV10LiveFileMcpReadiness and rereads actual source state
+before every authenticated Core JWT/SDK MCP call or browser request,
+rejecting any modified source identity. The paired real Starlette
+application is assembled using the existing create_v10_core_files_app.
+With the other original preproduction seven service fixtures the
+running Core still has eight source-backed services and one kernel-child
+Rust Runner, while ONLY its original FileStore is wired to the migrated
+SQLite and blobs. No stage-to-principal implicit owner remapping.
+
+Seven further real original offline OCI cases cover original source
+read/list/bytes/Base64, no mutating methods, owner-private bounds,
+live stage blob mutation, real signed HTTPS/MCP/Wasmtime with the actual
+migrated FileStore gateway, and refused mismatched source/gateway.
+All original v9 DATA+CODE, rollback, secrets and SMTP held WAL stay
+unchanged; no production-ready claim, Portainer, external ingress,
+SMTP provider or third-party plugin execution is introduced.
+
+Remaining: the other seven application service objects still rely on
+disposable test sources; owner identity migration and complete first-
+party operational bootstrap on actual v10 volumes are pending.

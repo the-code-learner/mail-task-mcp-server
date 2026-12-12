@@ -230,7 +230,7 @@ def main():
         live_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(live_suite)
-        if not live_run.wasSuccessful() or live_run.testsRun!=16:
+        if not live_run.wasSuccessful() or live_run.testsRun!=23:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in live_run.failures+live_run.errors})
             print("original signed stage Core live guard test denied: "+
@@ -246,9 +246,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(live_run.wasSuccessful() and live_run.testsRun==16
+        _require(live_run.wasSuccessful() and live_run.testsRun==23
                  and not live_run.skipped and not live_run.expectedFailures,
-                 "sixteen original stage SQLite mode, Core mount and sustained HTTPS/Wasmtime cases unproven")
+                 "twenty-three original stage eight SQLite, first-party FileStore signed MCP HTTPS and Runner cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -256,6 +256,9 @@ def main():
             "real_original_signed_full_stage_binding_cases":signed_run.testsRun,
             "real_original_signed_stage_long_lived_core_cases":live_run.testsRun,
             "actual_eight_original_sqlite_core_mount_while_https_live_verified":True,
+            "original_migrated_first_party_file_service_behind_signed_mcp_verified":True,
+            "original_file_store_writes_denied_before_any_source_mutation":True,
+            "other_seven_core_services_on_staged_data":False,
             "original_staged_readonly_sqlite_inode_swap_and_wal_refused":True,
             "full_application_store_wiring_complete":False,
             "original_signed_stage_and_full_v9_rollback_rechecked_during_https":True,

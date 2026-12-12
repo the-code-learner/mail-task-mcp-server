@@ -38,6 +38,19 @@ from v10_original_stage_sqlite_core_mount import (
     open_original_migrated_eight_sqlite_in_core,
     _identity,
 )
+from v10_original_migrated_file_store_core_binding import (
+    OriginalV10MigratedCoreReadOnlyFileStore,
+    OriginalV10MigratedCoreFileReadiness,
+    V10OriginalMountedFileStoreDenied,
+    create_original_migrated_file_signed_core_app,
+)
+from postmaster.core_v10_service_lifetime import OriginalV10CoreRunnerServiceLifetime
+import base64
+import hashlib
+import json
+import ssl
+import httpx
+
 
 
 class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
@@ -361,6 +374,264 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             _identity(path)
         self.assert_no_send_before_start()
 
+
+
+    def mounted_real_file_store(self):
+        params=self.signed.stage("upgrade")
+        mount=open_original_migrated_eight_sqlite_in_core(
+            offline_install_parameters=params,
+            explicit_readonly_core_opt_in=True,
+        )
+        self.addCleanup(mount.close)
+        real=self.core.fixture.fixture
+        base=real.knowledge.original.original
+        # The JWT/authority/Scheduler/Knowledge/Tracking fixtures are
+        # source-backed but independent of the migrated candidate; ONLY
+        # the FileStore service is newly linked to this actual v9 stage.
+        settings=base.base.store._settings
+        store=OriginalV10MigratedCoreReadOnlyFileStore(
+            mount=mount,
+            offline_install_parameters=params,
+            host_system_settings=settings,
+            explicit_development_opt_in=True,
+        )
+        return store,mount,real,base
+
+    def signed_migrated_file_store_app(self,store,real,base):
+        gateway=base.fixture.new_gateway(
+            settings=store._settings,
+            file_store_status=store.status,
+            file_upload=store,
+        )
+        return create_original_migrated_file_signed_core_app(
+            mounted_file_store=store,
+            access_bridge=base.fixture.bridge,
+            signed_gateway=gateway,
+            public_host=gateway._host,
+            signed_access_assertion_by_host=base.fixture.token,
+            verified_broker_by_host=real.knowledge.original.broker_policy,
+            verified_knowledge_by_host=real.knowledge.knowledge_policy,
+            verified_operational_by_host=real.op,
+            explicit_development_opt_in=True,
+        )
+
+    def test_real_migrated_file_store_reuses_first_party_info_list_read_and_bytes(self):
+        store,mount,_,_=self.mounted_real_file_store()
+        proof=store.prove_migrated_original_source()
+        self.assertTrue(proof["actual_first_party_file_store_bound_to_migrated_database"])
+        self.assertTrue(proof["all_original_blobs_sha256_reverified"])
+        self.assertFalse(proof["all_other_core_services_bound_to_migrated_stage"])
+        with store._conn(read_only=True) as db:
+            rows=db.execute(
+                "SELECT id,owner_id,project_id,sha256,size_bytes FROM stored_files ORDER BY id"
+            ).fetchall()
+        self.assertGreaterEqual(len(rows),1)
+        self.assertEqual(len(rows),proof["actual_original_migrated_file_store_rows"])
+        for row in rows:
+            info=store.get_info(row["id"])
+            self.assertEqual(info["sha256"],row["sha256"])
+            self.assertEqual(info["owner_id"],row["owner_id"])
+            listed=store.list_files(
+                owner_id=row["owner_id"],project_id=row["project_id"],
+            )
+            self.assertIn(row["id"],[item["id"] for item in listed])
+            info_again,payload=store.raw_bytes(row["id"])
+            self.assertEqual(info_again["sha256"],hashlib.sha256(payload).hexdigest())
+            self.assertEqual(len(payload),row["size_bytes"])
+            self.assertEqual(base64.b64decode(
+                store.read_base64(row["id"])["content_base64"]
+            ),payload)
+        self.assertTrue(mount.open)
+        self.assert_no_send_before_start()
+
+    def test_migrated_file_store_all_original_mutations_denied_before_any_write(self):
+        store,_,_,_=self.mounted_real_file_store()
+        row=store.list_files(limit=1)[0]
+        before=hashlib.sha256(
+            Path(store.db_path).read_bytes()
+        ).digest()
+        for call in (
+            lambda:store.save_bytes(
+                owner_id=row["owner_id"],filename="danger.txt",data=b"no send",
+            ),
+            lambda:store.save_text(
+                owner_id=row["owner_id"],filename="bad.txt",content="denied",
+            ),
+            lambda:store.save_base64(
+                owner_id=row["owner_id"],filename="bad.txt",
+                content_base64=base64.b64encode(b"denied").decode(),
+            ),
+            lambda:store.update_metadata(row["id"],filename="changed.bin"),
+            lambda:store.delete(row["id"]),
+            lambda:store._conn(read_only=False),
+        ):
+            with self.assertRaises(V10OriginalMountedFileStoreDenied):
+                call()
+        self.assertEqual(hashlib.sha256(
+            Path(store.db_path).read_bytes()
+        ).digest(),before)
+        self.assertEqual(store.status()["read_only"],True)
+        self.assertNotIn(str(self.signed.base.workspace),str(store.status()))
+        self.assert_no_send_before_start()
+
+    def test_unsafe_stage_or_missing_explicit_opt_in_cannot_create_file_service(self):
+        mount=open_original_migrated_eight_sqlite_in_core(
+            offline_install_parameters=self.signed.stage("upgrade"),
+            explicit_readonly_core_opt_in=True,
+        )
+        self.addCleanup(mount.close)
+        settings=self.core.fixture.fixture.knowledge.original.original.base.store._settings
+        with self.assertRaises(V10OriginalMountedFileStoreDenied):
+            OriginalV10MigratedCoreReadOnlyFileStore(
+                mount=mount,offline_install_parameters=self.signed.stage("upgrade"),
+                host_system_settings=settings,
+                explicit_development_opt_in=False,
+            )
+        mount.close()
+        with self.assertRaises(V10OriginalMountedFileStoreDenied):
+            OriginalV10MigratedCoreReadOnlyFileStore(
+                mount=mount,offline_install_parameters=self.signed.stage("upgrade"),
+                host_system_settings=settings,
+                explicit_development_opt_in=True,
+            )
+        self.assert_no_send_before_start()
+
+    def test_mounted_file_store_detects_original_blob_tamper_no_new_metadata(self):
+        store,_,_,_=self.mounted_real_file_store()
+        row=store.list_files(limit=1)[0]
+        path=store._blob_path(row["sha256"])
+        path.write_bytes(b"synthetic tampered original source blob")
+        with self.assertRaises(V10OriginalMountedFileStoreDenied):
+            store.prove_migrated_original_source()
+        self.assert_no_send_before_start()
+
+    def test_real_original_migrated_file_store_is_own_sdk_tool_over_https_rust(self):
+        async def run():
+            store,mount,real,base=self.mounted_real_file_store()
+            app=self.signed_migrated_file_store_app(store,real,base)
+            self.assertIs(app.state.v10_core_files._store,store)
+            self.assertIs(app.state.v10_signed_browser.store,store)
+            self.assertIsInstance(
+                app.state.v10_live_readiness_policy,
+                OriginalV10MigratedCoreFileReadiness,
+            )
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            running=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(service.wait_until_ready(),90)
+            self.assertTrue(service._supervisor.child_pid>1)
+            self.assertEqual(
+                app.state.v10_core_live_readiness_receipt.service_count,8,
+            )
+            self.assertTrue(
+                app.state.v10_live_readiness_policy.active,
+            )
+            trust=ssl.create_default_context(cafile=str(self.core.fixture.original.ca))
+            trust.check_hostname=True
+            headers={**self.core.fixture.fixture.headers,
+                     "Host":app.state.v10_signed_browser.public_host}
+            async with httpx.AsyncClient(
+                verify=trust,trust_env=False,
+                base_url=f"https://127.0.0.1:{port}",
+                timeout=httpx.Timeout(12.0),
+            ) as client:
+                homepage=await client.get("/admin/v10/files",headers=headers)
+                self.assertEqual(homepage.status_code,200)
+                rpc=await client.post(
+                    "/mcp",headers=headers,json={
+                        "jsonrpc":"2.0","id":503,"method":"tools/call",
+                        "params":{"name":"v10_core_files",
+                                  "arguments":{"action":"list"}},
+                    },
+                )
+                self.assertEqual(rpc.status_code,200,rpc.text[:350])
+                # The signed principal does not own original source files
+                # from an unrelated v9 owner; no implicit remapping.
+                for file in store.list_files(limit=20):
+                    if file["owner_id"]!=base.fixture.admin_principal:
+                        self.assertNotIn(file["id"],rpc.text)
+                mutation=await client.post(
+                    "/mcp",headers=headers,json={
+                        "jsonrpc":"2.0","id":504,"method":"tools/call",
+                        "params":{"name":"v10_core_files",
+                                  "arguments":{"action":"import_attached",
+                                               "native_file_id":"untrusted-fake"}},
+                    },
+                )
+                self.assertNotIn('"ok":true',mutation.text.lower())
+                unsigned=await client.get(
+                    "/admin/v10/files",headers={"Host":headers["Host"]},
+                )
+                self.assertEqual(unsigned.status_code,403)
+            service.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(running,90)
+            self.assertEqual(receipt["original_eight_staged_sqlite_connections_opened_in_same_core_process"],8)
+            self.assertFalse(receipt["app_services_bound_to_real_migrated_sqlite_connections"])
+            self.assertFalse(receipt["production_ready"])
+            self.assertFalse(app.state.v10_live_readiness_policy.active)
+            self.assertIsNone(service._supervisor.child_pid)
+            self.assertTrue(mount.open)
+            self.assertTrue(store.prove_migrated_original_source()[
+                "all_original_blobs_sha256_reverified"
+            ])
+            self.assert_no_send(runtime=service)
+        asyncio.run(run())
+
+    def test_first_party_signed_mounted_files_core_fences_https_on_original_blob_swap(self):
+        async def run():
+            store,_,real,base=self.mounted_real_file_store()
+            app=self.signed_migrated_file_store_app(store,real,base)
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(service.wait_until_ready(),90)
+            self.assertIsNotNone(port)
+            file=store.list_files(limit=1)[0]
+            store._blob_path(file["sha256"]).write_bytes(
+                b"original v9 owner blob mutated while actual JWT/MCP HTTPS is live"
+            )
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(task,90)
+            self.assertTrue(service._supervisor.failed_closed)
+            self.assertFalse(app.state.v10_live_readiness_policy.active)
+            self.assertIsNone(service._supervisor.child_pid)
+            self.assert_no_send(runtime=service)
+        asyncio.run(run())
+
+    def test_stage_file_service_cannot_rebind_different_signed_gateway(self):
+        store,_,real,base=self.mounted_real_file_store()
+        fake_gateway=base.base.gateway
+        with self.assertRaises(Exception):
+            create_original_migrated_file_signed_core_app(
+                mounted_file_store=store,
+                access_bridge=base.fixture.bridge,
+                signed_gateway=fake_gateway,
+                public_host=fake_gateway._host,
+                signed_access_assertion_by_host=base.fixture.token,
+                verified_broker_by_host=real.knowledge.original.broker_policy,
+                verified_knowledge_by_host=real.knowledge.knowledge_policy,
+                verified_operational_by_host=real.op,
+                explicit_development_opt_in=True,
+            )
+        self.assert_no_send_before_start()
 
 
 if __name__=="__main__":
