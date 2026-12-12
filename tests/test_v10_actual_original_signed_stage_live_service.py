@@ -50,6 +50,12 @@ from v10_original_migrated_knowledge_core_binding import (
     bind_real_original_migrated_knowledge_to_core,
 )
 
+from v10_original_migrated_mailbox_analytics_core_binding import (
+    V10OriginalMigratedReadModelDenied,
+    OriginalV10MigratedReadOnlyMailboxCacheStore,
+    OriginalV10MigratedReadOnlyEmailAnalyticsStore,
+    bind_original_migrated_mailbox_and_analytics_to_core,
+)
 from postmaster.core_v10_service_lifetime import OriginalV10CoreRunnerServiceLifetime
 import base64
 import hashlib
@@ -403,7 +409,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         )
         return store,mount,real,base
 
-    def signed_migrated_file_store_app(self,store,real,base,knowledge=None):
+    def signed_migrated_file_store_app(self,store,real,base,knowledge=None,mail_read_model=None):
         gateway=base.fixture.new_gateway(
             settings=store._settings,
             file_store_status=store.status,
@@ -421,6 +427,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
                 else real.knowledge.knowledge_policy
             ),
             verified_operational_by_host=real.op,
+            verified_mail_read_model_by_host=mail_read_model,
             explicit_development_opt_in=True,
         )
 
@@ -793,6 +800,171 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             source=mount._stores["knowledge"].path
             with source.open("ab") as out:
                 out.write(b"knowledge-changed-after-signed-core-open")
+                out.flush()
+                os.fsync(out.fileno())
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(task,90)
+            self.assertTrue(service._supervisor.failed_closed)
+            self.assertIsNone(service._supervisor.child_pid)
+            self.assert_no_send(service)
+        asyncio.run(run())
+
+    def test_real_migrated_mailbox_analytics_objects_read_first_party_sqlite(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_mailbox_and_analytics_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        self.assertIsInstance(binding.mailbox_cache,OriginalV10MigratedReadOnlyMailboxCacheStore)
+        self.assertIsInstance(binding.analytics,OriginalV10MigratedReadOnlyEmailAnalyticsStore)
+        proof=binding.verify_by_host()
+        self.assertTrue(proof["actual_first_party_original_mailbox_cache"])
+        self.assertTrue(proof["actual_first_party_original_analytics"])
+        self.assertFalse(proof["application_mailbox_http_or_mcp_routes_enabled"])
+        self.assertFalse(proof["production_ready"])
+        self.assertNotIn(str(mount._stage),str(proof))
+        with binding.mailbox_cache._connect(read_only=True) as db:
+            self.assertEqual(proof["cached_mailbox_messages"],
+                             db.execute("SELECT COUNT(*) FROM mailbox_cache_messages").fetchone()[0])
+            rows=db.execute(
+                "SELECT account_id,mailbox,uid FROM mailbox_cache_messages LIMIT 1"
+            ).fetchall()
+        for row in rows:
+            self.assertIsNotNone(binding.mailbox_cache.get_message(*tuple(row)))
+            self.assertIsInstance(binding.mailbox_cache.cached_uids(row[0],row[1]),set)
+            self.assertIsInstance(binding.mailbox_cache.query_messages(
+                account_id=row[0],mailbox=row[1],since_days=-1,
+            )["messages"],list)
+        self.assertIsInstance(binding.mailbox_cache.list_mailboxes("nonexistent"),list)
+        self.assertIsInstance(binding.analytics.list_campaigns(),list)
+        self.assertIsInstance(binding.analytics.list_deliveries(),list)
+        self.assertIsInstance(binding.analytics.list_open_events(),list)
+        self.assertEqual(binding.analytics.status()["deliveries"],proof["original_tracking_deliveries"])
+        self.assertNotIn("db_path",binding.analytics.status())
+        self.assert_no_send_before_start()
+
+    def test_migrated_mailbox_analytics_refuse_every_writer_and_tracking_beacon(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_mailbox_and_analytics_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        before={key:hashlib.sha256(mount._stores[key].path.read_bytes()).digest()
+                for key in ("mailbox_cache","analytics")}
+        writers=(
+            lambda:binding.mailbox_cache._connect(read_only=False),
+            lambda:binding.mailbox_cache._init_db(),
+            lambda:binding.mailbox_cache.replace_mailboxes("a",[],synced_at="x"),
+            lambda:binding.mailbox_cache.reset_mailbox("a","INBOX",None),
+            lambda:binding.mailbox_cache.delete_missing_uids("a","INBOX",set()),
+            lambda:binding.mailbox_cache.evict_message("a","INBOX","1"),
+            lambda:binding.mailbox_cache.upsert_header(),
+            lambda:binding.mailbox_cache.update_flags("a","INBOX",{}),
+            lambda:binding.mailbox_cache.finish_sync(),
+            lambda:binding.mailbox_cache.mark_sync_error("a","INBOX",ValueError("test")),
+            lambda:binding.mailbox_cache.store_body("a","INBOX","1",b"X",truncated=False),
+            lambda:binding.mailbox_cache.put_resource(),
+            lambda:binding.analytics._connect(read_only=False),
+            lambda:binding.analytics._init_db(),
+            lambda:binding.analytics._load_key(),
+            lambda:binding.analytics.create_campaign(),
+            lambda:binding.analytics.create_delivery(),
+            lambda:binding.analytics.mark_sent("x","y"),
+            lambda:binding.analytics.render_for_recipient(),
+            lambda:binding.analytics._record_delivery_event(),
+            lambda:binding.analytics.record_open(),
+            lambda:binding.analytics.record_inline_image_open(),
+            lambda:binding.analytics.record_amp_view(),
+            lambda:binding.analytics.validate_public_base_url(),
+            lambda:binding.analytics.tracking_pixel_url({}),
+            lambda:binding.analytics.amp_status_url({}),
+            lambda:binding.analytics.get_delivery("id"),
+            lambda:binding.analytics.get_delivery_by_tracking_token("secret"),
+            lambda:binding.analytics.get_delivery_by_amp_token("secret"),
+        )
+        for operation in writers:
+            with self.assertRaises(V10OriginalMigratedReadModelDenied):
+                operation()
+        self.assertEqual(before,{
+            key:hashlib.sha256(mount._stores[key].path.read_bytes()).digest()
+            for key in before
+        })
+        self.assertFalse(binding.smtp_or_imap_network_enabled)
+        self.assertFalse(binding.tracking_beacons_enabled)
+        self.assert_no_send_before_start()
+
+    def test_migrated_mailbox_analytics_requires_same_owner_and_explicit_optin(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            bind_original_migrated_mailbox_and_analytics_to_core(
+                mount=mount,explicit_development_opt_in=False,
+            )
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            bind_original_migrated_mailbox_and_analytics_to_core(
+                mount=object(),explicit_development_opt_in=True,
+            )
+        self.assert_no_send_before_start()
+
+    def test_migrated_mailbox_cache_same_byte_inode_swap_refused_before_read(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_mailbox_and_analytics_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["mailbox_cache"].path
+        old=path.with_name("mailbox-cache-original-inode-preserved.db")
+        os.rename(path,old)
+        path.write_bytes(old.read_bytes())
+        path.chmod(0o600)
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.mailbox_cache.list_mailboxes("not-authorized")
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.verify_by_host()
+        self.assert_no_send_before_start()
+
+    def test_migrated_analytics_sqlite_wal_sidecar_refused_before_read(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_mailbox_and_analytics_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["analytics"].path
+        path.with_name(path.name+"-wal").write_bytes(b"synthetic WAL is forbidden")
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.analytics.list_campaigns()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.verify_by_host()
+        self.assert_no_send_before_start()
+
+    def test_real_migrated_mailbox_analytics_source_fences_signed_https_and_rust(self):
+        async def run():
+            store,mount,real,base=self.mounted_real_file_store()
+            knowledge=bind_real_original_migrated_knowledge_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            mail=bind_original_migrated_mailbox_and_analytics_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            app=self.signed_migrated_file_store_app(
+                store,real,base,knowledge=knowledge,mail_read_model=mail,
+            )
+            self.assertIs(app.state.v10_migrated_original_mail_read_model,mail)
+            self.assertIs(app.state.v10_live_readiness_policy._original_mail_read_model,mail)
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(service.wait_until_ready(),90)
+            self.assertEqual(app.state.v10_core_live_readiness_receipt.service_count,8)
+            await self.core.fixture.original.actual_https(port)
+            self.assertTrue(mail.verify_by_host()["actual_first_party_original_analytics"])
+            path=mount._stores["mailbox_cache"].path
+            with path.open("ab") as out:
+                out.write(b"mailbox-cache-changed-while-signed-core-live")
                 out.flush()
                 os.fsync(out.fileno())
             with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
