@@ -25,6 +25,7 @@ from v10_original_v9_nine_service_ro_mount_handoff import _entry_digest
 
 _CID=re.compile(r"^[0-9a-f]{64}$")
 _DENIED="v10 original synthetic docker restart-policy disarm admission denied"
+_PHASE="preflight"  # only fixed public test phases, never IDs/paths/secrets
 
 
 class V10SyntheticRestartDisarmDenied(RuntimeError):
@@ -124,6 +125,7 @@ def _refuse_original_source(roots:tuple[Path,Path])->None:
 
 
 def _host()->None:
+    global _PHASE
     # _source_host_root enforces GitHub ephemeral host, UID0 exclusively
     # here, run-id, preconstructed private nonroot DATA/CODE and zero
     # original credentials, user v9 mount points or provider interactions.
@@ -137,10 +139,12 @@ def _host()->None:
         or inspect_running_writer_mounts(protected)!=0
     ):
         _deny()
+    _PHASE="before_initial_source_pin"
     frozen=(_entry_digest(protected[0]),_entry_digest(protected[1]))
     cid=""
     restarted=False
     try:
+        _PHASE="create_original_rw_restart_always"
         cid=_intruder(root,workspace,image,restart="always")
         initial=_state(
             cid,run_id=run_id,data=protected[0],workspace=workspace,
@@ -152,6 +156,7 @@ def _host()->None:
         # Docker restart=always is only active once the container has
         # run long enough for the daemon to monitor it. No original file
         # is opened or written by this synthetic idle Python container.
+        _PHASE="wait_original_daemon_policy_armed"
         time.sleep(11)
         before=_state(
             cid,run_id=run_id,data=protected[0],workspace=workspace,
@@ -163,6 +168,7 @@ def _host()->None:
         # unexpected Linux process crash instead, via a PIDFD to bind
         # SIGKILL to the exact known test-owned kernel task and avoid
         # PID-reuse races. Do NOT signal by naked integer PID.
+        _PHASE="kernel_pidfd_crash"
         pidfd=os.pidfd_open(original_pid,0)
         try:
             if _pidfd_exited(pidfd):
@@ -184,6 +190,7 @@ def _host()->None:
                 _deny()
         finally:
             os.close(pidfd)
+        _PHASE="daemon_restart_observation"
         deadline=time.monotonic()+20
         while time.monotonic()<deadline:
             now=_state(
@@ -203,6 +210,7 @@ def _host()->None:
         # the source RW bind. No point-in-time "writer exited" check
         # may interpret SIGKILL as quiescence while restart=always.
         _refuse_original_source(protected)
+        _PHASE="disable_owned_container_restart"
         if _run("docker","update","--restart=no",cid)!=cid:
             _deny()
         disarmed=_state(
@@ -216,6 +224,7 @@ def _host()->None:
         # Disabling the policy alone DOES NOT make a still-running RW
         # original source writer safe.
         _refuse_original_source(protected)
+        _PHASE="intentional_final_stopped_container"
         if _run("docker","kill","--signal=KILL",cid)!=cid:
             _deny()
         if _run("docker","wait",cid)!="137":
@@ -233,6 +242,7 @@ def _host()->None:
         # future explicit-start surface; they MUST be removed before
         # calling the source frozen.
         _refuse_original_source(protected)
+        _PHASE="remove_stopped_owned_container_mount"
         if _run("docker","rm",cid)!=cid:
             _deny()
         cid=""
@@ -267,4 +277,6 @@ if __name__=="__main__":
             _deny()
         _host()
     except Exception:
-        raise SystemExit(_DENIED) from None
+        # Only a fixed nonsecret diagnostic stage, never a Docker CID,
+        # original source path, mount path or container environment.
+        raise SystemExit(_DENIED+" at "+_PHASE) from None
