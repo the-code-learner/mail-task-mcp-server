@@ -12,10 +12,11 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import sys
 import time
 
-from v10_original_v9_host_writer_pidfd_handoff import _source_host_root,_run
+from v10_original_v9_host_writer_pidfd_handoff import _source_host_root,_run,_pidfd_exited
 from v10_original_v9_docker_writer_inventory import (
     inspect_running_writer_mounts,OriginalWriterInventoryDenied,
 )
@@ -157,8 +158,32 @@ def _host()->None:
         )
         if not before["running"] or before["pid"]!=original_pid:
             _deny()
-        if _run("docker","kill","--signal=KILL",cid)!=cid:
-            _deny()
+        # docker kill is a MANUAL stop action in Docker; it can
+        # deliberately suppress restart=always. Simulate a true
+        # unexpected Linux process crash instead, via a PIDFD to bind
+        # SIGKILL to the exact known test-owned kernel task and avoid
+        # PID-reuse races. Do NOT signal by naked integer PID.
+        pidfd=os.pidfd_open(original_pid,0)
+        try:
+            if _pidfd_exited(pidfd):
+                _deny()
+            current=_state(
+                cid,run_id=run_id,data=protected[0],workspace=workspace,
+            )
+            if (
+                current["pid"]!=original_pid
+                or current["restart"]!="always"
+                or not current["running"] or current["restarting"]
+            ):
+                _deny()
+            signal.pidfd_send_signal(pidfd,signal.SIGKILL,None,0)
+            exit_deadline=time.monotonic()+10
+            while not _pidfd_exited(pidfd) and time.monotonic()<exit_deadline:
+                time.sleep(.05)
+            if not _pidfd_exited(pidfd):
+                _deny()
+        finally:
+            os.close(pidfd)
         deadline=time.monotonic()+20
         while time.monotonic()<deadline:
             now=_state(
