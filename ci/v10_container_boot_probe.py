@@ -552,6 +552,35 @@ def main():
         _require(recovery_run.wasSuccessful() and recovery_run.testsRun==3
                  and not recovery_run.skipped and not recovery_run.expectedFailures,
                  "three ORIGINAL signed single/chained clean v10 generations, ancestor HMAC tamper and unsealed crash quarantine cases unproven")
+        # FOURTH true migrated first-party original SQL-backed domain:
+        # Cached mailboxes are READ-ONLY, NO IMAP credential/connection, NO
+        # SMTP, only an independent host-HMAC principal/tenant→account map.
+        mailbox_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_signed_mailbox_read_core."
+            "RealOriginalSignedMailboxCoreTests"
+        )
+        mailbox_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(mailbox_suite)
+        if not mailbox_run.wasSuccessful() or mailbox_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in mailbox_run.failures+mailbox_run.errors})
+            print("original cached mailbox ACL Core denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in mailbox_run.failures+mailbox_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original mailbox source refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(mailbox_run.wasSuccessful() and mailbox_run.testsRun==2
+                 and not mailbox_run.skipped and not mailbox_run.expectedFailures,
+                 "two original source-migrated signed cached mailbox account ACL/whole-Core 503 cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -566,6 +595,11 @@ def main():
             "real_original_one_signed_three_domain_core_cases":multi_run.testsRun,
             "real_original_three_domain_core_live_tls_host_cases":tls_run.testsRun,
             "real_original_hmac_clean_generation_recovery_cases":recovery_run.testsRun,
+            "real_original_source_signed_mailbox_cache_core_cases":mailbox_run.testsRun,
+            "original_first_party_mailbox_cache_readonly_mcp_available_with_host_approval":True,
+            "original_signed_account_to_JWT_principal_mapping_required":True,
+            "original_mailbox_cache_hmac_tamper_revokes_every_core_domain":True,
+            "real_original_mailbox_read_without_IMAP_SMTP_provider_network":True,
             "original_multiple_clean_generation_hmac_ancestry_checked":True,
             "second_real_signed_core_restart_reuses_previous_original_private_writes":True,
             "stale_generation_external_SHA_witness_fails_closed":True,
