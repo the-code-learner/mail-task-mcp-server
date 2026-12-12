@@ -17,6 +17,7 @@ from postmaster.core_v10_signed_release_feed import (
 )
 from v10_operator_signed_staging_preview import (
     V10OperatorSignedStagingDenied,preview_signed_v10_operator_staging,
+    verify_original_v10_complete_install_bound_to_signed_preview,
 )
 
 REPO="registry.example.invalid/postmaster-v10"
@@ -309,6 +310,56 @@ class OriginalSignedPredeploymentEvidenceTests(unittest.TestCase):
             two["ephemeral_evidence_hmac_sha256"],
         )
         self.assertEqual(one["signed_image_archive_sha256"],two["signed_image_archive_sha256"])
+
+
+    def test_full_stage_binding_refuses_missing_actual_install_inputs(self):
+        with self.assertRaises(V10OperatorSignedStagingDenied):
+            verify_original_v10_complete_install_bound_to_signed_preview(
+                preview_parameters={},offline_install_parameters={},
+            )
+
+    def test_full_stage_binding_refuses_fresh_upgrade_mismatch(self):
+        required={
+            "mode":"fresh","expected_source_commit":SOURCE,
+            "owner_release_policy":self.policy,
+            "signed_release_manifest":self.body,
+            "detached_release_signature":self.signer.sign(self.body),
+            "archive_path":self.archive,"expected_archive_sha256":self.archive_sha,
+            "normalized_compose_json":json.dumps(self.compose).encode(),
+            "host_evidence_key":self.key,
+        }
+        original={
+            "workspace":self.root,"job_id":"untrusted",
+            "mode":"upgrade","candidate_environment":self.root/"private",
+            "runtime_uid":os.geteuid(),"admission_host_key":self.key,
+        }
+        with self.assertRaises(V10OperatorSignedStagingDenied):
+            verify_original_v10_complete_install_bound_to_signed_preview(
+                preview_parameters=required,offline_install_parameters=original,
+            )
+
+    def test_full_stage_binding_refuses_claimed_complete_bool_shortcut(self):
+        # The real verifier is never replaced by a caller-provided JSON.
+        # Extra "receipt" arguments must not be accepted as evidence.
+        required={
+            "mode":"fresh","expected_source_commit":SOURCE,
+            "owner_release_policy":self.policy,
+            "signed_release_manifest":self.body,
+            "detached_release_signature":self.signer.sign(self.body),
+            "archive_path":self.archive,"expected_archive_sha256":self.archive_sha,
+            "normalized_compose_json":json.dumps(self.compose).encode(),
+            "host_evidence_key":self.key,
+        }
+        original={
+            "workspace":self.root,"job_id":"untrusted","mode":"fresh",
+            "candidate_environment":self.root/"private",
+            "runtime_uid":os.geteuid(),"admission_host_key":self.key,
+            "receipt":{"production_ready":True},
+        }
+        with self.assertRaises(V10OperatorSignedStagingDenied):
+            verify_original_v10_complete_install_bound_to_signed_preview(
+                preview_parameters=required,offline_install_parameters=original,
+            )
 
 
 if __name__=="__main__":

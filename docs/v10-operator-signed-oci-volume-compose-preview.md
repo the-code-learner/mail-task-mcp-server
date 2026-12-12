@@ -62,3 +62,30 @@ ever contacts a provider or the operator's host.
 no-writer/restart fence, source+key+SMTP reviewed rollback, official
 publisher/registry signing provenance, live Core/Runner egress/ingress,
 explicit operator-approved deployment controller. None is granted here.
+
+## Full original staged-install readback (second phase)
+
+The independent preview alone does not establish that the v9 DATA+CODE
+migration or rollback exists. `verify_original_v10_complete_install_bound_to_signed_preview`
+runs the **actual first-party** `verify_original_v10_complete_offline_install`
+again, using the original durable filesystem transaction and three
+independently held original source/SMTP/adoption keys, and binds its full
+readback to the signed OCI/Compose/volume preview using a distinct host
+ephemeral HMAC domain. A JSON receipt or client-supplied `completed=true`
+is never accepted as a substitute.
+
+In upgrade mode, it refuses missing nine-service or encrypted-secret
+parity, missing DATA+CODE rollback, unknown original plugin databases,
+wrong volumes, missing SMTP Core-held WAL, or unauthorized mail replay.
+In fresh mode, it rejects any phantom v9 state, legacy volume evidence,
+or accepted SMTP claim. Neither mode grants live cutover or starts mail.
+
+Two additional real nonroot **full original nine-service/eight-DB source**
+OCI integration tests perform a complete one-use upgrade and a separate
+fresh install before re-reading the full signed binding. The upgrade
+test then tampers with the actual OCI archive bytes and verifies refusal
+without changing the original source. Both are run in the existing
+signed candidate OCI full migration workflow **in addition to** its
+original fixed 15 one-use install tests; 32 fast synthetic/fresh/upgrade
+signature/volume/mode/forgery tests remain mandatory in the separate
+Docker Compose preview CI.

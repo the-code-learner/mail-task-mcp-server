@@ -57,7 +57,7 @@ jobs:
           assert c['services']['core']['network_mode']=='none'
           assert c['services']['offline-migration']['profiles']==['v10-offline-migration-unreleased']
           PY
-      - name: Twenty-nine real Ed25519 archive, exact Compose and original metadata tests
+      - name: Thirty-two real Ed25519 archive, exact Compose and original metadata tests
         env:
           POSTMASTER_V10_REAL_COMPOSE_JSON: /tmp/postmaster-v10-inert-signed.json
         run: |
@@ -70,7 +70,7 @@ jobs:
               'test_v10_operator_signed_staging_preview'
           )
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==29
+          assert result.wasSuccessful() and result.testsRun==32
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Confirm no operator authority, secrets or current runtime coupling
@@ -83,7 +83,9 @@ jobs:
                         'audit_original_v9_compose_volume_mapping(',
                         'os.O_NOFOLLOW','hmac.new(',
                         'source_data_and_code_migrated":False',
-                        'live_cutover_authorized":False'):
+                        'live_cutover_authorized":False',
+                        'verify_original_v10_complete_offline_install(',
+                        'full_first_party_offline_transaction_reverified":True'):
               assert value in src,value
           for forbidden in ('subprocess.run','docker run','docker compose up',
                             'send_email(', 'smtplib.SMTP(', 'requests.post(',

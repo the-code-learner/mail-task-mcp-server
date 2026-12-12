@@ -329,3 +329,145 @@ def preview_signed_v10_operator_staging(
         }
     except Exception:
         _deny()
+
+
+_PREVIEW_REQUIRED=frozenset((
+    "mode","expected_source_commit","owner_release_policy",
+    "signed_release_manifest","detached_release_signature",
+    "archive_path","expected_archive_sha256",
+    "normalized_compose_json","host_evidence_key",
+))
+_PREVIEW_OPTIONAL=frozenset((
+    "legacy_compose_project","original_volume_names",
+    "proposed_new_volume_names","original_volume_inspection",
+))
+_STAGE_REQUIRED=frozenset((
+    "workspace","job_id","mode","candidate_environment",
+    "runtime_uid","admission_host_key",
+))
+_STAGE_OPTIONAL=frozenset((
+    "original_backup","pinned_manifest_sha256","old_environment",
+    "no_send_host_key","adoption_host_key","runtime_generation_sha256",
+    "scheduler_relative","reliability_relative",
+))
+
+
+def verify_original_v10_complete_install_bound_to_signed_preview(
+    *,preview_parameters:dict[str,Any],
+    offline_install_parameters:dict[str,Any],
+)->dict[str,Any]:
+    """Bind the REAL, original complete DATA+CODE install readback to image.
+
+    The verifier runs AGAIN over original durable staging and v9 rollback,
+    Core-held SMTP WAL and original private configuration; there is no
+    acceptance of a caller-supplied "completed=true" JSON certificate.
+
+    This is still NOT operator cutover, public release, or email authority.
+    """
+    if (
+        not isinstance(preview_parameters,dict)
+        or not isinstance(offline_install_parameters,dict)
+        or not _PREVIEW_REQUIRED.issubset(preview_parameters)
+        or set(preview_parameters)-_PREVIEW_REQUIRED-_PREVIEW_OPTIONAL
+        or not _STAGE_REQUIRED.issubset(offline_install_parameters)
+        or set(offline_install_parameters)-_STAGE_REQUIRED-_STAGE_OPTIONAL
+        or preview_parameters["mode"]!=offline_install_parameters["mode"]
+    ):
+        _deny()
+    try:
+        # Exact signed OCI bytes, source commit, actual Compose normalization
+        # and host-owned original Docker volume identity first.
+        preview=preview_signed_v10_operator_staging(**preview_parameters)
+        from v10_original_complete_offline_install_workflow import (
+            verify_original_v10_complete_offline_install,
+        )
+        # Re-read every signed first-party DATA+CODE, original 9 services,
+        # encrypted keys, v9 rollback and SMTP FULL-WAL. No status shortcut.
+        stage=verify_original_v10_complete_offline_install(
+            **offline_install_parameters
+        )
+        mode=preview["install_mode"]
+        held=stage.get("original_pending_mail_in_core_full_wal_held")
+        if (
+            not isinstance(stage,dict)
+            or stage.get("install_mode")!=mode
+            or stage.get("production_ready") is not False
+            or stage.get("live_cutover_authorized") is not False
+            or stage.get("full_v10_daemon_operational") is not False
+            or stage.get("automatic_delivery_allowed") is not False
+            or stage.get("owner_explicitly_authorized_active_mail") is not False
+            or stage.get("smtp_provider_or_scheduler_worker_launched") is not False
+            or stage.get("all_original_data_immutable_and_v9_operational") is not True
+            or stage.get("fresh_has_zero_phantom_v9_mail") is not (mode=="fresh")
+            or type(held) is not int or held<0
+        ):
+            _deny()
+        if mode=="upgrade":
+            if (
+                stage.get("original_full_v9_data_code_restore_verified") is not True
+                or stage.get("original_9_service_and_unknown_secrets_verified") is not True
+                or stage.get("original_external_config_and_crypto_verified") is not True
+                or stage.get("original_historical_mail_not_requeued") is not True
+                or preview["original_v9_volumes_verified"] is not True
+            ):
+                _deny()
+        elif (
+            stage.get("original_full_v9_data_code_restore_verified") is not False
+            or stage.get("original_9_service_and_unknown_secrets_verified") is not False
+            or held!=0
+            or preview["original_v9_volumes_verified"] is not False
+        ):
+            _deny()
+        private=preview_parameters["host_evidence_key"]
+        # The exact staged-job paths and independently pinned original v9
+        # manifest participate ONLY inside an ephemeral HMAC, never raw logs.
+        claims={
+            "preview_hmac":preview["ephemeral_evidence_hmac_sha256"],
+            "stage_workspace":str(offline_install_parameters["workspace"]),
+            "stage_job":offline_install_parameters["job_id"],
+            "stage_candidate_env":str(offline_install_parameters["candidate_environment"]),
+            "stage_original_backup":(
+                str(offline_install_parameters["original_backup"])
+                if offline_install_parameters.get("original_backup") is not None
+                else None
+            ),
+            "stage_original_manifest":offline_install_parameters.get(
+                "pinned_manifest_sha256"
+            ),
+            "mode":mode,
+            "original_mail_held":held,
+            "rollback_verified":stage["original_full_v9_data_code_restore_verified"],
+            "original_secrets_verified":stage["original_external_config_and_crypto_verified"],
+        }
+        body=json.dumps(
+            claims,sort_keys=True,separators=(",",":"),ensure_ascii=True,
+        ).encode("ascii")
+        witness=hmac.new(
+            private,
+            b"postmaster.v10.preproduction.signed-archive-full-original-install.v1\0"+body,
+            hashlib.sha256,
+        ).hexdigest()
+        return {
+            "kind":"postmaster.v10.preproduction.full-offline-install-signed-source.v1",
+            "install_mode":mode,
+            "pinned_source_commit":preview["pinned_source_commit"],
+            "signed_archive_sha256":preview["signed_image_archive_sha256"],
+            "full_first_party_offline_transaction_reverified":True,
+            "original_v9_data_code_rollback_verified":mode=="upgrade",
+            "original_nine_service_and_secret_admission_verified":mode=="upgrade",
+            "original_smtp_core_wal_jobs_held":held,
+            "fresh_has_zero_phantom_v9_mail":mode=="fresh",
+            "legacy_volume_source_identity_verified":mode=="upgrade",
+            "signed_oci_archive_and_compose_verified":True,
+            "full_stage_signed_preview_hmac_sha256":witness,
+            "source_writers_realtime_fenced":False,
+            "new_signed_image_deployed":False,
+            "post_restart_smtp_replay_authorized":False,
+            "portainer_stack_replaced":False,
+            "real_v10_publisher_provenance_verified":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+    except Exception:
+        _deny()

@@ -200,11 +200,32 @@ def main():
         _require(run.wasSuccessful() and run.testsRun==15
                  and not run.skipped and not run.expectedFailures,
                  "15 original complete offline install/fresh/data/config/mail Core WAL cases unproven")
+        # Separate real original 9-service+SMTP FULL-WAL / signed release
+        # and Docker volume-map binding checks. Keep the original exact 15
+        # tests unchanged; these are TWO new independent E2E cases.
+        signed_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_signed_install_bridge."
+            "ActualOriginalOfflineInstallSignedSourceBridgeTests"
+        )
+        signed_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(signed_suite)
+        if not signed_run.wasSuccessful() or signed_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in signed_run.failures+signed_run.errors})
+            print("original signed full-stage binding denial: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+        _require(signed_run.wasSuccessful() and signed_run.testsRun==2
+                 and not signed_run.skipped and not signed_run.expectedFailures,
+                 "two exact signed OCI/source/Compose/volume/complete DATA+CODE stage cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
             "real_original_complete_offline_install_cases":run.testsRun,
-            "skips":len(run.skipped),
+            "real_original_signed_full_stage_binding_cases":signed_run.testsRun,
+            "real_original_release_archive_staging_bound_to_full_data_code":True,
+            "signed_original_smtp_replay_still_held":True,
+            "skips":len(run.skipped)+len(signed_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,
