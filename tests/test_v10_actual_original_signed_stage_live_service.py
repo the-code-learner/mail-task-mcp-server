@@ -50,6 +50,11 @@ from v10_original_migrated_knowledge_core_binding import (
     bind_real_original_migrated_knowledge_to_core,
 )
 
+from v10_original_migrated_contacts_approvals_core_binding import (
+    OriginalV10MigratedReadOnlyContactBook,
+    OriginalV10MigratedReadOnlyTrackingApprovalStore,
+    bind_original_migrated_contacts_and_approvals_to_core,
+)
 from v10_original_migrated_mail_account_core_binding import (
     OriginalV10MigratedReadOnlyMailAccountStore,
     bind_original_migrated_mail_account_metadata_to_core,
@@ -70,6 +75,7 @@ import hashlib
 import json
 import ssl
 import httpx
+import sqlite3
 
 
 
@@ -417,7 +423,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         )
         return store,mount,real,base
 
-    def signed_migrated_file_store_app(self,store,real,base,knowledge=None,mail_read_model=None,scheduler=None,accounts=None):
+    def signed_migrated_file_store_app(self,store,real,base,knowledge=None,mail_read_model=None,scheduler=None,accounts=None,contacts_approvals=None):
         gateway=base.fixture.new_gateway(
             settings=store._settings,
             file_store_status=store.status,
@@ -438,6 +444,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             verified_mail_read_model_by_host=mail_read_model,
             verified_scheduler_by_host=scheduler,
             verified_mail_accounts_by_host=accounts,
+            verified_contacts_approvals_by_host=contacts_approvals,
             explicit_development_opt_in=True,
         )
 
@@ -1257,6 +1264,168 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             path=mount._stores["mail_accounts"].path
             with path.open("ab") as out:
                 out.write(b"mail-account-metadata-changed-no-decrypt-no-smtp")
+                out.flush()
+                os.fsync(out.fileno())
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(task,90)
+            self.assertTrue(service._supervisor.failed_closed)
+            self.assertIsNone(service._supervisor.child_pid)
+            self.assert_no_send(service)
+        asyncio.run(run())
+
+    def test_original_migrated_contacts_and_approvals_real_read_only_services(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_contacts_and_approvals_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        self.assertIsInstance(binding.contacts,OriginalV10MigratedReadOnlyContactBook)
+        self.assertIsInstance(binding.approvals,OriginalV10MigratedReadOnlyTrackingApprovalStore)
+        proof=binding.verify_by_host()
+        self.assertTrue(proof["actual_first_party_original_contact_book"])
+        self.assertTrue(proof["actual_first_party_original_tracking_approval_store"])
+        self.assertFalse(proof["old_contacts_authorize_mail_recipients"])
+        self.assertFalse(proof["old_approvals_reusable_to_send_mail"])
+        self.assertFalse(proof["external_contacts_or_approvals_routes_enabled"])
+        self.assertEqual(asyncio.run(asyncio.to_thread(binding.verify_by_host)),proof)
+        self.assertNotIn(str(mount._stage),str(proof))
+        original=binding.contacts.list(limit=50)
+        self.assertTrue(original["ok"])
+        self.assertIsInstance(original["contacts"],list)
+        self.assertIsInstance(binding.contacts.status_map(),dict)
+        with binding.approvals._connect() as db:
+            self.assertEqual(db.execute("PRAGMA query_only").fetchone()[0],1)
+            rows=db.execute("SELECT COUNT(*) FROM tracking_disable_approvals").fetchone()[0]
+        self.assertEqual(rows,proof["original_tracking_disable_approval_rows"])
+        self.assert_no_send_before_start()
+
+    def test_original_migrated_contacts_all_mutations_denied_and_bytes_preserved(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_contacts_and_approvals_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        source=mount._stores["contacts"].path
+        before=hashlib.sha256(source.read_bytes()).digest()
+        for op in (
+            lambda:binding.contacts._conn(read_only=False),
+            lambda:binding.contacts.save(email="should-not-save@example.test"),
+            lambda:binding.contacts.set_ignored(email="should-not-ignore@example.test"),
+        ):
+            with self.assertRaises(V10OriginalMigratedReadModelDenied):
+                op()
+        self.assertEqual(before,hashlib.sha256(source.read_bytes()).digest())
+        self.assertFalse(binding.verify_by_host()["old_contacts_authorize_mail_recipients"])
+        self.assert_no_send_before_start()
+
+    def test_original_tracking_approval_issue_consume_and_sqlite_writes_refused(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_contacts_and_approvals_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["tracking_approvals"].path
+        before=hashlib.sha256(path.read_bytes()).digest()
+        for op in (
+            lambda:binding.approvals._init_db(),
+            lambda:binding.approvals.create(operation="send_email",intent={}),
+            lambda:binding.approvals.consume(
+                "historical-preview",operation="send_email",intent={},
+            ),
+        ):
+            with self.assertRaises(V10OriginalMigratedReadModelDenied):
+                op()
+        with binding.approvals._connect() as db:
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute("DELETE FROM tracking_disable_approvals")
+        self.assertEqual(before,hashlib.sha256(path.read_bytes()).digest())
+        self.assertFalse(binding.verify_by_host()["old_approvals_reusable_to_send_mail"])
+        self.assert_no_send_before_start()
+
+    def test_original_contacts_approvals_require_same_owner_optin(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            bind_original_migrated_contacts_and_approvals_to_core(
+                mount=mount,explicit_development_opt_in=False,
+            )
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            bind_original_migrated_contacts_and_approvals_to_core(
+                mount=object(),explicit_development_opt_in=True,
+            )
+        self.assert_no_send_before_start()
+
+    def test_original_contacts_identical_bytes_new_inode_refused(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_contacts_and_approvals_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["contacts"].path
+        moved=path.with_name("contacts-original-inode-kept.sqlite3")
+        os.rename(path,moved)
+        path.write_bytes(moved.read_bytes())
+        path.chmod(0o600)
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.contacts.list()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.verify_by_host()
+        self.assert_no_send_before_start()
+
+    def test_original_approvals_wal_sidecar_cannot_resume_old_tokens(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_contacts_and_approvals_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["tracking_approvals"].path
+        path.with_name(path.name+"-wal").write_bytes(b"synthetic stale approval WAL")
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.verify_by_host()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.approvals._connect()
+        self.assert_no_send_before_start()
+
+    def test_live_original_contacts_and_approvals_source_fences_https_rust(self):
+        async def run():
+            store,mount,real,base=self.mounted_real_file_store()
+            knowledge=bind_real_original_migrated_knowledge_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            mail=bind_original_migrated_mailbox_and_analytics_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            scheduler=bind_original_migrated_scheduler_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            accounts=bind_original_migrated_mail_account_metadata_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            extra=bind_original_migrated_contacts_and_approvals_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            app=self.signed_migrated_file_store_app(
+                store,real,base,knowledge=knowledge,mail_read_model=mail,
+                scheduler=scheduler,accounts=accounts,contacts_approvals=extra,
+            )
+            self.assertIs(app.state.v10_migrated_original_contacts_approvals,extra)
+            self.assertIs(
+                app.state.v10_live_readiness_policy._original_contacts_approvals,extra,
+            )
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(service.wait_until_ready(),90)
+            await self.core.fixture.original.actual_https(port)
+            self.assertTrue(extra.verify_by_host()[
+                "actual_first_party_original_tracking_approval_store"
+            ])
+            path=mount._stores["contacts"].path
+            with path.open("ab") as out:
+                out.write(b"contacts-tampered-approvals-remain-unconsumed")
                 out.flush()
                 os.fsync(out.fileno())
             with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
