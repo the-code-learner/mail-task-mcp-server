@@ -40,6 +40,60 @@ _MANDATORY_SOURCE = (
     "src/postmaster/plugin_permissions_v10.py",
     "src/postmaster/plugin_tool_catalog_v10.py",
 )
+# The full OCI acceptance is expensive; this source admission gate must
+# also fail closed immediately on absent/placeholder first-party originals.
+# These are source-interface witnesses, not authorization to skip OCI tests.
+_STRICT_EIGHT_SOURCE = {
+    "scripts/v10_original_stage_sqlite_core_mount.py":(
+        "class OriginalV10MountedEightSQLiteSource:",
+        "def open_original_migrated_eight_sqlite_in_core(",
+    ),
+    "scripts/v10_original_migrated_file_store_core_binding.py":(
+        "class OriginalV10MigratedCoreReadOnlyFileStore(",
+        "def create_original_migrated_file_signed_core_app(",
+        "verified_contacts_approvals_by_host=",
+        "verified_mail_accounts_by_host=",
+    ),
+    "scripts/v10_original_migrated_knowledge_core_binding.py":(
+        "class OriginalV10MigratedReadOnlyKnowledgeStore(",
+        "class OriginalV10MigratedReadOnlyKnowledgeScopes(",
+        "def bind_real_original_migrated_knowledge_to_core(",
+    ),
+    "scripts/v10_original_migrated_mailbox_analytics_core_binding.py":(
+        "class OriginalV10MigratedReadOnlyMailboxCacheStore(",
+        "class OriginalV10MigratedReadOnlyEmailAnalyticsStore(",
+        "def bind_original_migrated_mailbox_and_analytics_to_core(",
+        '"mail_accounts", "contacts", "tracking_approvals"',
+    ),
+    "scripts/v10_original_migrated_scheduler_core_binding.py":(
+        "class OriginalV10MigratedReadOnlySchedulerEngine(",
+        "def bind_original_migrated_scheduler_to_core(",
+    ),
+    "scripts/v10_original_migrated_mail_account_core_binding.py":(
+        "class OriginalV10MigratedReadOnlyMailAccountStore(",
+        "def bind_original_migrated_mail_account_metadata_to_core(",
+        "future_vendor_secret",
+    ),
+    "scripts/v10_original_migrated_contacts_approvals_core_binding.py":(
+        "class OriginalV10MigratedReadOnlyContactBook(",
+        "class OriginalV10MigratedReadOnlyTrackingApprovalStore(",
+        "def bind_original_migrated_contacts_and_approvals_to_core(",
+        "old_approvals_reusable_to_send_mail",
+    ),
+    "scripts/v10_original_eight_service_strict_core_assembly.py":(
+        "class OriginalV10EightStoreStagedCoreAssembly:",
+        "def assemble_original_eight_service_readonly_core(",
+        "frozenset(mount._stores)!=_NAMES",
+        "verified_contacts_approvals_by_host=other",
+        "verified_mail_accounts_by_host=accounts",
+        "smtp_or_imap_network_started",
+    ),
+}
+_ORIGINAL_EIGHT_NAMES=frozenset((
+    "files","knowledge","mailbox_cache","analytics","scheduler",
+    "mail_accounts","contacts","tracking_approvals",
+))
+
 _REQUIRED_RELEASE_SENTINELS = {
     ".github/workflows/stable-release.yml":
         "Legacy v9 feed may publish major 9 only",
@@ -113,6 +167,32 @@ def audit_checkout(root: Path, *, expected_blobs: dict[str, str] | None = None) 
                 _deny()
         for path in _MANDATORY_SOURCE:
             _read_file(root,path,max_bytes=1024*1024)
+        for source_path,markers in _STRICT_EIGHT_SOURCE.items():
+            raw=_read_file(root,source_path,max_bytes=1024*1024)
+            decoded=raw.decode("utf-8")
+            if any(marker not in decoded for marker in markers):
+                _deny()
+        assembly=_read_file(
+            root,"scripts/v10_original_eight_service_strict_core_assembly.py"
+        ).decode("utf-8")
+        try:
+            import ast
+            parsed=ast.parse(assembly)
+            name_assignments=(
+                node.value for node in parsed.body
+                if isinstance(node,ast.Assign)
+                and any(isinstance(target,ast.Name) and target.id=="_NAMES"
+                        for target in node.targets)
+            )
+            names=list(name_assignments)
+            if len(names)!=1 or not isinstance(names[0],ast.Call) or not (
+                isinstance(names[0].func,ast.Name) and names[0].func.id=="frozenset"
+            ) or len(names[0].args)!=1 or (
+                frozenset(ast.literal_eval(names[0].args[0]))!=_ORIGINAL_EIGHT_NAMES
+            ):
+                _deny()
+        except (SyntaxError,ValueError,TypeError,AttributeError,RecursionError):
+            _deny()
         src=root/"src"/"postmaster"
         if not src.is_dir():
             _deny()
@@ -129,6 +209,9 @@ def audit_checkout(root: Path, *, expected_blobs: dict[str, str] | None = None) 
             "kind":"postmaster.v10.preproduction.consolidated-source-contract.v1",
             "legacy_main_baseline_blobs_verified":len(expected),
             "mandatory_original_runtime_sources_verified":len(_MANDATORY_SOURCE),
+            "original_all_eight_staged_readonly_source_interfaces_present":True,
+            "original_staged_readonly_source_modules_verified":len(_STRICT_EIGHT_SOURCE),
+            "all_eight_source_classes_host_only_no_send":True,
             "legacy_v9_feed_separated_from_v10":True,
             "legacy_stack_yaml_unchanged":True,
             "legacy_requirements_unchanged":True,
