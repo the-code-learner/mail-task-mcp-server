@@ -192,6 +192,12 @@ class RealOriginalFirstWorkingFileRuntimeTests(unittest.TestCase):
             data=b"real authenticated first-party v10 private copy",
         )
         other_token=sdk.fixture.sign(subject="unrelated-v10-owner")
+        # The production Access bridge creates a host-revocable session
+        # before the other JWT may obtain an authenticated SDK response.
+        # A detached synthetic token alone is correctly refused (403).
+        sdk.fixture.bridge.authenticate_headers({
+            "Cf-Access-Jwt-Assertion":other_token,
+        })
         async def run():
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(
