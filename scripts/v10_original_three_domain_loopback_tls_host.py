@@ -55,6 +55,12 @@ class _HostRevocableASGI:
             self.owner.core.recheck_by_host()
         except BaseException:
             self.owner._revoked=True
+            # A request can detect source tamper BEFORE the periodic source
+            # watchdog ticks. Shut down the real listener immediately as
+            # well: a revoked request must not leave the TLS port alive if
+            # the watchdog loop exits on the shared revoked flag.
+            if self.owner._server is not None:
+                self.owner._server.should_exit=True
             if scope.get("type")=="http":
                 await _reject(send,503)
             elif scope.get("type")=="websocket":
