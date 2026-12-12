@@ -1150,6 +1150,16 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         self.assertEqual(proof["original_enabled_mail_accounts"],len(enabled))
         self.assertIsNone(binding.store._fernet)
         self.assertIsNone(binding.store.key_path)
+        future=binding.store._public_row({
+            "id":"safe-test-row",
+            "imap_password_enc":"CANARY_IMAP_SECRET",
+            "smtp_password_enc":"CANARY_SMTP_SECRET",
+            "future_vendor_secret":"CANARY_NEW_SECRET",
+            "oauth_access_token":"CANARY_NEW_TOKEN",
+        })
+        self.assertEqual(future["id"],"safe-test-row")
+        self.assertNotIn("CANARY",str(future))
+        self.assertFalse(any("secret" in key or "token" in key for key in future))
         for row in rows:
             self.assertFalse(any("password" in key and not key.endswith("_saved") for key in row))
             self.assertFalse(any("token" in key or "secret" in key for key in row))
