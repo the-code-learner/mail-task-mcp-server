@@ -1,5 +1,16 @@
 name: v10 full original nine-service v9 scheduled mail crash owner review UNDER OS lease (draft)
 on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '.github/workflows/v10-original-smtp-owner-signed-recovery-ci.yml'
+      - 'ci/v10_consolidated_source_provenance.json'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'scripts/v10_*'
+      - 'tests/test_v10_*'
+      - 'ci/v10_*'
   pull_request:
     paths:
       - 'scripts/v10_original_migrated_mail_recovery_review_only_supervisor.py'

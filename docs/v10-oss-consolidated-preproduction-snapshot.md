@@ -41,3 +41,25 @@ workflow and signed Core/Wasmtime test runs on draft PR #432 are separate,
 fully green source evidence, not release authority.
 
 No release/tag/Portainer/main change is made by this branch.
+
+## Focused integration execution on every candidate update
+
+The consolidated branch runs exactly four independent existing real-source
+workflows on push (plus its new fast contract CI), without opening a draft
+PR to `main` that would trigger ~95 unrelated path-filtered suites:
+
+- Source physical safety: original nine-service/eight-original-SQLite-store
+  DATA+CODE on independent RO OCI containers with Docker/native writers,
+  inotify, byte/inode witnesses, and rollback.
+- Original signed SMTP: owner review and recovery under Linux OS lease,
+  including no-automatic-retry after crash.
+- Rust Wasmtime: five signed owner browser consents, isolated Runner and
+  scoped revoke through a real guest.
+- Generic Core events: original WAL commit → durable one-use handoff →
+  real Rust WIT and explicit acknowledgement with no automatic replay.
+
+These are **mandatory development CI** on the exact consolidated Git commit.
+Their completion must be reported individually; a green fast static audit
+is not equivalent to four independent green integrated workflows. The
+full Core/Runner OCI supply-chain build remains independently tracked and
+is not declared green by this source-only gate.

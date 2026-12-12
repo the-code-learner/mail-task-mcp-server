@@ -1,6 +1,17 @@
 name: v10 real signed Rust Wasmtime with five owner browser consents and revocation (draft)
 
 on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '.github/workflows/v10-signed-owner-wasmtime-e2e-ci.yml'
+      - 'ci/v10_consolidated_source_provenance.json'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'scripts/v10_*'
+      - 'tests/test_v10_*'
+      - 'ci/v10_*'
   pull_request:
     paths:
       - 'tests/test_v10_signed_owner_wasmtime_e2e.py'

@@ -1,5 +1,16 @@
 name: v10 full ORIGINAL nine-service V3 DATA+CODE on cross-OCI RO kernel bind mounts (draft)
 on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '.github/workflows/v10-original-nine-service-cross-oci-ro-source-ci.yml'
+      - 'ci/v10_consolidated_source_provenance.json'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'scripts/v10_*'
+      - 'tests/test_v10_*'
+      - 'ci/v10_*'
   pull_request:
     paths:
       - 'ci/v10_original_v9_nine_service_ro_mount_handoff.py'

@@ -1,5 +1,16 @@
 name: v10 original Core domain event -> WAL handoff -> real Rust/Wasmtime WIT (draft)
 on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '.github/workflows/v10-original-event-wal-real-wit-e2e-ci.yml'
+      - 'ci/v10_consolidated_source_provenance.json'
+      - 'src/postmaster/**'
+      - 'plugin-runner/**'
+      - 'scripts/v10_*'
+      - 'tests/test_v10_*'
+      - 'ci/v10_*'
   pull_request:
     paths:
       - 'src/postmaster/plugin_core_original_wit_event_bridge_v10.py'
