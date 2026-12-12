@@ -37,6 +37,9 @@ from postmaster.core_v10_live_readiness import CoreV10LiveFileMcpReadiness
 from postmaster.core_v10_file_app_factory import create_v10_core_files_app
 from v10_external_config_audit import read_private_env_values
 from v10_strict_four_store_preflight import _resolve
+from v10_original_migrated_scheduler_core_binding import (
+    OriginalV10MigratedSchedulerReadOnlyBinding,
+)
 from v10_original_migrated_mailbox_analytics_core_binding import (
     OriginalV10MigratedMailAndTrackingBinding,
 )
@@ -303,6 +306,7 @@ class OriginalV10MigratedCoreFileReadiness(CoreV10LiveFileMcpReadiness):
 
     def __init__(self,*,mounted_file_store:OriginalV10MigratedCoreReadOnlyFileStore,
                  verified_mail_read_model_by_host:OriginalV10MigratedMailAndTrackingBinding|None=None,
+                 verified_scheduler_by_host:OriginalV10MigratedSchedulerReadOnlyBinding|None=None,
                  **core_kwargs):
         if not isinstance(mounted_file_store,OriginalV10MigratedCoreReadOnlyFileStore):
             _deny()
@@ -317,6 +321,20 @@ class OriginalV10MigratedCoreFileReadiness(CoreV10LiveFileMcpReadiness):
             )
         ):
             _deny()
+        if (
+            verified_scheduler_by_host is not None
+            and (
+                not isinstance(
+                    verified_scheduler_by_host,
+                    OriginalV10MigratedSchedulerReadOnlyBinding,
+                )
+                or verified_scheduler_by_host._mount is not mounted_file_store._mount
+            )
+        ):
+            _deny()
+        self._original_scheduler=verified_scheduler_by_host
+        if verified_scheduler_by_host is not None:
+            verified_scheduler_by_host.verify_by_host()
         self._original_mail_read_model=verified_mail_read_model_by_host
         if verified_mail_read_model_by_host is not None:
             verified_mail_read_model_by_host.verify_by_host()
@@ -347,6 +365,8 @@ class OriginalV10MigratedCoreFileReadiness(CoreV10LiveFileMcpReadiness):
                 _deny()
             if self._original_mail_read_model is not None:
                 self._original_mail_read_model.verify_by_host()
+            if self._original_scheduler is not None:
+                self._original_scheduler.verify_by_host()
             return current["original_file_metadata_integrity_sha256"]
         except Exception:
             _deny()
@@ -360,6 +380,7 @@ def create_original_migrated_file_signed_core_app(
     verified_knowledge_by_host=None,
     verified_operational_by_host=None,
     verified_mail_read_model_by_host:OriginalV10MigratedMailAndTrackingBinding|None=None,
+    verified_scheduler_by_host:OriginalV10MigratedSchedulerReadOnlyBinding|None=None,
     explicit_development_opt_in:bool=False,
 ):
     """Real first-party MCP SDK/ASGI route over original migrated v9 files.
@@ -378,6 +399,7 @@ def create_original_migrated_file_signed_core_app(
         verified_knowledge_by_host=verified_knowledge_by_host,
         verified_operational_by_host=verified_operational_by_host,
         verified_mail_read_model_by_host=verified_mail_read_model_by_host,
+        verified_scheduler_by_host=verified_scheduler_by_host,
     )
     app=create_v10_core_files_app(
         signed_gateway=signed_gateway,access_bridge=access_bridge,
@@ -387,4 +409,5 @@ def create_original_migrated_file_signed_core_app(
     )
     app.state.v10_migrated_original_file_store_source=mounted_file_store
     app.state.v10_migrated_original_mail_read_model=verified_mail_read_model_by_host
+    app.state.v10_migrated_original_scheduler=verified_scheduler_by_host
     return app

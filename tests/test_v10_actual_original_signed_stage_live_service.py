@@ -50,6 +50,10 @@ from v10_original_migrated_knowledge_core_binding import (
     bind_real_original_migrated_knowledge_to_core,
 )
 
+from v10_original_migrated_scheduler_core_binding import (
+    OriginalV10MigratedReadOnlySchedulerEngine,
+    bind_original_migrated_scheduler_to_core,
+)
 from v10_original_migrated_mailbox_analytics_core_binding import (
     V10OriginalMigratedReadModelDenied,
     OriginalV10MigratedReadOnlyMailboxCacheStore,
@@ -409,7 +413,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         )
         return store,mount,real,base
 
-    def signed_migrated_file_store_app(self,store,real,base,knowledge=None,mail_read_model=None):
+    def signed_migrated_file_store_app(self,store,real,base,knowledge=None,mail_read_model=None,scheduler=None):
         gateway=base.fixture.new_gateway(
             settings=store._settings,
             file_store_status=store.status,
@@ -428,6 +432,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             ),
             verified_operational_by_host=real.op,
             verified_mail_read_model_by_host=mail_read_model,
+            verified_scheduler_by_host=scheduler,
             explicit_development_opt_in=True,
         )
 
@@ -969,6 +974,148 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             path=mount._stores["mailbox_cache"].path
             with path.open("ab") as out:
                 out.write(b"mailbox-cache-changed-while-signed-core-live")
+                out.flush()
+                os.fsync(out.fileno())
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(task,90)
+            self.assertTrue(service._supervisor.failed_closed)
+            self.assertIsNone(service._supervisor.child_pid)
+            self.assert_no_send(service)
+        asyncio.run(run())
+
+    def test_real_original_migrated_scheduler_first_party_registry_reads_only(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_scheduler_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        self.assertIsInstance(binding.scheduler,OriginalV10MigratedReadOnlySchedulerEngine)
+        proof=binding.verify_by_host()
+        self.assertTrue(proof["actual_first_party_original_scheduler_engine"])
+        threaded=asyncio.run(asyncio.to_thread(binding.verify_by_host))
+        self.assertEqual(threaded,proof)
+        self.assertGreaterEqual(proof["original_scheduled_email_rows_observed"],1)
+        self.assertFalse(proof["scheduler_worker_started"])
+        self.assertFalse(proof["smtp_delivery_or_schedule_claim_allowed"])
+        self.assertFalse(proof["scheduler_mcp_http_routes_enabled"])
+        self.assertNotIn(str(mount._stage),str(proof))
+        original=binding.scheduler.status()
+        self.assertNotIn("db_path",original)
+        self.assertFalse(original["autonomous_execution"])
+        self.assertFalse(original["worker_alive"])
+        self.assertIsInstance(binding.scheduler.list_owners(),list)
+        self.assertIsInstance(binding.scheduler.list_projects(),list)
+        self.assertIsInstance(binding.scheduler.list_execution_profiles(),list)
+        self.assertIsInstance(binding.scheduler.list_due_jobs(),list)
+        actual_jobs=binding.scheduler.list_jobs(limit=1000)
+        self.assertGreaterEqual(len(actual_jobs),proof["original_scheduled_email_rows_observed"])
+        for job in actual_jobs:
+            self.assertEqual(binding.scheduler.get_job(job["id"])["id"],job["id"])
+            self.assertIsInstance(binding.scheduler.get_job_history(job["id"]),list)
+        self.assert_no_send_before_start()
+
+    def test_real_original_scheduler_all_writes_and_worker_methods_denied(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_scheduler_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        original=mount._stores["scheduler"].path
+        before=hashlib.sha256(original.read_bytes()).digest()
+        methods=(
+            lambda:binding.scheduler._connect(read_only=False),
+            lambda:binding.scheduler._init_db(),
+            lambda:binding.scheduler._migrate_job_dates(None),
+            lambda:binding.scheduler._seed_defaults(),
+            lambda:binding.scheduler.start(),
+            lambda:binding.scheduler._worker(),
+            lambda:binding.scheduler._record(None,"a","b",{}),
+            lambda:binding.scheduler.create_owner("x","x"),
+            lambda:binding.scheduler.create_project(),
+            lambda:binding.scheduler.create_execution_profile(),
+            lambda:binding.scheduler.create_job(),
+            lambda:binding.scheduler.update_job(),
+            lambda:binding.scheduler.pause_job("x"),
+            lambda:binding.scheduler.resume_job("x"),
+            lambda:binding.scheduler.approve_job("x"),
+            lambda:binding.scheduler.complete_job("x"),
+            lambda:binding.scheduler.delete_job("x"),
+            lambda:binding.scheduler._process_due_jobs(),
+            lambda:binding.scheduler._execute_action(),
+            lambda:binding.scheduler._advance_after_success(),
+        )
+        for operation in methods:
+            with self.assertRaises(V10OriginalMigratedReadModelDenied):
+                operation()
+        self.assertEqual(hashlib.sha256(original.read_bytes()).digest(),before)
+        self.assertTrue(binding.verify_by_host()["actual_first_party_original_scheduler_engine"])
+        self.assert_no_send_before_start()
+
+    def test_real_original_scheduler_requires_explicit_same_pid_mount(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            bind_original_migrated_scheduler_to_core(
+                mount=mount,explicit_development_opt_in=False,
+            )
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            bind_original_migrated_scheduler_to_core(
+                mount=object(),explicit_development_opt_in=True,
+            )
+        self.assert_no_send_before_start()
+
+    def test_original_scheduler_same_byte_inode_replace_refused_without_claim(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_original_migrated_scheduler_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["scheduler"].path
+        moved=path.with_name("scheduler-physical-original-pinned.sqlite3")
+        os.rename(path,moved)
+        path.write_bytes(moved.read_bytes())
+        path.chmod(0o600)
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.scheduler.list_jobs()
+        with self.assertRaises(V10OriginalMigratedReadModelDenied):
+            binding.verify_by_host()
+        self.assert_no_send_before_start()
+
+    def test_live_original_scheduler_readonly_guard_fences_https_rust_on_tamper(self):
+        async def run():
+            store,mount,real,base=self.mounted_real_file_store()
+            knowledge=bind_real_original_migrated_knowledge_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            mail=bind_original_migrated_mailbox_and_analytics_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            scheduler=bind_original_migrated_scheduler_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            app=self.signed_migrated_file_store_app(
+                store,real,base,knowledge=knowledge,
+                mail_read_model=mail,scheduler=scheduler,
+            )
+            self.assertIs(app.state.v10_migrated_original_scheduler,scheduler)
+            self.assertIs(app.state.v10_live_readiness_policy._original_scheduler,scheduler)
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(service.wait_until_ready(),90)
+            self.assertEqual(app.state.v10_core_live_readiness_receipt.service_count,8)
+            await self.core.fixture.original.actual_https(port)
+            self.assertTrue(scheduler.verify_by_host()[
+                "actual_first_party_original_scheduler_engine"
+            ])
+            path=mount._stores["scheduler"].path
+            with path.open("ab") as out:
+                out.write(b"scheduler-tampered-no-send-while-core-live")
                 out.flush()
                 os.fsync(out.fileno())
             with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
