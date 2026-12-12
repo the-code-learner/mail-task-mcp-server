@@ -87,6 +87,15 @@ def _identity(path:Path)->tuple[int,...]:
 
 
 def _regular_source(path:Path,root:Path,record:dict)->tuple[int,...]:
+    # The pinned V3 backup record calls length "bytes"; the independently
+    # authenticated inert private inventory calls the same value "size".
+    # Never allow both inconsistent aliases to mask changed source bytes.
+    length=record.get("bytes",record.get("size"))
+    if (
+        "bytes" in record and "size" in record
+        and record["bytes"]!=record["size"]
+    ):
+        _deny()
     if (
         path.is_symlink() or not path.is_relative_to(root)
         or path.resolve(strict=True)!=path
@@ -94,9 +103,9 @@ def _regular_source(path:Path,root:Path,record:dict)->tuple[int,...]:
         or path.lstat().st_uid!=os.geteuid()
         or path.lstat().st_nlink!=1
         or stat.S_IMODE(path.lstat().st_mode)&0o022
-        or type(record.get("bytes")) is not int
-        or not 0<=record["bytes"]<=_MAX_FILE
-        or path.lstat().st_size!=record["bytes"]
+        or type(length) is not int
+        or not 0<=length<=_MAX_FILE
+        or path.lstat().st_size!=length
         or type(record.get("sha256")) is not str
         or _SHA.fullmatch(record["sha256"]) is None
         or stat.S_IMODE(path.lstat().st_mode)!=record.get("mode")
@@ -107,14 +116,15 @@ def _regular_source(path:Path,root:Path,record:dict)->tuple[int,...]:
 
 def _source_hash(path:Path,root:Path,record:dict)->tuple[int,...]:
     before=_regular_source(path,root,record)
+    length=record.get("bytes",record.get("size"))
     fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
         if _identity(path)!=before or os.fstat(fd).st_ino!=before[1]:
             _deny()
         digest=hashlib.sha256()
         pos=0
-        while pos<record["bytes"]:
-            raw=os.pread(fd,min(_CHUNK,record["bytes"]-pos),pos)
+        while pos<length:
+            raw=os.pread(fd,min(_CHUNK,length-pos),pos)
             if not raw:
                 _deny()
             digest.update(raw)
