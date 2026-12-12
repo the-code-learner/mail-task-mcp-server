@@ -245,3 +245,12 @@ the staged data real and accessible to the trusted Core host, but does
 NOT yet wire all eight services to these new handles or produce a
 full deployable Postmaster daemon. No v9 volumes, Portainer, SMTP,
 public ingress, plugin install or official OCI publication is changed.
+
+**Physical legacy file mode compatibility:** original v9 SQLite snapshots
+preserve each source file's POSIX mode exactly. The trusted read-only
+bootstrap therefore accepts historical owner-private or world-readable
+`0644` SQLite *file* modes only under the verified owner-only `0700`
+v10 stage root; it still rejects any group/other **WRITE** bits, symlinks,
+hardlinks, stale journal sidecars and inode drift. It never silently
+changes modes of original files or rewrites SQLite data. Two additional
+tests cover a genuine copied legacy `0644` mode and refusal of `0666`.

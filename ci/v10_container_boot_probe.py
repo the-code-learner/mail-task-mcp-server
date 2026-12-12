@@ -230,7 +230,7 @@ def main():
         live_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(live_suite)
-        if not live_run.wasSuccessful() or live_run.testsRun!=14:
+        if not live_run.wasSuccessful() or live_run.testsRun!=16:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in live_run.failures+live_run.errors})
             print("original signed stage Core live guard test denied: "+
@@ -246,9 +246,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(live_run.wasSuccessful() and live_run.testsRun==14
+        _require(live_run.wasSuccessful() and live_run.testsRun==16
                  and not live_run.skipped and not live_run.expectedFailures,
-                 "fourteen real signed stage Core SQLite mount + sustained HTTPS/Wasmtime cases unproven")
+                 "sixteen original stage SQLite mode, Core mount and sustained HTTPS/Wasmtime cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,

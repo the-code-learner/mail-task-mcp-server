@@ -69,7 +69,11 @@ def _identity(path:Path)->tuple[int,...]:
     if (
         path.is_symlink() or not stat.S_ISREG(s.st_mode)
         or s.st_uid!=os.geteuid() or s.st_nlink!=1
-        or stat.S_IMODE(s.st_mode)&0o077
+        # Original v9 SQLite file modes are preserved *exactly* by V3
+        # backup (0o644 is common). Deny group/world WRITE, but original
+        # read bits are safe under the independently guarded owner-private
+        # 0700 v10 staging root. Never chmod or rewrite legacy bytes.
+        or stat.S_IMODE(s.st_mode)&0o022
         or not 512<=s.st_size<=_MAX_DB
     ):
         _deny()
@@ -233,6 +237,8 @@ def open_original_migrated_eight_sqlite_in_core(
             or not isinstance(stage,Path) or stage.is_symlink()
             or (stage/"data").is_symlink()
             or stage.resolve(strict=True)!=stage
+            or stage.lstat().st_uid!=os.geteuid()
+            or stat.S_IMODE(stage.lstat().st_mode)!=0o700
             or backup.is_relative_to(stage) or stage.is_relative_to(backup)
             or type(pin) is not str or _SHA.fullmatch(pin) is None
         ):

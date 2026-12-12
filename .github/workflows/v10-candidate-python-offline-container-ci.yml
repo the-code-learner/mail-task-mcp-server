@@ -1242,7 +1242,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 14 stage-owned real SQLite and sustained HTTPS/Runner cases
+      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 16 stage-owned real SQLite and sustained HTTPS/Runner cases
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1284,7 +1284,7 @@ jobs:
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-complete-offline-install.v1"
           assert row["real_original_complete_offline_install_cases"]==15
-          assert row["real_original_signed_stage_long_lived_core_cases"]==14
+          assert row["real_original_signed_stage_long_lived_core_cases"]==16
           assert row["actual_eight_original_sqlite_core_mount_while_https_live_verified"] is True
           assert row["original_staged_readonly_sqlite_inode_swap_and_wal_refused"] is True
           assert row["full_application_store_wiring_complete"] is False

@@ -36,6 +36,7 @@ from v10_original_signed_stage_runtime_guard import (
 from v10_original_stage_sqlite_core_mount import (
     V10OriginalStageDataMountDenied,
     open_original_migrated_eight_sqlite_in_core,
+    _identity,
 )
 
 
@@ -342,6 +343,24 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         self.signed.base.assert_original_untouched()
         self.assertIsNone(self.core.fixture.fixture.service._thread)
         self.assertIsNone(self.core.fixture.fixture.scheduler._thread)
+
+    def test_exact_legacy_readable_file_mode_is_safe_under_private_stage_root(self):
+        # Original V3 backup faithfully preserves SQLite 0644 files;
+        # private 0700 stage ancestors deny all outside traversal.
+        path=self.signed.base.workspace/"private-legacy-0644.sqlite"
+        path.write_bytes(b"synthetic-original-v9-sqlite-test"*32)
+        path.chmod(0o644)
+        self.assertEqual(len(_identity(path)),8)
+        self.assert_no_send_before_start()
+
+    def test_original_sqlite_writable_by_others_is_refused_even_under_private_root(self):
+        path=self.signed.base.workspace/"dangerous-legacy-0666.sqlite"
+        path.write_bytes(b"synthetic-original-v9-sqlite-test"*32)
+        path.chmod(0o666)
+        with self.assertRaises(V10OriginalStageDataMountDenied):
+            _identity(path)
+        self.assert_no_send_before_start()
+
 
 
 if __name__=="__main__":
