@@ -554,7 +554,7 @@ def main():
         lifetime_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(lifetime_suite)
-        if not lifetime_run.wasSuccessful() or lifetime_run.testsRun!=7:
+        if not lifetime_run.wasSuccessful() or lifetime_run.testsRun!=8:
             failed=sorted({t.id().rsplit(".",1)[-1]
                            for t,_ in lifetime_run.failures+lifetime_run.errors})
             print("original long-lived Core Runner service failure: "+
@@ -570,14 +570,15 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(lifetime_run.wasSuccessful() and lifetime_run.testsRun==7
+        _require(lifetime_run.wasSuccessful() and lifetime_run.testsRun==8
                  and not lifetime_run.skipped and not lifetime_run.expectedFailures,
-                 "seven real original source Core-parent Runner long-lived service cases unproven")
+                 "eight real original source Core-parent Runner long-lived service cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-original-core-runner-supervisor.v1",
             "original_git_commit":source,
             "real_original_core_runner_supervisor_cases":run.testsRun,
             "real_original_long_lived_service_cases":lifetime_run.testsRun,
+            "actual_kernel_sigterm_separate_core_process_handled":True,
             "original_https_mcp_service_until_trusted_shutdown":True,
             "real_service_sigkill_and_https_failure_failclosed":True,
             "original_service_supervisor_stop_reaps_actual_rust":True,

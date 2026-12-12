@@ -142,3 +142,18 @@ is enabled. This is progress toward a running v10 daemon but it still
 depends on the existing **developer-only synthetic eight-service Core
 assembly**, not yet a production factory or operational mail provider.
 No automatic Portainer cutover is implied.
+
+## Actual host-process SIGTERM, not a simulated callback
+
+A further eighth independent case now spawns a **separate genuine
+nonroot Python Core process** with original signed eight-service
+JWT/MCP/HTTPS and compiled Rust Wasmtime Runner. The child registers
+Linux SIGTERM handling in the main loop, verifies signed HTTPS+MCP
+before sending a bounded `ready` message, and remains blocked in
+the long-lived host service until its supervising CI parent sends an
+actual kernel `SIGTERM`. It must independently prove `exit(0)`,
+a fully reaped Rust child, revoked Core readiness, closed HTTPS socket
+and zero SMTP/scheduler sends. The CI parent enforces bounded
+readiness/exit waits and kills only the disposable child on timeout.
+No user-v9 volumes or service credentials are present; the original
+source-pinned OCI image remains networkless.
