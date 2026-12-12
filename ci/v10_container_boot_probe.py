@@ -309,6 +309,35 @@ def main():
         _require(blob_run.wasSuccessful() and blob_run.testsRun==7
                  and not blob_run.skipped and not blob_run.expectedFailures,
                  "seven original first-party StoredFile content-addressed private blob-copy/source-preservation cases unproven")
+        # FIRST ACTUAL source-migrated first-party FileStore writable v10
+        # runtime over PRIVATE SQLite and StoredFile blobs. Signed JWT,
+        # real MCP SDK, WebUI and authentic FileStore CRUD are mandatory.
+        writable_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_first_working_file_runtime."
+            "RealOriginalFirstWorkingFileRuntimeTests"
+        )
+        writable_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(writable_suite)
+        if not writable_run.wasSuccessful() or writable_run.testsRun!=7:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in writable_run.failures+writable_run.errors})
+            print("original first-party writable FileStore runtime refused: "+
+                  ",".join(bad[:7]),file=sys.stderr,flush=True)
+            for _,trace in writable_run.failures+writable_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_first_working_file_runtime.py|scripts/v10_original_first_working_file_runtime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original writable file runtime refusal source line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(writable_run.wasSuccessful() and writable_run.testsRun==7
+                 and not writable_run.skipped and not writable_run.expectedFailures,
+                 "seven genuine first-party original source-migrated writable FileStore/Access/MCP SDK/WebUI cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -317,6 +346,11 @@ def main():
             "real_original_signed_stage_long_lived_core_cases":live_run.testsRun,
             "real_original_private_writable_derivative_cases":derivative_run.testsRun,
             "real_original_private_file_blob_derivative_cases":blob_run.testsRun,
+            "real_original_first_writable_file_service_cases":writable_run.testsRun,
+            "genuine_original_first_party_file_store_private_crud_verified":True,
+            "original_migrated_writable_file_mcp_jwt_webui_access_verified":True,
+            "original_migrated_file_service_concurrent_owner_kernel_fenced":True,
+            "original_first_party_file_store_mutations_exclude_v9_source":True,
             "original_first_party_file_blobs_private_sha256_derivative_verified":True,
             "original_blob_orphans_preserved_without_data_loss":True,
             "original_blob_copy_bound_to_eight_db_manifest_hmac":True,
@@ -354,7 +388,7 @@ def main():
             "runtime_datastores_mounted_from_staged_original":False,
             "real_original_release_archive_staging_bound_to_full_data_code":True,
             "signed_original_smtp_replay_still_held":True,
-            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped),
+            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(writable_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,
