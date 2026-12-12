@@ -343,6 +343,11 @@ class OriginalV10CleanGeneration:
     def _prove_unmodified_for_boot(self)->None:
         if self.spent or self.owner_pid!=os.getpid():
             _deny()
+        _regular_private(self.journal,directory=True)
+        if sorted(p.name for p in self.journal.iterdir())!=[_ENTRY]:
+            # Unknown or crash-partial files cannot be silently ignored
+            # after an earlier trusted host loaded the receipt.
+            _deny()
         raw=_pinned_private_file(self.journal/_ENTRY,minimum=100)
         if hashlib.sha256(raw).hexdigest()!=self.expected_sha256:
             _deny()
