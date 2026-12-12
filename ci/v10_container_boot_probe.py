@@ -327,7 +327,7 @@ def main():
             for _,trace in writable_run.failures+writable_run.errors:
                 for line in trace.splitlines():
                     matched=__import__("re").search(
-                        r'File "/opt/postmaster/(tests/test_v10_actual_original_first_working_file_runtime.py|scripts/v10_original_first_working_file_runtime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
                         line,
                     )
                     if matched:
