@@ -489,8 +489,34 @@ def _seal_original_clean_mutable_generation_by_host(
     # Admit exact signed physical source, separate worktrees, host-only
     # nonroot/networkless policy BEFORE the first private SQLite checkpoint.
     _admit(core.source,root_db,root_blobs,candidate,journal,host_key,True)
-    if journal.exists() or journal.is_symlink():
-        _deny()
+    parent=core.files.recovered_clean_generation
+    if parent is None:
+        generation=1
+        previous_sha=None
+        if journal.exists() or journal.is_symlink():
+            _deny()
+    else:
+        # A new generation is legal ONLY after a genuinely verified and
+        # SPENT earlier receipt was used to start THIS signed Core. It may
+        # not append to an unrelated copied directory or an abandoned boot.
+        if (
+            not isinstance(parent,OriginalV10CleanGeneration)
+            or not parent.spent or parent.owner_pid!=os.getpid()
+            or parent.source is not core.source
+            or parent.candidate!=candidate
+            or parent.db_root!=root_db or parent.blob_root!=root_blobs
+            or parent.journal!=journal
+            or not hmac.compare_digest(parent.host_key,host_key)
+        ):
+            _deny()
+        _journal_chain(
+            journal=journal,host_key=host_key,candidate=candidate,
+            generation=parent.generation_index,
+            expected_sha256=parent.expected_sha256,
+        )
+        generation=parent.generation_index+1
+        _entry(generation)  # bound append-only journal length
+        previous_sha=parent.expected_sha256
     # Quiescent: all three first-party writer handles must have closed and
     # all SQLite WALs must be fully retired, with zero temp upload bytes.
     data=root_db/candidate/"data"
@@ -518,7 +544,8 @@ def _seal_original_clean_mutable_generation_by_host(
     _sync_dir(data)
     _sync_dir(root_db/candidate)
     payload=_inventory(
-        core.source,root_db,root_blobs,candidate,journal,host_key,True
+        core.source,root_db,root_blobs,candidate,journal,host_key,True,
+        generation=generation,previous_sha256=previous_sha,
     )
     raw_payload=_canonical(payload)
     signed=_canonical({
@@ -527,16 +554,23 @@ def _seal_original_clean_mutable_generation_by_host(
     })
     if not 100<=len(signed)<=_MAX:
         _deny()
-    # Refuse any existing journal or partial crash bytes. No OVERWRITE or
-    # atomic in-place edit to an already signed generation is authorized.
-    journal.mkdir(mode=0o700)
+    # No overwrite or in-place edits: first generation makes a NEW private
+    # journal, later ones require the exact verified history and append ONE
+    # new O_EXCL fsynced receipt with continuous HMAC/SHA predecessor link.
+    if generation==1:
+        journal.mkdir(mode=0o700)
     _regular_private(journal,directory=True)
-    _write_once(journal/_ENTRY,signed)
+    if sorted(x.name for x in journal.iterdir())!=[
+        _entry(i) for i in range(1,generation)
+    ]:
+        _deny()
+    _write_once(journal/_entry(generation),signed)
     _sync_dir(journal)
     _sync_dir(journal.parent)
     return {
-        "kind":"postmaster.v10.preproduction.one-clean-mutable-generation-receipt.v1",
-        "generation":1,
+        "kind":"postmaster.v10.preproduction.chained-clean-mutable-generation-receipt.v1",
+        "generation":generation,
+        "previous_generation_sha256":previous_sha,
         "sha256":hashlib.sha256(signed).hexdigest(),
         "original_source_fingerprint":payload["original_source_fingerprint"],
         "source_sqlite_stores_unchanged":8,
