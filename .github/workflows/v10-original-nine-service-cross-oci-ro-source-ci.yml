@@ -11,6 +11,9 @@ on:
       - 'ci/v10_original_v9_sqlite_prequiescence_forensics.py'
       - 'ci/test_v10_original_v9_sqlite_detached_forensics.py'
       - 'ci/v10_original_v9_docker_writer_inventory.py'
+      - 'ci/v10_original_v9_source_hardlink_gate.py'
+      - 'ci/test_v10_original_v9_source_hardlink_gate.py'
+      - 'docs/v10-original-v9-source-hardlink-alias-ci.md'
       - 'ci/v10_original_v9_docker_policy_disarm_handoff.py'
       - 'ci/test_v10_original_v9_docker_policy_disarm_handoff.py'
       - 'docs/v10-original-v9-docker-restart-policy-disarm-ci.md'
@@ -211,6 +214,16 @@ jobs:
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_writer_inventory")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Fifteen mandatory actual Linux original DATA+CODE outside-hardlink inode denial tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_source_hardlink_gate.py ci/test_v10_original_v9_source_hardlink_gate.py
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_source_hardlink_gate")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==15 and not result.skipped and not result.expectedFailures
           PY
       - name: Seventeen mandatory Docker restart policy/PIDFD ownership, alias and source-contract tests
         run: |
