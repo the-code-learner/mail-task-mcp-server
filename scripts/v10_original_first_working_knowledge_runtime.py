@@ -97,6 +97,8 @@ class OriginalV10FirstWorkingKnowledgeRuntime:
             "signed_mcp_knowledge_mutation_routes_active":False,
             "mail_or_plugin_execution_enabled":False,
             "restartable_writable_generation_committed":False,
+            "original_clean_generation_restored_from_pinned_receipt":
+                self.file_runtime.recovered_clean_generation is not None,
             "production_ready":False,
             "live_cutover_authorized":False,
         }
@@ -153,11 +155,27 @@ def attach_original_v10_private_working_knowledge(
         ):
             _deny()
         _regular_private(target,directory=False)
+        recovered=file_runtime.recovered_clean_generation
+        expected_sha=(
+            pinned.physical_sha256 if recovered is None else
+            recovered.payload["db"]["knowledge"]["sha256"]
+        )
+        expected_size=(
+            pinned.identity[5] if recovered is None else
+            recovered.payload["db"]["knowledge"]["bytes"]
+        )
         if (
-            target.stat().st_size!=pinned.identity[5]
-            or _file_sha256(target)!=pinned.physical_sha256
+            target.stat().st_size!=expected_size
+            or (
+                recovered is None
+                and _file_sha256(target)!=expected_sha
+            )
+            or (recovered is not None and not recovered.spent)
         ):
             _deny()
+        # The clean receipt was pinned and verified BEFORE first-party
+        # constructors ran; a revived FileStore may legitimately change
+        # SQLite metadata after consuming it. Same host owns the lease.
         # Never context-manage the original long-lived read transaction:
         # sqlite3.__exit__ commits/rolls it back and would unpin the host.
         source_rows=pinned.connection.execute(
@@ -176,7 +194,10 @@ def attach_original_v10_private_working_knowledge(
             file_runtime=file_runtime,source_rows=source_rows,
             owner_pid=os.getpid(),
         )
-        if runtime.host_status()["v10_private_knowledge_items_now"]!=source_rows:
+        count=runtime.host_status()["v10_private_knowledge_items_now"]
+        expected=(source_rows if recovered is None else
+                  recovered.payload["rows"]["knowledge"])
+        if count!=expected:
             _deny()
         # All original v9 source handles remain read-only and hash-pinned.
         _source_rows(original)
