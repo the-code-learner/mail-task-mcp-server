@@ -289,13 +289,36 @@ except V10OriginalMailWALAdoptionDenied:
         params=[sys.executable,"-c",script,str(self.backup),str(self.stage),
                 self.pin,self.no_send_key.hex(),self.adoption_key.hex(),
                 self.generation]
-        a=subprocess.Popen(params,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-        b=subprocess.Popen(params,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+        # Capture child diagnostics but never print source mail, paths,
+        # HMAC keys or tracebacks to CI. If the race fails, emit ONLY
+        # whitelisted status markers, exit codes and exception CLASS.
+        a=subprocess.Popen(params,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        b=subprocess.Popen(params,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         self.addCleanup(lambda: a.poll() is None and a.kill())
         self.addCleanup(lambda: b.poll() is None and b.kill())
-        results=[p.communicate(timeout=25)[0].decode().strip() for p in (a,b)]
-        self.assertEqual(sorted(results),["CLAIMED","DENIED"])
-        self.assertEqual((a.returncode,b.returncode),(0,0))
+        captured=[p.communicate(timeout=25) for p in (a,b)]
+        results=[out.decode("utf-8","replace").strip() for out,_ in captured]
+        classified=[
+            outcome if outcome in ("CLAIMED","DENIED") else "OTHER"
+            for outcome in results
+        ]
+        exception_classes=[]
+        for _,raw_errors in captured:
+            # Final stderr line: Python class only, NEVER original text.
+            types=re.findall(
+                r"^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Denied)):",
+                raw_errors.decode("utf-8","replace"),flags=re.MULTILINE,
+            )
+            exception_classes.append(
+                types[-1].rsplit(".",1)[-1][:48] if types else "NONE"
+            )
+        diagnostic=(
+            "source_original_core_wal_race outcomes="+",".join(classified)
+            +" exitcodes="+",".join(str(p.returncode) for p in (a,b))
+            +" exceptions="+",".join(exception_classes)
+        )
+        self.assertEqual(sorted(results),["CLAIMED","DENIED"],msg=diagnostic)
+        self.assertEqual((a.returncode,b.returncode),(0,0),msg=diagnostic)
         self.assertEqual(self.verify()["core_held"],1)
         self.assert_sources_unmodified()
 
