@@ -1,0 +1,217 @@
+"""True original nine-service signed v9→v10 cached mailbox fourth Core tool.
+
+Offline, nonroot, network-disabled, original 8 SQLite + SHA256 FileStore
+copies. The actual first-party v9 MailboxCacheStore on PRIVATE candidate
+seeds a disposable cached UID; only an independently HMAC-signed original
+account→Access JWT binding may read it through the ORIGINAL FastMCP app.
+No SMTP/IMAP sync, credentials or provider network are allowed.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+import httpx
+
+from postmaster.mailbox_cache_v963 import MailboxCacheStore
+from test_v10_actual_original_three_domain_signed_core_runtime import (
+    RealOriginalThreeDomainSignedCoreIntegrationTests,
+)
+from test_v10_core_mcp_asgi_real_sdk import ORIGIN
+from v10_original_signed_mailbox_read_core import (
+    OriginalV10MailboxCoreDenied,
+    approve_original_v10_mailbox_accounts_by_host,
+)
+
+
+class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        RealOriginalThreeDomainSignedCoreIntegrationTests.setUpClass()
+
+    def setUp(self):
+        if (
+            os.name!="posix" or os.geteuid()!=65532
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            self.fail("mandatory source-staged original mail cache needs networkless nonroot CI")
+        fixture=RealOriginalThreeDomainSignedCoreIntegrationTests(
+            "test_one_host_assembles_all_three_real_original_writable_domains"
+        )
+        self.fixture=fixture
+        original_open=fixture.open_core
+        self.host_key=os.urandom(32)
+        self.account="original-mailbox-host-approved-2026"
+        self.manifest=None
+
+        # The host approval is one-shot and MUST exist BEFORE creating
+        # any source-migrated writable Core/FileStore constructors.
+        def approved_open(**changes):
+            if self.manifest is None:
+                source=fixture.original.file_store
+                root=source._mount._stage.parents[1]/"candidate-mailbox-account-adoption"
+                self.manifest=approve_original_v10_mailbox_accounts_by_host(
+                    source=source,root=root,host_key=self.host_key,
+                    bindings=[{
+                        "signed_principal":fixture.sdk.fixture.admin_principal,
+                        "signed_tenant":"tenant-a",
+                        "account_id":self.account,
+                    }],
+                    explicit_development_opt_in=True,
+                )
+                fixture.addCleanup(self.manifest.close)
+            changes.setdefault("approved_mailbox_accounts_by_host",self.manifest)
+            return original_open(**changes)
+
+        fixture.open_core=approved_open
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.assertIsNotNone(fixture.runtime.mailbox)
+        self.assertEqual(fixture.runtime.mailbox_approval,self.manifest)
+        self.assertTrue(fixture.runtime.recheck_by_host()[
+            "original_readonly_cached_mailbox_core_enabled"
+        ])
+        self.assertFalse(fixture.runtime.recheck_by_host()[
+            "original_live_IMAP_or_mail_send_enabled"
+        ])
+        # Seed candidate-only mailbox bytes through the canonical original
+        # first-party CacheStore, never through an IMAP worker/network or
+        # source v9 fixture. Core itself uses a read-only subclass.
+        native=MailboxCacheStore(fixture.runtime.mailbox.reader.db_path)
+        native.replace_mailboxes(
+            self.account,[{"name":"INBOX","role":"received","flags":[]}],
+            synced_at="2030-01-01T00:00:00+00:00",
+        )
+        native.upsert_header(
+            account_id=self.account,mailbox="INBOX",uid="203",
+            uidvalidity=101,
+            row={
+                "message_id":"<original-migrated-203@example.invalid>",
+                "date":"2030-01-01T00:00:00+00:00",
+                "from":"Private Sender <private@example.invalid>",
+                "to":"Private Recipient <recipient@example.invalid>",
+                "subject":"Source-migrated private mailbox subject",
+            },
+            flags=[],size_bytes=128,header_bytes=b"test-original-cache-private-203",
+        )
+        native.store_body(
+            self.account,"INBOX","203",
+            b"From: Private Sender <private@example.invalid>\r\n"
+            b"To: Private Recipient <recipient@example.invalid>\r\n"
+            b"Subject: Source-migrated private mailbox subject\r\n"
+            b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+            b"First-party private original mail body, no IMAP egress.",
+            truncated=False,
+        )
+
+    @staticmethod
+    async def rpc(client,name,args,headers,ident):
+        return await client.post("/mcp",headers=headers,json={
+            "jsonrpc":"2.0","id":ident,"method":"tools/call",
+            "params":{"name":name,"arguments":args},
+        })
+
+    def run_http(self,fun):
+        fixture=self.fixture
+        async def run():
+            async with fixture.runtime.original_app.router.lifespan_context(
+                fixture.runtime.original_app
+            ):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=fixture.runtime.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    await fun(client)
+        asyncio.run(run())
+
+    def test_signed_original_mailbox_folders_messages_and_body_only_approved_account(self):
+        fixture=self.fixture
+        with self.assertRaises(OriginalV10MailboxCoreDenied):
+            # A second host approval must not silently overwrite the
+            # original signed account mapping.
+            approve_original_v10_mailbox_accounts_by_host(
+                source=fixture.original.file_store,
+                root=self.manifest.path.parent,host_key=self.host_key,
+                bindings=[{
+                    "signed_principal":"someone-else",
+                    "signed_tenant":"tenant-a",
+                    "account_id":self.account,
+                }],
+                explicit_development_opt_in=True,
+            )
+        async def run(client):
+            headers=fixture.headers
+            folder=await self.rpc(client,"v10_core_mailbox",{
+                "action":"folders",
+            },headers,601)
+            self.assertEqual(folder.status_code,200,folder.text[:200])
+            self.assertIn("INBOX",folder.text)
+            listing=await self.rpc(client,"v10_core_mailbox",{
+                "action":"messages","mailbox":"INBOX",
+            },headers,602)
+            self.assertEqual(listing.status_code,200,listing.text[:200])
+            self.assertIn("Source-migrated private mailbox subject",listing.text)
+            self.assertNotIn("First-party private original mail body",listing.text)
+            detail=await self.rpc(client,"v10_core_mailbox",{
+                "action":"message","mailbox":"INBOX","uid":"203",
+            },headers,603)
+            self.assertEqual(detail.status_code,200,detail.text[:200])
+            self.assertIn("First-party private original mail body",detail.text)
+            self.assertNotIn("body_html",detail.text)
+            forged={**headers,"Cf-Access-Jwt-Assertion":
+                     fixture.sdk.fixture.sign(subject="unapproved-other-owner")}
+            other=await self.rpc(client,"v10_core_mailbox",{
+                "action":"messages","mailbox":"INBOX",
+            },forged,604)
+            self.assertNotIn("Source-migrated private mailbox subject",other.text)
+            # SDK must never drop an attacker account_id silently before
+            # the signed host's exact JSON-RPC whitelist inspects it.
+            direct=await self.rpc(client,"v10_core_mailbox",{
+                "action":"messages","mailbox":"INBOX",
+                "account_id":self.account,
+            },headers,605)
+            self.assertEqual(direct.status_code,403,direct.text[:200])
+            for name,args in (
+                ("v10_core_files",{"action":"list"}),
+                ("v10_core_knowledge",{"action":"list"}),
+                ("v10_core_projects_tasks",{"action":"projects"}),
+            ):
+                okay=await self.rpc(client,name,args,headers,606)
+                self.assertEqual(okay.status_code,200,okay.text[:200])
+        self.run_http(run)
+        with self.assertRaises(OriginalV10MailboxCoreDenied):
+            fixture.runtime.mailbox.reader._connect(read_only=False)
+        fixture.untouched()
+
+    def test_hmac_account_binding_corruption_revokes_ALL_signed_core_domains(self):
+        fixture=self.fixture
+        async def run(client):
+            initial=await self.rpc(client,"v10_core_mailbox",{
+                "action":"messages","mailbox":"INBOX",
+            },fixture.headers,611)
+            self.assertEqual(initial.status_code,200,initial.text[:200])
+            self.assertIn("Source-migrated private mailbox subject",initial.text)
+            # A signed host-account mapping that disappears or changes
+            # invalidates the entire original ASGI/MCP Core immediately.
+            self.manifest.path.write_bytes(
+                self.manifest.path.read_bytes()+b"tamper"
+            )
+            for name,args in (
+                ("v10_core_mailbox",{"action":"folders"}),
+                ("v10_core_files",{"action":"list"}),
+                ("v10_core_knowledge",{"action":"list"}),
+                ("v10_core_projects_tasks",{"action":"projects"}),
+            ):
+                denied=await self.rpc(client,name,args,fixture.headers,612)
+                self.assertEqual(denied.status_code,503,denied.text[:200])
+        self.run_http(run)
+        fixture.untouched()
+
+
+if __name__=="__main__":
+    unittest.main()
