@@ -249,12 +249,48 @@ def main():
         _require(live_run.wasSuccessful() and live_run.testsRun==64
                  and not live_run.skipped and not live_run.expectedFailures,
                  "sixty-four original staged eight-service strict Core HTTPS/Rust same-source and no-fork cases unproven")
+        # PHYSICALLY copy all original signed source SQLite databases
+        # into an independent private 0700 working tree. This tests that
+        # future v10 writes can be separated from v9 bytes, but does NOT
+        # grant writable daemon or provider capability. Ten real original
+        # nine-service OCI cases, HMAC, source drift, WAL, crash and flock.
+        derivative_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_eight_db_private_derivative."
+            "RealOriginalEightSQLitePrivateDerivativeTests"
+        )
+        derivative_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(derivative_suite)
+        if not derivative_run.wasSuccessful() or derivative_run.testsRun!=10:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in derivative_run.failures+derivative_run.errors})
+            print("original eight private derivative denied: "+
+                  ",".join(bad[:10]),file=sys.stderr,flush=True)
+            for _,trace in derivative_run.failures+derivative_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_eight_db_private_derivative.py|scripts/v10_original_eight_db_private_derivative.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original private derivative failure line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(derivative_run.wasSuccessful() and derivative_run.testsRun==10
+                 and not derivative_run.skipped and not derivative_run.expectedFailures,
+                 "ten full-source signed original nine-service private SQLite working copy HMAC/lock cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
             "real_original_complete_offline_install_cases":run.testsRun,
             "real_original_signed_full_stage_binding_cases":signed_run.testsRun,
             "real_original_signed_stage_long_lived_core_cases":live_run.testsRun,
+            "real_original_private_writable_derivative_cases":derivative_run.testsRun,
+            "original_eight_db_independent_private_sqlite_derivative_verified":True,
+            "writable_candidate_modification_does_not_mutate_original_v9":True,
+            "hmac_sealed_initial_derivative_mandatory_before_any_writes":True,
+            "kernel_directory_flock_single_writer_admission_verified":True,
             "actual_eight_original_sqlite_core_mount_while_https_live_verified":True,
             "original_migrated_first_party_file_service_behind_signed_mcp_verified":True,
             "original_migrated_first_party_knowledge_and_scope_service_readonly":True,
@@ -285,7 +321,7 @@ def main():
             "runtime_datastores_mounted_from_staged_original":False,
             "real_original_release_archive_staging_bound_to_full_data_code":True,
             "signed_original_smtp_replay_still_held":True,
-            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped),
+            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,
