@@ -116,6 +116,31 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             },
             flags=[],size_bytes=128,header_bytes=b"test-original-cache-private-203",
         )
+        # A second ORIGINAL v9 account is intentionally populated in the
+        # SAME private CacheStore to catch cross-account query/filter leaks.
+        other=fixture.original.file_store._mount._stores["mail_accounts"].connection.execute(
+            "SELECT id FROM mail_accounts WHERE id!=? ORDER BY id LIMIT 1",
+            (self.account,),
+        ).fetchone()
+        self.assertIsNotNone(other)
+        self.other_account=other[0]
+        self.assertNotEqual(self.other_account,self.account)
+        native.replace_mailboxes(
+            self.other_account,[{"name":"INBOX","role":"received","flags":[]}],
+            synced_at="2030-01-01T00:00:00+00:00",
+        )
+        native.upsert_header(
+            account_id=self.other_account,mailbox="INBOX",uid="204",
+            uidvalidity=202,
+            row={
+                "message_id":"<foreign-original-account-204@example.invalid>",
+                "date":"2030-01-02T00:00:00+00:00",
+                "from":"Other Sender <other@example.invalid>",
+                "to":"Other Recipient <other2@example.invalid>",
+                "subject":"MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",
+            },
+            flags=[],size_bytes=128,header_bytes=b"foreign-synthetic-source-cache",
+        )
         native.store_body(
             self.account,"INBOX","203",
             b"From: Private Sender <private@example.invalid>\r\n"
@@ -175,12 +200,18 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             self.assertEqual(listing.status_code,200,listing.text[:200])
             self.assertIn("Source-migrated private mailbox subject",listing.text)
             self.assertNotIn("First-party private original mail body",listing.text)
+            self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",listing.text)
             detail=await self.rpc(client,"v10_core_mailbox",{
                 "action":"message","mailbox":"INBOX","uid":"203",
             },headers,603)
             self.assertEqual(detail.status_code,200,detail.text[:200])
             self.assertIn("First-party private original mail body",detail.text)
             self.assertNotIn("body_html",detail.text)
+            guessed=await self.rpc(client,"v10_core_mailbox",{
+                "action":"message","mailbox":"INBOX","uid":"204",
+            },headers,6031)
+            self.assertEqual(guessed.status_code,200,guessed.text[:200])
+            self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",guessed.text)
             forged={**headers,"Cf-Access-Jwt-Assertion":
                      fixture.sdk.fixture.sign(subject="unapproved-other-owner")}
             other=await self.rpc(client,"v10_core_mailbox",{
