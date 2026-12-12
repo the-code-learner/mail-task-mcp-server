@@ -157,3 +157,48 @@ and zero SMTP/scheduler sends. The CI parent enforces bounded
 readiness/exit waits and kills only the disposable child on timeout.
 No user-v9 volumes or service credentials are present; the original
 source-pinned OCI image remains networkless.
+
+## Source-bound original offline stage and long-lived HTTPS/MCP guard
+
+The new host-only `scripts/v10_original_signed_stage_runtime_guard.py`
+links **both real original first-party systems** that had previously been
+proved separately. Before starting any HTTPS listener or Rust process,
+`OriginalV10SignedStageCoreRuntimeGuard.serve()` independently re-runs
+the existing `verify_original_v10_complete_install_bound_to_signed_preview`.
+This requires a genuine one-use v9 nine-service DATA+CODE stage with
+source-pinned rollback, encrypted keys, original SMTP **HELD** Core WAL,
+physically verified signed OCI archive, independently pinned Ed25519
+public key and original v9 Docker/Compose volume mapping. The fresh path
+must have no original v9 volumes or phantom queued SMTP.
+
+**While the real HTTPS/MCP and kernel-child Rust Runner are active**,
+an independent asyncio watchdog periodically re-runs the original
+source readback in a thread. A change to the original staged source,
+signing bytes, signed archive, legacy rollback, candidate config,
+backup metadata or SMTP held journal triggers the existing first-party
+Core 503 admission fence, closes HTTPS and reaps Rust, with no automatic
+mail retry or process restart. A final full source recheck is mandatory
+after a graceful shutdown. The verifier never accepts client-provided
+`verified=true` claims or mutable event receipts. Its proof is never
+a deployment or SMTP authorization.
+
+**Important remaining architectural boundary:** This guard ensures
+that original signed staged installation exists and remains intact
+*concurrently with* a real source-backed Core service, but the Core app
+itself is still built from distinct original development read-only
+stores, **not opened from the migrated staged database tree**. No real
+production install, Portainer cutover, hostwide v9 writer fence,
+plugin guest filesystem authorization or SMTP activation is implied.
+Correct Core instance assembly from the verified new v10 volume is the
+next blocker; this guard does not conceal that gap.
+
+Seven real nonroot OCI end-to-end cases extend the original 15 complete
+offline DATA+CODE cases and the original two signed-stage binding cases:
+upgraded held-SMTP source+rollback bound to a genuine long-lived signed
+MCP/HTTPS Rust child; independent fresh-install stage; tampered OCI
+archive and changed encrypted application configuration refused before
+any process starts; signed OCI bytes changed during active HTTPS revokes
+the Core and reaps Rust; original staged scheduler SQLite bytes changed
+while serving revoke the Core; explicit opt-in and one-use/no-restart
+requirements are enforced. No external send, v9 live volume, network
+provider or release action can be performed.

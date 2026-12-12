@@ -218,14 +218,49 @@ def main():
         _require(signed_run.wasSuccessful() and signed_run.testsRun==2
                  and not signed_run.skipped and not signed_run.expectedFailures,
                  "two exact signed OCI/source/Compose/volume/complete DATA+CODE stage cases unproven")
+        # Cross the previously disconnected real original offline nine-service
+        # SMTP-held DATA+CODE staging and the genuinely sustained original
+        # Core HTTPS/JWT/MCP + exact Core-parent Rust Wasmtime processes.
+        # This is a monitored *preproduction* startup gate: the active Core
+        # database fixture is deliberately not represented as the staged DB.
+        live_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_signed_stage_live_service."
+            "RealOriginalSignedOfflineStageLongLivedServiceTests"
+        )
+        live_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(live_suite)
+        if not live_run.wasSuccessful() or live_run.testsRun!=7:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in live_run.failures+live_run.errors})
+            print("original signed stage Core live guard test denied: "+
+                  ",".join(bad[:7]),file=sys.stderr,flush=True)
+            for _,trace in live_run.failures+live_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_signed_stage_live_service.py|scripts/v10_original_signed_stage_runtime_guard.py|src/postmaster/core_v10_service_lifetime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("signed stage live guard failure source line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(live_run.wasSuccessful() and live_run.testsRun==7
+                 and not live_run.skipped and not live_run.expectedFailures,
+                 "seven real original signed stage -> sustained HTTPS/Wasmtime cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
             "real_original_complete_offline_install_cases":run.testsRun,
             "real_original_signed_full_stage_binding_cases":signed_run.testsRun,
+            "real_original_signed_stage_long_lived_core_cases":live_run.testsRun,
+            "original_signed_stage_and_full_v9_rollback_rechecked_during_https":True,
+            "original_core_rust_automatically_reaped_on_signed_stage_drift":True,
+            "runtime_datastores_mounted_from_staged_original":False,
             "real_original_release_archive_staging_bound_to_full_data_code":True,
             "signed_original_smtp_replay_still_held":True,
-            "skips":len(run.skipped)+len(signed_run.skipped),
+            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,
