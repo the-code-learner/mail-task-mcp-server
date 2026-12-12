@@ -248,6 +248,17 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
+                # Source test only emits enum markers and exception CLASS,
+                # never source paths, email contents, JWTs or HMAC bytes.
+                diagnosis=__import__("re").search(
+                    r"source_original_core_wal_race outcomes=([A-Z_,]+) "
+                    r"exitcodes=([-0-9,]+) exceptions=([A-Za-z0-9_,]+)",
+                    trace,
+                )
+                if diagnosis:
+                    print("original Core WAL race classified "+",".join(
+                        diagnosis.groups()
+                    ),file=sys.stderr,flush=True)
         _require(run.wasSuccessful() and run.testsRun==15
                  and not run.skipped and not run.expectedFailures,
                  "15 original v9 HMAC holds -> native Core WAL + real JWT owner cases unproven")
