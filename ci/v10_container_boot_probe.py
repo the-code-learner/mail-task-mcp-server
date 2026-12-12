@@ -542,11 +542,47 @@ def main():
         _require(run.wasSuccessful() and run.testsRun==14
                  and not run.skipped and not run.expectedFailures,
                  "14 original signed eight-service HTTPS plus pidfd Wasmtime supervisor checks unproven")
+        # The ORIGINAL 14 fail-closed supervisor cases remain mandatory.
+        # Add SEVEN cases for an actual persistent event-loop service:
+        # it stays live across authenticated HTTPS/MCP requests, then
+        # honors a trusted shutdown, Linux SIGKILL, Core HTTPS exit,
+        # original scheduler tamper, cancellation and anti-restart.
+        lifetime_suite=loader.loadTestsFromName(
+            "test_v10_actual_original_core_runner_service_lifetime."
+            "RealOriginalCoreRunnerLongLivedServiceTests"
+        )
+        lifetime_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(lifetime_suite)
+        if not lifetime_run.wasSuccessful() or lifetime_run.testsRun!=7:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in lifetime_run.failures+lifetime_run.errors})
+            print("original long-lived Core Runner service failure: "+
+                  ",".join(failed[:5]),file=sys.stderr,flush=True)
+            for _,trace in lifetime_run.failures+lifetime_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_core_runner_service_lifetime.py|src/postmaster/core_v10_service_lifetime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original service lifetime failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(lifetime_run.wasSuccessful() and lifetime_run.testsRun==7
+                 and not lifetime_run.skipped and not lifetime_run.expectedFailures,
+                 "seven real original source Core-parent Runner long-lived service cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-original-core-runner-supervisor.v1",
             "original_git_commit":source,
             "real_original_core_runner_supervisor_cases":run.testsRun,
-            "skips":len(run.skipped),
+            "real_original_long_lived_service_cases":lifetime_run.testsRun,
+            "original_https_mcp_service_until_trusted_shutdown":True,
+            "real_service_sigkill_and_https_failure_failclosed":True,
+            "original_service_supervisor_stop_reaps_actual_rust":True,
+            "one_use_no_auto_restart_or_smtp_retry":True,
+            "skips":len(run.skipped)+len(lifetime_run.skipped),
             "real_original_signed_core_mcp_https_and_rust_wit_together":True,
             "direct_core_parent_linux_pidfd_so_peercred_required":True,
             "real_sigkill_http_503_before_original_mcp_jwt_handlers":True,

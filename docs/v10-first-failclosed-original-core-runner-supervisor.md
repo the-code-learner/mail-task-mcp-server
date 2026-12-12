@@ -106,3 +106,39 @@ Every acceptance receipt explicitly carries
 `production_ready=false`, `live_cutover_authorized=false`.
 No source branch here authorizes changing a live user's current
 Postmaster v9 service.
+
+## Real long-lived service lifecycle, not another bounded readiness probe
+
+`src/postmaster/core_v10_service_lifetime.py` adds a true
+`OriginalV10CoreRunnerServiceLifetime.serve()` coroutine around the
+already first-party eight-service HTTPS/MCP Core and compiled Rust
+Wasmtime Runner supervisor. Unlike the prior finite acceptance probe,
+the service remains running **indefinitely until its trusted Core owner
+requests shutdown, Linux SIGTERM/SIGINT arrives, or an observed Runner
+or HTTPS failure occurs**. There is no timer, retry, daemon restart or
+automatic SMTP activation. Shutdown fences the original Core readiness
+and HTTP admission before stopping the listener and reaping the Rust
+kernel child. A simultaneous requested shutdown plus Runner failure
+is a **fault**, never a graceful or deployable success receipt.
+
+The actual Core process must be the same kernel process that owns the
+Runner: the service lifetime refuses forked re-use, reentry,
+untrusted/non-approved shutdown reasons, restart after stop, root UID,
+non-POSIX execution and missing explicit original development opt-in.
+Optional SIGTERM/SIGINT registration is only allowed on the original
+main Python thread. A cancellation still runs the original ordered
+supervisor cleanup; `wait_until_ready()` returns the actual bound
+HTTPS socket only after signed Core+Rust readiness and JWT/MCP
+admission have been verified.
+
+Seven additional **genuine** CI tests execute inside the existing
+nonroot/networkless, immutable source-pinned OCI image, on top of the
+unchanged 14 Core+Runner tests. They exercise a real sustained HTTPS
+loop against the original signed JWT/MCP SDK, trusted graceful stop,
+kernel SIGKILL fault, unexpected Uvicorn exit, original scheduler
+tamper, asyncio cancellation, and hard no-second-start. No original
+v9 operation, user volume, sender, external network or SMTP scheduler
+is enabled. This is progress toward a running v10 daemon but it still
+depends on the existing **developer-only synthetic eight-service Core
+assembly**, not yet a production factory or operational mail provider.
+No automatic Portainer cutover is implied.
