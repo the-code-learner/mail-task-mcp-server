@@ -138,7 +138,10 @@ class OriginalV10MutableCoreLoopbackTLS:
                     self._revoked=True
                     if self._server is not None:
                         self._server.should_exit=True
-                    self.core.close()
+                    # Keep BOTH private directory flock leases until
+                    # Uvicorn has fully drained all in-flight SDK workers.
+                    # Revocation must precede TLS shutdown; releasing an
+                    # OS lease while a SQL writer is still running is unsafe.
                     return
         except asyncio.CancelledError:
             return
@@ -222,24 +225,30 @@ class OriginalV10MutableCoreLoopbackTLS:
         self._port=None
         if server is not None:
             server.should_exit=True
+        fully_drained=False
         try:
             if watch is not None:
                 watch.cancel()
                 await asyncio.gather(watch,return_exceptions=True)
-            self.core.close()
             if task is not None:
                 await asyncio.wait_for(task,timeout=12)
+            fully_drained=True
         except (asyncio.TimeoutError,asyncio.CancelledError):
             if server is not None:
                 server.force_exit=True
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task,return_exceptions=True)
+            # If in-flight native SQL writers cannot be proven drained,
+            # intentionally RETAIN the kernel locks until process exit,
+            # rather than making another host believe this clone is free.
             _deny()
         finally:
             if sock is not None:
                 sock.close()
-            self._guard.disarm_by_host()
+            if fully_drained:
+                self.core.close()
+                self._guard.disarm_by_host()
 
     @property
     def bound_port(self)->int|None:
