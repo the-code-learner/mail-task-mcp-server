@@ -45,6 +45,86 @@ _PREFIX=re.compile(r"[a-f0-9]{2}\Z")
 _SUFFIX=re.compile(r"[a-f0-9]{62}\Z")
 _CANDIDATE=re.compile(r"candidate-[a-z][a-z0-9-]{0,40}\Z")
 _ENTRY="generation-00000001.json"
+_MAX_GENERATIONS=256
+
+
+def _entry(index:int)->str:
+    if type(index) is not int or not 1<=index<=_MAX_GENERATIONS:
+        _deny()
+    return f"generation-{index:08d}.json"
+
+
+def _journal_chain(*,journal:Path,host_key:bytes,candidate:str,
+                   generation:int,expected_sha256:str)->dict:
+    """Verify every immutable predecessor HMAC + SHA in the append-only chain.
+
+    The expected current SHA *must* originate from the trusted host/external
+    monotonic witness, NEVER from a self-described latest file in DATA.
+    Older receipts' private SQL identities must NOT be compared to later
+    generations' legitimately modified databases.
+    """
+    if (
+        type(expected_sha256) is not str
+        or _SHA.fullmatch(expected_sha256) is None
+        or type(host_key) is not bytes or len(host_key)<32
+    ):
+        _deny()
+    expected=[_entry(i) for i in range(1,generation+1)]
+    _regular_private(journal,directory=True)
+    if sorted(x.name for x in journal.iterdir())!=expected:
+        _deny()
+    previous_sha=None
+    baseline=None
+    origin=None
+    last=None
+    for i in range(1,generation+1):
+        raw=_pinned_private_file(journal/_entry(i),minimum=100)
+        sha=hashlib.sha256(raw).hexdigest()
+        parsed=json.loads(raw,object_pairs_hook=_unique_pairs,
+                          parse_constant=lambda x:_deny())
+        if type(parsed) is not dict or set(parsed)!={"payload","mac"}:
+            _deny()
+        payload=parsed["payload"]
+        mac=parsed["mac"]
+        if (
+            type(payload) is not dict
+            or type(mac) is not str or _SHA.fullmatch(mac) is None
+            or not hmac.compare_digest(
+                mac,hmac.new(host_key,_DOMAIN+_canonical(payload),
+                             hashlib.sha256).hexdigest()
+            )
+            or payload.get("schema")!=_SCHEMA
+            or payload.get("candidate")!=candidate
+            or payload.get("generation")!=i
+            or payload.get("previous_generation")!=previous_sha
+            or payload.get("original_v9_data_and_rollback_untouched") is not True
+            or any(payload.get(k) is not False for k in (
+                "smtp_replay_or_worker_authorized","production_ready",
+                "live_cutover_authorized",
+            ))
+        ):
+            _deny()
+        if i==1:
+            baseline=payload.get("first_copy_hmac_manifest_sha256")
+            origin=payload.get("original_source_fingerprint")
+            if (
+                type(baseline) is not dict or set(baseline)!={"db","blobs"}
+                or any(type(v) is not str or _SHA.fullmatch(v) is None
+                       for v in baseline.values())
+                or type(origin) is not str or _SHA.fullmatch(origin) is None
+            ):
+                _deny()
+        if (
+            payload.get("first_copy_hmac_manifest_sha256")!=baseline
+            or payload.get("original_source_fingerprint")!=origin
+        ):
+            _deny()
+        previous_sha=sha
+        last=payload
+    if previous_sha!=expected_sha256:
+        _deny()
+    return last
+
 
 
 class OriginalV10GenerationRecoveryDenied(PermissionError):
@@ -287,7 +367,17 @@ def _blob_inventory(blobs:Path,references:list)->dict[str,dict]:
     return result
 
 
-def _inventory(source,root_db,root_blobs,candidate,journal,host_key,explicit)->dict:
+def _inventory(source,root_db,root_blobs,candidate,journal,host_key,explicit,
+               *,generation:int=1,previous_sha256:str|None=None)->dict:
+    if (
+        type(generation) is not int or not 1<=generation<=_MAX_GENERATIONS
+        or (generation==1 and previous_sha256 is not None)
+        or (generation>1 and (
+            type(previous_sha256) is not str or
+            _SHA.fullmatch(previous_sha256) is None
+        ))
+    ):
+        _deny()
     data,blobs,original_fingerprint=_admit(
         source,root_db,root_blobs,candidate,journal,host_key,explicit
     )
@@ -318,7 +408,8 @@ def _inventory(source,root_db,root_blobs,candidate,journal,host_key,explicit)->d
         "original_source_fingerprint":original_fingerprint,
         "db":dbs,"blobs":contents,
         "first_copy_hmac_manifest_sha256":original_clone_manifests,
-        "rows":sql["rows"],"previous_generation":None,
+        "rows":sql["rows"],"generation":generation,
+        "previous_generation":previous_sha256,
         "original_v9_data_and_rollback_untouched":True,
         "smtp_replay_or_worker_authorized":False,
         "production_ready":False,
