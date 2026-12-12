@@ -1,0 +1,185 @@
+"""ACTUAL first-party writable KnowledgeStore+KnowledgeScopeStore on v10 private DATA.
+
+Second real v9→v10 writable Core service after FileStore, sharing its exact
+nonroot OS-exclusive v10 candidate lease. First-party constructors, revision,
+FTS5/chunk and scope/audit SQL run on a verified private eight-DB clone;
+all original v9 DATA+CODE, historical knowledge, original SMTP WAL and
+rollback stay immutable. This is host-only, nondeployable preproduction;
+no JWT/MCP knowledge writer route, plugin or scheduler is enabled here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import os
+from pathlib import Path
+import sqlite3
+
+from postmaster.knowledge_store import KnowledgeStore
+from postmaster.knowledge_scopes import KnowledgeScopeStore
+
+from v10_original_eight_db_private_derivative import (
+    _file_sha256,_regular_private,_source_rows,
+)
+from v10_original_first_working_file_runtime import (
+    OriginalV10FirstWorkingFileRuntime,
+)
+
+
+class OriginalV10WorkingKnowledgeDenied(RuntimeError):
+    """Fixed refusal; never output original secrets, title, source or owner."""
+
+
+def _deny()->None:
+    raise OriginalV10WorkingKnowledgeDenied(
+        "source-migrated writable first-party Knowledge Core denied"
+    )
+
+
+class _WorkingKnowledgeStore(KnowledgeStore):
+    def __init__(self,db_path:str,*,lease):
+        self._v10_lease=lease
+        super().__init__(db_path=db_path,chunk_chars=1200,chunk_overlap=160)
+
+    def _conn(self,*,read_only:bool=False)->sqlite3.Connection:
+        self._v10_lease.assert_active()
+        return super()._conn(read_only=read_only)
+
+
+class _WorkingKnowledgeScopes(KnowledgeScopeStore):
+    def __init__(self,db_path:str,*,lease):
+        self._v10_lease=lease
+        super().__init__(db_path=db_path)
+
+    def _connect(self,*,read_only:bool=False)->sqlite3.Connection:
+        self._v10_lease.assert_active()
+        return super()._connect(read_only=read_only)
+
+
+@dataclass
+class OriginalV10FirstWorkingKnowledgeRuntime:
+    """One trusted host generation of real FTS5+scope mutating services."""
+
+    knowledge:_WorkingKnowledgeStore
+    scopes:_WorkingKnowledgeScopes
+    file_runtime:OriginalV10FirstWorkingFileRuntime
+    source_rows:int
+    owner_pid:int
+
+    def host_status(self)->dict:
+        self.file_runtime._active()
+        if self.owner_pid!=os.getpid():
+            _deny()
+        with self.knowledge._conn(read_only=True) as db:
+            if db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok":
+                _deny()
+            current=db.execute(
+                "SELECT COUNT(*) FROM knowledge_items"
+            ).fetchone()[0]
+            if type(current) is not int or current<0:
+                _deny()
+            if "knowledge_fts" not in {
+                x[0] for x in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }:
+                _deny()
+        return {
+            "kind":"postmaster.v10.preproduction.first-working-private-knowledge.v1",
+            "actual_first_party_knowledge_writable_on_v10_private_clone":True,
+            "actual_first_party_knowledge_scope_writable_on_same_sqlite":True,
+            "historical_knowledge_items_before_writes":self.source_rows,
+            "v10_private_knowledge_items_now":current,
+            "first_party_fts5_revisions_and_scopes_available":True,
+            "same_kernel_lifetime_as_first_party_writable_files":True,
+            "original_v9_data_and_code_rollback_unchanged":True,
+            "owner_project_acl_auto_remapping_allowed":False,
+            "signed_mcp_knowledge_mutation_routes_active":False,
+            "mail_or_plugin_execution_enabled":False,
+            "restartable_writable_generation_committed":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+
+
+def attach_original_v10_private_working_knowledge(
+    *,file_runtime:OriginalV10FirstWorkingFileRuntime,
+    explicit_development_opt_in:bool=False,
+)->OriginalV10FirstWorkingKnowledgeRuntime:
+    """Link canonical original Knowledge+scope classes to same private SQLite."""
+    try:
+        if (
+            explicit_development_opt_in is not True
+            or not isinstance(file_runtime,OriginalV10FirstWorkingFileRuntime)
+            or os.geteuid()==0 or os.name!="posix"
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            _deny()
+        file_runtime._active()
+        original=file_runtime.source._mount
+        _source_rows(original)
+        if (
+            not original.open or original._owner_pid!=os.getpid()
+            or "knowledge" not in original._stores
+            or "files" not in original._stores
+        ):
+            _deny()
+        # The existing file service proved BOTH private DATA copies and
+        # retained two exclusive kernel flock leases before any first-party
+        # constructors were invoked. Reuse its exact file-root identity,
+        # not a new caller-supplied SQL path or independent writer lock.
+        rel=Path(original._stores["files"].relative)
+        root=Path(file_runtime.store.db_path)
+        for part in rel.parts:
+            root=root.parent
+        if (
+            root.name!="data"
+            or root.parent.name.startswith("candidate-") is False
+            or not root.is_absolute()
+            or not root.is_relative_to(
+                file_runtime.store.root.parent.parent.parent
+            )
+        ):
+            _deny()
+        target=root/original._stores["knowledge"].relative
+        pinned=original._stores["knowledge"]
+        if (
+            not target.is_relative_to(root)
+            or target==pinned.path
+            or target.is_symlink()
+            or target.resolve(strict=True)!=target
+            or target.lstat().st_ino==pinned.identity[1]
+            and target.lstat().st_dev==pinned.identity[0]
+        ):
+            _deny()
+        _regular_private(target,directory=False)
+        if (
+            target.stat().st_size!=pinned.identity[5]
+            or _file_sha256(target)!=pinned.physical_sha256
+        ):
+            _deny()
+        with pinned.connection as ro:
+            source_rows=ro.execute(
+                "SELECT COUNT(*) FROM knowledge_items"
+            ).fetchone()[0]
+        if type(source_rows) is not int or source_rows<0:
+            _deny()
+        knowledge=_WorkingKnowledgeStore(
+            str(target),lease=file_runtime.lease,
+        )
+        scopes=_WorkingKnowledgeScopes(
+            str(target),lease=file_runtime.lease,
+        )
+        runtime=OriginalV10FirstWorkingKnowledgeRuntime(
+            knowledge=knowledge,scopes=scopes,
+            file_runtime=file_runtime,source_rows=source_rows,
+            owner_pid=os.getpid(),
+        )
+        if runtime.host_status()["v10_private_knowledge_items_now"]!=source_rows:
+            _deny()
+        # All original v9 source handles remain read-only and hash-pinned.
+        _source_rows(original)
+        return runtime
+    except BaseException:
+        _deny()
