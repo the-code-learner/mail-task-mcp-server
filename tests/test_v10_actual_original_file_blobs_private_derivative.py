@@ -6,6 +6,7 @@ disposable verified stage/OCI data. No operator data, Portainer or mail.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import os
 from pathlib import Path
@@ -83,7 +84,7 @@ class RealOriginalStoredFilePrivateDerivativeTests(unittest.TestCase):
         self.stage.unchanged()
 
     def first_original_blob(self):
-        with self.file_store._conn(read_only=True) as db:
+        with closing(self.file_store._conn(read_only=True)) as db:
             sha=db.execute(
                 "SELECT sha256 FROM stored_files ORDER BY sha256 LIMIT 1"
             ).fetchone()[0]
