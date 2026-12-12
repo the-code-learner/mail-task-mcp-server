@@ -588,46 +588,21 @@ def _seal_original_clean_mutable_generation_by_host(
 def _load_original_clean_mutable_generation_by_host(
     *,source:OriginalV10MigratedCoreReadOnlyFileStore,
     root_db:Path,root_blobs:Path,journal:Path,candidate:str,
-    host_key:bytes,expected_sha256:str,explicit_development_opt_in:bool=False,
+    host_key:bytes,expected_sha256:str,expected_generation:int=1,
+    explicit_development_opt_in:bool=False,
 )->OriginalV10CleanGeneration:
-    """Read one exact external host-pinned receipt; no guest restarts."""
-    if type(expected_sha256) is not str or _SHA.fullmatch(expected_sha256) is None:
-        _deny()
+    """Only HOST-external current generation and SHA permit next Core boot."""
     _admit(source,root_db,root_blobs,candidate,journal,host_key,
            explicit_development_opt_in)
-    _regular_private(journal,directory=True)
-    if sorted(x.name for x in journal.iterdir())!=[_ENTRY]:
-        _deny()
-    raw=_pinned_private_file(journal/_ENTRY,minimum=100)
-    if hashlib.sha256(raw).hexdigest()!=expected_sha256:
-        _deny()
-    doc=json.loads(raw,object_pairs_hook=_unique_pairs,
-                   parse_constant=lambda x:_deny())
-    if type(doc) is not dict or set(doc)!={"payload","mac"}:
-        _deny()
-    payload=doc["payload"]
-    mac=doc["mac"]
-    if (
-        type(payload) is not dict
-        or type(mac) is not str or _SHA.fullmatch(mac) is None
-        or not hmac.compare_digest(
-            mac,hmac.new(host_key,_DOMAIN+_canonical(payload),
-                         hashlib.sha256).hexdigest()
-        )
-        or payload.get("schema")!=_SCHEMA
-        or payload.get("candidate")!=candidate
-        or payload.get("previous_generation") is not None
-        or payload.get("original_v9_data_and_rollback_untouched") is not True
-        or any(payload.get(k) is not False for k in (
-            "smtp_replay_or_worker_authorized","production_ready",
-            "live_cutover_authorized",
-        ))
-    ):
-        _deny()
+    payload=_journal_chain(
+        journal=journal,host_key=host_key,candidate=candidate,
+        generation=expected_generation,expected_sha256=expected_sha256,
+    )
     proof=OriginalV10CleanGeneration(
         source=source,db_root=root_db,blob_root=root_blobs,journal=journal,
         candidate=candidate,host_key=host_key,
-        expected_sha256=expected_sha256,payload=payload,owner_pid=os.getpid(),
+        expected_sha256=expected_sha256,payload=payload,
+        owner_pid=os.getpid(),generation_index=expected_generation,
     )
     proof.prove_unmodified_for_boot()
     return proof
@@ -651,7 +626,8 @@ def seal_original_clean_mutable_generation_by_host(
 def load_original_clean_mutable_generation_by_host(
     *,source:OriginalV10MigratedCoreReadOnlyFileStore,
     root_db:Path,root_blobs:Path,journal:Path,candidate:str,
-    host_key:bytes,expected_sha256:str,explicit_development_opt_in:bool=False,
+    host_key:bytes,expected_sha256:str,expected_generation:int=1,
+    explicit_development_opt_in:bool=False,
 )->OriginalV10CleanGeneration:
     """Trusted externally SHA-pinned restore; never reveal private metadata."""
     try:
@@ -659,6 +635,7 @@ def load_original_clean_mutable_generation_by_host(
             source=source,root_db=root_db,root_blobs=root_blobs,
             journal=journal,candidate=candidate,host_key=host_key,
             expected_sha256=expected_sha256,
+            expected_generation=expected_generation,
             explicit_development_opt_in=explicit_development_opt_in,
         )
     except BaseException:
