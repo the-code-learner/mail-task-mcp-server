@@ -37,6 +37,9 @@ from postmaster.core_v10_live_readiness import CoreV10LiveFileMcpReadiness
 from postmaster.core_v10_file_app_factory import create_v10_core_files_app
 from v10_external_config_audit import read_private_env_values
 from v10_strict_four_store_preflight import _resolve
+from v10_original_migrated_mailbox_analytics_core_binding import (
+    OriginalV10MigratedMailAndTrackingBinding,
+)
 from v10_original_stage_sqlite_core_mount import (
     OriginalV10MountedEightSQLiteSource,_identity,
 )
@@ -299,9 +302,24 @@ class OriginalV10MigratedCoreFileReadiness(CoreV10LiveFileMcpReadiness):
     """The ORIGINAL actual Core policy, now pinned to migrated files."""
 
     def __init__(self,*,mounted_file_store:OriginalV10MigratedCoreReadOnlyFileStore,
+                 verified_mail_read_model_by_host:OriginalV10MigratedMailAndTrackingBinding|None=None,
                  **core_kwargs):
         if not isinstance(mounted_file_store,OriginalV10MigratedCoreReadOnlyFileStore):
             _deny()
+        if (
+            verified_mail_read_model_by_host is not None
+            and (
+                not isinstance(
+                    verified_mail_read_model_by_host,
+                    OriginalV10MigratedMailAndTrackingBinding,
+                )
+                or verified_mail_read_model_by_host._mount is not mounted_file_store._mount
+            )
+        ):
+            _deny()
+        self._original_mail_read_model=verified_mail_read_model_by_host
+        if verified_mail_read_model_by_host is not None:
+            verified_mail_read_model_by_host.verify_by_host()
         self._original_source_store=mounted_file_store
         initial=mounted_file_store.prove_migrated_original_source()
         # Source file ID and owner are derived only from source-bounded
@@ -327,6 +345,8 @@ class OriginalV10MigratedCoreFileReadiness(CoreV10LiveFileMcpReadiness):
             current=self._original_source_store.prove_migrated_original_source()
             if current!=self._initial_source:
                 _deny()
+            if self._original_mail_read_model is not None:
+                self._original_mail_read_model.verify_by_host()
             return current["original_file_metadata_integrity_sha256"]
         except Exception:
             _deny()
@@ -339,6 +359,7 @@ def create_original_migrated_file_signed_core_app(
     verified_broker_by_host=None,
     verified_knowledge_by_host=None,
     verified_operational_by_host=None,
+    verified_mail_read_model_by_host:OriginalV10MigratedMailAndTrackingBinding|None=None,
     explicit_development_opt_in:bool=False,
 ):
     """Real first-party MCP SDK/ASGI route over original migrated v9 files.
@@ -356,6 +377,7 @@ def create_original_migrated_file_signed_core_app(
         verified_broker_by_host=verified_broker_by_host,
         verified_knowledge_by_host=verified_knowledge_by_host,
         verified_operational_by_host=verified_operational_by_host,
+        verified_mail_read_model_by_host=verified_mail_read_model_by_host,
     )
     app=create_v10_core_files_app(
         signed_gateway=signed_gateway,access_bridge=access_bridge,
@@ -364,4 +386,5 @@ def create_original_migrated_file_signed_core_app(
         explicit_development_opt_in=True,
     )
     app.state.v10_migrated_original_file_store_source=mounted_file_store
+    app.state.v10_migrated_original_mail_read_model=verified_mail_read_model_by_host
     return app
