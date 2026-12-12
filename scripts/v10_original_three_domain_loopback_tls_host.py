@@ -18,6 +18,9 @@ from typing import Any
 from postmaster.core_v10_supervised_https_host import _private_tls_file
 from postmaster.core_v10_asgi_assembly import _reject
 from v10_original_core_no_live_fork_gate import OriginalV10CoreNoLiveForkGuard
+from v10_original_mutable_generation_recovery import (
+    seal_original_clean_mutable_generation_by_host,
+)
 from v10_original_three_domain_signed_core_runtime import (
     OriginalV10ThreeDomainCore,
 )
@@ -52,6 +55,12 @@ class _HostRevocableASGI:
             self.owner.core.recheck_by_host()
         except BaseException:
             self.owner._revoked=True
+            # A request can detect source tamper BEFORE the periodic source
+            # watchdog ticks. Shut down the real listener immediately as
+            # well: a revoked request must not leave the TLS port alive if
+            # the watchdog loop exits on the shared revoked flag.
+            if self.owner._server is not None:
+                self.owner._server.should_exit=True
             if scope.get("type")=="http":
                 await _reject(send,503)
             elif scope.get("type")=="websocket":
@@ -68,6 +77,7 @@ class OriginalV10MutableCoreLoopbackTLS:
         core:OriginalV10ThreeDomainCore,
         tls_cert_file:Path,
         tls_key_file:Path,
+        generation_seal_host_parameters:dict[str,Any]|None=None,
         explicit_development_opt_in:bool=False,
     )->None:
         if (
@@ -76,9 +86,24 @@ class OriginalV10MutableCoreLoopbackTLS:
             or not isinstance(tls_cert_file,Path)
             or not isinstance(tls_key_file,Path)
             or tls_cert_file==tls_key_file
+            or (
+                generation_seal_host_parameters is not None
+                and (
+                    type(generation_seal_host_parameters) is not dict
+                    or set(generation_seal_host_parameters)!={
+                        "root_db","root_blobs","journal","candidate","host_key"
+                    }
+                )
+            )
         ):
             _deny()
         self.core=core
+        self._generation_seal=(
+            dict(generation_seal_host_parameters)
+            if generation_seal_host_parameters is not None else None
+        )
+        self.clean_generation_receipt:dict[str,Any]|None=None
+        self._started=False
         self._cert=tls_cert_file
         self._key=tls_key_file
         self._owner_pid=os.getpid()
@@ -196,6 +221,7 @@ class OriginalV10MutableCoreLoopbackTLS:
                 _deny()
             self.core.recheck_by_host()
             self._port=addr[1]
+            self._started=True
             self._watch=asyncio.create_task(self._watch_source())
             return {
                 "kind":"postmaster.v10.preproduction.original-migrated-three-domain-real-https.v1",
@@ -226,6 +252,9 @@ class OriginalV10MutableCoreLoopbackTLS:
         if server is not None:
             server.should_exit=True
         fully_drained=False
+        signed_generation_failed=False
+        was_started=self._started
+        self._started=False
         try:
             if watch is not None:
                 watch.cancel()
@@ -240,15 +269,33 @@ class OriginalV10MutableCoreLoopbackTLS:
                 task.cancel()
                 await asyncio.gather(task,return_exceptions=True)
             # If in-flight native SQL writers cannot be proven drained,
-            # intentionally RETAIN the kernel locks until process exit,
-            # rather than making another host believe this clone is free.
+            # RETAIN the kernel locks until process exit. Never sign an
+            # uncertain write-generation or unlock it for another process.
             _deny()
         finally:
             if sock is not None:
                 sock.close()
             if fully_drained:
-                self.core.close()
-                self._guard.disarm_by_host()
+                try:
+                    if was_started and self._generation_seal is not None:
+                        # Uvicorn has fully drained all SDK workers. The
+                        # original private Linux flocks remain held here.
+                        # Atomic one-use HMAC seals EXACTLY the clean DB/blob
+                        # generation before releasing either OS lock.
+                        self.clean_generation_receipt=(
+                            seal_original_clean_mutable_generation_by_host(
+                                core=self.core,
+                                explicit_development_opt_in=True,
+                                **self._generation_seal,
+                            )
+                        )
+                except BaseException:
+                    signed_generation_failed=True
+                finally:
+                    self.core.close()
+                    self._guard.disarm_by_host()
+        if signed_generation_failed:
+            _deny()
 
     @property
     def bound_port(self)->int|None:

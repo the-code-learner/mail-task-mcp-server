@@ -51,6 +51,9 @@ from v10_original_first_working_scheduler_registry import (
     OriginalV10WorkingSchedulerRegistry,
     attach_original_v10_private_scheduler_registry,
 )
+from v10_original_mutable_generation_recovery import (
+    OriginalV10CleanGeneration,
+)
 from v10_original_signed_project_owner_adoption import (
     OriginalV10ApprovedOwnerAdoption,
 )
@@ -291,6 +294,8 @@ class OriginalV10ThreeDomainCore:
             "signed_rust_runner_supervision_enabled":False,
             "original_v9_data_and_rollback_unchanged":True,
             "reboot_safe_generation_journal_completed":False,
+            "original_source_migrated_clean_generation_reopened":
+                self.files.recovered_clean_generation is not None,
             "original_account_credential_adoption_enabled":False,
             "original_host_approved_project_owner_adoption_active":
                 self.owner_adoption is not None,
@@ -626,6 +631,7 @@ def assemble_first_original_three_domain_signed_core(
     original_signed_gateway_factory:Callable[[FileStore],CoreSignedWitAccessGateway],
     public_host:str,
     approved_owner_adoption_by_host:OriginalV10ApprovedOwnerAdoption|None=None,
+    recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10ThreeDomainCore:
     """ONE original v9 DATA+CODE→3 writable services→signed MCP/ASGI boot."""
@@ -646,6 +652,14 @@ def assemble_first_original_three_domain_signed_core(
                     not isinstance(approved_owner_adoption_by_host,
                                    OriginalV10ApprovedOwnerAdoption)
                     or approved_owner_adoption_by_host.source is not source
+                )
+            )
+            or (
+                recovered_clean_generation_by_host is not None and (
+                    not isinstance(recovered_clean_generation_by_host,
+                                   OriginalV10CleanGeneration)
+                    or recovered_clean_generation_by_host.source is not source
+                    or recovered_clean_generation_by_host.spent
                 )
             )
         ):
@@ -670,7 +684,9 @@ def assemble_first_original_three_domain_signed_core(
         files=open_first_working_original_v10_file_service(
             source=source,
             blob_derivative_parameters=blob_derivative_parameters,
-            settings=settings,explicit_development_opt_in=True,
+            settings=settings,
+            recovered_clean_generation_by_host=recovered_clean_generation_by_host,
+            explicit_development_opt_in=True,
         )
         knowledge=attach_original_v10_private_working_knowledge(
             file_runtime=files,explicit_development_opt_in=True,

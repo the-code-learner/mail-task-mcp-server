@@ -124,6 +124,8 @@ class OriginalV10WorkingSchedulerRegistry:
             "same_kernel_lifetime_as_file_and_knowledge_services":True,
             "original_v9_data_code_and_rollback_unchanged":True,
             "original_tenant_principal_auto_rebinding_allowed":False,
+            "original_clean_generation_restored_from_pinned_receipt":
+                self.knowledge_runtime.file_runtime.recovered_clean_generation is not None,
             "production_ready":False,
             "live_cutover_authorized":False,
         }
@@ -175,9 +177,14 @@ def attach_original_v10_private_scheduler_registry(
         ):
             _deny()
         _regular_private(private,directory=False)
+        recovered=file.recovered_clean_generation
+        expected_size=(pinned.identity[5] if recovered is None
+                       else recovered.payload["db"]["scheduler"]["bytes"])
         if (
-            private.stat().st_size!=pinned.identity[5]
-            or _file_sha256(private)!=pinned.physical_sha256
+            private.stat().st_size!=expected_size
+            or (recovered is None
+                and _file_sha256(private)!=pinned.physical_sha256)
+            or (recovered is not None and not recovered.spent)
             or (private.stat().st_dev,private.stat().st_ino)==
                (pinned.identity[0],pinned.identity[1])
         ):
@@ -205,14 +212,24 @@ def attach_original_v10_private_scheduler_registry(
             owner_pid=os.getpid(),
         )
         with scheduler._connect(read_only=True) as private_db:
+            owners={row[0] for row in private_db.execute("SELECT id FROM owners")}
+            projects={(row[0],row[1]) for row in private_db.execute(
+                "SELECT id,owner_id FROM projects")}
+            jobs={row[0] for row in private_db.execute("SELECT id FROM jobs")}
+            old_owners={row[0] for row in db.execute("SELECT id FROM owners")}
+            old_projects={(row[0],row[1]) for row in db.execute(
+                "SELECT id,owner_id FROM projects")}
             if (
-                private_db.execute("SELECT COUNT(*) FROM owners").fetchone()[0]!=
-                    original_owner_count
-                or private_db.execute("SELECT COUNT(*) FROM projects").fetchone()[0]!=
-                    original_project_count
-                or frozenset(row[0] for row in private_db.execute(
-                    "SELECT id FROM jobs"
-                ))!=old_ids
+                (recovered is None and (
+                    len(owners)!=original_owner_count
+                    or len(projects)!=original_project_count or jobs!=old_ids
+                ))
+                or (recovered is not None and (
+                    not old_owners.issubset(owners)
+                    or not old_projects.issubset(projects)
+                    or not old_ids.issubset(jobs)
+                    or len(jobs)!=recovered.payload["rows"]["scheduler"]
+                ))
             ):
                 _deny()
         if not result.host_status()["original_historical_email_jobs_readonly_and_held"]:
