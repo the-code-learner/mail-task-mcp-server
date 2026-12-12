@@ -101,7 +101,14 @@ class _OriginalPhysicalReadModel:
                     sha.update(chunk)
                 if (
                     not hmac.compare_digest(sha.hexdigest(), item.physical_sha256)
-                    or os.fstat(fd) != first
+                    or (
+                        os.fstat(fd).st_dev, os.fstat(fd).st_ino,
+                        os.fstat(fd).st_size, os.fstat(fd).st_ctime_ns,
+                        os.fstat(fd).st_mtime_ns, os.fstat(fd).st_nlink,
+                    ) != (
+                        first.st_dev, first.st_ino, first.st_size,
+                        first.st_ctime_ns, first.st_mtime_ns, first.st_nlink,
+                    )
                     or _identity(item.path) != item.identity
                 ):
                     _deny()
