@@ -131,6 +131,12 @@ class RealOriginalEightSQLitePrivateDerivativeTests(unittest.TestCase):
     def test_no_developer_optin_and_wrong_host_key_refused(self):
         with self.assertRaises(OriginalV10EightDBDerivativeDenied):
             self.derive(explicit_development_opt_in=False)
+        with self.assertRaises(OriginalV10EightDBDerivativeDenied):
+            self.derive(host_key=self.original["admission_host_key"])
+        with self.assertRaises(OriginalV10EightDBDerivativeDenied):
+            self.derive(host_key=self.preview["host_evidence_key"])
+        with self.assertRaises(OriginalV10EightDBDerivativeDenied):
+            self.derive(offline_install_parameters={**self.original,"mode":"fresh"})
         self.assertEqual(list(self.root.iterdir()),[])
         self.derive()
         with self.assertRaises(OriginalV10EightDBDerivativeDenied):
