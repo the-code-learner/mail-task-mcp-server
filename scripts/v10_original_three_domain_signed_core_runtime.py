@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import asyncio
+import json
 import os
 import re
 from typing import Any,Callable,Literal,Mapping
@@ -73,6 +74,65 @@ def _deny()->None:
     )
 
 
+_STRICT_KNOWLEDGE_FIELDS=frozenset({
+    "action","item_id","kind","query","title","content","expected_revision",
+})
+_STRICT_TASK_FIELDS=frozenset({
+    "action","name","title","when_utc",
+})
+_STRICT_FILE_FIELDS=frozenset({
+    "action","file_id","native_file_id","filename","description",
+    "tag","limit","offset","expected_sha256","confirm",
+})
+
+
+def _unique_pairs(pairs:list[tuple[str,Any]])->dict:
+    result={}
+    for key,value in pairs:
+        if key in result:
+            _deny()
+        result[key]=value
+    return result
+
+
+def _check_exact_original_mcp_jsonrpc(raw:bytes)->None:
+    """Deny unrecognized agent JSON arguments BEFORE official SDK drops them."""
+    try:
+        rpc=json.loads(raw,object_pairs_hook=_unique_pairs,
+                       parse_constant=lambda value:_deny())
+        if (
+            type(rpc) is not dict
+            or rpc.get("jsonrpc")!="2.0"
+            or type(rpc.get("method")) is not str
+            or set(rpc)-{"jsonrpc","id","method","params"}
+        ):
+            _deny()
+        method=rpc["method"]
+        if method in {"initialize","notifications/initialized",
+                      "tools/list","ping"}:
+            return
+        if (
+            method!="tools/call"
+            or type(rpc.get("params")) is not dict
+            or set(rpc["params"])!={"name","arguments"}
+            or type(rpc["params"]["name"]) is not str
+            or type(rpc["params"]["arguments"]) is not dict
+        ):
+            _deny()
+        name=rpc["params"]["name"]
+        allowed={
+            CORE_FILE_TOOL_NAME:_STRICT_FILE_FIELDS,
+            _ORIGINAL_KNOWLEDGE_TOOL:_STRICT_KNOWLEDGE_FIELDS,
+            _ORIGINAL_SCHEDULER_TOOL:_STRICT_TASK_FIELDS,
+        }.get(name)
+        if allowed is None or set(rpc["params"]["arguments"])-allowed:
+            _deny()
+        if "action" not in rpc["params"]["arguments"]:
+            _deny()
+    except Exception:
+        _deny()
+
+
 class _PrivateSignedThreeDomainIngress:
     """Fail-closed host fence BEFORE original JWT/browser/MCP ASGI handlers."""
 
@@ -100,6 +160,54 @@ class _PrivateSignedThreeDomainIngress:
                 await _reject(send,503)
             elif scope.get("type")=="websocket":
                 await send({"type":"websocket.close","code":1013})
+            return
+        if scope.get("type")=="http" and (
+            scope.get("method")=="POST" and scope.get("path")=="/mcp"
+        ):
+            # MCP SDK can ignore caller-supplied unknown tool fields.
+            # Do NOT let a JSON owner, tenant, action_type, origin URL or
+            # transport token silently disappear before source/ACL review.
+            try:
+                lengths=[
+                    v for k,v in scope.get("headers",[])
+                    if k.lower()==b"content-length"
+                ]
+                if (
+                    len(lengths)!=1 or not lengths[0].isdigit()
+                    or not 1<=int(lengths[0])<=16384
+                ):
+                    _deny()
+                total=0
+                chunks=[]
+                while True:
+                    event=await asyncio.wait_for(receive(),timeout=5)
+                    if event.get("type")!="http.request":
+                        _deny()
+                    chunk=event.get("body",b"")
+                    if type(chunk) is not bytes:
+                        _deny()
+                    total+=len(chunk)
+                    if total>int(lengths[0]):
+                        _deny()
+                    chunks.append(chunk)
+                    if not event.get("more_body",False):
+                        break
+                if total!=int(lengths[0]):
+                    _deny()
+                wire=b"".join(chunks)
+                _check_exact_original_mcp_jsonrpc(wire)
+            except BaseException:
+                from postmaster.core_v10_asgi_assembly import _reject
+                await _reject(send,403)
+                return
+            done=False
+            async def replay():
+                nonlocal done
+                if done:
+                    return {"type":"http.disconnect"}
+                done=True
+                return {"type":"http.request","body":wire,"more_body":False}
+            await self._app(scope,replay,send)
             return
         await self._app(scope,receive,send)
 
