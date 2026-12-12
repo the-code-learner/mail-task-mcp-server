@@ -29,6 +29,9 @@ from postmaster.core_v10_file_app_factory import create_v10_core_files_app
 from postmaster.plugin_access_jwt_v10 import CoreAccessSessionBridge
 from postmaster.plugin_signed_wit_access_gateway_v10 import CoreSignedWitAccessGateway
 
+from v10_original_mutable_generation_recovery import (
+    OriginalV10CleanGeneration,
+)
 from v10_original_eight_db_private_derivative import (
     _locked_root,_regular_private,_source_rows,_verify_clones,
 )
@@ -104,6 +107,7 @@ class OriginalV10FirstWorkingFileRuntime:
     settings: SystemSettingsV10
     original_frozen_stored_file_count:int
     owner_pid:int
+    recovered_clean_generation:OriginalV10CleanGeneration|None=None
 
     def _active(self)->None:
         self.lease.assert_active()
@@ -152,6 +156,8 @@ class OriginalV10FirstWorkingFileRuntime:
             "original_v9_source_and_rollback_remain_readonly":True,
             "private_mutations_revoke_initial_source_sha_parity":True,
             "fully_recoverable_writable_restart_controller":False,
+            "original_clean_shutdown_generation_restored":
+                self.recovered_clean_generation is not None,
             "other_seven_first_party_services_writable":False,
             "migrated_credentials_activated":False,
             "mail_sending_or_plugin_execution_enabled":False,
@@ -174,6 +180,7 @@ def open_first_working_original_v10_file_service(
     *,source:OriginalV10MigratedCoreReadOnlyFileStore,
     blob_derivative_parameters:dict[str,Any],
     settings:SystemSettingsV10,
+    recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10FirstWorkingFileRuntime:
     """One-process, one-use writable Core FileStore over SOURCE-VERIFIED copies."""
@@ -191,22 +198,33 @@ def open_first_working_original_v10_file_service(
             or type(blob_derivative_parameters) is not dict
             or blob_derivative_parameters.get("store") is not source
             or not isinstance(settings,SystemSettingsV10)
+            or (
+                recovered_clean_generation_by_host is not None
+                and (
+                    not isinstance(recovered_clean_generation_by_host,
+                                   OriginalV10CleanGeneration)
+                    or recovered_clean_generation_by_host.source is not source
+                )
+            )
         ):
             _deny()
-        # Independently reverify source, signed offline OCI, v9 backup,
-        # all eight private SQLite copies, all StoredFile blobs and the two
-        # HMAC manifests BEFORE any first-party mutating constructor.
-        readback=verify_private_original_file_blobs(
-            **blob_derivative_parameters,
-        )
-        if (
-            readback.get("source_and_cloned_file_blob_sha256_verified") is not True
-            or readback.get("all_stored_file_references_physically_preserved") is not True
-            or readback.get("original_eight_db_private_derivative_manifest_bound") is not True
-            or readback.get("production_ready") is not False
-            or readback.get("live_cutover_authorized") is not False
-        ):
-            _deny()
+        # First use still demands BOTH exact initial HMAC parity receipts.
+        # After legitimate source-migrated writes the initial raw hashes
+        # cannot match; only an independently SHA-pinned, signed CLEAN
+        # generation permits a second first-party mutating constructor.
+        readback=None
+        if recovered_clean_generation_by_host is None:
+            readback=verify_private_original_file_blobs(
+                **blob_derivative_parameters,
+            )
+            if (
+                readback.get("source_and_cloned_file_blob_sha256_verified") is not True
+                or readback.get("all_stored_file_references_physically_preserved") is not True
+                or readback.get("original_eight_db_private_derivative_manifest_bound") is not True
+                or readback.get("production_ready") is not False
+                or readback.get("live_cutover_authorized") is not False
+            ):
+                _deny()
         db=blob_derivative_parameters["database_derivative_parameters"]
         candidate=blob_derivative_parameters["candidate_name"]
         root_db=db["root"]
@@ -218,6 +236,14 @@ def open_first_working_original_v10_file_service(
             or source._mount is not db["mount"]
             or source._mount._stage.is_relative_to(root_db)
             or source._mount._stage.is_relative_to(root_blobs)
+            or (
+                recovered_clean_generation_by_host is not None
+                and (
+                    recovered_clean_generation_by_host.db_root!=root_db
+                    or recovered_clean_generation_by_host.blob_root!=root_blobs
+                    or recovered_clean_generation_by_host.candidate!=candidate
+                )
+            )
         ):
             _deny()
         # Acquire both OS locks in a stable order and retain until shutdown.
@@ -237,11 +263,17 @@ def open_first_working_original_v10_file_service(
             }
         db_hash={name:item.physical_sha256
                  for name,item in source._mount._stores.items()}
-        _verify_clones(root_db/candidate,db_records,db_hash)
         original_proof,blobs=_blob_inventory(source)
-        _verify_blob_clone_tree(
-            root_blobs/candidate/"blobs",blobs["blobs"],
-        )
+        if recovered_clean_generation_by_host is None:
+            _verify_clones(root_db/candidate,db_records,db_hash)
+            _verify_blob_clone_tree(
+                root_blobs/candidate/"blobs",blobs["blobs"],
+            )
+        else:
+            # At the critical host constructor boundary the original signed
+            # generation is RE-READ under BOTH kernel locks, and immediately
+            # spent before any SQL schema migration or cache GC can mutate it.
+            recovered_clean_generation_by_host.spend_by_host_before_mutation()
         files=source._mount._stores["files"]
         db_path=root_db/candidate/"data"/files.relative
         data_root=root_blobs/candidate
@@ -271,12 +303,15 @@ def open_first_working_original_v10_file_service(
             original_frozen_stored_file_count=
                 original_proof["actual_original_migrated_file_store_rows"],
             owner_pid=os.getpid(),
+            recovered_clean_generation=recovered_clean_generation_by_host,
         )
         state=result.host_status()
-        if (
-            state["original_first_party_file_store_readback_rows"]!=
+        expected_rows=(
             result.original_frozen_stored_file_count
-        ):
+            if recovered_clean_generation_by_host is None else
+            recovered_clean_generation_by_host.payload["rows"]["files"]
+        )
+        if state["original_first_party_file_store_readback_rows"]!=expected_rows:
             _deny()
         return result
     except BaseException:
