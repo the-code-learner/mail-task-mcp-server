@@ -269,8 +269,10 @@ class OriginalV10SignedStageCoreRuntimeGuard:
             # supervised runner remains allowed and closes inherited FDs.
             # Source/app pairing must be complete BEFORE a TLS listener or
             # guest Rust subprocess can exist. No permissive fallback.
-            self._verify_same_original_physical_app_by_host()
+            # Close the last fork window immediately after original SQLite
+            # mount admission, before the independent signed app proof.
             self._fork_guard.arm_by_host()
+            self._verify_same_original_physical_app_by_host()
             self._phase="starting"
             service_task=asyncio.create_task(self._runtime.serve())
             watch_task=asyncio.create_task(self._watch(service_task))
