@@ -39,7 +39,7 @@ _NAME=re.compile(r"candidate-[a-z][a-z0-9-]{0,40}\Z")
 _SIZE_LIMIT=512*1024*1024
 _TOTAL_LIMIT=8*1024*1024*1024
 _MAX_BLOBS=100000
-_MANIFEST_LIMIT=16*1024*1024
+_MANIFEST_LIMIT=48*1024*1024
 
 
 class OriginalV10FileBlobDerivativeDenied(RuntimeError):
@@ -232,8 +232,8 @@ def _copy_blob(src:Path,dst:Path,digest:str,record:dict)->None:
     dst.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     _regular_private(dst.parent,directory=True)
     read_fd=os.open(str(src),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
-    write_fd=os.open(str(dst),os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
+        write_fd=os.open(str(dst),os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(write_fd,"wb",closefd=True) as output:
             hasher=hashlib.sha256()
             pos=0
