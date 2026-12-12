@@ -8,6 +8,8 @@ from email.utils import parseaddr
 from pathlib import Path
 from typing import Any
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 _ADDRESS = re.compile(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
 
 
@@ -42,10 +44,25 @@ class ContactBook:
                   ON contacts_v984(owner_id,project_id);"""
             )
 
-    def _conn(self):
-        conn = sqlite3.connect(self.db_path, timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _conn(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Own one contact transaction; never authorize recipients by lookup."""
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, uri=True, factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def list(self, *, owner_id: str | None = None, project_id: str | None = None,
@@ -61,7 +78,7 @@ class ContactBook:
                 params.append(str(val).strip())
         sql = "SELECT * FROM contacts_v984" + (" WHERE " + " AND ".join(conditions) if conditions else "")
         bounded = max(1, min(int(limit), 1000))
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             rows = [
                 dict(row) for row in conn.execute(
                     sql + " ORDER BY updated_at DESC,email LIMIT ? OFFSET ?",
@@ -108,7 +125,7 @@ class ContactBook:
                 "recipient_authorized": False}
 
     def status_map(self) -> dict[str, str]:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             return {str(x["email"]): str(x["status"]) for x in conn.execute(
                 "SELECT email,status FROM contacts_v984"
             )}

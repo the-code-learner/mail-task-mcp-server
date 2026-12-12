@@ -1,0 +1,84 @@
+name: v10 brokered Core contact read to real WIT (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_contact_read_wit_v10.py'
+      - 'tests/test_v10_core_contact_read_wit.py'
+      - 'src/postmaster/plugin_wit_extension_dispatch_v10.py'
+      - 'src/postmaster/plugin_crm_wit_adapter_v10.py'
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'src/postmaster/plugin_atomic_permission_v10.py'
+      - 'src/postmaster/plugin_authority_ledger_v10.py'
+      - 'src/postmaster/plugin_extension_surfaces_v10.py'
+      - 'plugin-runner/**'
+      - '.github/workflows/v10-core-contact-read-wit-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-core-read-wit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Core paired SQLite contact read + grants/ACL -> actual typed Wasmtime WIT
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Static isolation and privileged Core host contract
+        run: |
+          python -m py_compile src/postmaster/plugin_core_contact_read_wit_v10.py tests/test_v10_core_contact_read_wit.py
+          python - <<'PY'
+          from pathlib import Path
+          code = Path("src/postmaster/plugin_core_contact_read_wit_v10.py").read_text()
+          assert "SqliteAtomicGrantFence" in code
+          assert "contacts.list_full" in code
+          assert "locked.verify_scoped" in code
+          assert "locked.verify_authority" in code
+          assert "CoreContactWitServiceAdapter" in code
+          for production in ("src/postmaster/server.py", "src/postmaster/runtime.py"):
+              assert "plugin_core_contact_read_wit_v10" not in Path(production).read_text()
+          assert "import " not in Path("plugin-runner/wit/extension-proposal.wit").read_text().lower()
+          print("Core contact reads remain brokered, WIT has no ambient imports, production v9 untouched")
+          PY
+      - name: Core-only selected-resource read gateway, revocation and stale revision tests
+        run: python -m unittest discover -s tests -p 'test_v10_core_contact_read_wit.py' -v
+      - name: Compile real Wasmtime Component Model and run bounded execution tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Real protected Core contact read into Rust WIT with no unauthorized effects
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_core_contact_read_wit.py' -v
+      - name: Existing real WIT extension and cross-tenant Core regression
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_wit_extension_real.py' -v
+          python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Confirm Runner still refuses production startup
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0

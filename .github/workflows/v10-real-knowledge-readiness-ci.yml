@@ -1,0 +1,56 @@
+name: v10 real KnowledgeStore + project-scope and FTS5 migration parity (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_v10_live_knowledge_readiness.py'
+      - 'src/postmaster/core_v10_live_readiness.py'
+      - 'tests/test_v10_core_live_knowledge_readiness.py'
+      - 'docs/v10-real-knowledge-readiness-migration.md'
+      - '.github/workflows/v10-real-knowledge-readiness-ci.yml'
+      - 'src/postmaster/knowledge_store.py'
+      - 'src/postmaster/knowledge_scopes.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-real-knowledge-readiness-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  original-knowledge-migration-and-core:
+    name: Actual original memory/skill scopes + FTS5 + embeddings + signed fifth Core service
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original production MCP/ASGI runtime SDK and signing dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Ensure original knowledge and scope storage remain isolated and syntax is valid
+        run: |
+          python -m py_compile src/postmaster/core_v10_live_knowledge_readiness.py src/postmaster/core_v10_live_readiness.py tests/test_v10_core_live_knowledge_readiness.py
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('src/postmaster/core_v10_live_knowledge_readiness.py').read_text()
+          for p in ('KnowledgeScopeStore','KnowledgeStore','knowledge_fts','knowledge_item_scopes','knowledge_revisions','knowledge_chunks','embedding','PRAGMA foreign_key_check','mode=ro','expected_original_database_sha256','_compare_one','production_migration_authorized'):
+              assert p in s,p
+          for banned in ('smtp.SMTP(', 'imaplib.IMAP4(', 'subprocess.Popen(', 'urllib.request.urlopen(', 'requests.get(', 'os.system(', 'eval('):
+              assert banned not in s,banned
+          for prod in ('src/postmaster/server.py','src/postmaster/runtime.py'):
+              assert 'core_v10_live_knowledge_readiness' not in Path(prod).read_text()
+          PY
+      - name: Run genuine original FTS5, scope, revision, embedding, signed Core and frozen parity tests
+        run: python -m unittest discover -s tests -p 'test_v10_core_live_knowledge_readiness.py' -v
+      - name: Original knowledge CRUD/lexical search and signed broker regression tests
+        run: |
+          python -m unittest discover -s tests -p 'test_knowledge_store.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_live_broker_readiness.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_live_readiness.py' -v

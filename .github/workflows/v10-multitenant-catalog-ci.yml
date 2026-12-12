@@ -1,0 +1,52 @@
+name: v10 native multi-tenant MCP catalog (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_tool_catalog_v10.py'
+      - 'src/postmaster/plugin_brokered_catalog_v10.py'
+      - 'src/postmaster/plugin_lifecycle_core_v10.py'
+      - 'tests/test_v10_multitenant_tool_catalog.py'
+      - 'tests/test_v10_crm_wit_vertical.py'
+      - '.github/workflows/v10-multitenant-catalog-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-native-tenant-catalog-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-catalog:
+    name: Shared catalog, Core SQLite grants, tenant cursors and lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native single-registry cross-tenant collision/discovery/invoke security
+        run: python -m unittest discover -s tests -p 'test_v10_multitenant_tool_catalog.py' -v
+      - name: Existing progressive legacy catalog and strict permission regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_tool_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_brokered_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_plugin_lifecycle_core.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Byte-compile isolated v10 modules, no live v9 integration
+        run: |
+          python -m py_compile src/postmaster/plugin_tool_catalog_v10.py src/postmaster/plugin_brokered_catalog_v10.py src/postmaster/plugin_lifecycle_core_v10.py tests/test_v10_multitenant_tool_catalog.py
+          python - <<'PY'
+          from pathlib import Path
+          code = Path("src/postmaster/plugin_tool_catalog_v10.py").read_text()
+          assert "multi_tenant" in code and "hmac.new(" in code
+          assert "plugin_tool_catalog_v10" not in Path("src/postmaster/server.py").read_text()
+          assert "plugin_tool_catalog_v10" not in Path("src/postmaster/runtime.py").read_text()
+          print("v10 multi-tenant catalog remains opt-in; production runtime unchanged")
+          PY

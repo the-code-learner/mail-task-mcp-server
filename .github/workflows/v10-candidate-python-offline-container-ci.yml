@@ -1,0 +1,2705 @@
+name: v10 actual signed Wasmtime guest through authenticated MCP SDK and full offline v9 rollback (draft only)
+
+on:
+  pull_request:
+    paths:
+      - 'ci/v10-python312-trixie-amd64-base.pin.json'
+      - 'ci/v10-python-runtime-candidate.Dockerfile'
+      - 'ci/v10_offline_image_archive_gate.py'
+      - 'ci/v10_signed_image_archive_binding.py'
+      - 'tests/test_v10_signed_image_archive_binding.py'
+      - 'tests/test_v10_ci_signed_archive_source_gate.py'
+      - 'docs/v10-first-signed-oci-archive-byte-binding.md'
+      - 'tests/test_v10_actual_migration_crash_no_loss.py'
+      - 'tests/test_v10_ci_migration_os_kill_source_gate.py'
+      - 'docs/v10-first-original-migration-real-sigkill-recovery.md'
+      - 'ci/v10_monotonic_signed_oci_ledger.py'
+      - 'tests/test_v10_ci_monotonic_signed_oci_ledger.py'
+      - 'tests/test_v10_ci_monotonic_oci_source_gate.py'
+      - 'docs/v10-first-host-durable-signed-oci-monotonic-floor.md'
+      - 'scripts/v10_state_transition.py'
+      - 'tests/test_v10_ci_offline_image_archive_gate.py'
+      - 'tests/test_v10_ci_image_archive_source_gate.py'
+      - 'docs/v10-first-portable-offline-image-digest-bound.md'
+      - 'src/postmaster/core_v10_signed_release_feed.py'
+      - 'tests/test_v10_core_signed_release_feed.py'
+      - 'tests/test_v10_ci_signed_release_feed_source_gate.py'
+      - 'docs/v10-first-host-trusted-independent-signed-release-feed.md'
+      - 'ci/v10-offline-operator-compose-smoke.yml'
+      - 'ci/v10-offline-stateful-operator-compose-rehearsal.yml'
+      - 'src/postmaster/core_v10_supervised_https_host.py'
+      - 'src/postmaster/plugin_runner_process_host_v10.py'
+      - 'src/postmaster/core_v10_runner_supervisor.py'
+      - 'tests/test_v10_actual_original_core_parent_sigkill.py'
+      - 'scripts/v10_offline_transactional_candidate_controller.py'
+      - 'scripts/v10_offline_transactional_candidate_acceptance.py'
+      - 'scripts/v10_original_scheduled_mail_no_send_adapter.py'
+      - 'scripts/v10_original_scheduled_mail_core_wal_adoption.py'
+      - 'scripts/v10_original_complete_offline_install_workflow.py'
+      - 'scripts/v10_original_migrated_mail_owner_runtime.py'
+      - 'scripts/v10_original_migrated_mail_restart_audit.py'
+      - 'scripts/v10_original_migrated_mail_review_only_reopen.py'
+      - 'scripts/v10_original_mail_owner_review_only_https.py'
+      - 'tests/test_v10_actual_original_migrated_mail_owner_runtime.py'
+      - 'tests/test_v10_ci_original_migrated_mail_owner_runtime_gate.py'
+      - 'docs/v10-first-original-migrated-owner-scheduler-runtime.md'
+      - 'tests/test_v10_actual_original_complete_offline_install.py'
+      - 'tests/test_v10_ci_original_complete_offline_install_gate.py'
+      - 'docs/v10-first-original-complete-offline-install-and-mail.md'
+      - 'tests/test_v10_actual_original_mail_core_wal_adoption.py'
+      - 'tests/test_v10_ci_original_mail_core_wal_adoption_gate.py'
+      - 'docs/v10-first-original-scheduled-mail-core-wal-adoption.md'
+      - 'tests/test_v10_actual_original_scheduled_mail_no_send_adapter.py'
+      - 'tests/test_v10_ci_original_scheduled_mail_no_send_adapter_gate.py'
+      - 'docs/v10-first-original-scheduled-mail-no-send-adapter.md'
+      - 'tests/test_v10_actual_original_transactional_private_config.py'
+      - 'tests/test_v10_ci_transactional_private_config_gate.py'
+      - 'docs/v10-first-original-transaction-private-config-parity.md'
+      - 'tests/test_v10_actual_original_offline_transactional_install.py'
+      - 'tests/test_v10_ci_offline_transactional_install_gate.py'
+      - 'docs/v10-first-offline-transactional-install-controller.md'
+      - 'tests/test_v10_ci_original_core_parent_sigkill_gate.py'
+      - 'docs/v10-first-core-parent-sigkill-kills-original-rust.md'
+      - 'tests/test_v10_actual_original_core_runner_supervisor.py'
+      - 'tests/test_v10_ci_original_core_runner_supervisor_gate.py'
+      - 'docs/v10-first-failclosed-original-core-runner-supervisor.md'
+      - 'tests/test_v10_actual_original_runner_process_host.py'
+      - 'tests/test_v10_ci_original_runner_process_host_gate.py'
+      - 'docs/v10-first-original-core-parent-runner-host.md'
+      - 'tests/test_v10_actual_original_core_https_host.py'
+      - 'tests/test_v10_ci_actual_original_core_https_host_gate.py'
+      - 'docs/v10-first-original-supervised-https-core-host.md'
+      - 'scripts/v10_ci_stateful_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_stateful_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_stateful_compose_source_gate.py'
+      - 'docs/v10-first-stateful-compose-operator-rehearsal.md'
+      - 'scripts/v10_ci_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_compose_isolation_audit.py'
+      - 'tests/test_v10_ci_compose_isolation_source_gate.py'
+      - 'docs/v10-first-isolated-compose-deployment-rehearsal.md'
+      - 'ci/v10_container_boot_probe.py'
+      - 'ci/v10_container_migration_probe.py'
+      - 'ci/v10_container_supervisor_probe.py'
+      - 'ci/v10_container_supervised_child.py'
+      - 'ci/v10-core-eight-service-kernel-launcher.c'
+      - 'ci/v10_container_kernel_supervisor_probe.py'
+      - 'ci/v10_container_signed_plugin_full_chain.py'
+      - 'ci/v10_container_cross_restart_rehearsal.py'
+      - 'ci/v10_container_real_loopback_tls_core.py'
+      - 'ci/v10_container_signed_catalog_sdk_probe.py'
+      - 'ci/v10_container_actual_mcp_signed_wasmtime_probe.py'
+      - 'tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py'
+      - 'tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py'
+      - 'tests/test_v10_ci_real_tls_mcp_signed_wasmtime_gate.py'
+      - 'ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py'
+      - 'ci/v10_container_supervised_https_child.py'
+      - 'ci/v10_container_supervised_https_watchdog.py'
+      - 'tests/test_v10_ci_supervised_real_https_restart_gate.py'
+      - 'docs/v10-first-oci-watchdog-https-crash-restart.md'
+      - 'scripts/v10_original_smtp_replay_fence.py'
+      - 'scripts/v10_strict_nine_service_preflight.py'
+      - 'scripts/v10_install_preflight.py'
+      - 'tests/test_v10_original_smtp_replay_fence.py'
+      - 'tests/test_v10_manifest_pinned_nine_service_preflight.py'
+      - 'tests/test_v10_ci_smtp_replay_cross_ledger_gate.py'
+      - 'docs/v10-original-smtp-cross-ledger-replay-fence.md'
+      - 'src/postmaster/core_v10_smtp_handoff_journal.py'
+      - 'ci/v10_container_durable_smtp_handoff_probe.py'
+      - 'tests/test_v10_core_durable_smtp_handoff_journal.py'
+      - 'tests/test_v10_durable_smtp_original_nine_source.py'
+      - 'tests/test_v10_ci_durable_smtp_handoff_gate.py'
+      - 'docs/v10-durable-smtp-pretransport-journal-five-oci-crash.md'
+      - 'src/postmaster/core_v10_smtp_rollback_mail_fence.py'
+      - 'tests/test_v10_core_smtp_rollback_mail_fence.py'
+      - 'tests/test_v10_ci_smtp_rollback_quarantine_gate.py'
+      - 'docs/v10-original-v9-rollback-mail-quarantine.md'
+      - 'src/postmaster/core_v10_scheduled_smtp_guard.py'
+      - 'tests/test_v10_actual_original_scheduled_mail_journal_dispatch.py'
+      - 'tests/test_v10_ci_scheduled_smtp_runtime_gate.py'
+      - 'docs/v10-original-scheduled-smtp-worker-durable-client-fence.md'
+      - 'src/postmaster/core_v10_authenticated_mail_consent.py'
+      - 'tests/test_v10_authenticated_original_smtp_owner_consent.py'
+      - 'tests/test_v10_ci_authenticated_original_smtp_owner_gate.py'
+      - 'docs/v10-authenticated-original-owner-smtp-revocable-wal.md'
+      - 'src/postmaster/core_v10_scheduled_mail_consent_web.py'
+      - 'tests/test_v10_actual_original_smtp_owner_browser.py'
+      - 'tests/test_v10_ci_smtp_owner_browser_gateway_gate.py'
+      - 'docs/v10-original-scheduled-mail-owner-signed-webui.md'
+      - 'src/postmaster/core_v10_scheduled_mail_source_inventory.py'
+      - 'tests/test_v10_actual_original_mail_source_preview.py'
+      - 'tests/test_v10_ci_smtp_owner_source_preview_gate.py'
+      - 'docs/v10-original-source-pinned-mail-owner-inventory-safe-preview.md'
+      - 'src/postmaster/core_v10_legacy_rollback_process_gate.py'
+      - 'ci/v10_container_rollback_mail_egress_parent.py'
+      - 'ci/v10_container_rollback_mail_egress_child.py'
+      - 'tests/test_v10_core_legacy_rollback_process_gate.py'
+      - 'tests/test_v10_ci_real_rollback_kernel_process_fence.py'
+      - 'docs/v10-original-v9-rollback-kernel-process-fence.md'
+      - 'src/postmaster/core_v10_mail_egress_broker.py'
+      - 'src/postmaster/core_v10_smtp_wire_admission.py'
+      - 'src/postmaster/core_v10_smtp_socketpair_protocol.py'
+      - 'src/postmaster/core_v10_smtp_starttls_socketpair.py'
+      - 'src/postmaster/core_v10_smtp_authenticated_submission.py'
+      - 'src/postmaster/core_v10_smtp_provider_secret_vault.py'
+      - 'src/postmaster/core_v10_smtp_signed_host_submission.py'
+      - 'src/postmaster/core_v10_smtp_dsn_observation.py'
+      - 'tests/test_v10_core_smtp_dsn_observation.py'
+      - 'tests/test_v10_ci_smtp_dsn_observation_gate.py'
+      - 'docs/v10-first-host-signed-rfc3464-dsn-observation.md'
+      - 'tests/test_v10_core_smtp_signed_host_submission.py'
+      - 'tests/test_v10_ci_smtp_signed_host_e2e_gate.py'
+      - 'docs/v10-first-original-signed-host-smtp-aead-tls-full-chain.md'
+      - 'tests/test_v10_core_smtp_provider_secret_vault.py'
+      - 'tests/test_v10_ci_smtp_secret_lease_gate.py'
+      - 'docs/v10-first-host-signed-smtp-secret-lease-aead-wal.md'
+      - 'docs/v10-original-smtp-secret-process-crash-no-replay.md'
+      - 'tests/test_v10_core_smtp_authenticated_submission.py'
+      - 'tests/test_v10_ci_smtp_auth_submission_gate.py'
+      - 'docs/v10-first-rfc8314-authenticated-smtp-loopback-oci.md'
+      - 'tests/test_v10_core_smtp_starttls_socketpair.py'
+      - 'docs/v10-first-real-smtp-starttls-offline-kernel.md'
+      - 'tests/test_v10_core_smtp_socketpair_protocol.py'
+      - 'docs/v10-first-real-smtp-dialogue-offline-kernel-socketpair.md'
+      - 'tests/test_v10_core_original_smtp_wire_admission.py'
+      - 'tests/test_v10_core_original_mail_broker_parent_ack.py'
+      - 'docs/v10-original-smtp-broker-parent-independent-wal-ack.md'
+      - 'docs/v10-original-smtp-synthetic-utf8-7bit-wire-admission.md'
+      - 'ci/v10_container_original_mail_broker_parent.py'
+      - 'ci/v10_container_original_mail_broker_child.py'
+      - 'tests/test_v10_core_original_mail_broker_wal.py'
+      - 'tests/test_v10_ci_real_original_mail_broker_gate.py'
+      - 'docs/v10-original-mail-egress-broker-signed-kernel-ipc.md'
+      - 'docs/v10-first-oci-real-tls-mcp-signed-wasmtime-guest.md'
+      - 'tests/test_v10_ci_real_mcp_wasmtime_full_chain_gate.py'
+      - 'tests/test_v10_core_reviewed_wit_dispatch.py'
+      - 'tests/test_v10_signed_bounded_wit.py'
+      - 'docs/v10-first-oci-real-mcp-signed-wasmtime-guest.md'
+      - 'tests/test_v10_core_signed_catalog_real_sdk.py'
+      - 'tests/test_v10_ci_signed_catalog_sdk_gate.py'
+      - 'src/postmaster/core_mcp_signed_catalog_sdk_v10.py'
+      - 'src/postmaster/core_v10_file_app_factory.py'
+      - 'docs/v10-first-oci-real-mcp-signed-catalog.md'
+      - 'tests/test_v10_ci_real_loopback_tls_core_gate.py'
+      - 'docs/v10-first-oci-real-loopback-tls-mcp-core.md'
+      - 'tests/test_v10_ci_cross_container_persistence_gate.py'
+      - 'docs/v10-first-oci-cross-container-durable-upgrade-rehearsal.md'
+      - 'tests/test_v10_ci_signed_plugin_full_chain_gate.py'
+      - 'docs/v10-first-oci-comprehensive-signed-wasmtime-acceptance.md'
+      - 'tests/test_v10_ci_real_kernel_core_enforcement.py'
+      - 'docs/v10-first-oci-real-core-kernel-seccomp-landlock.md'
+      - 'tests/test_v10_ci_supervised_operational_gate.py'
+      - 'docs/v10-first-oci-supervised-readonly-operational-core.md'
+      - 'tests/test_v10_ci_container_migration_gate.py'
+      - 'scripts/v10_ci_python_base_pin.py'
+      - 'tests/test_v10_ci_python_base_pin.py'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'docs/v10-first-isolated-python-rust-oci-runtime.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-immutable-container-boot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  original-base-release-refusal:
+    name: 265 source + 18 mail broker JWT/WAL + 2 real kernel IPC OS children + rollback/MCP suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: scripts:ci
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate canonical reviewed Python 3.12.16 source manifest digest
+        run: |
+          python -m py_compile scripts/v10_original_mail_owner_review_only_https.py scripts/v10_original_migrated_mail_review_only_reopen.py scripts/v10_original_migrated_mail_restart_audit.py scripts/v10_original_migrated_mail_owner_runtime.py tests/test_v10_actual_original_migrated_mail_owner_runtime.py tests/test_v10_ci_original_migrated_mail_owner_runtime_gate.py scripts/v10_original_complete_offline_install_workflow.py tests/test_v10_actual_original_complete_offline_install.py tests/test_v10_ci_original_complete_offline_install_gate.py scripts/v10_original_scheduled_mail_core_wal_adoption.py tests/test_v10_actual_original_mail_core_wal_adoption.py tests/test_v10_ci_original_mail_core_wal_adoption_gate.py scripts/v10_original_scheduled_mail_no_send_adapter.py tests/test_v10_actual_original_scheduled_mail_no_send_adapter.py tests/test_v10_ci_original_scheduled_mail_no_send_adapter_gate.py scripts/v10_offline_transactional_candidate_acceptance.py tests/test_v10_actual_original_transactional_private_config.py tests/test_v10_ci_transactional_private_config_gate.py scripts/v10_offline_transactional_candidate_controller.py tests/test_v10_actual_original_offline_transactional_install.py tests/test_v10_ci_offline_transactional_install_gate.py tests/test_v10_actual_original_core_parent_sigkill.py tests/test_v10_ci_original_core_parent_sigkill_gate.py src/postmaster/core_v10_runner_supervisor.py tests/test_v10_actual_original_core_runner_supervisor.py tests/test_v10_ci_original_core_runner_supervisor_gate.py src/postmaster/plugin_runner_process_host_v10.py tests/test_v10_actual_original_runner_process_host.py tests/test_v10_ci_original_runner_process_host_gate.py src/postmaster/core_v10_supervised_https_host.py tests/test_v10_actual_original_core_https_host.py tests/test_v10_ci_actual_original_core_https_host_gate.py scripts/v10_ci_stateful_compose_isolation_audit.py tests/test_v10_ci_stateful_compose_isolation_audit.py tests/test_v10_ci_stateful_compose_source_gate.py ci/v10_monotonic_signed_oci_ledger.py tests/test_v10_ci_monotonic_signed_oci_ledger.py tests/test_v10_ci_monotonic_oci_source_gate.py tests/test_v10_actual_migration_crash_no_loss.py tests/test_v10_ci_migration_os_kill_source_gate.py ci/v10_signed_image_archive_binding.py tests/test_v10_signed_image_archive_binding.py tests/test_v10_ci_signed_archive_source_gate.py scripts/v10_ci_compose_isolation_audit.py tests/test_v10_ci_compose_isolation_audit.py tests/test_v10_ci_compose_isolation_source_gate.py src/postmaster/core_v10_signed_release_feed.py tests/test_v10_core_signed_release_feed.py tests/test_v10_ci_signed_release_feed_source_gate.py ci/v10_offline_image_archive_gate.py tests/test_v10_ci_offline_image_archive_gate.py tests/test_v10_ci_image_archive_source_gate.py scripts/v10_ci_python_base_pin.py ci/v10_container_boot_probe.py ci/v10_container_migration_probe.py ci/v10_container_supervisor_probe.py ci/v10_container_supervised_child.py ci/v10_container_kernel_supervisor_probe.py ci/v10_container_signed_plugin_full_chain.py ci/v10_container_cross_restart_rehearsal.py ci/v10_container_real_loopback_tls_core.py ci/v10_container_signed_catalog_sdk_probe.py ci/v10_container_actual_mcp_signed_wasmtime_probe.py ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py ci/v10_container_supervised_https_child.py ci/v10_container_supervised_https_watchdog.py ci/v10_container_durable_smtp_handoff_probe.py ci/v10_container_rollback_mail_egress_parent.py ci/v10_container_rollback_mail_egress_child.py ci/v10_container_original_mail_broker_parent.py ci/v10_container_original_mail_broker_child.py src/postmaster/core_v10_mail_egress_broker.py src/postmaster/core_v10_smtp_wire_admission.py src/postmaster/core_v10_smtp_socketpair_protocol.py tests/test_v10_core_smtp_socketpair_protocol.py src/postmaster/core_v10_smtp_starttls_socketpair.py tests/test_v10_core_smtp_starttls_socketpair.py src/postmaster/core_v10_smtp_authenticated_submission.py tests/test_v10_core_smtp_authenticated_submission.py tests/test_v10_ci_smtp_auth_submission_gate.py src/postmaster/core_v10_smtp_provider_secret_vault.py tests/test_v10_core_smtp_provider_secret_vault.py tests/test_v10_ci_smtp_secret_lease_gate.py src/postmaster/core_v10_smtp_signed_host_submission.py tests/test_v10_core_smtp_signed_host_submission.py tests/test_v10_ci_smtp_signed_host_e2e_gate.py src/postmaster/core_v10_smtp_dsn_observation.py tests/test_v10_core_smtp_dsn_observation.py tests/test_v10_ci_smtp_dsn_observation_gate.py tests/test_v10_core_original_smtp_wire_admission.py tests/test_v10_core_original_mail_broker_parent_ack.py tests/test_v10_core_original_mail_broker_wal.py tests/test_v10_ci_real_original_mail_broker_gate.py src/postmaster/core_v10_legacy_rollback_process_gate.py tests/test_v10_core_legacy_rollback_process_gate.py tests/test_v10_ci_real_rollback_kernel_process_fence.py src/postmaster/core_v10_smtp_handoff_journal.py tests/test_v10_core_durable_smtp_handoff_journal.py tests/test_v10_durable_smtp_original_nine_source.py tests/test_v10_ci_durable_smtp_handoff_gate.py tests/test_v10_core_smtp_rollback_mail_fence.py tests/test_v10_ci_smtp_rollback_quarantine_gate.py src/postmaster/core_v10_smtp_rollback_mail_fence.py src/postmaster/core_v10_scheduled_smtp_guard.py tests/test_v10_actual_original_scheduled_mail_journal_dispatch.py tests/test_v10_ci_scheduled_smtp_runtime_gate.py src/postmaster/core_v10_authenticated_mail_consent.py tests/test_v10_authenticated_original_smtp_owner_consent.py tests/test_v10_ci_authenticated_original_smtp_owner_gate.py src/postmaster/core_v10_scheduled_mail_consent_web.py tests/test_v10_actual_original_smtp_owner_browser.py tests/test_v10_ci_smtp_owner_browser_gateway_gate.py src/postmaster/plugin_signed_wit_access_gateway_v10.py src/postmaster/core_v10_scheduled_mail_source_inventory.py tests/test_v10_actual_original_mail_source_preview.py tests/test_v10_ci_smtp_owner_source_preview_gate.py tests/test_v10_ci_supervised_real_https_restart_gate.py tests/test_v10_ci_smtp_replay_cross_ledger_gate.py tests/test_v10_original_smtp_replay_fence.py tests/test_v10_manifest_pinned_nine_service_preflight.py scripts/v10_original_smtp_replay_fence.py scripts/v10_strict_nine_service_preflight.py scripts/v10_install_preflight.py tests/test_v10_core_actual_mcp_signed_wasmtime_e2e.py tests/test_v10_core_real_tls_mcp_signed_wasmtime_e2e.py src/postmaster/core_mcp_signed_catalog_sdk_v10.py tests/test_v10_core_signed_catalog_real_sdk.py tests/test_v10_ci_python_base_pin.py tests/test_v10_ci_container_migration_gate.py tests/test_v10_ci_supervised_operational_gate.py
+          PYTHONPATH=src:tests python -m unittest discover -s tests -p test_v10_core_original_smtp_wire_admission.py -v
+          PYTHONPATH=src:tests python -m unittest discover -s tests -p test_v10_core_smtp_socketpair_protocol.py -v
+          # STARTTLS requires the SOURCE-LOCKED cryptography wheel.
+          # The host bootstrap deliberately has no third-party packages;
+          # the 20 genuine CA/SAN/STARTTLS tests are MANDATORY below in
+          # the exact offline CPython 3.12 OCI candidate (zero skips).
+          python -m unittest discover -s tests -p test_v10_ci_offline_image_archive_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_image_archive_source_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_signed_archive_source_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_migration_os_kill_source_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_monotonic_oci_source_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_stateful_compose_isolation_audit.py -v
+          python -m unittest discover -s tests -p test_v10_ci_stateful_compose_source_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_actual_original_core_https_host_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_original_runner_process_host_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_original_core_runner_supervisor_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_original_core_parent_sigkill_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_offline_transactional_install_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_transactional_private_config_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_original_scheduled_mail_no_send_adapter_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_original_mail_core_wal_adoption_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_original_complete_offline_install_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_original_migrated_mail_owner_runtime_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_signed_release_feed_source_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_compose_isolation_audit.py -v
+          python -m unittest discover -s tests -p test_v10_ci_compose_isolation_source_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_python_base_pin.py -v
+          python -m unittest discover -s tests -p test_v10_ci_container_migration_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_supervised_operational_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_kernel_core_enforcement.py -v
+          python -m unittest discover -s tests -p test_v10_ci_signed_plugin_full_chain_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_cross_container_persistence_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_loopback_tls_core_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_signed_catalog_sdk_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_mcp_wasmtime_full_chain_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_tls_mcp_signed_wasmtime_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_supervised_real_https_restart_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_smtp_replay_cross_ledger_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_durable_smtp_handoff_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_smtp_rollback_quarantine_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_scheduled_smtp_runtime_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_authenticated_original_smtp_owner_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_smtp_owner_browser_gateway_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_smtp_owner_source_preview_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_rollback_kernel_process_fence.py -v
+          python -m unittest discover -s tests -p test_v10_ci_real_original_mail_broker_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_smtp_auth_submission_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_smtp_secret_lease_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_smtp_signed_host_e2e_gate.py -v
+          python -m unittest discover -s tests -p test_v10_ci_smtp_dsn_observation_gate.py -v
+
+  build-and-run-only-in-disposable-gha:
+    needs: original-base-release-refusal
+    name: RFC3464 DSN20 no-replay + ORIGINAL signed AEAD/TLS E2E12 + secret race24 + broker IPC6 + Rust125
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C debuginfo=0'
+      DOCKER_BUILDKIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Review immutable amd64 Python rootfs pin; never use a mutable tag for build or run
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          from v10_ci_python_base_pin import audit_original_python_base_pin
+          result=audit_original_python_base_pin(
+              Path('ci/v10-python312-trixie-amd64-base.pin.json').read_bytes(),
+              explicit_development_opt_in=True)
+          assert result['base_digest_pinned'] is True
+          assert result['production_ready'] is False
+          print('Pinned reviewed base:',result['original_python_base_image'])
+          PY
+          V10_BASE_REF="$(python - <<'PY'
+          import json
+          print(json.load(open('ci/v10-python312-trixie-amd64-base.pin.json'))['pinned_image'])
+          PY
+          )"
+          case "$V10_BASE_REF" in
+            docker.io/library/python@sha256:*) ;;
+            *) echo 'Unreviewed mutable base image' >&2; exit 1 ;;
+          esac
+          echo "V10_BASE_REF=$V10_BASE_REF" >> "$GITHUB_ENV"
+          docker pull --platform=linux/amd64 "$V10_BASE_REF"
+          test "$(docker image inspect "$V10_BASE_REF" --format '{{.Os}}/{{.Architecture}}')" = 'linux/amd64'
+          docker image inspect "$V10_BASE_REF" --format '{{.Id}} {{.RepoDigests}}'
+      - name: Build original Wasmtime Component Model Runner from source pinned 128-crate Cargo.lock
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path plugin-runner/Cargo.toml
+          test -x plugin-runner/target/debug/postmaster-plugin-runner
+          install -m 0700 plugin-runner/target/debug/postmaster-plugin-runner /tmp/v10-real-wasmtime-runtime
+          strip --strip-unneeded /tmp/v10-real-wasmtime-runtime
+          chmod 0500 /tmp/v10-real-wasmtime-runtime
+      - name: Compile original socketless C launcher and separate kernel seccomp IPv4/IPv6 + Landlock-enabled live Core profile
+        run: |
+          set -euo pipefail
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 \
+            -o /tmp/v10-real-kernel-launcher ci/v10-core-no-network-launcher.c
+          chmod 0500 /tmp/v10-real-kernel-launcher
+          # DO NOT relax the original socketless C launcher. A separate
+          # original Git source profile permits AF_UNIX asyncio self-pipes
+          # while denying IPv4/IPv6, local connect/bind and off-root writes.
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 \
+            -o /tmp/v10-real-eight-service-kernel ci/v10-core-eight-service-kernel-launcher.c
+          chmod 0500 /tmp/v10-real-eight-service-kernel
+          sha256sum /tmp/v10-real-eight-service-kernel | cut -d' ' -f1 > /tmp/v10-eight-service-compiled.sha256
+          test "$(wc -c </tmp/v10-eight-service-compiled.sha256)" -eq 65
+          file /tmp/v10-real-wasmtime-runtime /tmp/v10-real-kernel-launcher /tmp/v10-real-eight-service-kernel
+          sha256sum /tmp/v10-real-wasmtime-runtime /tmp/v10-real-kernel-launcher /tmp/v10-real-eight-service-kernel
+      - name: Download all 66 ORIGINAL SHA256-pinned Linux cp312 wheels on CI host
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 -p /tmp/v10-ci-original-locked-wheels
+          python -m pip download --no-deps --require-hashes --only-binary=:all: \
+            --no-cache-dir --disable-pip-version-check --quiet \
+            -d /tmp/v10-ci-original-locked-wheels \
+            -r ci/v10-python-linux-cp312.lock
+          test "$(find /tmp/v10-ci-original-locked-wheels -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 66
+      - name: Independently reverify every original Git-locked wheel byte and build minimal disposable Docker context
+        run: |
+          set -euo pipefail
+          # Original wheel auditor requires packaging; install ONLY its original
+          # SHA-pinned ZIP from the already downloaded offline Git wheel lock.
+          grep '^packaging==' ci/v10-python-linux-cp312.lock > /tmp/v10-original-auditor-packaging.lock
+          python -m pip install --no-index --no-deps --require-hashes --only-binary=:all:             --find-links=/tmp/v10-ci-original-locked-wheels -r /tmp/v10-original-auditor-packaging.lock
+          python - <<'PY'
+          from pathlib import Path
+          from v10_python_wheel_lock_preflight import audit_actual_offline_wheelhouse
+          r=audit_actual_offline_wheelhouse(
+              wheelhouse=Path('/tmp/v10-ci-original-locked-wheels'),
+              original_requirements_bytes=Path('requirements.txt').read_bytes(),
+              original_lock_bytes=Path('ci/v10-python-linux-cp312.lock').read_bytes(),
+              explicit_development_opt_in=True)
+          assert r['locked_package_count']==66 and r['actual_wheel_bytes_sha256_verified'] is True
+          print('ALL 66 original wheel ZIP SHA256 independently validated')
+          PY
+          CTX=/tmp/v10-ci-offline-candidate-context
+          install -d -m 0700 "$CTX" "$CTX/src" "$CTX/tests" "$CTX/scripts" "$CTX/bin" "$CTX/ci" "$CTX/wheelhouse" "$CTX/plugin-runner/src"
+          cp -a src/postmaster "$CTX/src/"
+          cp -a tests/. "$CTX/tests/"
+          install -m 0644 plugin-runner/src/main.rs "$CTX/plugin-runner/src/main.rs"
+          cp -a scripts/v10_*.py "$CTX/scripts/"
+          test -f "$CTX/scripts/v10_install_preflight.py"
+          test -f "$CTX/scripts/v10_v9_restore_rehearsal.py"
+          cp -a /tmp/v10-ci-original-locked-wheels/. "$CTX/wheelhouse/"
+          install -m 0500 /tmp/v10-real-wasmtime-runtime "$CTX/bin/postmaster-plugin-runner"
+          install -m 0500 /tmp/v10-real-kernel-launcher "$CTX/bin/postmaster-v10-linux-fence"
+          install -m 0500 /tmp/v10-real-eight-service-kernel "$CTX/bin/postmaster-v10-eight-service-kernel"
+          install -m 0644 /tmp/v10-eight-service-compiled.sha256 "$CTX/ci/EIGHT_SERVICE_LAUNCHER.sha256"
+          install -m 0644 ci/v10_container_boot_probe.py "$CTX/ci/v10_container_boot_probe.py"
+          install -m 0644 ci/v10_container_migration_probe.py "$CTX/ci/v10_container_migration_probe.py"
+          install -m 0644 ci/v10_container_supervisor_probe.py "$CTX/ci/v10_container_supervisor_probe.py"
+          install -m 0644 ci/v10_container_supervised_child.py "$CTX/ci/v10_container_supervised_child.py"
+          install -m 0644 ci/v10_container_kernel_supervisor_probe.py "$CTX/ci/v10_container_kernel_supervisor_probe.py"
+          install -m 0644 ci/v10_container_rollback_mail_egress_parent.py "$CTX/ci/v10_container_rollback_mail_egress_parent.py"
+          install -m 0644 ci/v10_container_rollback_mail_egress_child.py "$CTX/ci/v10_container_rollback_mail_egress_child.py"
+          install -m 0644 ci/v10_container_original_mail_broker_parent.py "$CTX/ci/v10_container_original_mail_broker_parent.py"
+          install -m 0644 ci/v10_container_original_mail_broker_child.py "$CTX/ci/v10_container_original_mail_broker_child.py"
+          install -m 0644 ci/v10_container_signed_plugin_full_chain.py "$CTX/ci/v10_container_signed_plugin_full_chain.py"
+          install -m 0644 ci/v10_container_cross_restart_rehearsal.py "$CTX/ci/v10_container_cross_restart_rehearsal.py"
+          install -m 0644 ci/v10_container_real_loopback_tls_core.py "$CTX/ci/v10_container_real_loopback_tls_core.py"
+          install -m 0644 ci/v10_container_signed_catalog_sdk_probe.py "$CTX/ci/v10_container_signed_catalog_sdk_probe.py"
+          install -m 0644 ci/v10_container_actual_mcp_signed_wasmtime_probe.py "$CTX/ci/v10_container_actual_mcp_signed_wasmtime_probe.py"
+          install -m 0644 ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py "$CTX/ci/v10_container_real_tls_mcp_signed_wasmtime_probe.py"
+          install -m 0644 ci/v10_container_supervised_https_child.py "$CTX/ci/v10_container_supervised_https_child.py"
+          install -m 0644 ci/v10_container_supervised_https_watchdog.py "$CTX/ci/v10_container_supervised_https_watchdog.py"
+          install -m 0644 ci/v10_container_durable_smtp_handoff_probe.py "$CTX/ci/v10_container_durable_smtp_handoff_probe.py"
+          # Explicitly stage only both reviewed OCI audit sources.
+          # Dockerfile COPY cannot address Git checkout outside $CTX.
+          install -m 0644 ci/v10_offline_image_archive_gate.py "$CTX/ci/v10_offline_image_archive_gate.py"
+          install -m 0644 ci/v10_signed_image_archive_binding.py "$CTX/ci/v10_signed_image_archive_binding.py"
+          install -m 0644 ci/v10_monotonic_signed_oci_ledger.py "$CTX/ci/v10_monotonic_signed_oci_ledger.py"
+          cmp -s ci/v10_offline_image_archive_gate.py "$CTX/ci/v10_offline_image_archive_gate.py"
+          cmp -s ci/v10_signed_image_archive_binding.py "$CTX/ci/v10_signed_image_archive_binding.py"
+          cmp -s ci/v10_monotonic_signed_oci_ledger.py "$CTX/ci/v10_monotonic_signed_oci_ledger.py"
+          install -m 0644 ci/v10-python-linux-cp312.lock "$CTX/python-lock.txt"
+          git rev-parse --verify HEAD > "$CTX/SOURCE_COMMIT"
+          test "$(find "$CTX/wheelhouse" -maxdepth 1 -type f | wc -l)" -eq 66
+          if find "$CTX" -type l | grep -q .; then
+            echo 'Unexpected symlink in strictly staged OCI developer context' >&2
+            exit 1
+          fi
+          echo 'Only original Git Core + offline v10 preflight scripts / synthetic tests + two compiled originals + 66 locked wheels; no customer volumes or secrets'
+      - name: Build CPython 3.12 original Git Core + Wasmtime candidate with ZERO Docker build RUN network access
+        run: |
+          set -euo pipefail
+          docker build --network=none --pull=false --platform=linux/amd64 \
+            --build-arg "BASE_REF=$V10_BASE_REF" \
+            --build-arg "SOURCE_SHA=$(git rev-parse --verify HEAD)" \
+            -f ci/v10-python-runtime-candidate.Dockerfile \
+            -t postmaster-v10-local-ci-only:smoke \
+            /tmp/v10-ci-offline-candidate-context
+          test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{.Config.User}}')" = '65532:65532'
+          test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
+      - name: EXPORT original source-locked v10 image, verify full Docker-save tar + SOURCE SHA/entrypoint/labels, REMOVE local image then import same bytes before all original OCI tests
+        run: |
+          set -euo pipefail
+          # Ephemeral CI ONLY; no publication, registry, release feed,
+          # Portainer, real user volume, sender credentials or network.
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          ARCHIVE="/tmp/v10-original-image-portability-$GITHUB_RUN_ID.tar"
+          test ! -e "$ARCHIVE"
+          BEFORE="$(docker image inspect "$IMAGE" --format '{{.Id}}')"
+          SOURCE="$(git rev-parse --verify HEAD)"
+          docker save --output "$ARCHIVE" "$IMAGE"
+          chmod 0600 "$ARCHIVE"
+          DIGEST="$(sha256sum "$ARCHIVE" | cut -d' ' -f1)"
+          # Inspect only structural metadata; no raw credential, layer,
+          # source MIME, hostname or unredacted environment ever printed.
+          python - "$ARCHIVE" <<'PY'
+          import json,re,sys,tarfile
+          with tarfile.open(sys.argv[1],"r:") as tar:
+              m=tar.getmembers()
+              ns={x.name for x in m}
+              manifest=json.load(tar.extractfile("manifest.json"))
+              first=manifest[0]
+              config=json.load(tar.extractfile(first["Config"]))
+              runtime=config.get("config") or {}
+              layers=first.get("Layers") or []
+              red=lambda value: re.sub(r"[a-f0-9]{32,64}","<digest>",value)
+              print("Portable image metadata shape:",json.dumps({
+                  "tar_members":len(m),
+                  "top_level_files":sorted(k for k in ns if "/" not in k)[:8],
+                  "member_type_set":sorted(set(x.type.decode("ascii","replace") for x in m)),
+                  "first_layer_pattern":red(layers[0]) if layers else None,
+                  "config_name_pattern":red(first["Config"]),
+                  "repo_tag_count":len(first.get("RepoTags") or []),
+                  "rootfs_diff_count":len((config.get("rootfs") or {}).get("diff_ids") or []),
+                  "user_ok":runtime.get("User")=="65532:65532",
+                  "entrypoint_ok":runtime.get("Entrypoint")==[
+                      "/opt/venv/bin/python","/opt/postmaster/ci/v10_container_boot_probe.py"],
+                  "cmd_default_python3":runtime.get("Cmd")==["python3"],
+                  "workingdir_ok":runtime.get("WorkingDir")=="/opt/postmaster",
+                  "releasestatus_ok":(runtime.get("Labels") or {}).get("com.postmaster.runtime.status")=="PREPRODUCTION-NOT-DEPLOYABLE",
+                  "revision_ok":bool((runtime.get("Labels") or {}).get("org.opencontainers.image.revision")),
+                  "exposed":bool(runtime.get("ExposedPorts")),
+                  "volumes":bool(runtime.get("Volumes")),
+                  "repositories":("repositories" in ns),
+                  "layer_path_total":len(layers),
+              },sort_keys=True))
+          PY
+          RECEIPT="$(POSTMASTER_V10_IMAGE_CI_LINE_DIAGNOSTIC=1 python ci/v10_offline_image_archive_gate.py \
+            --archive "$ARCHIVE" \
+            --expected-archive-sha256 "$DIGEST" \
+            --expected-source-sha "$SOURCE" \
+            --explicit-ci-only)"
+          python - "$RECEIPT" "$SOURCE" <<'PY'
+          import json,sys
+          row=json.loads(sys.argv[1])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-offline-image-portability.v1"
+          assert row["original_git_commit_sha"]==sys.argv[2]
+          assert row["archive_sha256_verified"] is True
+          assert row["docker_save_single_image_verified"] is True
+          assert row["modern_oci_layout_digests_verified"] is True
+          assert row["modern_oci_manifest_index_depth_verified"] is True
+          assert row["modern_oci_optional_in_toto_attestation_verified"] is True
+          assert row["nonroot_entrypoint_verified"] is True
+          assert row["no_exposed_ports_or_volumes"] is True
+          assert row["no_smtp_cloud_deployment_secrets"] is True
+          assert row["release_feed_isolated_from_v9"] is False
+          assert row["upstream_publisher_signature_verified"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          # The verified Docker-save TAR above is the ACTUAL original
+          # compiled Git source image. Bind real TAR+OCI bytes to a newly
+          # generated ephemeral Ed25519 test signature, and verify in the
+          # same combined fail-closed primitive used by the 14 OCI cases.
+          # The key exists only in this isolated disposable Actions job;
+          # it is NOT a publisher root or a release authorization.
+          grep -E '^(cryptography|cffi|pycparser)==' ci/v10-python-linux-cp312.lock > /tmp/v10-oci-ephemeral-cryptography.lock
+          test "$(wc -l < /tmp/v10-oci-ephemeral-cryptography.lock)" -eq 3
+          python -m pip install --no-index --no-deps --require-hashes --only-binary=:all: \
+            --find-links=/tmp/v10-ci-original-locked-wheels -r /tmp/v10-oci-ephemeral-cryptography.lock
+          PYTHONPATH=ci:src python - "$ARCHIVE" "$DIGEST" "$SOURCE" "$RECEIPT" <<'PY'
+          import json,sys
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from postmaster.core_v10_signed_release_feed import (
+              OriginalV10SignedFeedOwnerPolicy,
+              make_original_v10_canonical_manifest_for_offline_fixtures,
+          )
+          from v10_signed_image_archive_binding import (
+              verify_original_v10_signed_archive_pair,
+          )
+          archive,digest,source=Path(sys.argv[1]),sys.argv[2],sys.argv[3]
+          actual=json.loads(sys.argv[4])
+          oci_leaf=actual["actual_oci_image_manifest_sha256"]
+          assert type(oci_leaf) is str and len(oci_leaf)==64
+          fixture_repo="registry.example.invalid/postmaster-v10"
+          body=make_original_v10_canonical_manifest_for_offline_fixtures(
+              version="v10.0.0-beta.1",channel="beta",
+              source_commit=source,sequence=1,image_repository=fixture_repo,
+              oci_sha256=oci_leaf,archive_sha256=digest,
+          )
+          signer=Ed25519PrivateKey.generate()
+          owner_pub=signer.public_key().public_bytes(
+              serialization.Encoding.Raw,serialization.PublicFormat.Raw,
+          )
+          policy=OriginalV10SignedFeedOwnerPolicy(
+              public_ed25519_key=owner_pub,
+              source_repository="the-code-learner/mail-task-mcp-server",
+              image_repository=fixture_repo,channel="beta",sequence_floor=0,
+          )
+          pair=verify_original_v10_signed_archive_pair(
+              archive=archive,manifest_bytes=body,
+              detached_signature=signer.sign(body),
+              owner_policy=policy,
+              expected_original_source_sha=source,explicit_ci_only=True,
+          )
+          assert pair["signed_whole_archive_sha256_verified"] is True
+          assert pair["signed_primary_oci_manifest_digest_verified"] is True
+          assert pair["signed_original_source_sha_matched"] is True
+          assert pair["independent_host_ed25519_signature_verified"] is True
+          assert pair["publisher_registry_provenance_verified"] is False
+          assert pair["production_ready"] is False
+          assert pair["live_cutover_authorized"] is False
+          print(json.dumps({
+              "kind":"postmaster.v10.preproduction.ci-only-real-built-oci-signed-test-bundle.v1",
+              "actual_git_original_image_verified":True,
+              "actual_docker_save_archive_bytes_ed25519_bound":True,
+              "actual_executable_oci_leaf_sha256_signed":True,
+              "source_sha_verified":True,
+              "test_ephemeral_signer_only":True,
+              "publisher_release_key_present":False,
+              "production_ready":False,
+              "live_cutover_authorized":False,
+          },sort_keys=True))
+          PY
+          docker image rm "$IMAGE"
+          if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "old image tag survived before independent import" >&2
+            exit 1
+          fi
+          docker load --input "$ARCHIVE"
+          AFTER="$(docker image inspect "$IMAGE" --format '{{.Id}}')"
+          test "$BEFORE" = "$AFTER"
+          test "$(docker image inspect "$IMAGE" --format '{{.Config.User}}')" = '65532:65532'
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$SOURCE"
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.distribution"}}')" = 'NO-AUTO-UPDATE'
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
+          rm -f "$ARCHIVE"
+          echo 'Original v10 source-pinned Docker-save image verified, deleted and re-imported identically; all downstream networkless OCI tests now boot ONLY re-imported bytes'
+      - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
+        run: |
+          set -euo pipefail
+          # Original re-imported v10 image, no network/ports/volumes,
+          # no provider or signing secret, no release authorization.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-signed-independent-feed-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-signed-v10-distribution-feed)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing host bind for signed v10 release feed" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing mount for signed v10 feed" >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-real-original-signed-independent-feed-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 120s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "signed original feed evidence must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-independent-ed25519-feed.v1"
+          assert row["real_ephemeral_ed25519_signed_feed_cases"]==41
+          assert row["real_ephemeral_ed25519_signed_feed_skips"]==0
+          assert row["real_cryptography_ed25519_signature_checked"] is True
+          assert row["independent_preinstalled_owner_key_required"] is True
+          assert row["v9_github_latest_release_feed_not_queried"] is True
+          assert row["exact_original_git_sha_and_oci_digest_admission"] is True
+          assert row["release_version_rollback_denied"] is True
+          assert row["live_publisher_private_key_in_ci"] is False
+          assert row["real_v10_feed_published"] is False
+          assert row["actual_user_machine_state_loaded"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Real original locked cryptography Ed25519 signatures verified: 41 cases, no self-signed feed, no v9/latest, no mutable OCI, no release, no user machine'
+      - name: REAL signed original runnable OCI image leaf + FULL Docker-save archive SHA pairing (14 source-locked ephemeral Ed25519 tests)
+        run: |
+          set -euo pipefail
+          # Executes the ACTUAL original archive auditor + detached Ed25519
+          # verifier together, rather than trusting separate JSON receipts.
+          # Synthetic fresh TAR fixture only: NO publisher key or real feed.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-signed-oci-pair-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-signed-oci-archive-pair)"
+          report="/tmp/v10-signed-oci-pair-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing signed original image OCI host mounts" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 120s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          rows=Path(sys.argv[1]).read_text().splitlines()
+          assert len(rows)==1
+          row=json.loads(rows[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-signed-oci-byte-pair.v1"
+          assert row["real_ephemeral_signed_oci_archive_pair_cases"]==14
+          assert row["real_ephemeral_signed_oci_archive_pair_skips"]==0
+          assert row["signed_source_and_whole_archive_sha256_verified"] is True
+          assert row["signed_exact_runnable_oci_manifest_digest_verified"] is True
+          assert row["real_original_archive_verifier_used"] is True
+          assert row["independent_host_ed25519_verifier_used"] is True
+          assert row["no_real_publisher_private_key"] is True
+          assert row["no_operator_machine_or_v9_data"] is True
+          assert row["no_docker_or_network"] is True
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: ORIGINAL signed OCI durable FULL WAL HMAC monotonic ledger + two real kernel racers and cross-process replay fence (16 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-durable-oci-monotonic-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-signed-oci-monotonic-floor)"
+          report="/tmp/v10-original-durable-monotonic-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing v9 or any host mounts in durable original OCI test" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing original monotonic test host ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 210s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          rows=Path(sys.argv[1]).read_text().splitlines()
+          assert len(rows)==1
+          row=json.loads(rows[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-signed-oci-durable-floor.v1"
+          assert row["real_monotonic_signed_oci_cases"]==16
+          assert row["skips"]==0
+          assert row["signed_original_ed25519_oci_archive_reverified"] is True
+          assert row["real_linux_two_process_one_winner"] is True
+          assert row["real_child_post_commit_new_process_recovery"] is True
+          assert row["sqlite_full_wal_and_256bit_host_hmac_enforced"] is True
+          assert row["no_real_publisher_key_or_host_distribution"] is True
+          assert row["external_monotonic_witness_verified"] is False
+          assert row["no_operator_machine_or_v9_data"] is True
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original v9 migration SIGKILL data/code/fresh/restore and two-process one-winner staging race in reimported OCI (8 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-migration-sigkill-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-migration-os-kill-fence)"
+          report="/tmp/v10-original-migration-kill-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing v9 or any host mounts in OS kill migration test" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing migration process test host ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 210s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          rows=Path(sys.argv[1]).read_text().splitlines()
+          assert len(rows)==1
+          row=json.loads(rows[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-migration-sigkill.v1"
+          assert row["real_linux_kill_and_race_cases"]==8
+          assert row["skips"]==0
+          assert row["real_linux_sigkill_process_crash_exercised"] is True
+          assert row["real_two_process_staging_race_exercised"] is True
+          assert row["original_v9_synthetic_source_and_backup_unchanged"] is True
+          assert row["incomplete_fresh_upgrade_and_rollback_denied"] is True
+          assert row["independent_clean_recovery_on_new_destination"] is True
+          assert row["original_operator_v9_volume_used"] is False
+          assert row["smtp_imap_egress_used"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original Core-parent pinned Rust Runner SHA/UDS/UID+PID, bounded typed WIT, same-UID attacker denied, SIGKILL no-reuse (13 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-rust-parent-core-host-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-parent-runner-host)"
+          report="/tmp/v10-original-rust-parent-core-host-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing host bind for original Rust Runner host" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing original v9 or any host volume in Rust Runner process test" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing published original Runner host ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Runner process host must emit one JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-core-parent-runner-host.v1"
+          assert row["real_original_runner_host_cases"]==13
+          assert row["skips"]==0
+          assert row["original_core_parent_kernel_uid_pid_authenticated"] is True
+          assert row["actual_compiled_rust_wasmtime_probes_exercised"] is True
+          assert row["exact_original_rust_sha256_enforced"] is True
+          assert row["same_uid_foreign_linux_process_denied_before_json"] is True
+          assert row["real_sigkill_stale_runner_socket_not_reused"] is True
+          assert row["source_pinned_binary_private_uds_and_worker_limits"] is True
+          assert row["no_real_mail_or_smtp_provider"] is True
+          assert row["external_network_and_host_port_enabled"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original verified HTTPS Core host with owner-pinned signed JWT/MCP/8 services, private TLS, live 403/503 and graceful readiness drain (10 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-real-https-core-host-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-core-https-host)"
+          report="/tmp/v10-original-real-https-core-host-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing host bind for original HTTPS Core host" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing v9 or any persistent host volume in Core HTTPS test" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing host-published Core HTTPS ingress" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original HTTPS Core host needs one bounded CI receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-https-core-host.v1"
+          assert row["real_original_https_host_cases"]==10
+          assert row["skips"]==0
+          assert row["real_original_eight_service_core_lifespan"] is True
+          assert row["real_verified_tls_signed_jwt_and_mcp_calls"] is True
+          assert row["independent_host_prebound_loopback_only"] is True
+          assert row["original_smtp_and_scheduler_workers_not_started"] is True
+          assert row["readiness_tamper_revokes_https_503"] is True
+          assert row["original_v9_frozen_sources_and_keys_unchanged"] is True
+          assert row["external_network_and_host_port_enabled"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL unified original Core HTTPS plus kernel-pinned Rust Runner, immediate 503 on SIGKILL/scheduler tamper, liveness watchdog and ordered reaping (14 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-unified-core-runner-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-core-runner-supervisor)"
+          report="/tmp/v10-original-unified-core-runner-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing operator host bind in original unified supervisor" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing any persisted original v9 volume in unified supervisor" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing host-published unified HTTPS/Runner ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original unified supervisor needs one bounded receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-core-runner-supervisor.v1"
+          assert row["real_original_core_runner_supervisor_cases"]==14
+          assert row["skips"]==0
+          assert row["real_original_signed_core_mcp_https_and_rust_wit_together"] is True
+          assert row["direct_core_parent_linux_pidfd_so_peercred_required"] is True
+          assert row["real_sigkill_http_503_before_original_mcp_jwt_handlers"] is True
+          assert row["signed_original_scheduler_tamper_revokes_and_reaps"] is True
+          assert row["unexpected_https_stop_automatically_reaps_rust"] is True
+          assert row["same_uid_linux_intruder_denied_before_runner_json"] is True
+          assert row["original_frozen_legacy_keys_and_databases_preserved"] is True
+          assert row["real_smtp_and_scheduler_workers_launched"] is False
+          assert row["external_network_and_host_port_enabled"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original Core-parent SIGKILL auto-kills compiled Rust Runner via canonical pinned parent + kernel PDEATHSIG; no-orphan/forge/missing PID (4 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-core-parent-sigkill-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-core-parent-sigkill)"
+          report="/tmp/v10-original-core-parent-sigkill-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing operator host bind in original Core-parent kill audit" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing live v9 or any persistent mount in Core parent-SIGKILL audit" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing published original parent-SIGKILL test ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Core-parent SIGKILL needs one bounded receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-core-parent-kernel-sigkill.v1"
+          assert row["original_core_parent_kernel_sigkill_cases"]==4
+          assert row["skips"]==0
+          assert row["real_separate_core_parent_sigkill_kills_original_rust"] is True
+          assert row["kernel_pr_set_pdeathsig_sigkill_armed"] is True
+          assert row["canonical_host_core_parent_pid_required"] is True
+          assert row["forged_missing_noncanonical_parent_refused"] is True
+          assert row["original_rust_orphan_not_running_after_core_death"] is True
+          assert row["original_runner_uds_not_reusable_after_parent_kill"] is True
+          assert row["actual_smtp_or_scheduler_workers_started"] is False
+          assert row["external_network_and_host_port_enabled"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original offline transactional first-install and full v9 DATA+CODE upgrade/rollback, fsynced journal, real SIGKILL and two processes race (15 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            --name "v10-original-offline-transaction-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-offline-transaction)"
+          report="/tmp/v10-original-offline-transaction-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing operator host bind in original offline transaction" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing live v9 or any persistent mount in offline transaction" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing host-published offline transaction ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original offline install needs one bounded receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-offline-transaction.v1"
+          assert row["original_offline_transaction_cases"]==15
+          assert row["skips"]==0
+          assert row["real_original_v9_data_and_code_upgrade_staged"] is True
+          assert row["original_encrypted_keys_jobs_files_and_sqlite_preserved"] is True
+          assert row["separate_original_v9_rollback_restore_verified"] is True
+          assert row["fresh_install_without_legacy_data_verified"] is True
+          assert row["fsynced_exclusive_journal_and_no_implicit_resume"] is True
+          assert row["real_two_process_one_winner_and_sigkill_quarantine"] is True
+          assert row["real_operator_mounts_or_legacy_v9_state_accessed"] is False
+          assert row["real_mail_and_external_network_started"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original private config and encrypted state acceptance AFTER atomic v9 DATA+CODE stage and full rollback (11 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            --name "v10-original-private-config-transaction-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-transactional-private-config)"
+          report="/tmp/v10-original-private-config-transaction-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing operator host bind in original private config gate" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing live v9 or any persistent mount in private config gate" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing host-published original config gate ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original private config gate needs one bounded receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-offline-config-audit.v1"
+          assert row["real_original_transactional_config_cases"]==11
+          assert row["skips"]==0
+          assert row["real_original_transaction_snapshot_and_restore_verified"] is True
+          assert row["real_source_backed_v9_crypto_and_sqlite_audit"] is True
+          assert row["original_v9_external_private_passwords_and_settings_compared"] is True
+          assert row["real_scheduler_mail_handoff_audited_not_started"] is True
+          assert row["secret_redaction_and_tamper_refusal_verified"] is True
+          assert row["original_bare_fresh_install_preflight_verified"] is True
+          assert row["external_network_and_host_port_enabled"] is False
+          assert row["actual_smtp_or_scheduler_workers_started"] is False
+          assert row["requires_full_original_v10_mail_adapter"] is True
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original source-v9 scheduled SMTP no-send adapter and HMAC sealed opaque v10 SQLite ledger, cross-ledger nonreplay, Linux race and SIGKILL (31 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            --name "v10-original-scheduled-mail-holds-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-scheduled-mail-no-send-adapter)"
+          report="/tmp/v10-original-scheduled-mail-holds-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing operator host bind in original SMTP no-send adapter" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing live v9 or any persistent mount in original SMTP no-send adapter" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing host-published original SMTP no-send adapter ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original SMTP no-send adapter needs one bounded receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-scheduled-mail-no-send.v1"
+          assert row["original_scheduled_mail_no_send_adapter_cases"]==23
+          assert row["skips"]==0
+          assert row["source_pinned_original_v9_data_and_code_verified"] is True
+          assert row["original_scheduler_reliability_cross_ledger_reconciled"] is True
+          assert row["historical_and_paused_approved_states_preserved_as_holds"] is True
+          assert row["exact_original_smtp_runtime_and_composer_identity_fenced"] is True
+          assert row["hmac_sealed_opaque_sqlite_full_wal_only"] is True
+          assert row["late_unsubscribe_and_smtp_attempt_prevent_import"] is True
+          assert row["two_real_linux_writers_and_sigkill_quarantine_verified"] is True
+          assert row["original_v9_mail_and_encrypted_secrets_untouched"] is True
+          assert row["real_smtp_or_scheduler_worker_launched"] is False
+          assert row["external_network_and_host_port_enabled"] is False
+          assert row["automatic_mail_delivery_allowed"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original v9 mail HMAC holds adoption to native Core SMTP WAL, source-bound owner JWT, concurrent writers and SIGKILL (15 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            --name "v10-original-mail-core-wal-adoption-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-mail-core-wal-adoption)"
+          report="/tmp/v10-original-mail-core-wal-adoption-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing operator host bind in original native Core WAL adoption" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing live v9 or any persistent mount in original Core WAL adoption" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing published original mail Core WAL adoption ports" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Core WAL adoption must emit one bounded receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-mail-core-wal-adoption.v1"
+          assert row["original_mail_core_wal_adoption_cases"]==15
+          assert row["skips"]==0
+          assert row["real_original_v9_full_nine_service_source_verified"] is True
+          assert row["original_no_send_ledger_authenticated"] is True
+          assert row["native_original_core_smtp_full_wal_only_held"] is True
+          assert row["original_smtp_runtime_composer_payload_and_generation_bound"] is True
+          assert row["real_original_signed_rs256_owner_browser_preview"] is True
+          assert row["two_real_linux_writers_and_sigkill_quarantine_verified"] is True
+          assert row["original_full_v9_backup_and_source_stage_unchanged"] is True
+          assert row["automatic_mail_delivery_allowed"] is False
+          assert row["actual_owner_mail_consent_granted"] is False
+          assert row["smtp_or_provider_network_started"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            --name "v10-original-complete-offline-install-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-complete-offline-install)"
+          report="/tmp/v10-original-complete-offline-install-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refuse operator host bind in original complete offline install" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refuse original user v9 volume in complete offline install" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refuse exposed host port in complete offline install" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original complete offline install needs one bounded receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-complete-offline-install.v1"
+          assert row["real_original_complete_offline_install_cases"]==15
+          assert row["skips"]==0
+          assert row["real_full_v9_data_code_restore_verified"] is True
+          assert row["full_nine_service_and_original_unknown_secret_inventory"] is True
+          assert row["real_original_external_config_and_crypto_reconciled"] is True
+          assert row["real_original_mail_replay_fence_and_core_wal_held"] is True
+          assert row["real_new_fresh_install_without_legacy_data"] is True
+          assert row["true_two_process_one_winner_and_sigkill_quarantine"] is True
+          assert row["no_real_operator_v9_files_or_mail_contacted"] is True
+          assert row["automatic_mail_delivery_allowed"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+      - name: REAL original migrated nine-service signed owner Core mail runtime, private SchedulerEngine, exact RS256 owner approve/revoke, first-party same-WAL fake SMTP and suppression (23 zero-skip)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            --name "v10-original-migrated-owner-scheduler-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-migrated-mail-owner-runtime)"
+          report="/tmp/v10-original-migrated-owner-scheduler-$GITHUB_RUN_ID.json"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$report"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refuse real v9 host bind in original migrated signed owner scheduler" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refuse original operator v9 volume in migrated Core owner scheduler" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refuse host port from original migrated owner scheduler" >&2; exit 1 ;;
+          esac
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original migrated owner runtime needs one bounded receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-migrated-owner-scheduler.v1"
+          assert row["real_original_migrated_owner_runtime_cases"]==31
+          assert row["skips"]==0
+          assert row["real_full_v9_nine_service_mail_and_code_migrated"] is True
+          assert row["original_scheduler_private_sqlite_copy_verified"] is True
+          assert row["original_rs256_jwt_owner_asgi_post_verified"] is True
+          assert row["original_owner_approval_and_revoke_same_wal"] is True
+          assert row["original_scheduled_mail_sends_once_after_exact_signed_consent"] is True
+          assert row["real_durable_pretransport_wal_before_fake_smtp"] is True
+          assert row["original_new_recipient_suppressions_block_fake_transport"] is True
+          assert row["no_owner_permission_never_sends"] is True
+          assert row["real_original_backup_and_rollback_unchanged"] is True
+          assert row["automatic_background_worker_started"] is False
+          assert row["external_smtp_imap_network_started"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+
+      - name: REAL Docker Compose isolated v10 first boot rehearsal of original eight-service supervisor in REIMPORTED immutable OCI (zero network/volumes/host ports)
+        run: |
+          set -euo pipefail
+          # Never Portainer, v9 compose file, customer paths, cloud creds,
+          # registry pulls or a production service. This is a finite CI-only
+          # operator-like create/check/start/wait/remove sequence.
+          COMPOSE=ci/v10-offline-operator-compose-smoke.yml
+          PROJECT="v10-ci-$GITHUB_RUN_ID"
+          CONFIG="/tmp/v10-compose-isolated-config-$GITHUB_RUN_ID.json"
+          REPORT="/tmp/v10-compose-isolated-core-$GITHUB_RUN_ID.json"
+          docker compose -f "$COMPOSE" -p "$PROJECT" config --format json >"$CONFIG"
+          AUDIT="$(POSTMASTER_V10_COMPOSE_CI_DIAGNOSTIC=1 python scripts/v10_ci_compose_isolation_audit.py \
+             --config-json "$CONFIG" --explicit-ci-only)"
+          python - "$AUDIT" <<'PY'
+          import json,sys
+          row=json.loads(sys.argv[1])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-isolated-first-boot-compose.v1"
+          assert row["no_network_interfaces_or_host_ports"] is True
+          assert row["zero_volumes_mounts_and_operator_secrets"] is True
+          assert row["offline_preimported_sha_audited_image_only"] is True
+          assert row["actual_core_boot_verified"] is False
+          assert row["fresh_install_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          trap 'docker compose -f "$COMPOSE" -p "$PROJECT" down --remove-orphans >/dev/null 2>&1 || true' EXIT
+          docker compose -f "$COMPOSE" -p "$PROJECT" create --no-build original-offline-core
+          cid="$(docker compose -f "$COMPOSE" -p "$PROJECT" ps -aq original-offline-core)"
+          test -n "$cid"
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing operator host bind in v10 preview" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo "refusing original v9 or any persistent mount" >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+            null|'{}') ;;
+            *) echo "refusing published preview ports" >&2; exit 1 ;;
+          esac
+          docker compose -f "$COMPOSE" -p "$PROJECT" start original-offline-core
+          code="$(timeout --signal=TERM --kill-after=10s 210s docker wait "$cid")"
+          test "$code" = '0'
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          docker logs "$cid" > "$REPORT"
+          python - "$REPORT" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Compose CI Core receipt must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-supervised-operational-eight-service.v1"
+          assert row["original_service_count"]==8
+          assert row["isolated_child_processes"]==3
+          assert row["distinct_original_core_processes_verified"] is True
+          assert row["consecutive_clean_start_probe_stop_cycles"]==2
+          assert row["original_scheduler_mail_account_tracking_knowledge_broker_verified"] is True
+          assert row["actual_scheduler_and_smtp_worker_threads_started"] is False
+          assert row["actual_mail_send_calls"]==0
+          assert row["scheduler_tamper_revokes_original_core_http_to_503"] is True
+          assert row["actual_subprocesses_stopped_before_return"] is True
+          assert row["real_user_data_loaded"] is False
+          assert row["full_v10_daemon_operational"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Original v10 eight-service supervisor start/probe/stop and rollback-denial verified through locked Docker Compose on reimported CI-only OCI; no v9 or network or volumes'
+      - name: REAL Docker Compose original synthetic v9 durable backup → isolated upgrade + rollback → reopen → tamper-denial → FRESH first install (5 distinct containers, ONE labelled external volume)
+        run: |
+          set -euo pipefail
+          # Never runs on an operator machine, production stack, existing v9
+          # data, or any untrusted named Docker volume. Inherited source-built
+          # image was independently SHA/source audited + deleted/reimported.
+          COMPOSE=ci/v10-offline-stateful-operator-compose-rehearsal.yml
+          PROJECT="v10-ci-$GITHUB_RUN_ID"
+          VOLUME="postmaster-v10-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -n "$GITHUB_RUN_ID" && test -n "$GITHUB_RUN_ATTEMPT"
+          if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
+            echo "original stateful CI volume unexpectedly already exists" >&2
+            exit 1
+          fi
+          docker volume create \
+            --label com.postmaster.v10.ci_only=true \
+            --label "com.postmaster.v10.run=$GITHUB_RUN_ID" \
+            "$VOLUME" >/dev/null
+          cleanup() {
+            docker compose -f "$COMPOSE" -p "$PROJECT" down --remove-orphans >/dev/null 2>&1 || true
+            docker volume rm "$VOLUME" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          test "$(docker volume inspect "$VOLUME" --format '{{index .Labels "com.postmaster.v10.ci_only"}}')" = true
+          test "$(docker volume inspect "$VOLUME" --format '{{index .Labels "com.postmaster.v10.run"}}')" = "$GITHUB_RUN_ID"
+          PIN=""
+          previous=""
+          run_phase() {
+            local phase="$1" config receipt cid code report
+            case "$phase" in
+              v9-seed|v10-stage|v9-reopen|stage-tamper|fresh) ;;
+              *) echo "refusing unexpected original stage" >&2; exit 1 ;;
+            esac
+            export POSTMASTER_V10_CI_PHASE="$phase"
+            export POSTMASTER_V10_CI_BACKUP_PIN="$PIN"
+            export POSTMASTER_V10_CI_VOLUME="$VOLUME"
+            config="/tmp/v10-stateful-compose-config-$GITHUB_RUN_ID-$phase.json"
+            docker compose -f "$COMPOSE" -p "$PROJECT" config --format json >"$config"
+            receipt="$(python scripts/v10_ci_stateful_compose_isolation_audit.py \
+              --config-json "$config" --expected-external-ci-volume "$VOLUME" \
+              --expected-phase "$phase" \
+              --expected-original-backup-sha256 "$PIN" --explicit-ci-only)"
+            python - "$receipt" "$phase" <<'PY'
+          import json,sys
+          row=json.loads(sys.argv[1])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-stateful-operator-compose.v1"
+          assert row["phase"]==sys.argv[2]
+          assert row["only_external_host_approved_ci_volume"] is True
+          assert row["one_private_real_docker_named_volume"] is True
+          assert row["no_host_bind_mounts"] is True
+          assert row["no_external_network_or_ports"] is True
+          assert row["real_user_v9_data_loaded"] is False
+          assert row["complete_deployable_v10_installer"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+            # Actual normalized Compose preflight MUST happen before create.
+            docker compose -f "$COMPOSE" -p "$PROJECT" create --no-build original-offline-migration
+            cid="$(docker compose -f "$COMPOSE" -p "$PROJECT" ps -aq original-offline-migration)"
+            test -n "$cid" && test "$cid" != "$previous"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+            test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+            test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+            test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = true
+            # Docker Compose represents an ordinary named volume in
+            # HostConfig.Binds on some Docker versions, even though its
+            # effective Mounts[].Type is "volume". Permit ONLY the one
+            # exact CI-owned name/target, then independently assert Mounts.
+            actual_binds="$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")"
+            python - "$actual_binds" "$VOLUME" <<'PY'
+          import json,sys
+          binds=json.loads(sys.argv[1])
+          allowed=sys.argv[2]+":/mnt/postmaster-v10-fixture-state"
+          assert binds is None or (
+              type(binds) is list and
+              len(binds)==1 and
+              binds[0] in (allowed,allowed+":rw")
+          ),"refusing any host bind or additional mount"
+          PY
+            case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in
+              null|'{}') ;;
+              *) echo "unexpected original Compose host-port mapping" >&2; exit 1 ;;
+            esac
+            actual_mounts="$(docker inspect -f '{{json .Mounts}}' "$cid")"
+            python - "$actual_mounts" "$VOLUME" <<'PY'
+          import json,sys
+          mounts=json.loads(sys.argv[1])
+          assert type(mounts) is list and len(mounts)==1
+          mount=mounts[0]
+          assert mount["Type"]=="volume"
+          assert mount["Name"]==sys.argv[2]
+          assert mount["Destination"]=="/mnt/postmaster-v10-fixture-state"
+          assert mount["RW"] is True
+          PY
+            docker compose -f "$COMPOSE" -p "$PROJECT" start original-offline-migration
+            code="$(timeout --signal=TERM --kill-after=10s 150s docker wait "$cid")"
+            test "$code" = 0
+            test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+            report="/tmp/v10-stateful-compose-$phase-$GITHUB_RUN_ID.json"
+            docker logs "$cid" > "$report"
+            python - "$report" "$phase" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Compose must emit one bounded phase JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-cross-container-v9-volume.v1"
+          assert row["phase"]==sys.argv[2]
+          assert row["distinct_container_process_stage"] is True
+          assert row["actual_customer_v9_data_loaded"] is False
+          assert row["live_cutover_authorized"] is False
+          assert row["production_ready"] is False
+          PY
+            docker compose -f "$COMPOSE" -p "$PROJECT" rm -sf original-offline-migration >/dev/null
+            previous="$cid"
+            rm -f "$config"
+          }
+          run_phase v9-seed
+          # The manifest digest is held on trusted CI host OUTSIDE the
+          # writable shared named volume. It is not taken from v10 stage.
+          PIN="$(python - "/tmp/v10-stateful-compose-v9-seed-$GITHUB_RUN_ID.json" <<'PY'
+          import json,re,sys
+          from pathlib import Path
+          doc=json.loads(Path(sys.argv[1]).read_text())
+          pin=doc["original_backup_manifest_sha256"]
+          assert type(pin) is str and re.fullmatch(r"[a-f0-9]{64}",pin)
+          assert doc["original_sqlite_databases"]==4
+          print(pin)
+          PY
+          )"
+          run_phase v10-stage
+          run_phase v9-reopen
+          run_phase stage-tamper
+          run_phase fresh
+          test -n "$previous"
+          test "$(docker volume inspect "$VOLUME" --format '{{index .Labels "com.postmaster.v10.ci_only"}}')" = true
+          echo "Original five independent stateful COMPOSE startup/rollback/fresh phases completed with one isolated host-approved external CI volume; no production installation"
+      - name: Deny implicit startup when explicit developer opt-in is missing
+        run: |
+          set +e
+          docker run --rm --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true --pids-limit=128 \
+            postmaster-v10-local-ci-only:smoke --ci-synthetic-smoke
+          code=$?
+          set -e
+          test "$code" -eq 71
+      - name: ACTUALLY INVOKE ORIGINAL signed four-WIT Rust Wasmtime component through real MCP v2 SDK JWT and five independent browser owner consents (6 zero-skip cases)
+        run: |
+          set -euo pipefail
+          # Whole-chain ORIGINAL signed customer-shaped SYNTHETIC contact:
+          # real MCP SDK v2 POST tools/call -> verified JWT/session -> Core
+          # signed policy -> owner five browser WSGI grants -> actual Rust
+          # Wasmtime component imported through original SO_PEERCRED UDS.
+          # The Core's provider HTTPS response is intentionally in-memory
+          # synthetic; no real outbound provider network or mail exists.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-mcp-signed-rust-guest-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-actual-mcp-signed-wasmtime)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any actual customer/host bind in original MCP/Rust guest test' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'original signed MCP/Rust guest test must have ZERO mounts' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-mcp-signed-rust-wasmtime-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original full signed MCP/Wasmtime proof must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-actual-mcp-sdk-signed-wasmtime-full-chain.v1"
+          assert row["actual_original_signed_mcp_rust_wasmtime_sdk_test_cases"]==6
+          assert row["actual_original_signed_mcp_rust_wasmtime_sdk_skips"]==0
+          assert row["exact_signed_jwt_actor_across_original_mcp_core_wit_and_rust"] is True
+          assert row["actual_original_ed25519_signed_four_import_component_wasmtime"] is True
+          assert row["actual_authenticated_unix_ipc_wit_imports"] is True
+          assert row["actual_original_browser_5_independent_owner_permissions_checked"] is True
+          assert row["actual_mcp_tool_invoke_returns_original_core_verified_guest_score"]==2297
+          assert row["actual_cached_mcp_descriptor_revoked_original_owner_denied"] is True
+          assert row["actual_revoked_access_session_blocks_original_mcp"] is True
+          assert row["actual_nonowner_jwt_and_client_actor_spoofing_denied"] is True
+          assert row["actual_original_provider_connection"]=="mocked-in-process-HTTPS-only"
+          assert row["actual_customer_v9_data_loaded"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'ORIGINAL MCP SDK RS256 JWT -> original reviewed WIT -> 5 browser owner grants -> Rust Wasmtime four imported services -> SDK verified score 2297; six tests, zero skips, no customer data'
+      - name: REAL trusted TLS TCP -> signed MCP JWT -> five owner browser consents -> original four-slot Rust Wasmtime (3 tests, zero skips)
+        run: |
+          set -euo pipefail
+          # Actual cert-verified ephemeral 127.0.0.1 HTTPS listener and
+          # official MCP SDK; real signed Wasmtime guest and owner ACL.
+          # Docker network=none, no host ports, no ingress, no user data.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-real-tls-signed-mcp-rust-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-real-tls-mcp-signed-wasmtime)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any v9 or host bind for actual TLS MCP signed guest' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any mounts for actual TLS MCP signed guest' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-real-tls-mcp-rust-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "trusted TLS signed guest must yield one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-real-tls-mcp-signed-wasmtime.v1"
+          assert row["real_tls_signed_mcp_rust_guest_test_cases"]==3
+          assert row["real_tls_signed_mcp_rust_guest_skips"]==0
+          assert row["actual_loopback_https_tcp_and_uvicorn_lifespan"] is True
+          assert row["verified_ephemeral_x509_ca_and_ipv4_server_hostname"] is True
+          assert row["untrusted_certificate_rejected"] is True
+          assert row["wrong_http_host_and_missing_signed_jwt_denied"] is True
+          assert row["actual_ed25519_signed_four_import_rust_wasmtime_guest"] is True
+          assert row["actual_tls_mcp_signed_guest_score"]==2297
+          assert row["cached_mcp_descriptor_rejected_after_owner_revocation"] is True
+          assert row["original_jwt_logout_rejected_over_real_tls"] is True
+          assert row["original_provider_response"]=="synthetic-in-process-HTTPS-only"
+          assert row["external_network_enabled"] is False
+          assert row["actual_customer_v9_data_loaded"] is False
+          assert row["production_ready"] is False and row["live_cutover_authorized"] is False
+          PY
+          echo 'Real verified loopback TLS MCP JWT -> five grants -> signed Rust/Wasmtime -> 2297; cert, host, JWT, owner and logout fences passed'
+
+      - name: SOURCE PINNED original v9 ScheduledEmail ↔ ReliabilityStore cross-ledger replay and late-unsubscribe fence in disposable CI-only OCI
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-smtp-no-replay-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-smtp-replay)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host /data binding in original SMTP cross-ledger rehearsal' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse external v9 or credential mounts in replay proof' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-smtp-replay-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original SMTP source-pinned probe must emit exactly one no-secret JSON receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-smtp-cross-ledger.v1"
+          assert row["original_v9_replay_cross_ledger_test_cases"]==26
+          assert row["original_v9_replay_cross_ledger_skips"]==0
+          assert row["actual_original_reliability_store_and_scheduler_tested"] is True
+          assert row["source_pinned_v3_original_and_stage_verified"] is True
+          assert row["original_pending_smtp_attempt_and_sent_replays_denied"] is True
+          assert row["original_later_suppressions_block_pending_smtp"] is True
+          assert row["original_live_smtp_imap_calls"]==0
+          assert row["old_user_volume_mounted"] is False
+          assert row["nonroot"] is True
+          assert row["real_rust_wasmtime_self_test"] is True
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Original v9: no-replay scheduled SMTP, late unsubscribe, source-pinned nine-service + 26 no-skip offline CI cases; no real user data'
+
+      - name: Actual nonroot original v9 durable SMTP WAL and rollback mail egress 38 real tests
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true --pids-limit=256 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            postmaster-v10-local-ci-only:smoke --ci-durable-smtp-tests)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in null|'[]') ;; *) exit 1 ;; esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in null|'[]') ;; *) exit 1 ;; esac
+          report="/tmp/v10-durable-wal-cases-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1
+          v=json.loads(lines[0])
+          assert v["kind"]=="postmaster.v10.preproduction.ci-only-durable-smtp-tests.v1"
+          assert v["durable_smtp_original_nine_service_test_cases"]==38
+          assert v["durable_smtp_original_nine_service_skips"]==0
+          assert v["real_cross_process_sqlite_wal_competition_verified"] is True
+          assert v["real_sigkill_after_durable_commit_verified"] is True
+          assert v["source_pinned_original_v9_reliability_verified"] is True
+          assert v["original_v9_rollback_mail_autonomous_replay_denied"] is True
+          assert v["real_smtp_imap_transport_calls"]==0
+          assert v["old_user_volume_mounted"] is False
+          assert v["production_ready"] is False
+          assert v["live_cutover_authorized"] is False
+          PY
+
+      - name: ACTUALLY EXECUTE original v9 ScheduledEmailService.process_once through v10 pretransport SQLite WAL and fake SMTP, with real unchanged legacy regression, 24 zero-skip cases
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-scheduled-mail-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-scheduled-smtp-worker)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host bind in original scheduled SMTP worker' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse live v9 mail folder in original scheduled SMTP worker' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-guarded-smtp-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original sender must emit exactly one no-address JSON receipt"
+          v=json.loads(lines[0])
+          assert v["kind"]=="postmaster.v10.preproduction.ci-only-original-scheduled-smtp-transport-fence.v1"
+          assert v["original_real_scheduler_and_smtp_adapter_test_cases"]==24
+          assert v["original_real_scheduler_and_smtp_adapter_skips"]==0
+          assert v["actual_v9_scheduled_email_service_process_once_exercised"] is True
+          assert v["real_v10_full_wal_handoff_before_fake_smtp_verified"] is True
+          assert v["original_pinned_nine_service_source_verified"] is True
+          assert v["actual_legacy_v9_scheduling_regression_preserved"] is True
+          assert v["real_mail_smtp_imap_network_calls"]==0
+          assert v["user_v9_volume_mounted"] is False
+          assert v["nonroot"] is True
+          assert v["real_rust_wasmtime_self_test"] is True
+          assert v["production_ready"] is False
+          assert v["live_cutover_authorized"] is False
+          PY
+
+      - name: REAL original RS256 Access JWT verified owner consent, HMAC-sealed durable source and SAME-WAL revoke-versus-SMTP race with actual original mail worker (20 zero-skip cases)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-rs256-real-owner-mail-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-authenticated-original-smtp-owner)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host bind in original RS256 owner/SMTP WAL' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any live v9 mount for original owner-grant journal' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-rs256-owner-smtp-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Access JWT owner test must emit exactly one no-token JSON"
+          v=json.loads(lines[0])
+          assert v["kind"]=="postmaster.v10.preproduction.ci-only-rs256-original-mail-owner-atomic-wal.v1"
+          assert v["original_signed_owner_consent_test_cases"]==20
+          assert v["original_signed_owner_consent_skips"]==0
+          assert v["real_rs256_access_jwt_owner_checked"] is True
+          assert v["original_v9_owner_record_bound"] is True
+          assert v["original_owner_hmac_sealed_in_same_smtp_wal"] is True
+          assert v["original_revocation_and_smtp_arm_serialized"] is True
+          assert v["no_boolean_only_smtp_arm_after_authenticated_mode"] is True
+          assert v["actual_original_scheduled_mail_worker_exercised"] is True
+          assert v["real_mail_smtp_imap_network_calls"]==0
+          assert v["user_v9_volume_mounted"] is False
+          assert v["nonroot"] is True
+          assert v["real_rust_wasmtime_self_test"] is True
+          assert v["production_ready"] is False
+          assert v["live_cutover_authorized"] is False
+          PY
+
+      - name: REAL original source-pinned scheduled SMTP owner browser via actual RS256 JWT -> Core WSGI -> ASGI -> HMAC CSRF -> original scheduler / full SQLite WAL (19 zero-skip cases)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-owner-mail-webui-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-owner-mail-browser)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host bind in original signed mail owner WebUI' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any user v9 volume in original signed mail owner WebUI' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-mail-webui-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original WebUI must emit only one redacted JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-signed-core-scheduled-mail-webui.v1"
+          assert row["original_signed_owner_mail_browser_test_cases"]==19
+          assert row["original_signed_owner_mail_browser_skips"]==0
+          assert row["real_signed_rs256_asgi_and_wsgi_owner_browser"] is True
+          assert row["original_nine_service_source_pinned"] is True
+          assert row["browser_same_session_hmac_csrf_and_job_claim"] is True
+          assert row["real_original_v9_scheduled_mail_workflow_guarded"] is True
+          assert row["browser_real_owner_revoke_denies_transport"] is True
+          assert row["browser_nonowner_jwt_csrf_and_origin_refused"] is True
+          assert row["real_mail_smtp_imap_network_calls"]==0
+          assert row["user_v9_volume_mounted"] is False
+          assert row["nonroot"] is True
+          assert row["real_rust_wasmtime_self_test"] is True
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+
+      - name: ACTUAL original frozen v9 source owner inventory -> RS256 Core signed WebUI POST preview with fully inert HTML/URL redaction, 16 zero-skip tests
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-owner-safe-preview-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-owner-mail-preview)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host bind in original source-pinned mail safe preview' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse active v9 mount for original mail source preview' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-owner-preview-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original source mail preview must emit one no-mail JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-mail-safe-browser-preview.v1"
+          assert row["original_pinned_mail_preview_test_cases"]==16
+          assert row["original_pinned_mail_preview_skips"]==0
+          assert row["real_original_v9_frozen_scheduler_inventory_verified"] is True
+          assert row["real_original_rs256_core_asgi_wsgi_browser_verified"] is True
+          assert row["original_owner_explicit_preview_post_only"] is True
+          assert row["original_content_digest_before_preview_verified"] is True
+          assert row["original_html_never_rendered_externally"] is True
+          assert row["external_urls_hidden_before_http_bytes"] is True
+          assert row["preview_event_cannot_approve_original_smtp"] is True
+          assert row["real_mail_smtp_imap_network_calls"]==0
+          assert row["user_v9_volume_mounted"] is False
+          assert row["nonroot"] is True
+          assert row["real_rust_wasmtime_self_test"] is True
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+
+      - name: ACTUAL original v9 mail rollback PROCESS fencing with FULL-sync HMAC SQLite and TWO kernel-seccomp+Landlock OS children (second REAL SIGKILL; no SMTP)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-v9-mail-rollback-process-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-rollback-kernel-no-mail)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host bind in original rollback kernel fence' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any live v9 mount for rollback process supervisor' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-rollback-kernel-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original rollback must emit only one redacted JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-real-v9-rollback-process-kernel.v1"
+          assert row["original_rollback_process_sqlite_test_cases"]==16
+          assert row["original_rollback_process_sqlite_skips"]==0
+          assert row["actual_readonly_original_rollback_os_processes"]==2
+          assert row["real_original_v9_scheduled_mail_worker_launches"]==0
+          assert row["original_v9_source_job_pending_still"]==1
+          assert row["original_smtp_ambiguous_handoffs_quarantined"]==1
+          assert row["real_kernel_ipv4_ipv6_and_unix_connect_denied"] is True
+          assert row["real_kernel_landlock_writes_outside_private_denied"] is True
+          assert row["original_legacy_auto_mail_refused_before_any_process_spawn"] is True
+          assert row["private_sqlite_full_sync_hmac_process_state_verified"] is True
+          assert row["first_kernel_child_reaped_and_durably_acknowledged"] is True
+          assert row["second_distinct_kernel_child_actually_sigkilled"] is True
+          assert row["fresh_host_reopen_refuses_crashed_probe_restart"] is True
+          assert row["original_v9_scheduler_and_v10_journal_unchanged"] is True
+          assert len(row["compiled_original_kernel_launcher_sha256"])==64
+          assert row["real_smtp_imap_transport_calls"]==0
+          assert row["old_user_volume_mounted"] is False
+          assert row["nonroot"] is True
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+
+      - name: ACTUAL original signed SMTP owner → six-kernel-process egress broker via inherited IPC, same signed WAL, fake provider and REAL SIGKILL (18 zero-skip cases)
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-smtp-broker-kernel-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-mail-broker-real-ipc)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host bind in original SMTP kernel broker' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse user v9 volume in original SMTP owner broker' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-mail-broker-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original broker must emit only one redacted JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-mail-broker-kernel.v1"
+          assert row["original_broker_rs256_owner_wal_test_cases"]==18
+          assert row["original_broker_rs256_owner_wal_skips"]==0
+          assert row["synthetic_smtputf8_mime_test_cases"]==20
+          assert row["synthetic_smtputf8_mime_test_skips"]==0
+          assert row["synthetic_smtputf8_7bit_dry_run_verified"] is True
+          assert row["broker_parent_durable_ack_test_cases"]==7
+          assert row["broker_parent_durable_ack_test_skips"]==0
+          assert row["broker_parent_independent_wal_ack_verified"] is True
+          assert row["real_smtp_socketpair_protocol_cases"]==16
+          assert row["real_smtp_socketpair_protocol_skips"]==0
+          assert row["real_smtp_socketpair_protocol_verified"] is True
+          assert row["real_smtp_starttls_test_cases"]==20
+          assert row["real_smtp_authenticated_tcp_test_cases"]==24
+          assert row["real_smtp_original_signed_secret_lease_cases"]==24
+          assert row["real_original_signed_host_aead_smtp_e2e_cases"]==12
+          assert row["real_original_source_signed_dsn_cases"]==20
+          assert row["real_original_source_signed_dsn_skips"]==0
+          assert row["real_original_source_signed_dsn_no_replay_verified"] is True
+          assert row["real_original_signed_host_aead_smtp_e2e_skips"]==0
+          assert row["real_original_signed_host_aead_smtp_e2e_verified"] is True
+          assert row["real_smtp_original_signed_secret_lease_skips"]==0
+          assert row["real_smtp_original_signed_secret_lease_wal_aead_verified"] is True
+          assert row["real_smtp_authenticated_tcp_test_skips"]==0
+          assert row["real_smtp_authenticated_tcp_tls_only_verified"] is True
+          assert row["real_smtp_starttls_test_skips"]==0
+          assert row["real_smtp_starttls_trust_and_post_ehlo_verified"] is True
+          assert row["real_original_v9_guarded_process_once_cases"]==6
+          assert row["distinct_actual_linux_broker_processes"]==6
+          assert row["real_original_kernel_tls_negative_fail_closed_cases"]==3
+          assert row["original_kernel_starttls_missing_denied"] is True
+          assert row["original_kernel_untrusted_smtp_ca_denied"] is True
+          assert row["original_kernel_smtp_san_hostname_mismatch_denied"] is True
+          assert row["real_smtp_post_data_eof_permanent_uncertainty_verified"] is True
+          assert row["real_smtp_starttls_verified_in_original_kernel_broker"] is True
+          assert row["post_tls_ehlo_verified_before_original_mail_data"] is True
+          assert row["kernel_seccomp_landlock_before_broker_exec_verified"] is True
+          assert row["original_signed_rs256_owner_jwt_approval_verified"] is True
+          assert row["original_frozen_nine_service_source_pinned"] is True
+          assert row["broker_ipc_inherited_pipe_without_network"] is True
+          assert row["two_sqlite_wal_handoff_commits_before_fake_provider"] is True
+          assert row["explicit_fake_provider_accepted_exactly_once"] is True
+          assert row["crashed_broker_actually_sigkilled_after_durable_commit"] is True
+          assert row["fresh_host_cannot_replay_original_mail"] is True
+          assert row["real_original_v9_source_unchanged"] is True
+          assert len(row["compiled_original_kernel_launcher_sha256"])==64
+          assert row["real_smtp_imap_transport_calls"]==0
+          assert row["user_v9_volume_mounted"] is False
+          assert row["nonroot"] is True
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+
+      - name: FIVE real separate OCI startups preserve original SMTP WAL across Linux SIGKILL and no-replay rollback hold
+        run: |
+          set -euo pipefail
+          vol="v10-smtp-crash-$GITHUB_RUN_ID"
+          docker volume create "$vol" >/dev/null
+          cid=""
+          trap 'test -z "$cid" || docker rm -f "$cid" >/dev/null 2>&1 || true; docker volume rm -f "$vol" >/dev/null 2>&1 || true' EXIT
+          pin=""
+          for phase in seed kill reopen review final; do
+            case "$phase" in
+              seed) state=held; events=1; exitcode=0 ;;
+              kill) state=in_doubt; events=2; exitcode=137 ;;
+              reopen) state=in_doubt; events=2; exitcode=0 ;;
+              review) state=operator_review; events=3; exitcode=0 ;;
+              final) state=operator_review; events=3; exitcode=0 ;;
+            esac
+            cid="$(docker create --init --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true --pids-limit=256 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+              --mount "type=volume,source=$vol,target=/mnt/postmaster-v10-fixture-state" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env "POSTMASTER_V10_CI_ORIGINAL_MANIFEST_PIN=$pin" \
+              postmaster-v10-local-ci-only:smoke "--ci-smtp-journal-$phase")"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = none
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+            test "$(docker inspect -f '{{.Config.User}}' "$cid")" = 65532:65532
+            test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = false
+            test "$(docker inspect -f '{{range .Mounts}}{{.Type}}:{{.Name}}{{end}}' "$cid")" = "volume:$vol"
+            case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in null|'[]') ;; *) exit 1 ;; esac
+            case "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$cid")" in null|'{}') ;; *) exit 1 ;; esac
+            report="/tmp/v10-smtp-real-$phase-$GITHUB_RUN_ID.json"
+            set +e
+            timeout --signal=TERM --kill-after=10s 240s docker start -a "$cid" > "$report"
+            command_exit=$?
+            set -e
+            test "$command_exit" -ne 124
+            test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+            test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq "$exitcode"
+            python - "$report" "$phase" "$state" "$events" "$pin" <<'PY'
+          import json,sys
+          from pathlib import Path
+          path,phase,state,events,pin=sys.argv[1:]
+          lines=Path(path).read_text().splitlines()
+          assert len(lines)==1
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-durable-original-smtp-handoff.v1"
+          assert row["phase"]==phase and row["journal_state"]==state
+          assert row["journal_event_count"]==int(events)
+          assert row["journal_operation_count"]==1
+          assert row["durable_journal_real_sqlite_full_sync_wal"] is True
+          assert row["source_pinned_original_v9_pending_smtp_cross_ledger"] is True
+          assert row["original_v9_source_databases_unchanged"] is True
+          assert row["real_smtp_imap_calls"]==0
+          assert row["production_ready"] is False and row["live_cutover_authorized"] is False
+          assert len(row["journal_event_chain_sha256"])==64
+          assert len(row["original_v9_nine_service_source_manifest_sha256"])==64
+          if pin:
+              assert row["original_v9_nine_service_source_manifest_sha256"]==pin
+          if phase=="kill":
+              assert row["injected_sigkill_after_durable_commit"] is True
+              assert row["transport_opened_before_sigkill"] is False
+          if phase in ("reopen","review","final"):
+              assert row["original_v9_rollback_mail_jobs_quarantined"] is True
+              assert row["v9_autonomous_scheduler_restart_authorized"] is False
+              assert row["original_pending_mail_job_not_requeued"] is True
+              assert row["orphan_v10_journal_operations"]==0
+          if phase=="reopen":
+              assert row["new_container_rejected_auto_replay_after_kill"] is True
+              assert row["journal_original_in_doubt"]==1
+          if phase=="review":
+              assert row["operator_review_is_nonretriable"] is True
+              assert row["journal_original_operator_review"]==1
+          if phase=="final":
+              assert row["new_container_rejects_even_old_generation_and_source_repin"] is True
+              assert row["journal_original_operator_review"]==1
+          PY
+            if [ "$phase" = seed ]; then
+              pin="$(python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          print(json.loads(Path(sys.argv[1]).read_text())["original_v9_nine_service_source_manifest_sha256"])
+          PY
+              )"
+              test "$(printf '%s' "$pin" | wc -c)" -eq 64
+            fi
+            docker rm "$cid" >/dev/null
+            cid=""
+          done
+          echo 'Five source-pinned original v9 nine-service SMTP durable WAL OCI starts: SIGKILL 137, cold restart, irreversible nonreplay review, zero SMTP/IMAP'
+
+      - name: ORIGINAL parent watchdog proves four actual Uvicorn HTTPS eight-service Core subprocesses, real SIGKILL and post-tamper 503/restart (zero SMTP)
+        run: |
+          set -euo pipefail
+          # Actual independent parent creates disposable CA; child alone runs
+          # original eight-service Core and real SDK behind ephemeral TLS.
+          # Four distinct supervised PID lifecycles: clean, SIGKILL, tamper,
+          # fresh restart. Read-only source; no public ports/host mounts.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-watchdog-real-https-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-watchdog-real-https)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real v9 or host bind during watchdog HTTPS Core test' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse mounted user data for original HTTPS watchdog' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-watchdog-real-https-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original HTTPS watchdog must emit ONE token-free JSON receipt"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-supervised-real-https-crash-restart.v1"
+          assert row["real_distinct_original_core_processes"]==4
+          assert row["real_parent_verified_https_mcp_rechecks"]==12
+          assert row["original_eight_service_graph_admitted"] is True
+          assert row["independent_parent_certificate_ca_and_hostname_verified"] is True
+          assert row["original_real_tls_browser_and_official_mcp_sdk"] is True
+          assert row["unsigned_jwt_spoofed_host_and_mcp_mutation_denied"] is True
+          assert row["original_watchdog_saw_real_sigkill_and_closed_listener"] is True
+          assert row["original_new_process_restarted_after_real_crash"] is True
+          assert row["synthetic_scheduler_corruption_fenced_actual_https_503"] is True
+          assert row["original_new_process_healthy_after_503_tamper"] is True
+          assert row["all_original_child_process_groups_stopped"] is True
+          assert row["external_network_enabled"] is False
+          assert row["docker_ports_published"] is False
+          assert row["real_mail_smtp_imap_calls"]==0
+          assert row["live_customer_v9_state_mounted"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Four original eight-service HTTPS Core child processes: independent signed MCP TLS probes, true SIGKILL, stale port denied, scheduler HTTP503, safe new PID, zero mail'
+
+      - name: ACTUALLY BOOT real original Core ASGI, MCP SDK, FileStore and Wasmtime Rust WIT+UDS in read-only networkless nonroot Linux container
+        run: |
+          set -euo pipefail
+          # Docker's minimal init becomes PID 1 so the actual Python Core
+          # stays a distinct nonroot parent process. Rust's trusted-parent
+          # kernel PID check must remain strict; never weaken it for Docker.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-disposable-ci-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-synthetic-smoke)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          docker start -a "$cid" || true
+          status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          test "$status" -eq 0
+          echo 'CI-only original Core & Wasmtime first OCI boot succeeded (not a daemon, not v9 migration or production)'
+      - name: ACTUALLY REHEARSE no-loss v9 data-and-code stage, fresh install, original encrypted secrets, pending mail, rollback inside SAME immutable OCI without host volumes
+        run: |
+          set -euo pipefail
+          # Original synthetic v9 constructors create only temporary private
+          # SQLite+key+file data within the container /tmp tmpfs.
+          # The host, installed v9 and production Portainer are not mounted.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-migration-synthetic-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-synthetic-migration)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          # No bind mount of /data or any user's real source. Docker defaults
+          # report either JSON null or an empty array when Binds is absent.
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host volume bind for synthetic migration' >&2; exit 1 ;;
+          esac
+          docker start -a "$cid" || true
+          status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          test "$status" -eq 0
+          echo 'CI-only eight original v9 application migration/rollback test modules finished; NO live cutover or real user data'
+      - name: SUPERVISE actual original eight-service Core JWT/MCP/knowledge/broker/scheduler/tracking/mail without workers or network and prove graceful stop and tamper fail-close
+        run: |
+          set -euo pipefail
+          # Each cycle builds real eight-service first-party fixtures in
+          # separate original Python child processes under a parent watchdog.
+          # Three lifecycle instances; the third deliberately corrupts
+          # synthetic scheduler state and must receive Core HTTP 503.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-eight-service-watchdog-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-supervised-services)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for eight-service watchdog' >&2; exit 1 ;;
+          esac
+          docker start -a "$cid" || true
+          status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          test "$status" -eq 0
+          echo 'Genuine read-only original eight-service Core supervised three child lifecycles; mail/scheduler workers fenced, NO production cutover'
+      - name: REAL original eight-service Core under inherited Linux seccomp+Landlock with 3 verified lifecycle and IP/write-denial syscall probes
+        run: |
+          set -euo pipefail
+          # Actual C source kernel launcher and exact Python ELF execute
+          # before constructing any original Core app state. The profile
+          # permits AF_UNIX socketpair for asyncio, denies IPv4/IPv6 and
+          # arbitrary local connect/bind at the syscall layer; Landlock >=3
+          # denies writes outside host-opened 0700 /tmp. No host mounts.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-kernel-fenced-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-supervised-kernel)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for original Core kernel profile' >&2; exit 1 ;;
+          esac
+          docker start -a "$cid" || true
+          status="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          test "$status" -eq 0
+          echo 'Real original eight-service Core under Linux seccomp+Landlock: three isolated children, no IP sockets, no off-root writes, actual MCP 200/403, tamper 503, zero SMTP sends'
+      - name: ACTUALLY EXECUTE all 125 original signed Rust/Wasmtime WIT, owner browser grants, JWT/MCP, publisher retirement and kernel seccomp tests in 5th offline OCI
+        run: |
+          set -euo pipefail
+          # Actual signed guest callbacks, real Wasmtime binary, real
+          # HMAC-SQLite Core and resource-owner consent cases. Synthetic
+          # TLS uses loopback-only self-issued CA. Every other interface
+          # and any outgoing external network connection is inaccessible.
+          # Original 17 TestCase classes / 16 modules / 125 methods are
+          # source-count pinned and ANY skipped or failed method rejects CI.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-source-signed-plugin-full-chain-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-signed-plugin-full-chain)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for original signed plugin Core/Runner e2e' >&2; exit 1 ;;
+          esac
+          set +e
+          timeout --signal=TERM --kill-after=10s 420s docker start -a "$cid"
+          exit_status="$?"
+          set -e
+          test "$exit_status" -eq 0
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          echo 'Original signed Ed25519 publisher + Rust Wasmtime WIT + owner browser grants + real MCP/JWT + revocation + seccomp; ALL 125 tests green, none skipped, NO live internet, SMTP or v9 state'
+      - name: PERSIST actual original synthetic v9 encrypted accounts, files, tracking, queued mail, source code and rollback across FIVE new OCI containers on ONE disposable Docker named volume
+        run: |
+          set -euo pipefail
+          # Never inspect or mount any real Docker volumes. This name is
+          # uniquely derived from GitHub Actions' immutable run and attempt.
+          vol="postmaster-v10-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -n "$GITHUB_RUN_ID" && test -n "$GITHUB_RUN_ATTEMPT"
+          if docker volume inspect "$vol" >/dev/null 2>&1; then
+            echo 'CI volume unexpectedly exists: refusing to touch' >&2
+            exit 1
+          fi
+          docker volume create \
+            --label com.postmaster.v10.ci_only=true \
+            --label "com.postmaster.v10.run=$GITHUB_RUN_ID" \
+            "$vol" >/dev/null
+          cid=""
+          cleanup() {
+            if test -n "$cid"; then
+              docker rm -f "$cid" >/dev/null 2>&1 || true
+            fi
+            docker volume rm "$vol" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          PIN=""
+          previous=""
+          run_phase() {
+            local phase="$1" code expected cid_local
+            case "$phase" in
+              v9-seed|v10-stage|v9-reopen|stage-tamper|fresh) ;;
+              *) echo 'unreviewed phase' >&2; exit 1 ;;
+            esac
+            cid="$(docker create --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+              --mount "type=volume,src=$vol,dst=/mnt/postmaster-v10-fixture-state" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env POSTMASTER_V10_CI_BACKUP_PIN="$PIN" \
+              --name "v10-persisted-$phase-$GITHUB_RUN_ID" \
+              postmaster-v10-local-ci-only:smoke "--ci-persistent-$phase")"
+            test -n "$cid" && test "$cid" != "$previous"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+            test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+            test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+            test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+            case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+              null|'[]') ;;
+              *) echo 'refusing any host bind mount for original v9 test volume' >&2; exit 1 ;;
+            esac
+            docker inspect -f '{{json .Mounts}}' "$cid" | python -c '
+          import json,sys
+          mounts=json.load(sys.stdin)
+          assert len(mounts)==1
+          mount=mounts[0]
+          assert mount["Type"]=="volume"
+          assert mount["Name"]==sys.argv[1]
+          assert mount["Destination"]=="/mnt/postmaster-v10-fixture-state"
+          assert mount["RW"] is True
+          ' "$vol"
+            local report="/tmp/v10-ci-persistent-$phase-$GITHUB_RUN_ID.json"
+            timeout --signal=TERM --kill-after=10s 120s \
+              docker start -a "$cid" | tee "$report"
+            test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+            test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+            python - "$report" "$phase" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "CI-only source receipt must be single bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-cross-container-v9-volume.v1"
+          assert row["phase"]==sys.argv[2]
+          assert row["distinct_container_process_stage"] is True
+          assert row["actual_customer_v9_data_loaded"] is False
+          assert row["live_cutover_authorized"] is False
+          assert row["production_ready"] is False
+          PY
+            docker rm -f "$cid" >/dev/null
+            previous="$cid"
+            cid=""
+          }
+          run_phase v9-seed
+          # Outside the writable Docker volume, the trusted CI job now
+          # pins the SHA256 of the entire original snapshot manifest.
+          PIN="$(python - "/tmp/v10-ci-persistent-v9-seed-$GITHUB_RUN_ID.json" <<'PY'
+          import json,re,sys
+          from pathlib import Path
+          doc=json.loads(Path(sys.argv[1]).read_text())
+          pin=doc["original_backup_manifest_sha256"]
+          assert type(pin) is str and re.fullmatch(r"[a-f0-9]{64}",pin)
+          assert doc["original_sqlite_databases"]==4
+          print(pin)
+          PY
+          )"
+          run_phase v10-stage
+          run_phase v9-reopen
+          run_phase stage-tamper
+          run_phase fresh
+          test -z "$cid"
+          docker volume inspect "$vol" --format '{{index .Labels "com.postmaster.v10.ci_only"}}' | grep -Fx true
+          echo 'ALL FIVE independent original synthetic v9 backup/upgrade/rollback/reopen/tamper/fresh containers succeeded on private disposable Docker named volume; NO live data touched'
+      - name: START real original eight-service HTTPS Uvicorn + signed JWT and first-party MCP across real TLS/TCP in final isolated no-network OCI
+        run: |
+          set -euo pipefail
+          # Actual network bytes only over 127.0.0.1 inside Docker
+          # network=none namespace; ephemeral x509 root/leaf, no published
+          # ports, no external DNS/HTTP, no customer data or SMTP workers.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-real-loopback-https-core-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-real-loopback-https)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          # Docker versions vary: an absent PortBindings/Ports map may
+          # serialize as either null or {} before the container starts.
+          # Both mean ZERO published ports; a nonempty map always denies.
+          for field in HostConfig.PortBindings NetworkSettings.Ports; do
+            value="$(docker inspect -f "{{json .$field}}" "$cid")"
+            case "$value" in
+              null|'{}') ;;
+              *) echo "refusing published or exposed original HTTPS Core ports: $field" >&2; exit 1 ;;
+            esac
+          done
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for original HTTPS Core' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'real original HTTPS Core must not mount ANY host/user volume' >&2; exit 1 ;;
+          esac
+          log="/tmp/v10-real-original-https-core-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 120s \
+            docker start -a "$cid" | tee "$log"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$log" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original Uvicorn Core report must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-real-loopback-tls-core.v1"
+          assert row["actual_independent_https_listener_lifecycles"]==3
+          assert row["real_tls_authenticated_http_requests"]==16
+          assert row["original_eight_service_jwt_mcp_broker_scheduler_tracking_knowledge"] is True
+          assert row["original_mcp_read_authorized_200"] is True
+          assert row["original_mcp_mutation_denied_403"] is True
+          assert row["original_missing_jwt_denied_403"] is True
+          assert row["original_spoofed_host_denied_403"] is True
+          assert row["original_scheduler_tamper_network_http_503"] is True
+          assert row["all_listener_processes_and_resources_stopped"] is True
+          assert row["actual_smtp_send_calls"]==0
+          assert row["external_network_enabled"] is False
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Actual networkless original eight-service TLS/HTTPS Core Starlette/Uvicorn FastMCP verified: real CA+SNI, signed JWT 200, MCP read 200, delete/unsigned/wrong host 403, tamper 503, zero SMTP sends, closed all listeners'
+      - name: EXECUTE exact 12 original real MCP SDK v2 Context.headers signed JWT progressive WIT catalog authorization cases in an independent networkless OCI
+        run: |
+          set -euo pipefail
+          # Actual upstream MCP v2 SDK Streamable HTTP, not FakeMCP.
+          # The Core and reviewed WIT share EXACT same AuthorityLedger.
+          # Three host tools are visible only after opt-in; zero plugins
+          # installed, zero grants created; unreviewed calls rejected.
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --name "v10-original-signed-catalog-sdk-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-signed-catalog-mcp-sdk)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refusing any host bind mount for original signed Core/MCP SDK' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'original signed SDK requires zero user/host mounts' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-signed-progressive-sdk-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 120s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original SDK signed catalog evidence must be one bounded JSON"
+          row=json.loads(lines[0])
+          assert row["kind"]=="postmaster.v10.preproduction.ci-only-authenticated-signed-progressive-mcp-sdk.v1"
+          assert row["real_original_mcp_sdk_test_cases"]==12
+          assert row["real_original_mcp_sdk_test_skips"]==0
+          assert row["real_verified_cloudflare_rs256_jwt_each_mcp_tool_call"] is True
+          assert row["original_revoked_access_session_denied"] is True
+          assert row["original_shared_core_authority_wit_and_access_verified"] is True
+          assert row["unreviewed_signed_plugin_not_autoinstalled"] is True
+          assert row["core_strict_readiness_single_tool_not_widened"] is True
+          assert row["actual_original_rust_wasmtime_signed_guest_invocations_in_this_gate"]==0
+          assert row["production_ready"] is False
+          assert row["live_cutover_authorized"] is False
+          PY
+          echo 'Real original SDK v2 authenticated progressive 3-tool signed WIT catalog passed twelve tests, 0 skips; no unreviewed plugin/permissions, real Rust/WIT suite separately passed'
+      - name: Explicitly prohibit publication, migration, production badges and cutover after CI-only boot
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          src=Path('ci/v10_container_boot_probe.py').read_text()
+          docker=Path('ci/v10-python-runtime-candidate.Dockerfile').read_text()
+          migration=Path('ci/v10_container_migration_probe.py').read_text()
+          supervisor=Path('ci/v10_container_supervisor_probe.py').read_text()
+          kernel=Path('ci/v10_container_kernel_supervisor_probe.py').read_text()
+          signed=Path('ci/v10_container_signed_plugin_full_chain.py').read_text()
+          persistent=Path('ci/v10_container_cross_restart_rehearsal.py').read_text()
+          tls=Path('ci/v10_container_real_loopback_tls_core.py').read_text()
+          catalog=Path('ci/v10_container_signed_catalog_sdk_probe.py').read_text()
+          wasm_sdk=Path('ci/v10_container_actual_mcp_signed_wasmtime_probe.py').read_text()
+          for value in ('"full_v10_daemon_operational":False',
+                        '"v9_migration_tested":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in src,value
+          for value in ('"real_user_v9_data_migrated":False',
+                        '"external_portainer_secrets_verified":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in migration,value
+          for value in ('"full_v10_daemon_operational":False',
+                        '"kernel_fence_attached_to_live_service":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in supervisor,value
+          for value in ('"full_v10_daemon_operational":False',
+                        '"upstream_oci_publisher_signature_verified":False',
+                        '"untrusted_guest_runner_under_same_kernel_fence_verified":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in kernel,value
+          for value in ('"full_v10_daemon_operational":False',
+                        '"real_production_plugin_installations":0',
+                        '"upstream_oci_publisher_signature_verified":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in signed,value
+          for value in ('"actual_customer_v9_data_loaded":False',
+                        '"external_portainer_secrets_verified":False',
+                        '"full_v10_daemon_operational":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in persistent,value
+          for value in ('"tls_ingress_for_public_production_hostname_verified":False',
+                        '"full_v10_daemon_operational":False',
+                        '"external_smtp_imap_verified":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in tls,value
+          for value in ('"actual_original_rust_wasmtime_signed_guest_invocations_in_this_gate":0',
+                        '"full_v10_daemon_operational":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in catalog,value
+          for value in ('"actual_customer_v9_data_loaded":False',
+                        '"upstream_oci_publisher_signature_verified":False',
+                        '"full_v10_daemon_operational":False',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False'):
+              assert value in wasm_sdk,value
+          for forbidden in ('gh release create','docker push ','docker login ',
+                            'postmaster-mcp.yml','/data/','smtplib.SMTP('):
+              assert forbidden not in docker,forbidden
+          print('No image registry release, no v9 modification, no source-unsupported production claim')
+          PY

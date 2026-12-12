@@ -1,0 +1,64 @@
+name: v10 shared publisher-signing-key revocation across Core workers (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py'
+      - 'src/postmaster/plugin_signed_wit_admin_flow_v10.py'
+      - 'src/postmaster/plugin_signed_wit_admin_console_v10.py'
+      - 'tests/test_v10_shared_publisher_key_fence.py'
+      - 'docs/v10-shared-publisher-key-revocation.md'
+      - '.github/workflows/v10-shared-publisher-key-fence-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-shared-publisher-key-fence-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shared-publisher-fence:
+    name: 1-key tenant tombstone blocks all WIT contracts across actual Core processes, admin HTML and no grants
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ephemeral Ed25519 signing test dependency
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Syntax, append-only HMAC signing-key tombstone and no production keyring edits
+        run: |
+          python -m py_compile src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py src/postmaster/plugin_signed_wit_admin_flow_v10.py src/postmaster/plugin_signed_wit_admin_console_v10.py tests/test_v10_shared_publisher_key_fence.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py").read_text()
+          for value in ("v10_wit_publisher_tombstone", "_publisher_mac",
+                        "publisher_audit_keys", "retire_publisher_key",
+                        "block_publisher_key_for_tenant_by_host",
+                        "BEGIN IMMEDIATE", "self._publisher_fenced(",
+                        "self._audit_append(", "hmac.compare_digest(",
+                        "self._approved.pop("):
+              assert value in code,value
+          ui=Path("src/postmaster/plugin_signed_wit_admin_console_v10.py").read_text()
+          assert "block-publisher" in ui
+          assert "Permanently block this publisher key in this tenant" in ui
+          assert "self._flow.block_publisher_key_for_tenant_by_host(" in ui
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "plugin_signed_wit_admin_console_v10" not in Path(production).read_text()
+          PY
+      - name: Signed key tombstone, second forked Core process, tenant, tamper, WSGI security
+        run: python -m unittest discover -s tests -p 'test_v10_shared_publisher_key_fence.py' -v
+      - name: Prior shared review, admin UI, signed approval and 4-slot MCP permission regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_admin_console.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_wit_admin_flow.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_sqlite_reviewed_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_reviewed_wit_policy.py' -v
+          python -m unittest discover -s tests -p 'test_v10_reviewed_wit_progressive_tools.py' -v

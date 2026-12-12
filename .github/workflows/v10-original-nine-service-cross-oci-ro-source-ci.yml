@@ -1,0 +1,562 @@
+name: v10 full ORIGINAL nine-service V3 DATA+CODE on cross-OCI RO kernel bind mounts (draft)
+on:
+  pull_request:
+    paths:
+      - 'ci/v10_original_v9_nine_service_ro_mount_handoff.py'
+      - 'ci/test_v10_original_v9_cross_oci_physical_digest.py'
+      - 'ci/v10_original_v9_mount_alias_admission.py'
+      - 'ci/test_v10_original_v9_mount_alias_admission.py'
+      - 'ci/v10_original_v9_host_writer_pidfd_handoff.py'
+      - 'ci/test_v10_original_v9_host_writer_pidfd.py'
+      - 'ci/v10_original_v9_sqlite_prequiescence_forensics.py'
+      - 'ci/test_v10_original_v9_sqlite_detached_forensics.py'
+      - 'ci/v10_original_v9_docker_writer_inventory.py'
+      - 'ci/v10_original_v9_source_hardlink_gate.py'
+      - 'ci/v10_original_v9_docker_hardlink_alias_host_handoff.py'
+      - 'ci/test_v10_original_v9_docker_hardlink_alias_host_handoff.py'
+      - 'ci/test_v10_original_v9_source_hardlink_gate.py'
+      - 'docs/v10-original-v9-source-hardlink-alias-ci.md'
+      - 'ci/v10_original_v9_docker_policy_disarm_handoff.py'
+      - 'ci/test_v10_original_v9_docker_policy_disarm_handoff.py'
+      - 'docs/v10-original-v9-docker-restart-policy-disarm-ci.md'
+      - 'ci/test_v10_original_v9_docker_writer_inventory.py'
+      - 'ci/v10_original_v9_multiwriter_host_handoff.py'
+      - 'ci/v10_original_v9_native_host_procfs_admission.py'
+      - 'ci/test_v10_original_v9_native_host_procfs_admission.py'
+      - 'ci/v10_original_v9_native_host_handoff.py'
+      - 'ci/v10_original_v9_inotify_source_guard.py'
+      - 'ci/test_v10_original_v9_inotify_source_guard.py'
+      - 'ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py'
+      - 'ci/test_v10_core_reliability_explicit_sqlite_close.py'
+      - 'ci/test_v10_core_analytics_explicit_sqlite_close.py'
+      - 'ci/test_v10_tracking_extension_wal_nonmutating.py'
+      - 'ci/test_v10_core_scheduler_mailaccount_sqlite_owned.py'
+      - 'ci/test_v10_core_file_store_sqlite_owned.py'
+      - 'ci/test_v10_core_mailbox_cache_sqlite_owned.py'
+      - 'ci/test_v10_core_knowledge_scope_sqlite_owned.py'
+      - 'ci/test_v10_core_outbound_safety_sqlite_owner.py'
+      - 'ci/test_v10_core_outbound_correlation_sqlite_owned.py'
+      - 'ci/test_v10_core_approval_confirmation_sqlite_owned.py'
+      - 'ci/test_v10_core_privacy_contacts_owned_sqlite.py'
+      - 'ci/test_v10_core_recipient_policy_owned_sqlite.py'
+      - 'src/postmaster/mail_extensions.py'
+      - 'tests/test_v9_5_mail_client.py'
+      - 'src/postmaster/email_privacy_v963.py'
+      - 'src/postmaster/contacts_v984.py'
+      - 'tests/test_contacts_v984.py'
+      - 'tests/test_v9_6_3_high_noise.py'
+      - 'tests/test_v9_6_6_privacy_provisioning.py'
+      - 'src/postmaster/pending_approval_v969.py'
+      - 'src/postmaster/confirmation_v967.py'
+      - 'tests/test_v9_6_9_pending_ambiguity.py'
+      - 'tests/test_v9_6_9_privacy_pending.py'
+      - 'tests/test_v9_6_7_mcp_lifecycle.py'
+      - 'tests/test_tracking_policy_v984.py'
+      - 'src/postmaster/outbound_operations_v969.py'
+      - 'tests/test_v9_6_9_reply_mapping.py'
+      - 'src/postmaster/outbound_safety.py'
+      - 'tests/test_v9_6_9_delivery_contract.py'
+      - 'tests/test_v9_6_9_outbound_webgui.py'
+      - 'tests/test_v9_6_9_normal_send_integration.py'
+      - 'src/postmaster/knowledge_store.py'
+      - 'src/postmaster/knowledge_scopes.py'
+      - 'tests/test_knowledge_store.py'
+      - 'tests/test_v9_6_0_scopes_unsubscribe_ui.py'
+      - 'src/postmaster/mailbox_cache_v963.py'
+      - 'tests/test_all_account_mailboxes_v9897.py'
+      - 'tests/test_issue_100_beta10_folders_drafts.py'
+      - 'src/postmaster/file_store.py'
+      - 'tests/test_file_store.py'
+      - 'tests/test_v9_7_1_durable_file_links.py'
+      - 'tests/test_v9_4_6_stored_file_attachments.py'
+      - 'src/postmaster/scheduler_engine.py'
+      - 'src/postmaster/account_store.py'
+      - 'tests/test_scheduled_email_v98919.py'
+      - 'tests/test_task_dates_backward_compatibility_v9810.py'
+      - 'src/postmaster/link_tracking.py'
+      - 'src/postmaster/generic_tracking_v982.py'
+      - 'src/postmaster/tracking_geoip_v984.py'
+      - 'src/postmaster/tracking_telemetry_v971.py'
+      - 'src/postmaster/runtime_tracking_v984.py'
+      - 'src/postmaster/open_origin_evidence_v98112.py'
+      - 'src/postmaster/email_analytics.py'
+      - 'src/postmaster/sqlite_owned_connection_v10.py'
+      - 'tests/test_v9_4_link_tracking_store.py'
+      - 'tests/test_generic_tracking_v982.py'
+      - 'src/postmaster/delivery_reliability.py'
+      - 'tests/test_v9_5_reliability.py'
+      - 'ci/v10_original_v9_continuous_source_watch_handoff.py'
+      - 'ci/v10_original_v9_docker_event_lifecycle_guard.py'
+      - 'ci/test_v10_original_v9_docker_event_lifecycle_guard.py'
+      - 'ci/v10_core_sqlite_connection_ownership_guard.py'
+      - 'ci/test_v10_core_sqlite_connection_ownership_guard.py'
+      - 'ci/v10_original_mail_recovery_networkless.Dockerfile'
+      - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
+      - 'scripts/v10_migration_safety.py'
+      - 'scripts/v10_state_transition.py'
+      - 'ci/test_v10_fresh_install_private_state_admission.py'
+      - 'scripts/v10_original_mail_restart_witness_pin.py'
+      - 'scripts/v10_original_migrated_mail_restart_audit.py'
+      - 'ci/test_v10_original_mail_restart_witness_inode.py'
+      - 'docs/v10-original-mail-restart-hmac-inode-pin.md'
+      - 'tests/test_v10_state_transition.py'
+      - 'docs/v10-fresh-install-private-stage-networkless-oci.md'
+      - 'docs/v10-original-nine-service-cross-oci-readonly-upgrade.md'
+      - 'docs/v10-original-v9-host-writer-pidfd-quiescence-ci.md'
+      - 'docs/v10-original-v9-multiwriter-host-container-inventory.md'
+      - 'docs/v10-original-v9-native-host-procfs-source-writers.md'
+      - 'docs/v10-original-v9-continuous-inotify-watch-source.md'
+      - 'docs/v10-original-v9-docker-event-ephemeral-alias-freeze-ci.md'
+      - 'docs/v10-core-sqlite-connection-ownership-ast-admission.md'
+      - 'docs/v10-original-v9-sqlite-last-close-wal-forensics.md'
+      - 'docs/v10-core-reliability-explicit-sqlite-close.md'
+      - 'docs/v10-core-analytics-sqlite-owned-wal-audit.md'
+      - 'docs/v10-core-tracking-readonly-wal-extensions.md'
+      - 'docs/v10-core-scheduler-mail-account-wal-ownership.md'
+      - 'docs/v10-core-filestore-sqlite-wal-owned-close.md'
+      - 'docs/v10-core-mailbox-cache-sqlite-wal-owned-close.md'
+      - 'docs/v10-core-knowledge-scope-sqlite-wal-owned-close.md'
+      - 'docs/v10-core-outbound-safety-sqlite-owned-no-replay.md'
+      - 'docs/v10-core-outbound-correlation-sqlite-owned-close.md'
+      - 'docs/v10-core-one-use-approval-confirmation-sqlite-owned.md'
+      - 'docs/v10-core-privacy-contacts-sqlite-owned-close.md'
+      - 'docs/v10-core-recipient-policy-v72-owned-sqlite.md'
+      - '.github/workflows/v10-original-nine-service-cross-oci-ro-source-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-original-nine-service-cross-oci-ro-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  original-cross-oci-readonly:
+    name: 9-service real v9 eight SQLite DATA+CODE V3 backup+upgrade across 2 isolated RO source OCIs
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile real ephemeral Docker restart/no-restart source policy proof and 16 strict inspect cases
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_docker_policy_disarm_handoff.py ci/test_v10_original_v9_docker_policy_disarm_handoff.py
+      - name: Static source/rollback/no-sender contract compiled before any containers
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_nine_service_ro_mount_handoff.py ci/v10_original_v9_mount_alias_admission.py ci/test_v10_original_v9_mount_alias_admission.py ci/v10_original_v9_host_writer_pidfd_handoff.py ci/test_v10_original_v9_host_writer_pidfd.py ci/v10_original_v9_sqlite_prequiescence_forensics.py ci/test_v10_original_v9_sqlite_detached_forensics.py ci/v10_original_v9_docker_writer_inventory.py ci/test_v10_original_v9_docker_writer_inventory.py ci/v10_original_v9_multiwriter_host_handoff.py ci/v10_original_v9_native_host_procfs_admission.py ci/test_v10_original_v9_native_host_procfs_admission.py ci/v10_original_v9_native_host_handoff.py ci/v10_original_v9_inotify_source_guard.py ci/test_v10_original_v9_inotify_source_guard.py ci/v10_original_v9_continuous_source_watch_handoff.py ci/v10_original_v9_docker_event_lifecycle_guard.py ci/test_v10_original_v9_docker_event_lifecycle_guard.py ci/v10_core_sqlite_connection_ownership_guard.py ci/test_v10_core_sqlite_connection_ownership_guard.py ci/test_v10_original_v9_sqlite_last_close_wal_forensics.py ci/test_v10_core_reliability_explicit_sqlite_close.py src/postmaster/delivery_reliability.py ci/test_v10_core_analytics_explicit_sqlite_close.py src/postmaster/email_analytics.py src/postmaster/sqlite_owned_connection_v10.py ci/test_v10_tracking_extension_wal_nonmutating.py src/postmaster/link_tracking.py src/postmaster/generic_tracking_v982.py src/postmaster/tracking_geoip_v984.py src/postmaster/tracking_telemetry_v971.py src/postmaster/runtime_tracking_v984.py src/postmaster/open_origin_evidence_v98112.py ci/test_v10_core_scheduler_mailaccount_sqlite_owned.py src/postmaster/scheduler_engine.py src/postmaster/account_store.py ci/test_v10_core_file_store_sqlite_owned.py src/postmaster/file_store.py ci/test_v10_core_mailbox_cache_sqlite_owned.py src/postmaster/mailbox_cache_v963.py ci/test_v10_core_knowledge_scope_sqlite_owned.py src/postmaster/knowledge_store.py src/postmaster/knowledge_scopes.py ci/test_v10_core_outbound_safety_sqlite_owner.py src/postmaster/outbound_safety.py ci/test_v10_core_outbound_correlation_sqlite_owned.py src/postmaster/outbound_operations_v969.py ci/test_v10_core_approval_confirmation_sqlite_owned.py src/postmaster/pending_approval_v969.py src/postmaster/confirmation_v967.py ci/test_v10_core_privacy_contacts_owned_sqlite.py src/postmaster/email_privacy_v963.py src/postmaster/contacts_v984.py ci/test_v10_core_recipient_policy_owned_sqlite.py src/postmaster/mail_extensions.py
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("ci/v10_original_v9_nine_service_ro_mount_handoff.py").read_text()
+          for marker in (
+              "FullyPinnedOriginalNineServiceMailPreflightTests",
+              "OriginalV9SQLitePhysicalFreezeGateV10(",
+              "require_kernel_readonly_mount=True",
+              "os.ST_RDONLY", "create_offline_backup(",
+              "verify_backup(", "stage_verified_upgrade(",
+              "verify_upgrade_stage(", "_entry_digest(_SOURCE_DATA)",
+              "_entry_digest(_SOURCE_CODE)",
+              "audit_strict_nine_service_v10_backup(",
+              "strict_nine_service_source_pinned",
+              "original_active_suppressed_recipients",
+              "original_smtp_attempt_history_rows",
+              "original_database_count!=8",
+              "activation_allowed", "production_ready",
+          ):
+              assert marker in code,marker
+          for forbidden in (
+              "send_email(", "process_once(", "smtp.send",
+              "worker.start(", "postmaster_plugin_",
+              "import requests", "import httpx",
+              "os.unlink(", "subprocess.Popen(",
+          ):
+              assert forbidden not in code,forbidden
+          PY
+      - name: Refuse restart-policy argument accidentally passed into real original SQLite holders
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path("ci/v10_original_v9_multiwriter_host_handoff.py").read_text()
+          holder=code.split("def _start_holder(",1)[1].split("def _stop_holder(",1)[0]
+          intruder=code.split("def _intruder(",1)[1].split("def _clean(",1)[0]
+          assert '"--restart=no"' in holder
+          assert 'f"--restart={restart}"' not in holder
+          assert 'f"--restart={restart}"' in intruder
+          PY
+      - name: Run 10 mandatory synthetic physical DATA+CODE digest negative tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 -m unittest -v test_v10_original_v9_cross_oci_physical_digest
+      - name: Run 15 fail-closed mount alias and namespace drift admission tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 -m unittest -v test_v10_original_v9_mount_alias_admission
+      - name: Nine mandatory real Linux pidfd living/terminated/forged-descriptor tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_host_writer_pidfd")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==9 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Seven mandatory detached SQLite raw/logical/WAL forensic tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_sqlite_detached_forensics")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==7 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Twenty-three mandatory Docker bind-alias, multi-writer, restart-policy negative tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_writer_inventory")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Twenty-two mandatory Linux original DATA+CODE inode two-pass + root-symlink alias tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_source_hardlink_gate.py ci/test_v10_original_v9_source_hardlink_gate.py
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_source_hardlink_gate")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==22 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Twelve mandatory source-external hardlink Docker inspect and host scope tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_docker_hardlink_alias_host_handoff.py ci/test_v10_original_v9_docker_hardlink_alias_host_handoff.py
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_hardlink_alias_host_handoff")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==12 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Seventeen mandatory Docker restart policy/PIDFD ownership, alias and source-contract tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_policy_disarm_handoff")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==17 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Twenty-two mandatory AST Core SQLite ownership and broker CAS close-in-finally regressions
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          from pathlib import Path
+          from v10_core_sqlite_connection_ownership_guard import audit_tree
+          result=unittest.TextTestRunner(verbosity=2).run(
+              unittest.defaultTestLoader.loadTestsFromName(
+                  "test_v10_core_sqlite_connection_ownership_guard"
+              )
+          )
+          assert result.wasSuccessful() and result.testsRun==22 and not result.skipped and not result.expectedFailures
+          print(audit_tree(Path("src/postmaster").resolve()))
+          PY
+      - name: Fifteen mandatory Docker event create-start ephemeral RW alias and trusted-name spoof negative tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_event_lifecycle_guard")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==15 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Thirteen mandatory real native Linux procfs writable FD MAP_SHARED source tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_native_host_procfs_admission")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==13 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Eighteen mandatory real Linux inotify source mutation, outside hardlink and late writer tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_inotify_source_guard")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==18 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Six mandatory SQLite WAL last-connection-close raw physical drift and detached SQL preservation cases
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_sqlite_last_close_wal_forensics")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==6 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Compile original signed SMTP restart witness physical nofollow admission
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/v10_original_mail_restart_witness_pin.py scripts/v10_original_migrated_mail_restart_audit.py ci/test_v10_original_mail_restart_witness_inode.py
+      - name: Compile v10 fresh/upgrade state code and 35 hostile fresh private-stage tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/v10_state_transition.py ci/test_v10_fresh_install_private_state_admission.py tests/test_v10_state_transition.py
+      - name: Build temporary exact original v9 nine-service fixture container (no operator data)
+        run: |
+          docker build --pull --network=default \
+            -f ci/v10_original_mail_recovery_networkless.Dockerfile \
+            -t postmaster-v10-original-nine-cross-oci:${{ github.run_id }} .
+          docker image inspect postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            --format '{{.Id}}'
+      - name: Twenty-six mandatory real Linux signed original SMTP restart HMAC witness physical inode tests
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_mail_restart_witness_inode"); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==26 and not result.skipped and not result.expectedFailures'
+      - name: Thirty-five mandatory fresh and genuine Core offline completion stage tests plus ten original upgrade regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_fresh_install_private_state_admission","test_v10_state_transition"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==45 and not result.skipped and not result.expectedFailures'
+      - name: Eleven mandatory Core ReliabilityStore SQLite read-only and close tests + 26 original v9.5 regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_reliability_explicit_sqlite_close","test_v9_5_reliability"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==37 and not result.skipped and not result.expectedFailures'
+      - name: Fifteen analytics + nine extension readonly WAL + seven original link/generic tracking tests
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_analytics_explicit_sqlite_close","test_v10_tracking_extension_wal_nonmutating","test_v9_4_link_tracking_store","test_generic_tracking_v982"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==31 and not result.skipped and not result.expectedFailures'
+      - name: Sixteen scheduler/account WAL ownership and nineteen original task/mail schedule regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_scheduler_mailaccount_sqlite_owned","test_task_dates_backward_compatibility_v9810","test_scheduled_email_v98919"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==35 and not result.skipped and not result.expectedFailures'
+      - name: Eighteen FileStore WAL ownership and fifteen original stored blob and signed link regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_file_store_sqlite_owned","test_file_store","test_v9_7_1_durable_file_links","test_v9_4_6_stored_file_attachments"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==33 and not result.skipped and not result.expectedFailures'
+      - name: Fourteen mailbox cache WAL owner plus fifteen existing all-account folders and drafts regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_mailbox_cache_sqlite_owned","test_all_account_mailboxes_v9897","test_issue_100_beta10_folders_drafts"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==29 and not result.skipped and not result.expectedFailures'
+      - name: Fifteen memory/skill scope WAL ownership tests plus eight original knowledge and scope permission regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_knowledge_scope_sqlite_owned","test_knowledge_store","test_v9_6_0_scopes_unsubscribe_ui"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures'
+      - name: Fourteen outbound SMTP no-replay WAL ownership and fifteen original send/UI contract regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_outbound_safety_sqlite_owner","test_v9_6_9_delivery_contract","test_v9_6_9_outbound_webgui","test_v9_6_9_normal_send_integration"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==29 and not result.skipped and not result.expectedFailures'
+      - name: Fourteen outbound mapping WAL ownership and fourteen original reply/send delivery regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_outbound_correlation_sqlite_owned","test_v9_6_9_reply_mapping","test_v9_6_9_delivery_contract","test_v9_6_9_normal_send_integration"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==28 and not result.skipped and not result.expectedFailures'
+      # Deliberately exclude only ReleaseBoundaryV967Tests.test_composed_runtime_has_
+      # v967_plus_one_names_and_six_new_lifecycle_commands: that unrelated
+      # full-runtime import requires numpy, which is not present in the
+      # intentionally minimal networkless original-source SQLite OCI.
+      # Keep the two source-level ReleaseBoundary tests and all 6 real MCP
+      # lifecycle + 3 signed confirmation tests. The full runtime depends
+      # on the independently verified signed 66-wheel image, not this OCI.
+      - name: Fifteen approval WAL owner tests plus 37 compatible original privacy and lifecycle regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_approval_confirmation_sqlite_owned","test_v9_6_9_pending_ambiguity","test_v9_6_9_privacy_pending","test_v9_6_7_mcp_lifecycle.McpLifecycleV967Tests","test_v9_6_7_mcp_lifecycle.PersistentConfirmationV967Tests","test_v9_6_7_mcp_lifecycle.ReleaseBoundaryV967Tests.test_release_metadata_requirements_and_single_yaml_boundary","test_v9_6_7_mcp_lifecycle.ReleaseBoundaryV967Tests.test_v967_layer_does_not_remove_or_reregister_legacy_tool_names","test_tracking_policy_v984"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==52 and not result.skipped and not result.expectedFailures'
+      # A separate historical full-runtime registry import requires numpy,
+      # intentionally absent from this networkless minimal SQLite OCI.
+      # Do not call it passed; retain all 8 original provisioning operations,
+      # 1 original release metadata marker, 10 high-noise and 4 contacts cases.
+      - name: Twelve real privacy/contacts WAL owner tests plus 23 compatible original privacy and contacts regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_privacy_contacts_owned_sqlite","test_contacts_v984","test_v9_6_3_high_noise","test_v9_6_6_privacy_provisioning.PrivacyProxyProvisioningV966Tests","test_v9_6_6_privacy_provisioning.ReleaseBoundaryV966CompatibilityTests.test_yaml_is_unchanged_and_v966_historical_contract_remains_documented"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==35 and not result.skipped and not result.expectedFailures'
+      - name: Twelve real SMTP recipient-policy SQLite owned-close and sixteen original v9.5 mail transport regressions
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suites=("test_v10_core_recipient_policy_owned_sqlite","test_v9_5_mail_client"); suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(x) for x in suites); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==28 and not result.skipped and not result.expectedFailures'
+      - name: Create only disposable exported original v9 source root on Actions runner
+        run: |
+          set -euo pipefail
+          ORIGINAL_ROOT="$(mktemp -d "${RUNNER_TEMP}/postmaster-v10-original-nine-ro-XXXXXXXX")"
+          echo "ORIGINAL_ROOT=${ORIGINAL_ROOT}" >> "${GITHUB_ENV}"
+          sudo chown 65532:65532 "${ORIGINAL_ROOT}"
+          sudo chmod 0700 "${ORIGINAL_ROOT}"
+      - name: OCI A—build genuine nine-service synthetic original v9 DATA+CODE, then exit
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=128 \
+            --memory=2g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1073741824,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            --mount "type=bind,source=${ORIGINAL_ROOT},target=/export" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py build
+      - name: REAL Docker source mount under outside hardlink aliases original inode but pathname-only inventory misses it
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_docker_hardlink_alias_host_handoff.py host
+      - name: REAL Docker explicit supervisor restart reattaches original RW source after PIDFD exit; disarm then prove manual start still possible
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_docker_policy_disarm_handoff.py host
+      - name: Host-only two native Linux SQLite process writers and inode symlink alias must block migration
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_native_host_handoff.py host
+      - name: Host-only two independent SQLite writers and unknown third RW alias must block migration
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_multiwriter_host_handoff.py host
+      - name: Host-only real original SQLite writer PIDFD must be SIGKILLed before V3 read-only admission
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            python3 ci/v10_original_v9_host_writer_pidfd_handoff.py host
+      - name: Host continuous inotify gate wraps ENTIRE independent original nine-service read-only OCI B migration
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_continuous_source_watch_handoff.py host
+      - name: Remove ONLY the isolated synthetic test volume on ephemeral runner
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -n "${ORIGINAL_ROOT:-}" ]; then
+            case "${ORIGINAL_ROOT}" in
+              "${RUNNER_TEMP}"/postmaster-v10-original-nine-ro-*) sudo rm -rf -- "${ORIGINAL_ROOT}";;
+              *) echo "Refusing unexpected cleanup path" >&2; exit 1;;
+            esac
+          fi

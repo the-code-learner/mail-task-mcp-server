@@ -1,0 +1,73 @@
+name: v10 real mutually authenticated remote broker witness (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_core_remote_tls_witness_v10.py'
+      - 'src/postmaster/plugin_reference_remote_witness_service_v10.py'
+      - 'tests/test_v10_remote_mtls_broker_witness.py'
+      - 'tests/test_v10_remote_mtls_wasmtime_e2e.py'
+      - 'docs/v10-remote-mtls-broker-witness.md'
+      - '.github/workflows/v10-remote-mtls-broker-witness-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-remote-mtls-broker-witness-\${{ github.workflow }}-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-tls-remote-cas:
+    name: Mutual TLS1.3 signed states, separate SQLite authority, 4 process Core CAS and fail-closed replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ephemeral test certificate generator only
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Compile strict remote TLS witness and test modules
+        run: |
+          python -m py_compile src/postmaster/plugin_core_remote_tls_witness_v10.py
+          python -m py_compile src/postmaster/plugin_reference_remote_witness_service_v10.py
+          python -m py_compile tests/test_v10_remote_mtls_broker_witness.py
+      - name: Actual TLS 1.3 client+server auth, no redirect, strict ledger authorization, crash and cross-process CAS
+        run: python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_remote_mtls_broker_witness.py' -v
+      - name: Original broker full-snapshot witness regression
+        run: python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_broker_external_snapshot_witness.py' -v
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Build original signed Rust Component Model runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Full signed browser admin+owner actual Rust Wasmtime guest over genuine mutually authenticated remote TLS witness
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          test -x "$POSTMASTER_V10_RUNNER_BIN"
+          python -m py_compile tests/test_v10_remote_mtls_wasmtime_e2e.py
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_v10_remote_mtls_wasmtime_e2e.py' -v
+      - name: Assert reference server is not mounted in production app
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          for p in (Path("src/postmaster/server.py"),
+                    Path("src/postmaster/runtime.py"),
+                    Path("postmaster-mcp.yml")):
+              if p.is_file():
+                  code=p.read_text()
+                  for keyword in ("ReferenceMutualTLSWitnessServer",
+                                  "RemoteMutualTLSBrokerWitness"):
+                      assert keyword not in code,(p,keyword)
+          PY

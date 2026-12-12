@@ -1,0 +1,14 @@
+// Postmaster v10 import-first Core service integration (dev-only).
+// The guest gets exactly ONE scoped host callback and no tenant/session,
+// resource ID, grant, filesystem, HTTP, environment or Core DB imports.
+// Core selects resource, service, and actor; the guest cannot choose them.
+package postmaster:brokered-contact@0.1.0;
+
+interface contact-read {
+    read-engagement: func() -> u32;
+}
+
+world brokered-contact {
+    import contact-read;
+    export evaluate-contact: func() -> u32;
+}

@@ -1,0 +1,91 @@
+name: v10 Ed25519-signed external WASM package verification and Rust load (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_signed_wasm_package_v10.py'
+      - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
+      - 'src/postmaster/plugin_core_wit_import_catalog_v10.py'
+      - 'tests/test_v10_signed_external_wasm_installer.py'
+      - '.github/workflows/v10-signed-external-wasm-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-external-wasm-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-external-component:
+    name: Ed25519 publisher signature + exact signed WIT contract + real Wasmtime bytes from pipe
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Install only existing required Ed25519 verification library
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Static signer trust boundaries, isolated runtime and no private keys
+        run: |
+          python -m py_compile src/postmaster/plugin_signed_wasm_package_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py src/postmaster/plugin_core_wit_import_catalog_v10.py tests/test_v10_signed_external_wasm_installer.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/plugin_signed_wasm_package_v10.py").read_text()
+          assert "Ed25519PublicKey" in code and "InvalidSignature" in code
+          assert "stat.S_IFMT" in code and "_MAX_COMPONENT_BYTES" in code
+          assert "signature.ed25519" in code and "requested_capabilities" in code
+          install=Path("src/postmaster/plugin_signed_wasm_installer_v10.py").read_text()
+          assert "SO_PEERCRED" in install and "pid != proc.pid" in install
+          assert "self._verifier.verify(" in install
+          assert "component_bytes" in install and "activate_installation_by_host" in install
+          assert "bind_signed_package_by_host" in install
+          for p in ("src/postmaster/server.py", "src/postmaster/runtime.py"):
+              runtime=Path(p).read_text()
+              assert "plugin_signed_wasm_package_v10" not in runtime
+              assert "plugin_signed_wasm_installer_v10" not in runtime
+          print("Signed WASM verifier isolated, no live MCP activation or private keys")
+          PY
+      - name: Security test generated ephemeral Ed25519 signatures without Rust
+        run: python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
+      - name: Rust test Wasmtime load and explicit WIT ABI validation of external bytes
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Rust Runner (no production daemon)
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Actual nonroot signed external Wasm -> stdin -> Rust -> Core WIT guest integration
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
+      - name: Previously verified signed-independent Core WIT/permissions regressions
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_versioned_wit_import_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_wit_typed_multiservice.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_service_registry_bound_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_guest_wit_core_import.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_contact_read_wit.py' -v
+          python -m unittest discover -s tests -p 'test_v10_wit_extension_real.py' -v
+          python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: No unapproved production Runner activation
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0

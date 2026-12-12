@@ -1,0 +1,95 @@
+name: v10 signed Rust worker Linux seccomp and egress fence (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
+      - 'src/postmaster/plugin_linux_cgroup_v10.py'
+      - 'tests/test_v10_signed_worker_seccomp.py'
+      - 'tests/test_v10_signed_worker_fd_policy.py'
+      - 'tests/test_v10_signed_strict_isolation.py'
+      - 'tests/test_v10_signed_peer_pid_binding.py'
+      - 'tests/test_v10_signed_combined_kernel.py'
+      - 'tests/test_v10_signed_strict_full_chain_e2e.py'
+      - 'src/postmaster/plugin_signed_runner_isolation_v10.py'
+      - 'tests/test_v10_signed_worker_network_namespace.py'
+      - 'plugin-runner/src/namespaces_v10.rs'
+      - 'tests/test_v10_signed_upgrade_supervised_runner.py'
+      - 'tests/test_v10_linux_cgroup_*.py'
+      - 'tests/test_v10_cgroup_stage_abort.py'
+      - '.github/workflows/v10-signed-seccomp-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-seccomp-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-seccomp:
+    name: Real Linux seccomp socket-denial, WIT IPC and signed-upgrade regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Python Ed25519 verification dependencies
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Python static compile and delegated cgroup fail-closed checks
+        run: |
+          python -m py_compile src/postmaster/plugin_linux_cgroup_v10.py src/postmaster/plugin_signed_wasm_installer_v10.py src/postmaster/plugin_signed_runner_isolation_v10.py tests/test_v10_signed_worker_seccomp.py tests/test_v10_signed_worker_fd_policy.py tests/test_v10_signed_strict_isolation.py tests/test_v10_linux_cgroup_admission.py tests/test_v10_cgroup_stage_abort.py
+          python -m py_compile tests/test_v10_signed_strict_full_chain_e2e.py
+          python -m unittest discover -s tests -p 'test_v10_signed_strict_isolation.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_peer_pid_binding.py' -v
+          python -m unittest discover -s tests -p 'test_v10_linux_cgroup_admission.py' -v
+          python -m unittest discover -s tests -p 'test_v10_cgroup_stage_abort.py' -v
+      - name: Rust seccomp BPF verification and Wasmtime tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build signed Rust Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Actual Linux seccomp denial of IP sockets and execve
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_worker_seccomp.py' -v
+      - name: Real Linux inherited-descriptor admission and intentional hostile pass_fds
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_worker_fd_policy.py' -v
+      - name: Combined Linux namespace + Landlock + seccomp hostile kernel probes
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_combined_kernel.py' -v
+      - name: Opt-in actual Ed25519 signed WASM + full strict kernel cgroup/namespace/Landlock WIT chain
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_strict_full_chain_e2e.py' -v
+      - name: Network namespace default-off, invalid-marker rejection, optional real-kernel proof
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_worker_network_namespace.py' -v
+      - name: Signed upgrade/rollback real Rust IPC and kernel seccomp mode
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_signed_upgrade_supervised_runner.py' -v
+      - name: Opt-in actual delegated cgroup kernel test (skips without safe delegation)
+        run: python -m unittest discover -s tests -p 'test_v10_linux_cgroup_kernel_optin.py' -v
+      - name: Rust Runner remains disabled without explicit developer command
+        run: |
+          if plugin-runner/target/debug/postmaster-plugin-runner; then
+            echo "unsafe default Runner startup" >&2
+            exit 1
+          fi

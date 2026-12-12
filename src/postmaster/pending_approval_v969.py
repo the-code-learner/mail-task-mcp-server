@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 
 PENDING_APPROVAL_TTL_SECONDS = 300
 _PENDING_DB_ENV = "POSTMASTER_MCP_PENDING_APPROVAL_DB_PATH"
@@ -80,11 +82,33 @@ class PendingApprovalStore:
         self._lock = threading.RLock()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Owned one-use authorization transaction or query-only audit.
+
+        Keep isolation_level=None: BEGIN IMMEDIATE and the exact consume
+        and replay-denial sequence must remain atomic across processes.
+        """
+        if read_only:
+            uri = self.db_path.absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, isolation_level=None, uri=True,
+                factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, isolation_level=None,
+                factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -196,7 +220,7 @@ class PendingApprovalStore:
 
     def pending_count(self, scope: str | None = None) -> int:
         now = int(self._clock())
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             if scope:
                 row = conn.execute(
                     """

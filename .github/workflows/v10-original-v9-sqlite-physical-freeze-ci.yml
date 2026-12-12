@@ -1,0 +1,91 @@
+name: v10 original v9 DATA SQLite raw bytes+WAL HMAC source freeze under owner recovery (draft)
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_original_v9_sqlite_physical_freeze_gate.py'
+      - 'scripts/v10_original_migrated_mail_recovery_review_only_supervisor.py'
+      - 'tests/test_v10_original_v9_sqlite_physical_freeze_gate.py'
+      - 'tests/test_v10_actual_original_migrated_mail_recovery_review_only.py'
+      - 'tests/test_v10_actual_original_mail_recovery_tls_supervisor.py'
+      - 'docs/v10-original-source-sqlite-physical-freeze.md'
+      - '.github/workflows/v10-original-v9-sqlite-physical-freeze-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-original-v9-source-physical-freeze-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source-frozen:
+    name: 16 no-skip real Linux O_NOFOLLOW original source WAL/inode/bytes + 17 kernel lock regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      PYTHONPATH: src:scripts:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Mandatory static no-sender, no SQLite connection and source freeze integration
+        run: |
+          python -m py_compile scripts/v10_original_v9_sqlite_physical_freeze_gate.py tests/test_v10_original_v9_sqlite_physical_freeze_gate.py scripts/v10_original_migrated_mail_recovery_review_only_supervisor.py
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("scripts/v10_original_v9_sqlite_physical_freeze_gate.py").read_text()
+          host=Path("scripts/v10_original_migrated_mail_recovery_review_only_supervisor.py").read_text()
+          assert os.name=="posix" and os.geteuid()!=0
+          for marker in (
+              "os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC",
+              "st_mtime_ns","st_ctime_ns","st_ino",
+              "hmac.compare_digest(", "_MAX_TOTAL_BYTES",
+              "original_database_count","original_sidecar_count",
+              "explicit_original_writers_stopped",
+              "automatic_retry_allowed:bool=False",
+              "readonly_fd_only:bool=True",
+          ):
+              assert marker in code,marker
+          for marker in (
+              "frozen_original_source:OriginalV9SQLitePhysicalFreezeGateV10",
+              "self._source_physical.audit_exact_original_source_without_sqlite_by_host()",
+              "self._lease.verify_original_mail_restart_readonly_by_host(",
+              "OriginalV10OwnerReviewOnlyLoopbackHTTPSHost(",
+          ):
+              assert marker in host,marker
+          for forbidden in (
+              "import sqlite3","sqlite3.connect(","os.O_CREAT",
+              "os.O_WRONLY","os.O_RDWR","os.unlink(",
+              "postmaster_plugin_","send_email(","process_once(",
+              "import requests","import httpx",
+          ):
+              assert forbidden not in code,forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "v10_original_v9_sqlite_physical_freeze_gate" not in Path(production).read_text()
+          print("No legacy SQLite connect, no guest/SMTP/write, signed physical source comparison")
+          PY
+      - name: Exactly 16 non-skipped real OS SQLite physical invariance and tamper cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_original_v9_sqlite_physical_freeze_gate")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==16
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Original 17 actual nonroot flock fork and SIGKILL no-replay regressions
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_original_migrated_mail_recovery_os_lease")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==17
+          assert not result.skipped and not result.expectedFailures
+          PY

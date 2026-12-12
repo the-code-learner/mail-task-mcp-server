@@ -12,6 +12,8 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 
 class AnalyticsError(RuntimeError):
     pass
@@ -207,11 +209,39 @@ class EmailAnalyticsStore:
             pass
         return raw
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Own one transaction-scoped handle; never mutate during read audits.
+
+        In WAL mode, even a seemingly read-only handler that connects
+        with journal_mode=WAL may become the last writer-capable handle
+        to checkpoint analytics.db on close. Readers use mode=ro and
+        query_only; ordinary writes retain the existing WAL behavior.
+        """
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, uri=True, factory=OwnedSQLiteConnection,
+            )
+            try:
+                conn.execute("PRAGMA query_only=ON")
+            except BaseException:
+                conn.close()
+                raise
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, factory=OwnedSQLiteConnection,
+            )
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+            except BaseException:
+                conn.close()
+                raise
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -365,7 +395,7 @@ class EmailAnalyticsStore:
         return self.get_delivery(delivery_id)
 
     def get_campaign(self, campaign_id: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 """
                 SELECT c.*,
@@ -387,7 +417,7 @@ class EmailAnalyticsStore:
         return out
 
     def get_delivery(self, delivery_id: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM tracking_deliveries WHERE id=?",
                 (delivery_id,),
@@ -397,7 +427,7 @@ class EmailAnalyticsStore:
         return dict(row)
 
     def get_delivery_by_tracking_token(self, token: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM tracking_deliveries WHERE tracking_token=?",
                 (token,),
@@ -407,7 +437,7 @@ class EmailAnalyticsStore:
         return dict(row)
 
     def get_delivery_by_amp_token(self, token: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM tracking_deliveries WHERE amp_token=?",
                 (token,),
@@ -596,7 +626,7 @@ class EmailAnalyticsStore:
             where = "WHERE c.account_id=?"
             params.append(account_id)
         params.append(limit)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 f"""
                 SELECT c.*,
@@ -642,7 +672,7 @@ class EmailAnalyticsStore:
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         limit = max(1, min(int(limit), 1000))
         params.append(limit)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 f"SELECT * FROM tracking_deliveries{where} ORDER BY sent_at DESC, rowid DESC LIMIT ?",
                 params,
@@ -681,7 +711,7 @@ class EmailAnalyticsStore:
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         limit = max(1, min(int(limit), 2000))
         params.append(limit)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 f"SELECT * FROM tracking_opens{where} ORDER BY opened_at DESC, id DESC LIMIT ?",
                 params,
@@ -689,7 +719,7 @@ class EmailAnalyticsStore:
         return [dict(r) for r in rows]
 
     def status(self) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             campaigns = conn.execute("SELECT COUNT(*) FROM tracking_campaigns").fetchone()[0]
             deliveries = conn.execute("SELECT COUNT(*) FROM tracking_deliveries").fetchone()[0]
             opens = conn.execute("SELECT COUNT(*) FROM tracking_opens").fetchone()[0]

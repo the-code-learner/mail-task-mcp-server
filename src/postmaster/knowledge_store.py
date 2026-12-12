@@ -8,6 +8,9 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Iterable
+from pathlib import Path
+
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 
 
 class KnowledgeError(RuntimeError):
@@ -60,12 +63,28 @@ class KnowledgeStore:
             os.makedirs(parent, exist_ok=True)
         self._init_db()
 
-    def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
+    def _conn(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """One transaction-scoped owned handle or query-only knowledge read."""
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=30, uri=True, factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=30, factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -301,7 +320,7 @@ class KnowledgeStore:
         return self.get_item(iid)
 
     def get_item(self, item_id: str) -> dict[str, Any]:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             row = conn.execute("SELECT * FROM knowledge_items WHERE id=?", (item_id,)).fetchone()
             if not row:
                 raise KnowledgeError("Knowledge item not found")
@@ -381,7 +400,7 @@ class KnowledgeStore:
             args.append(tag.strip().lower())
         sql = "SELECT i.* FROM knowledge_items i" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY i.always_include DESC,i.priority DESC,i.updated_at DESC LIMIT ? OFFSET ?"
         args.extend([max(1, min(int(limit), 1000)), max(0, int(offset))])
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             rows = conn.execute(sql, args).fetchall()
             return [self._snapshot(r, self._tags_for(conn, str(r["id"]))) for r in rows]
 
@@ -418,7 +437,7 @@ class KnowledgeStore:
             ORDER BY lexical_raw ASC LIMIT ?
         """
         args.append(max(1, min(int(limit), 500)))
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             try:
                 rows = conn.execute(sql, args).fetchall()
             except sqlite3.OperationalError as exc:
@@ -442,7 +461,7 @@ class KnowledgeStore:
             clean = [self._validate_kind(k) for k in kinds]
             where.append("kind IN (%s)" % ",".join("?" for _ in clean)); args.extend(clean)
         args.append(max(1, min(int(limit), 1000)))
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             rows = conn.execute("SELECT * FROM knowledge_items WHERE " + " AND ".join(where) + " ORDER BY priority DESC,updated_at DESC LIMIT ?", args).fetchall()
             return [self._snapshot(r, self._tags_for(conn, str(r["id"]))) for r in rows]
 
@@ -463,7 +482,7 @@ class KnowledgeStore:
                          i.owner_id,i.project_id,i.kind,i.title,i.priority,i.always_include,i.updated_at
                   FROM knowledge_chunks c JOIN knowledge_items i ON i.id=c.item_id
                   WHERE {' AND '.join(where)} ORDER BY i.updated_at DESC,c.chunk_index ASC LIMIT ?"""
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
     def save_embedding(self, chunk_id: str, blob: bytes, dims: int, model_id: str) -> None:
@@ -484,7 +503,7 @@ class KnowledgeStore:
             return int(cur.rowcount)
 
     def revisions(self, item_id: str, limit: int = 100) -> list[dict[str, Any]]:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             rows = conn.execute(
                 "SELECT revision,snapshot_json,created_at,actor FROM knowledge_revisions WHERE item_id=? ORDER BY revision DESC LIMIT ?",
                 (item_id, max(1, min(int(limit), 500))),
@@ -492,7 +511,7 @@ class KnowledgeStore:
             return [{"revision": int(r["revision"]), "snapshot": _json_load(r["snapshot_json"], {}), "created_at": r["created_at"], "actor": r["actor"]} for r in rows]
 
     def restore_revision(self, item_id: str, revision: int, *, actor: str = "mcp") -> dict[str, Any]:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             row = conn.execute("SELECT snapshot_json FROM knowledge_revisions WHERE item_id=? AND revision=?", (item_id, int(revision))).fetchone()
             if not row:
                 raise KnowledgeError("Revision not found")
@@ -505,7 +524,7 @@ class KnowledgeStore:
         )
 
     def audit(self, item_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             if item_id:
                 rows = conn.execute("SELECT * FROM knowledge_audit WHERE item_id=? ORDER BY id DESC LIMIT ?", (item_id, max(1, min(int(limit), 1000)))).fetchall()
             else:
@@ -565,7 +584,7 @@ class KnowledgeStore:
         return {"ok": not errors, "created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
 
     def status(self) -> dict[str, Any]:
-        with self._conn() as conn:
+        with self._conn(read_only=True) as conn:
             counts = {r["kind"]: int(r["n"]) for r in conn.execute("SELECT kind,COUNT(*) n FROM knowledge_items GROUP BY kind").fetchall()}
             chunks = int(conn.execute("SELECT COUNT(*) FROM knowledge_chunks").fetchone()[0])
             embedded = int(conn.execute("SELECT COUNT(*) FROM knowledge_chunks WHERE embedding IS NOT NULL").fetchone()[0])

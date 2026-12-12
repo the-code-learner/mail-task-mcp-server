@@ -1,0 +1,86 @@
+name: v10 signed WASM Landlock filesystem confinement (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_signed_wasm_installer_v10.py'
+      - 'tests/test_v10_signed_worker_landlock.py'
+      - 'tests/test_v10_signed_worker_network_namespace.py'
+      - '.github/workflows/v10-landlock-filesystem-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-landlock-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  landlock:
+    name: Landlock ABI3+ read-deny, signed Rust Wasmtime WIT and IPC socket
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+      POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Python Ed25519 dependency
+        run: python -m pip install "cryptography>=45,<51"
+      - name: Syntax and host-only default-deny policies
+        run: |
+          python -m py_compile src/postmaster/plugin_signed_wasm_installer_v10.py tests/test_v10_signed_worker_landlock.py tests/test_v10_signed_worker_network_namespace.py
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("plugin-runner/src/main.rs").read_text()
+          body=code[code.index("fn serve_external_signed_wasm("):code.index("#[tokio::main")]
+          assert body.index("landlock_v10::enforce_if_requested") < body.index("io::stdin()")
+          launcher=Path("src/postmaster/plugin_signed_wasm_installer_v10.py").read_text()
+          assert "require_landlock: bool = False" in launcher
+          assert "require_network_namespace: bool = False" in launcher
+          assert 'env["POSTMASTER_V10_REQUIRE_LANDLOCK"] = "1"' in launcher
+          assert "dict(os.environ, POSTMASTER_V10_DEV_ONLY" not in launcher
+          PY
+      - name: Compile Rust policy tests, components and Wasmtime engine
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Compile signed Rust Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Require actual Landlock if supported by kernel
+        run: |
+          python - <<'PY'
+          import ctypes, os
+          lib=ctypes.CDLL(None,use_errno=True)
+          lib.syscall.restype=ctypes.c_long
+          abi=lib.syscall(444,ctypes.c_void_p(0),ctypes.c_size_t(0),ctypes.c_uint(1))
+          print("Kernel Landlock ABI:",abi)
+          if abi >= 3:
+              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+                  f.write("POSTMASTER_V10_TEST_LANDLOCK=1\n")
+          else:
+              print("Landlock ABI >= 3 unavailable; mandatory opt-in test will skip, not report confinement as verified")
+          PY
+      - name: Real Landlock read denial, authenticated AF_UNIX and signed WIT callback
+        run: python -m unittest discover -s tests -p 'test_v10_signed_worker_landlock.py' -v
+      - name: Existing namespace, seccomp and signed-installer regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_signed_worker_network_namespace.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_worker_seccomp.py' -v
+          python -m unittest discover -s tests -p 'test_v10_signed_external_wasm_installer.py' -v
+      - name: No automatic production Runner
+        run: |
+          if plugin-runner/target/debug/postmaster-plugin-runner; then
+            echo "Unsafe automatic Runner startup" >&2
+            exit 1
+          fi

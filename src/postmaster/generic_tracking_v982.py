@@ -35,8 +35,8 @@ class GenericTrackedLinkStore:
         self.analytics = analytics
         self._init_schema()
 
-    def _connect(self):
-        return self.analytics._connect()
+    def _connect(self, *, read_only: bool = False):
+        return self.analytics._connect(read_only=read_only)
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
@@ -192,7 +192,7 @@ class GenericTrackedLinkStore:
         owner = self._clean_owner(owner_id)
         project = self._clean_project(project_id)
         project_sql, project_params = self._project_match_sql(project)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 f"""
                 SELECT * FROM generic_tracking_links
@@ -205,7 +205,7 @@ class GenericTrackedLinkStore:
         return dict(row)
 
     def _aggregate(self, tracked_link_id: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 """
                 SELECT COUNT(*) AS total_clicks,
@@ -235,7 +235,7 @@ class GenericTrackedLinkStore:
         idem = self._clean_idempotency_key(idempotency_key)
 
         if idem:
-            with self._connect() as conn:
+            with self._connect(read_only=True) as conn:
                 existing = conn.execute(
                     """
                     SELECT * FROM generic_tracking_links
@@ -301,7 +301,7 @@ class GenericTrackedLinkStore:
                 last_error = exc
                 if idem:
                     # A concurrent identical request may have won the partial unique index.
-                    with self._connect() as conn:
+                    with self._connect(read_only=True) as conn:
                         existing = conn.execute(
                             """
                             SELECT * FROM generic_tracking_links
@@ -359,7 +359,7 @@ class GenericTrackedLinkStore:
         limit = max(1, min(int(limit), 1000))
         params.append(limit)
         where = " AND ".join(clauses)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 f"""
                 SELECT l.*,
@@ -439,7 +439,7 @@ class GenericTrackedLinkStore:
         limit = max(1, min(int(limit), 2000))
         params.append(limit)
         where = " AND ".join(clauses)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 f"""
                 SELECT c.id,c.tracked_link_id,c.observed_at,c.user_agent,c.client_fingerprint,
@@ -513,7 +513,7 @@ class GenericTrackedLinkStore:
         value = str(token or "").strip()
         if not self.is_generic_token(value):
             raise GenericTrackedLinkError("Unknown generic tracked-link token")
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM generic_tracking_links WHERE tracking_token=? AND status='active'",
                 (value,),
@@ -577,7 +577,7 @@ class GenericTrackedLinkStore:
         }
 
     def status(self) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             links = int(
                 conn.execute("SELECT COUNT(*) FROM generic_tracking_links").fetchone()[0]
             )

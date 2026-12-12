@@ -1,0 +1,67 @@
+name: v10 consolidated OSS source contract (draft, no deployment)
+on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-consolidated-source-integrity
+  cancel-in-progress: true
+
+jobs:
+  source-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Checkout integrated source without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pinned Python 3.12 syntax/runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Enforce CI-only branch and v9-safe release boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/integration/v10-oss-consolidated-preproduction-20261212"
+          test "$(cut -d. -f1 VERSION)" = 9
+          python ci/v10_consolidated_release_readiness.py
+      - name: Verify all first party Core, host and CI Python syntax
+        run: |
+          set -euo pipefail
+          python -W error::SyntaxWarning -m compileall -q ci scripts src tests
+      - name: Sixteen deterministic source-integrity adversarial tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_consolidated_release_readiness")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==16 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Fifty-two previously verified original Linux source+Docker+inotify regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python - <<'PY'
+          import unittest
+          suites=(
+              "test_v10_original_v9_source_hardlink_gate",
+              "test_v10_original_v9_docker_hardlink_alias_host_handoff",
+              "test_v10_original_v9_inotify_source_guard",
+          )
+          suite=unittest.TestSuite(
+              unittest.defaultTestLoader.loadTestsFromName(name) for name in suites
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==52 and not result.skipped and not result.expectedFailures
+          PY

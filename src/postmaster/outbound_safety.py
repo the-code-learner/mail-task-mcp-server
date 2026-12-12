@@ -10,6 +10,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 
 class OutboundSafetyError(RuntimeError):
     """Raised when an outbound operation is rejected before SMTP."""
@@ -67,11 +69,34 @@ class OutboundSafetyStore:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Own one explicit at-most-once ledger transaction or query-only read.
+
+        Keep isolation_level=None: BEGIN IMMEDIATE/COMMIT/ROLLBACK in
+        _reserve and _finish remain the sole durable SMTP owner barriers.
+        Closing a read must never trigger a final writer WAL checkpoint.
+        """
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, isolation_level=None, uri=True,
+                factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, isolation_level=None,
+                factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_schema(self) -> None:
@@ -321,7 +346,7 @@ class OutboundSafetyStore:
         return stored
 
     def get_operation(self, operation_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT * FROM outbound_operations WHERE id=?",
                 (operation_id,),

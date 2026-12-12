@@ -11,6 +11,7 @@ from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 from .mail_bridge import Settings, MailBridgeError
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
 
 
 class AccountStoreError(RuntimeError):
@@ -76,11 +77,27 @@ class MailAccountStore:
             pass
         return key
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Own one encrypted account DB transaction or query-only reader."""
+        if read_only:
+            uri=Path(self.db_path).absolute().as_uri()+"?mode=ro"
+            conn=sqlite3.connect(
+                uri,timeout=20,uri=True,factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn=sqlite3.connect(
+                self.db_path,timeout=20,factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory=sqlite3.Row
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -217,7 +234,7 @@ class MailAccountStore:
         if not include_disabled:
             q += " WHERE enabled=1"
         q += " ORDER BY is_default DESC, label COLLATE NOCASE, email_address COLLATE NOCASE"
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(q).fetchall()
         return [self._public_row(r) for r in rows]
 
@@ -242,7 +259,7 @@ class MailAccountStore:
         return d
 
     def resolve_id(self, account_id: str | None = None) -> str:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             if account_id:
                 row = conn.execute(
                     "SELECT id FROM mail_accounts WHERE id=? AND enabled=1",
@@ -263,7 +280,7 @@ class MailAccountStore:
 
     def get_account(self, account_id: str | None = None, *, include_secrets: bool = False) -> dict[str, Any]:
         resolved = self.resolve_id(account_id)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute("SELECT * FROM mail_accounts WHERE id=?", (resolved,)).fetchone()
         if not row:
             raise AccountStoreError(f"Unknown email account: {resolved}")

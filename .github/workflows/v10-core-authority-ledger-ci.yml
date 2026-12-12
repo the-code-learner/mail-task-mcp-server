@@ -1,0 +1,49 @@
+name: v10 persisted session ACL installation fence (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'tests/test_v10_scoped_permissions.py'
+      - 'src/postmaster/plugin_authority_ledger_v10.py'
+      - 'src/postmaster/plugin_atomic_permission_v10.py'
+      - 'src/postmaster/plugin_crm_wit_adapter_v10.py'
+      - 'tests/test_v10_core_authority_fence.py'
+      - 'tests/test_v10_crm_wit_vertical.py'
+      - '.github/workflows/v10-core-authority-ledger-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  authority:
+    name: SQLite Core actor/session/plugin revocation concurrency
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Tenant+installation scoped grant test suite
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+      - name: Test durable authority revisions and concurrent session/logout/disable
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Regression of prior atomic grant fence and brokered MCP policies
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_atomic_permission_fence.py' -v
+          python -m unittest discover -s tests -p 'test_v10_plugin_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_brokered_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_tool_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_extension_surfaces.py' -v
+      - name: Compile v10 isolated authority and CRM modules
+        run: |
+          python -m py_compile src/postmaster/plugin_authority_ledger_v10.py src/postmaster/plugin_atomic_permission_v10.py src/postmaster/plugin_crm_wit_adapter_v10.py

@@ -1,0 +1,138 @@
+name: v10 original Python 3.12 Linux complete hash-pinned wheel closure and offline venv (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'requirements.txt'
+      - 'ci/v10-python-linux-cp312.lock'
+      - 'scripts/v10_python_wheel_lock_preflight.py'
+      - 'tests/test_v10_python_wheel_lock_preflight.py'
+      - 'docs/v10-python-hashed-wheel-runtime-gate.md'
+      - '.github/workflows/v10-python-wheel-lock-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-python-wheel-lock-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  private-original-python-lock-tests:
+    name: 39 genuine ZIP wheel PEP508 hashes and original independent Git source regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install only tested packager ABI auditor dependency
+        run: python -m pip install 'packaging>=24,<27'
+      - name: Source and test compile plus original runtime security invariants
+        run: |
+          python -m py_compile scripts/v10_python_wheel_lock_preflight.py tests/test_v10_python_wheel_lock_preflight.py
+          python - <<'PY'
+          from pathlib import Path
+          c=Path('scripts/v10_python_wheel_lock_preflight.py').read_text()
+          for value in ('_assert_platform','_resolve_wheelhouse','_metadata','Requires-Dist','generate_wheel_lock','audit_actual_offline_wheelhouse','audit_original_committed_python_lock','--require-hashes','--only-binary=:all:','Version(','symlink','hmac.compare_digest','original_requirements_sha256'):
+              assert value in c,value
+          for value in ('docker push','docker build','gh release create','smtplib.SMTP','subprocess.Popen(','urllib.request.urlopen('):
+              assert value not in c,value
+          assert 'production_ready:bool=False' in c
+          assert 'live_cutover_authorized:bool=False' in c
+          PY
+      - name: Real ZIP wheelhouse + immutable v9-safe source SHA 39 adversarial tests
+        run: python -m unittest discover -s tests -p 'test_v10_python_wheel_lock_preflight.py' -v
+
+  actual-python-wheelhouse-and-offline-fresh-venv:
+    needs: private-original-python-lock-tests
+    name: Actual binary-only Python dependency download, all SHA pinned, offline clean install
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    env:
+      PYTHONPATH: scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install independent metadata parser for first-party lock audit
+        run: python -m pip install 'packaging>=24,<27'
+      - name: Download original full Python closure as ONLY prebuilt compatible wheels, never sdist
+        run: |
+          mkdir -m 0700 /tmp/postmaster-v10-cp312-wheels
+          python -m pip download --only-binary=:all: --prefer-binary --no-cache-dir --disable-pip-version-check --quiet --dest /tmp/postmaster-v10-cp312-wheels -r requirements.txt
+          find /tmp/postmaster-v10-cp312-wheels -maxdepth 1 -type f -name '*.whl' -printf '.' | wc -c
+      - name: Derive ORIGINAL selected ABI wheel SHA lock once; fail until explicitly committed into this development branch
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from v10_python_wheel_lock_preflight import generate_wheel_lock,audit_python_lock_contents
+          import base64,hashlib
+          req=Path('requirements.txt').read_bytes()
+          wheelhouse=Path('/tmp/postmaster-v10-cp312-wheels')
+          lock=generate_wheel_lock(wheelhouse=wheelhouse,original_requirements_bytes=req,explicit_development_opt_in=True)
+          results=audit_python_lock_contents(original_requirements_bytes=req,lock_bytes=lock)
+          print('ORIGINAL_DIRECT_RUNTIME_PACKAGES='+str(results['direct_count']))
+          print('ORIGINAL_FULL_WHEEL_CLOSURE_PACKAGES='+str(results['locked_count']))
+          original=Path('ci/v10-python-linux-cp312.lock')
+          if original.exists():
+              if original.read_bytes()!=lock:
+                  raise SystemExit('Wheelhouse bytes are not identical to committed source lock: FAIL CLOSED')
+              print('Original committed full Python SHA lock matches ACTUAL pip-selected wheel bytes')
+          else:
+              print('No original Git-committed Python lock: output source-bound public wheel hashes for operator-approved development PR')
+              b64=base64.b64encode(lock).decode('ascii')
+              count=0
+              for i in range(0,len(b64),120):
+                  print('V10PYLOCK_PART_%05d=%s'%(count,b64[i:i+120]))
+                  count+=1
+              print('V10PYLOCK_SHA256='+hashlib.sha256(lock).hexdigest())
+              print('V10PYLOCK_BYTES='+str(len(lock)))
+              print('V10PYLOCK_PART_COUNT='+str(count))
+              raise SystemExit(47)
+          PY
+      - name: Source Git commit exact original requirements and lock pinned plus independently verified actual wheel bytes
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from v10_python_wheel_lock_preflight import audit_actual_offline_wheelhouse,audit_original_committed_python_lock
+          import hashlib,subprocess
+          repo=Path.cwd()
+          req=(repo/'requirements.txt').read_bytes()
+          lock=(repo/'ci/v10-python-linux-cp312.lock').read_bytes()
+          commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          witness=audit_original_committed_python_lock(
+              repo=repo,independent_source_commit=commit,
+              independent_requirements_sha256=hashlib.sha256(req).hexdigest(),
+              independent_lock_sha256=hashlib.sha256(lock).hexdigest(),
+              explicit_development_opt_in=True)
+          result=audit_actual_offline_wheelhouse(
+              wheelhouse=Path('/tmp/postmaster-v10-cp312-wheels'),
+              original_requirements_bytes=req,original_lock_bytes=lock,
+              explicit_development_opt_in=True)
+          assert witness.original_git_requirements_and_lock_verified
+          assert result['actual_wheel_bytes_sha256_verified']
+          assert witness.locked_package_count==result['locked_package_count']
+          assert not witness.production_ready
+          print('Exact original Git-anchored all-wheel SHA256 closure',witness.locked_package_count)
+          PY
+      - name: Install ENTIRE ACTUAL original Postmaster Python runtime in completely new offline virtualenv
+        run: |
+          python -m venv /tmp/postmaster-v10-verified-cp312-venv
+          /tmp/postmaster-v10-verified-cp312-venv/bin/python -m pip install --no-index --find-links=/tmp/postmaster-v10-cp312-wheels --require-hashes --only-binary=:all: -r ci/v10-python-linux-cp312.lock
+          /tmp/postmaster-v10-verified-cp312-venv/bin/python -m pip check
+          /tmp/postmaster-v10-verified-cp312-venv/bin/python - <<'PY'
+          import importlib,sys
+          assert sys.version_info[:2]==(3,12)
+          for module in ('mcp','uvicorn','starlette','httpx','dns','croniter','tzdata','pypdf','cryptography','model2vec','numpy','safetensors','huggingface_hub','tokenizers','mistune','bleach','geoip2'):
+              importlib.import_module(module)
+          print('Real original Core Python third-party dependencies imported offline in fresh venv without model downloads, user mail or v9')
+          PY

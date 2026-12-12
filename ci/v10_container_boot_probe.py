@@ -1,0 +1,1643 @@
+#!/usr/bin/env python3
+"""Nonroot, network-disabled **synthetic** first execution of original v10 Core.
+
+Never a real runtime/daemon. The candidate image's single entrypoint refuses
+all start modes except explicit offline CI, verifies the exact locked Python
+environment, starts the original v10 FileStore/Access/MCP ASGI lifespan
+in-process, and invokes the actually compiled Rust/Wasmtime Runner through
+the authenticated local Unix IPC fixture. No HTTP listener, SMTP/IMAP, host
+accounts, real user-v9 migrations, Portainer or production readiness.
+The separately opt-in synthetic migration mode exercises original store
+fixtures in a disposable private container, never any user installation.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata as metadata
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import unittest
+
+_SOURCE=Path("/opt/postmaster/ci/SOURCE_COMMIT")
+_LOCK=Path("/opt/postmaster/ci/requirements.lock")
+_RUNNER=Path("/opt/postmaster/bin/postmaster-plugin-runner")
+_LAUNCHER=Path("/opt/postmaster/bin/postmaster-v10-linux-fence")
+_TESTS=(
+    "test_v10_core_live_readiness.RealCoreReadOnlyAdmissionTests."
+    "test_startup_is_real_three_service_receipt_not_promotion",
+    "test_v10_core_live_readiness.RealCoreReadOnlyAdmissionTests."
+    "test_real_mcp_sdk_initialize_list_and_readonly_actual_file_tool",
+    "test_v10_core_live_readiness.RealCoreReadOnlyAdmissionTests."
+    "test_mcp_import_delete_prompts_and_unknown_ops_are_refused_pre_sdk",
+    "test_v10_runner_real_ipc.RustRunnerRealIPC."
+    "test_real_broker_catalog_and_rust_wasmtime_instantiate",
+    "test_v10_runner_real_ipc.RustRunnerRealIPC."
+    "test_no_grant_never_contacts_runner",
+    "test_v10_runner_real_ipc.RustRunnerRealIPC."
+    "test_cross_tenant_and_actor_denied_before_runner",
+)
+
+
+def _require(cond:bool,message:str):
+    if not cond:
+        raise RuntimeError("CI-only v10 runtime refused: "+message)
+
+
+def _preflight():
+    _require(sys.argv[1:] in (["--ci-synthetic-smoke"],["--ci-synthetic-migration"],["--ci-supervised-services"],["--ci-supervised-kernel"],["--ci-signed-plugin-full-chain"],["--ci-persistent-v9-seed"],["--ci-persistent-v10-stage"],["--ci-persistent-v9-reopen"],["--ci-persistent-stage-tamper"],["--ci-persistent-fresh"],["--ci-real-loopback-https"],["--ci-signed-catalog-mcp-sdk"],["--ci-actual-mcp-signed-wasmtime"],["--ci-real-tls-mcp-signed-wasmtime"],["--ci-watchdog-real-https"],["--ci-original-smtp-replay"],["--ci-durable-smtp-tests"],["--ci-smtp-journal-seed"],["--ci-smtp-journal-kill"],["--ci-smtp-journal-reopen"],["--ci-smtp-journal-review"],["--ci-smtp-journal-final"],["--ci-original-scheduled-smtp-worker"],["--ci-authenticated-original-smtp-owner"],["--ci-original-owner-mail-browser"],["--ci-original-owner-mail-preview"],["--ci-original-rollback-kernel-no-mail"],["--ci-original-mail-broker-real-ipc"],["--ci-signed-v10-distribution-feed"],["--ci-signed-oci-archive-pair"],["--ci-migration-os-kill-fence"],["--ci-signed-oci-monotonic-floor"],["--ci-original-core-https-host"],["--ci-original-parent-runner-host"],["--ci-original-core-runner-supervisor"],["--ci-original-core-parent-sigkill"],["--ci-original-offline-transaction"],["--ci-original-transactional-private-config"],["--ci-original-scheduled-mail-no-send-adapter"],["--ci-original-mail-core-wal-adoption"],["--ci-original-complete-offline-install"],["--ci-original-migrated-mail-owner-runtime"]),"unsupported start arguments")
+    _require(os.getenv("POSTMASTER_V10_DEV_ONLY")=="1","missing explicit test-only authorization")
+    _require(os.name=="posix" and os.geteuid()!=0,"nonroot Linux required")
+    _require(sys.version_info[:2]==(3,12),"pinned CPython 3.12 required")
+    _require(Path("/etc/os-release").read_text().find("trixie")>=0,"reviewed Debian trixie rootfs missing")
+    _require(not Path("/var/run/docker.sock").exists(),"Docker socket must never enter candidate")
+    _require(not Path("/data").exists(),"v9/mail data volumes must never enter candidate")
+    _require(all(not os.environ.get(key) for key in (
+        "MAIL_PASSWORD","MAIL_EMAIL","SMTP_HOST","IMAP_HOST",
+        "CF_ACCESS_CLIENT_SECRET","CLOUDFLARE_API_TOKEN",
+    )),"mail, Access or deployment secrets are forbidden")
+    _require({name for _,name in socket.if_nameindex()}=={"lo"},
+             "network-disabled container must expose loopback only")
+    for p in (_SOURCE,_LOCK,_RUNNER,_LAUNCHER):
+        _require(p.is_file() and not p.is_symlink(),"missing original CI artifact")
+    source=_SOURCE.read_text(encoding="ascii").strip()
+    _require(re.fullmatch(r"[a-f0-9]{40}",source) is not None,"original Git source SHA absent")
+    _require(os.access("/opt/postmaster/src",os.W_OK) is False,
+             "mounted source root must be read only")
+    _require(metadata.version("mcp")=="2.3.0","original 66-wheel MCP version drift")
+    _require(metadata.version("cryptography")=="50.0.2","original Ed25519 dependency drift")
+    _require(metadata.version("numpy")=="2.5.5","original native Python wheel drift")
+    return source
+
+
+def _real_wasmtime_selftest():
+    proc=subprocess.run(
+        [str(_RUNNER),"--self-test"],
+        env={"POSTMASTER_V10_DEV_ONLY":"1","HOME":"/tmp","PATH":"/usr/bin:/bin"},
+        stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=75,
+        check=False,
+    )
+    _require(proc.returncode==0,"actual Rust/Wasmtime Component Model self-test failed")
+    _require(b"typed WIT self-test succeeded" in proc.stdout,
+             "original Wasmtime fixture was not actually invoked")
+
+
+def _synthetic_core_lifespan_and_runner():
+    loader=unittest.TestLoader()
+    tests=unittest.TestSuite()
+    for name in _TESTS:
+        case=loader.loadTestsFromName(name)
+        _require(case.countTestCases()==1,"missing original v10 genuine test")
+        tests.addTests(case)
+    result=unittest.TextTestRunner(verbosity=2).run(tests)
+    _require(result.wasSuccessful() and result.testsRun==len(_TESTS),
+             "original v10 Core lifespan and Rust IPC integration failed")
+    _require("postmaster.runtime" not in sys.modules and
+             "postmaster.server" not in sys.modules,
+             "legacy v9 runtime must never be imported in isolated Core tests")
+
+
+def main():
+    source=_preflight()
+    _real_wasmtime_selftest()
+    if sys.argv[1:] == ["--ci-original-migrated-mail-owner-runtime"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual source-bound migrated signed Core runtime must be nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit nondeployable original migrated owner runtime permission required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_migrated_mail_owner_runtime."
+            "RealOriginalMigratedCoreOwnerMailRuntimeTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=False,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=12:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original migrated owner runtime test denial: "+
+                  ",".join(failed[:12]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_migrated_mail_owner_runtime.py|scripts/v10_original_migrated_mail_owner_runtime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original migrated owner runtime test location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==31
+                 and not run.skipped and not run.expectedFailures,
+                 "31 original signed source owner real localhost TLS, review-only SIGKILL and no-replay cases unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-migrated-owner-scheduler.v1",
+            "original_git_commit":source,
+            "real_original_migrated_owner_runtime_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_full_v9_nine_service_mail_and_code_migrated":True,
+            "original_scheduler_private_sqlite_copy_verified":True,
+            "original_rs256_jwt_owner_asgi_post_verified":True,
+            "original_owner_approval_and_revoke_same_wal":True,
+            "original_scheduled_mail_sends_once_after_exact_signed_consent":True,
+            "real_durable_pretransport_wal_before_fake_smtp":True,
+            "original_new_recipient_suppressions_block_fake_transport":True,
+            "no_owner_permission_never_sends":True,
+            "real_original_backup_and_rollback_unchanged":True,
+            "automatic_background_worker_started":False,
+            "external_smtp_imap_network_started":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-complete-offline-install"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original complete first install/upgrade needs nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit nondeployable original full transaction permission required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_complete_offline_install."
+            "RealOriginalCompleteOfflineInstallWorkflowTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=False,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=15:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in run.failures+run.errors})
+            print("original complete offline install test denial: "+
+                  ",".join(bad[:15]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    # Only the constant marker and numeric changed slot
+                    # indices are exposed; never an original hash/path/mail.
+                    slot=__import__("re").search(
+                        r"original v9 source mutated: only evidence SLOT numbers (\[[0-9, ]*\])",
+                        line,
+                    )
+                    if slot:
+                        print("original source mutation slots "+slot.group(1),
+                              file=sys.stderr,flush=True)
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_complete_offline_install.py|scripts/v10_original_complete_offline_install_workflow.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original complete install failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==15
+                 and not run.skipped and not run.expectedFailures,
+                 "15 original complete offline install/fresh/data/config/mail Core WAL cases unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
+            "original_git_commit":source,
+            "real_original_complete_offline_install_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_full_v9_data_code_restore_verified":True,
+            "full_nine_service_and_original_unknown_secret_inventory":True,
+            "real_original_external_config_and_crypto_reconciled":True,
+            "real_original_mail_replay_fence_and_core_wal_held":True,
+            "real_new_fresh_install_without_legacy_data":True,
+            "true_two_process_one_winner_and_sigkill_quarantine":True,
+            "no_real_operator_v9_files_or_mail_contacted":True,
+            "automatic_mail_delivery_allowed":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-mail-core-wal-adoption"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original source-bound Core WAL adoption must be nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit nondeployable original adoption-only permission required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_mail_core_wal_adoption."
+            "RealOriginalV9HeldMailCoreWALAdoptionTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=False,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=15:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original mail Core WAL adoption tests denied: "+
+                  ",".join(failed[:15]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_mail_core_wal_adoption.py|scripts/v10_original_scheduled_mail_core_wal_adoption.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original Core WAL adoption test location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+                # Source test only emits enum markers and exception CLASS,
+                # never source paths, email contents, JWTs or HMAC bytes.
+                diagnosis=__import__("re").search(
+                    r"source_original_core_wal_race outcomes=([A-Z_,]+) "
+                    r"exitcodes=([-0-9,]+) exceptions=([A-Za-z0-9_,]+)",
+                    trace,
+                )
+                if diagnosis:
+                    print("original Core WAL race classified "+",".join(
+                        diagnosis.groups()
+                    ),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==15
+                 and not run.skipped and not run.expectedFailures,
+                 "15 original v9 HMAC holds -> native Core WAL + real JWT owner cases unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-mail-core-wal-adoption.v1",
+            "original_git_commit":source,
+            "original_mail_core_wal_adoption_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_original_v9_full_nine_service_source_verified":True,
+            "original_no_send_ledger_authenticated":True,
+            "native_original_core_smtp_full_wal_only_held":True,
+            "original_smtp_runtime_composer_payload_and_generation_bound":True,
+            "real_original_signed_rs256_owner_browser_preview":True,
+            "two_real_linux_writers_and_sigkill_quarantine_verified":True,
+            "original_full_v9_backup_and_source_stage_unchanged":True,
+            "automatic_mail_delivery_allowed":False,
+            "actual_owner_mail_consent_granted":False,
+            "smtp_or_provider_network_started":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-scheduled-mail-no-send-adapter"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original source v9 scheduled SMTP no-send adapter requires nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit nondeployable original data-only migration permission required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_scheduled_mail_no_send_adapter."
+            "RealOriginalV9ScheduledMailNoSendMigrationTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=False,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=23:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original source-v9 no-send adapter test denied: "+
+                  ",".join(failed[:15]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_scheduled_mail_no_send_adapter.py|scripts/v10_original_scheduled_mail_no_send_adapter.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original no-send adapter failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==23
+                 and not run.skipped and not run.expectedFailures,
+                 "23 real original source-backed v9 SMTP no-send migration adapter cases unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-scheduled-mail-no-send.v1",
+            "original_git_commit":source,
+            "original_scheduled_mail_no_send_adapter_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "source_pinned_original_v9_data_and_code_verified":True,
+            "original_scheduler_reliability_cross_ledger_reconciled":True,
+            "historical_and_paused_approved_states_preserved_as_holds":True,
+            "exact_original_smtp_runtime_and_composer_identity_fenced":True,
+            "hmac_sealed_opaque_sqlite_full_wal_only":True,
+            "late_unsubscribe_and_smtp_attempt_prevent_import":True,
+            "two_real_linux_writers_and_sigkill_quarantine_verified":True,
+            "original_v9_mail_and_encrypted_secrets_untouched":True,
+            "real_smtp_or_scheduler_worker_launched":False,
+            "external_network_and_host_port_enabled":False,
+            "automatic_mail_delivery_allowed":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-transactional-private-config"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original private config read-only preflight requires nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit nondeployable original source fixture authorization required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_transactional_private_config."
+            "RealOriginalTransactionalPrivateConfigTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=False,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=11:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original transactional private config test denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_transactional_private_config.py|scripts/v10_offline_transactional_candidate_acceptance.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original transactional config failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==11
+                 and not run.skipped and not run.expectedFailures,
+                 "11 original v9/v10 private configuration and cryptographic preflight cases unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-offline-config-audit.v1",
+            "original_git_commit":source,
+            "real_original_transactional_config_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_original_transaction_snapshot_and_restore_verified":True,
+            "real_source_backed_v9_crypto_and_sqlite_audit":True,
+            "original_v9_external_private_passwords_and_settings_compared":True,
+            "real_scheduler_mail_handoff_audited_not_started":True,
+            "secret_redaction_and_tamper_refusal_verified":True,
+            "original_bare_fresh_install_preflight_verified":True,
+            "external_network_and_host_port_enabled":False,
+            "actual_smtp_or_scheduler_workers_started":False,
+            "requires_full_original_v10_mail_adapter":True,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-offline-transaction"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original offline install transaction requires Linux nonroot")
+        _require(os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1",
+                 "explicit offline nondeployable persistence permission required")
+        suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_offline_transactional_install."
+            "RealOriginalOfflineTransactionalInstallTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=False,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=15:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original offline transaction test denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_offline_transactional_install.py|scripts/v10_offline_transactional_candidate_controller.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original offline transaction failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==15
+                 and not run.skipped and not run.expectedFailures,
+                 "15 original offline transactional install and v9 rollback checks unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-offline-transaction.v1",
+            "original_git_commit":source,
+            "original_offline_transaction_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_original_v9_data_and_code_upgrade_staged":True,
+            "original_encrypted_keys_jobs_files_and_sqlite_preserved":True,
+            "separate_original_v9_rollback_restore_verified":True,
+            "fresh_install_without_legacy_data_verified":True,
+            "fsynced_exclusive_journal_and_no_implicit_resume":True,
+            "real_two_process_one_winner_and_sigkill_quarantine":True,
+            "real_operator_mounts_or_legacy_v9_state_accessed":False,
+            "real_mail_and_external_network_started":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-core-parent-sigkill"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original kernel parent-SIGKILL Rust fence requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_actual_original_core_parent_sigkill."
+            "OriginalCoreParentKernelDeathSIGKILLTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=4:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original Core-parent SIGKILL test denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_core_parent_sigkill.py|src/postmaster/plugin_runner_process_host_v10.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original parent-SIGKILL failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==4
+                 and not run.skipped and not run.expectedFailures,
+                 "4 original kernel Core-parent SIGKILL and Rust no-orphan checks unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-core-parent-kernel-sigkill.v1",
+            "original_git_commit":source,
+            "original_core_parent_kernel_sigkill_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_separate_core_parent_sigkill_kills_original_rust":True,
+            "kernel_pr_set_pdeathsig_sigkill_armed":True,
+            "canonical_host_core_parent_pid_required":True,
+            "forged_missing_noncanonical_parent_refused":True,
+            "original_rust_orphan_not_running_after_core_death":True,
+            "original_runner_uds_not_reusable_after_parent_kill":True,
+            "actual_smtp_or_scheduler_workers_started":False,
+            "external_network_and_host_port_enabled":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-core-runner-supervisor"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "real original unified Core Runner supervisor requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_actual_original_core_runner_supervisor."
+            "RealOriginalCoreRunnerUnifiedSupervisorTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=14:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original unified Core Runner supervisor test denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_core_runner_supervisor.py|src/postmaster/core_v10_runner_supervisor.py|src/postmaster/plugin_runner_process_host_v10.py|src/postmaster/core_v10_supervised_https_host.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original supervisor failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==14
+                 and not run.skipped and not run.expectedFailures,
+                 "14 original signed eight-service HTTPS plus pidfd Wasmtime supervisor checks unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-core-runner-supervisor.v1",
+            "original_git_commit":source,
+            "real_original_core_runner_supervisor_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_original_signed_core_mcp_https_and_rust_wit_together":True,
+            "direct_core_parent_linux_pidfd_so_peercred_required":True,
+            "real_sigkill_http_503_before_original_mcp_jwt_handlers":True,
+            "signed_original_scheduler_tamper_revokes_and_reaps":True,
+            "unexpected_https_stop_automatically_reaps_rust":True,
+            "same_uid_linux_intruder_denied_before_runner_json":True,
+            "original_frozen_legacy_keys_and_databases_preserved":True,
+            "real_smtp_and_scheduler_workers_launched":False,
+            "external_network_and_host_port_enabled":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-parent-runner-host"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "real original Core-parent Runner host requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_actual_original_runner_process_host."
+            "RealOriginalV10ParentPinnedRunnerHostTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=13:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original parent pinned Runner test denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==13
+                 and not run.skipped and not run.expectedFailures,
+                 "13 original parent-pinned compiled Rust Runner host checks unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-core-parent-runner-host.v1",
+            "original_git_commit":source,
+            "real_original_runner_host_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "original_core_parent_kernel_uid_pid_authenticated":True,
+            "actual_compiled_rust_wasmtime_probes_exercised":True,
+            "exact_original_rust_sha256_enforced":True,
+            "same_uid_foreign_linux_process_denied_before_json":True,
+            "real_sigkill_stale_runner_socket_not_reused":True,
+            "source_pinned_binary_private_uds_and_worker_limits":True,
+            "no_real_mail_or_smtp_provider":True,
+            "external_network_and_host_port_enabled":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-core-https-host"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "real original HTTPS Core host must run nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_actual_original_core_https_host."
+            "RealOriginalV10HTTPSHostOperationalTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=10:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("real original HTTPS host test denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_core_https_host.py|src/postmaster/core_v10_supervised_https_host.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original HTTPS failure location "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==10
+                 and not run.skipped and not run.expectedFailures,
+                 "10 original eight-service HTTPS/JWT/MCP host checks unproven")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-https-core-host.v1",
+            "original_git_commit":source,
+            "real_original_https_host_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_original_eight_service_core_lifespan":True,
+            "real_verified_tls_signed_jwt_and_mcp_calls":True,
+            "independent_host_prebound_loopback_only":True,
+            "original_smtp_and_scheduler_workers_not_started":True,
+            "readiness_tamper_revokes_https_503":True,
+            "original_v9_frozen_sources_and_keys_unchanged":True,
+            "external_network_and_host_port_enabled":False,
+            "full_v10_daemon_operational":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-signed-oci-monotonic-floor"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "signed original durable floor requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_ci_monotonic_signed_oci_ledger."
+            "RealOriginalV10DurableMonotonicAdmissionTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=16:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original signed durable OCI monotonic tests denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==16
+                 and not run.skipped and not run.expectedFailures,
+                 "source-locked signed original OCI FULL WAL monotonic test incomplete")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-signed-oci-durable-floor.v1",
+            "original_git_commit":source,
+            "real_monotonic_signed_oci_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "signed_original_ed25519_oci_archive_reverified":True,
+            "real_linux_two_process_one_winner":True,
+            "real_child_post_commit_new_process_recovery":True,
+            "sqlite_full_wal_and_256bit_host_hmac_enforced":True,
+            "no_real_publisher_key_or_host_distribution":True,
+            "external_monotonic_witness_verified":False,
+            "no_operator_machine_or_v9_data":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-migration-os-kill-fence"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original OS-kill migration test requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_actual_migration_crash_no_loss."
+            "RealOriginalMigrationSIGKILLRecoveryTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=8:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original Linux migration process crash proof denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==8
+                 and not run.skipped and not run.expectedFailures,
+                 "original v9 source/backup SIGKILL and two-process admission fence missing")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-migration-sigkill.v1",
+            "original_git_commit":source,
+            "real_linux_kill_and_race_cases":run.testsRun,
+            "skips":len(run.skipped),
+            "real_linux_sigkill_process_crash_exercised":True,
+            "real_two_process_staging_race_exercised":True,
+            "original_v9_synthetic_source_and_backup_unchanged":True,
+            "incomplete_fresh_upgrade_and_rollback_denied":True,
+            "independent_clean_recovery_on_new_destination":True,
+            "original_operator_v9_volume_used":False,
+            "smtp_imap_egress_used":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-signed-oci-archive-pair"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "signed original OCI archive pair requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_signed_image_archive_binding."
+            "RealSignedImageArchivePairTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=14:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original host-signed OCI TAR pair denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==14
+                 and not run.skipped and not run.expectedFailures,
+                 "independent original OCI image-manifest/whole-TAR signature pairing incomplete")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-signed-oci-byte-pair.v1",
+            "original_git_commit":source,
+            "real_ephemeral_signed_oci_archive_pair_cases":run.testsRun,
+            "real_ephemeral_signed_oci_archive_pair_skips":len(run.skipped),
+            "signed_source_and_whole_archive_sha256_verified":True,
+            "signed_exact_runnable_oci_manifest_digest_verified":True,
+            "real_original_archive_verifier_used":True,
+            "independent_host_ed25519_verifier_used":True,
+            "no_real_publisher_private_key":True,
+            "no_operator_machine_or_v9_data":True,
+            "no_docker_or_network":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-signed-v10-distribution-feed"]:
+        # Exact preinstalled cryptography wheel, synthetic ephemeral TEST
+        # signing key only, no release feed access, network or live image.
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "signed release feed verification requires original nonroot OCI")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_core_signed_release_feed."
+            "RealIndependentV10SignedDistributionFeedTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(
+            stream=sink,verbosity=0,failfast=True,
+        ).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=41:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in run.failures+run.errors})
+            print("original independent v10 signed feed verification denied: "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==41
+                 and not run.skipped and not run.expectedFailures,
+                 "actual detached Ed25519 independent release verification incomplete")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-independent-ed25519-feed.v1",
+            "original_git_commit":source,
+            "real_ephemeral_ed25519_signed_feed_cases":run.testsRun,
+            "real_ephemeral_ed25519_signed_feed_skips":len(run.skipped),
+            "real_cryptography_ed25519_signature_checked":True,
+            "independent_preinstalled_owner_key_required":True,
+            "v9_github_latest_release_feed_not_queried":True,
+            "exact_original_git_sha_and_oci_digest_admission":True,
+            "release_version_rollback_denied":True,
+            "live_publisher_private_key_in_ci":False,
+            "real_v10_feed_published":False,
+            "actual_user_machine_state_loaded":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-mail-broker-real-ipc"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original signed mail broker requires networkless nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_core_original_mail_broker_wal."
+            "RealSourcePinnedMailBrokerHandoffTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=18:
+            failed=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in run.failures+run.errors
+            })
+            print("original signed owner/SMTP broker WAL tests denied: "
+                  +",".join(failed[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==18
+                 and not run.skipped and not run.expectedFailures,
+                 "exact original JWT owner and full WAL broker test denied")
+        # Standards regression is mandatory in the ACTUAL immutable
+        # networkless OCI before any kernel child can return fake acceptance.
+        synthetic_suite=loader.loadTestsFromName(
+            "test_v10_core_original_smtp_wire_admission."
+            "SyntheticOriginalSMTPUTF8WireTests"
+        )
+        synthetic_sink=StringIO()
+        synthetic_run=unittest.TextTestRunner(
+            stream=synthetic_sink,verbosity=0,
+        ).run(synthetic_suite)
+        if not synthetic_run.wasSuccessful() or synthetic_run.testsRun!=20:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in synthetic_run.errors+synthetic_run.failures
+            })
+            print("original SMTPUTF8/MIME synthetic planning tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            synthetic_run.wasSuccessful() and synthetic_run.testsRun==20
+            and not synthetic_run.skipped and not synthetic_run.expectedFailures,
+            "original SMTPUTF8, IDNA and seven-bit MIME proof unavailable",
+        )
+        # Actual RFC 5321 dialogue over an AF_UNIX socketpair is run with
+        # the same pinned Python CI image. No host/IP port, DNS or SMTP
+        # credential is available even in the synthetic tests.
+        protocol_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_socketpair_protocol."
+            "RealOfflineSMTPSocketpairProtocolTests"
+        )
+        protocol_sink=StringIO()
+        protocol_run=unittest.TextTestRunner(
+            stream=protocol_sink,verbosity=0,
+        ).run(protocol_suite)
+        if not protocol_run.wasSuccessful() or protocol_run.testsRun!=16:
+            failures=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in protocol_run.errors+protocol_run.failures
+            })
+            print("actual socketpair SMTP protocol tests denied: "
+                  +",".join(failures[:30]),file=sys.stderr,flush=True)
+        _require(
+            protocol_run.wasSuccessful() and protocol_run.testsRun==16
+            and not protocol_run.skipped and not protocol_run.expectedFailures,
+            "original SMTP socketpair EHLO/RCPT/DATA proof unavailable",
+        )
+        # The genuine RFC 3207 TLS handshake, certificate CA/SAN
+        # hostname verification and mandatory post-TLS EHLO are tested
+        # in the very same nonroot pinned OCI. No network/credential.
+        tls_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_starttls_socketpair."
+            "RealOfflineSMTPSTARTTLSTests"
+        )
+        tls_sink=StringIO()
+        tls_run=unittest.TextTestRunner(
+            stream=tls_sink,verbosity=0,
+        ).run(tls_suite)
+        if not tls_run.wasSuccessful() or tls_run.testsRun!=20:
+            # First-party CI test failures expose only source FILE BASENAME,
+            # integer line number and exception CLASS, never actual raw
+            # messages, TLS keys, env, original payloads or addresses.
+            import re
+            def _safe_tls_failure(test, trace):
+                match=re.findall(
+                    r'File "[^"]+/(?:core_v10_smtp_starttls_socketpair|'
+                    r'test_v10_core_smtp_starttls_socketpair)\.py", line (\d+)',
+                    trace,
+                )
+                ending=trace.strip().splitlines()[-1].split(":",1)[0]
+                ending=ending.rsplit(".",1)[-1].strip()
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}",ending) is None:
+                    ending="SyntheticTestFailure"
+                return (
+                    test.id().rsplit(".",1)[-1] + ":" + ending
+                    + ":L" + (match[-1] if match else "0")
+                )
+            broken=sorted(
+                _safe_tls_failure(t,trace)
+                for t,trace in tls_run.errors+tls_run.failures
+            )
+            print("original socketpair STARTTLS trust tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            tls_run.wasSuccessful() and tls_run.testsRun==20
+            and not tls_run.skipped and not tls_run.expectedFailures,
+            "original SMTP STARTTLS trust/post-EHLO proof unavailable",
+        )
+        # RFC 8314 implicit-TLS and RFC 3207 STARTTLS authenticated
+        # SMTP over REAL 127.0.0.1 TCP, in the nonroot --network none OCI.
+        # The client accepts only a HOST-PRECONNECTED loopback socket and
+        # refuses credentials before verified TLS identity + post-TLS EHLO.
+        # These 24 real peer/client challenges are mandatory zero-skip;
+        # no production host, DNS, operator secret or outside socket.
+        auth_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_authenticated_submission."
+            "RealOfflineSMTPAuthenticatedSubmissionTests"
+        )
+        auth_sink=StringIO()
+        auth_run=unittest.TextTestRunner(
+            stream=auth_sink,verbosity=0,
+        ).run(auth_suite)
+        if not auth_run.wasSuccessful() or auth_run.testsRun!=24:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in auth_run.errors+auth_run.failures
+            })
+            print("original authenticated SMTP loopback tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            auth_run.wasSuccessful() and auth_run.testsRun==24
+            and not auth_run.skipped and not auth_run.expectedFailures,
+            "original authenticated submission TLS-only credentials proof unavailable",
+        )
+        # Host-only AES-256-GCM/HKDF sealed one-shot SMTP secret lease:
+        # tests ACTUAL original owner signed RS256 JWT, immutable v9
+        # source, TWO irreversible signed SQLite FULL WAL claims, then
+        # credentials are AES-GCM encrypted at rest; durable spent is
+        # committed BEFORE any secret is returned to the trusted host.
+        # 24 mandatory real source-backed cases, including deterministic
+        # actual OS SIGKILL after FULL spent COMMIT but before decrypt and
+        # two real forked hosts racing the same lease (one winner only).
+        # No guest or live network.
+        vault_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_provider_secret_vault."
+            "RealOriginalSMTPProviderSecretVaultTests"
+        )
+        vault_sink=StringIO()
+        vault_run=unittest.TextTestRunner(
+            stream=vault_sink,verbosity=0,
+        ).run(vault_suite)
+        if not vault_run.wasSuccessful() or vault_run.testsRun!=24:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in vault_run.errors+vault_run.failures
+            })
+            print("original signed SMTP host-only secret lease tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            vault_run.wasSuccessful() and vault_run.testsRun==24
+            and not vault_run.skipped and not vault_run.expectedFailures,
+            "original SMTP AES-GCM/HKDF signed one-use host secret lease unavailable",
+        )
+        # Original frozen v9 source/RS256 owner Core claim -> broker
+        # independent signed FULL WAL -> AES256-GCM one-use credential
+        # -> ACTUAL 127.0.0.1 TCP, CA/SAN STARTTLS or implicit TLS,
+        # encrypted EHLO and SMTP AUTH PLAIN -> original To/Cc/Bcc
+        # RCPT + exact MIME SHA -> fake final 250 then both signed WAL
+        # receipts verified. Twelve real end-to-end host-only rehearsals.
+        # Missing 250, TLS/AUTH/recipient failure can NEVER requeue.
+        integrated_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_signed_host_submission."
+            "RealOriginalSignedHostAEADSMTPSubmissionTests"
+        )
+        integrated_sink=StringIO()
+        integrated_run=unittest.TextTestRunner(
+            stream=integrated_sink,verbosity=0,
+        ).run(integrated_suite)
+        if not integrated_run.wasSuccessful() or integrated_run.testsRun!=12:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in integrated_run.errors+integrated_run.failures
+            })
+            print("actual original source-signed host SMTP AEAD/TLS tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            integrated_run.wasSuccessful() and integrated_run.testsRun==12
+            and not integrated_run.skipped
+            and not integrated_run.expectedFailures,
+            "original v9 owner -> two WAL -> AESGCM -> TLS AUTH real TCP"
+            " -> synthetic final 250 host E2E proof unavailable",
+        )
+        # Actual RFC3464 original signed owner + double WAL and AESGCM-spent
+        # credential DSN: 20 host-only HMAC-attested MIME observations,
+        # exact approved recipients incl Bcc, privacy-preserving HMAC rows,
+        # with NO Core/broker state transition and NEVER any retry.
+        dsn_suite=loader.loadTestsFromName(
+            "test_v10_core_smtp_dsn_observation."
+            "RealOriginalSignedSMTPDSNObservationTests"
+        )
+        dsn_sink=StringIO()
+        dsn_run=unittest.TextTestRunner(
+            stream=dsn_sink,verbosity=0,
+        ).run(dsn_suite)
+        if not dsn_run.wasSuccessful() or dsn_run.testsRun!=20:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in dsn_run.errors+dsn_run.failures
+            })
+            print("original signed SMTP RFC3464 DSN audit tests denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            dsn_run.wasSuccessful() and dsn_run.testsRun==20
+            and not dsn_run.skipped and not dsn_run.expectedFailures,
+            "original SMTP host HMAC DSN append-only observation unavailable",
+        )
+        # A fake/forged affirmative broker stdout is never enough to
+        # complete original scheduled mail. Parent independently reopens
+        # accepted+HMAC durable signed WAL for the exact ephemeral ticket.
+        parent_suite=loader.loadTestsFromName(
+            "test_v10_core_original_mail_broker_parent_ack."
+            "RealOriginalMailBrokerParentAckTests"
+        )
+        parent_sink=StringIO()
+        parent_run=unittest.TextTestRunner(
+            stream=parent_sink,verbosity=0,
+        ).run(parent_suite)
+        if not parent_run.wasSuccessful() or parent_run.testsRun!=7:
+            broken=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in parent_run.errors+parent_run.failures
+            })
+            print("original broker parent WAL receipt proof denied: "
+                  +",".join(broken[:30]),file=sys.stderr,flush=True)
+        _require(
+            parent_run.wasSuccessful() and parent_run.testsRun==7
+            and not parent_run.skipped and not parent_run.expectedFailures,
+            "original SMTP broker parent-independent signed WAL receipt unavailable",
+        )
+        from v10_container_original_mail_broker_parent import (
+            run_actual_original_mail_kernel_broker,
+        )
+        proof=run_actual_original_mail_kernel_broker()
+        _require(
+            proof["distinct_actual_linux_broker_processes"]==6
+            and proof["real_original_v9_guarded_process_once_cases"]==6
+            and proof["real_original_kernel_tls_negative_fail_closed_cases"]==3
+            and proof["original_kernel_starttls_missing_denied"] is True
+            and proof["original_kernel_untrusted_smtp_ca_denied"] is True
+            and proof["original_kernel_smtp_san_hostname_mismatch_denied"] is True
+            and proof["real_smtp_post_data_eof_permanent_uncertainty_verified"] is True
+            and proof["real_smtp_starttls_verified_in_original_kernel_broker"] is True
+            and proof["post_tls_ehlo_verified_before_original_mail_data"] is True
+            and proof["kernel_seccomp_landlock_before_broker_exec_verified"] is True
+            and proof["original_signed_rs256_owner_jwt_approval_verified"] is True
+            and proof["broker_ipc_inherited_pipe_without_network"] is True
+            and proof["two_sqlite_wal_handoff_commits_before_fake_provider"] is True
+            and proof["explicit_fake_provider_accepted_exactly_once"] is True
+            and proof["crashed_broker_actually_sigkilled_after_durable_commit"] is True
+            and proof["fresh_host_cannot_replay_original_mail"] is True
+            and proof["real_smtp_imap_transport_calls"]==0
+            and proof["production_ready"] is False
+            and proof["live_cutover_authorized"] is False,
+            "original kernel-fenced separate egress broker proof unavailable",
+        )
+        print(json.dumps({
+            **proof,
+            "original_broker_rs256_owner_wal_test_cases":run.testsRun,
+            "original_broker_rs256_owner_wal_skips":len(run.skipped),
+            "synthetic_smtputf8_mime_test_cases":synthetic_run.testsRun,
+            "synthetic_smtputf8_mime_test_skips":len(synthetic_run.skipped),
+            "synthetic_smtputf8_7bit_dry_run_verified":True,
+            "broker_parent_durable_ack_test_cases":parent_run.testsRun,
+            "broker_parent_durable_ack_test_skips":len(parent_run.skipped),
+            "broker_parent_independent_wal_ack_verified":True,
+            "real_smtp_socketpair_protocol_cases":protocol_run.testsRun,
+            "real_smtp_socketpair_protocol_skips":len(protocol_run.skipped),
+            "real_smtp_socketpair_protocol_verified":True,
+            "real_smtp_starttls_test_cases":tls_run.testsRun,
+            "real_smtp_authenticated_tcp_test_cases":auth_run.testsRun,
+            "real_smtp_original_signed_secret_lease_cases":vault_run.testsRun,
+            "real_original_signed_host_aead_smtp_e2e_cases":integrated_run.testsRun,
+            "real_original_source_signed_dsn_cases":dsn_run.testsRun,
+            "real_original_source_signed_dsn_skips":len(dsn_run.skipped),
+            "real_original_source_signed_dsn_no_replay_verified":True,
+            "real_original_signed_host_aead_smtp_e2e_skips":len(integrated_run.skipped),
+            "real_original_signed_host_aead_smtp_e2e_verified":True,
+            "real_smtp_original_signed_secret_lease_skips":len(vault_run.skipped),
+            "real_smtp_original_signed_secret_lease_wal_aead_verified":True,
+            "real_smtp_authenticated_tcp_test_skips":len(auth_run.skipped),
+            "real_smtp_authenticated_tcp_tls_only_verified":True,
+            "real_smtp_starttls_test_skips":len(tls_run.skipped),
+            "real_smtp_starttls_trust_and_post_ehlo_verified":True,
+            "real_rust_wasmtime_self_test":True,
+            "original_git_commit":source,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-rollback-kernel-no-mail"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original rollback kernel process requires nonroot")
+        loader=unittest.TestLoader()
+        suite=loader.loadTestsFromName(
+            "test_v10_core_legacy_rollback_process_gate."
+            "RealRollbackKernelProcessAdmissionTests"
+        )
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=16:
+            failures=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in run.failures+run.errors
+            })
+            print("original rollback source/SQLite process methods denied: "
+                  +",".join(failures[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==16
+                 and not run.skipped and not run.expectedFailures,
+                 "durable original rollback process HMAC WAL tests denied")
+        from v10_container_rollback_mail_egress_parent import (
+            run_real_v9_rollback_kernel_process_fence,
+        )
+        report=run_real_v9_rollback_kernel_process_fence()
+        _require(
+            report["actual_readonly_original_rollback_os_processes"]==2
+            and report["real_original_v9_scheduled_mail_worker_launches"]==0
+            and report["real_kernel_ipv4_ipv6_and_unix_connect_denied"] is True
+            and report["real_kernel_landlock_writes_outside_private_denied"] is True
+            and report["original_legacy_auto_mail_refused_before_any_process_spawn"] is True
+            and report["private_sqlite_full_sync_hmac_process_state_verified"] is True
+            and report["second_distinct_kernel_child_actually_sigkilled"] is True
+            and report["fresh_host_reopen_refuses_crashed_probe_restart"] is True
+            and report["real_smtp_imap_transport_calls"]==0
+            and report["production_ready"] is False
+            and report["live_cutover_authorized"] is False,
+            "original v9 rollback process kernel no-mail proof incomplete",
+        )
+        print(json.dumps({
+            **report,
+            "original_rollback_process_sqlite_test_cases":run.testsRun,
+            "original_rollback_process_sqlite_skips":len(run.skipped),
+            "real_rust_wasmtime_self_test":True,
+            "original_git_commit":source,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-owner-mail-preview"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "original source-pinned owner mail preview requires nonroot")
+        loader=unittest.TestLoader()
+        suite=unittest.TestSuite()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_actual_original_mail_source_preview."
+            "RealSourcePinnedOwnerMailPreviewTests"
+        ))
+        for method in (
+            "test_real_asgi_owner_get_has_secure_browser_headers_no_mail_pii",
+            "test_real_asgi_post_owner_signed_approval_then_real_old_send_exact_once",
+        ):
+            suite.addTests(loader.loadTestsFromName(
+                "test_v10_actual_original_smtp_owner_browser."
+                "ActualSignedCoreMailOwnerBrowserTests."+method
+            ))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=16:
+            failed=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in run.failures+run.errors
+            })
+            print("original source-pinned mail safe preview denied: "
+                  +",".join(failed[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==16
+                 and not run.skipped and not run.expectedFailures,
+                 "authenticated original pinned scheduler safe preview denied")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-mail-safe-browser-preview.v1",
+            "original_pinned_mail_preview_test_cases":run.testsRun,
+            "original_pinned_mail_preview_skips":len(run.skipped),
+            "real_original_v9_frozen_scheduler_inventory_verified":True,
+            "real_original_rs256_core_asgi_wsgi_browser_verified":True,
+            "original_owner_explicit_preview_post_only":True,
+            "original_content_digest_before_preview_verified":True,
+            "original_html_never_rendered_externally":True,
+            "external_urls_hidden_before_http_bytes":True,
+            "preview_event_cannot_approve_original_smtp":True,
+            "real_mail_smtp_imap_network_calls":0,
+            "user_v9_volume_mounted":False,
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-owner-mail-browser"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original signed Core mail browser requires nonroot")
+        loader=unittest.TestLoader()
+        suite=unittest.TestSuite()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_actual_original_smtp_owner_browser."
+            "ActualSignedCoreMailOwnerBrowserTests"
+        ))
+        for name in (
+            "test_v10_signed_wit_access_gateway."
+            "VerifiedCoreAccessWitGatewayTests."
+            "test_signed_access_router_shows_both_real_pages_from_one_auth_session",
+            "test_v10_signed_wit_access_gateway."
+            "VerifiedCoreAccessWitGatewayTests."
+            "test_wrong_JWT_signature_scope_expiry_algorithm_and_missing_header_denied",
+            "test_v10_core_asgi_assembly."
+            "CoreASGIBridgeTests."
+            "test_real_asgi_invalid_jwt_origin_host_and_http_cannot_write",
+            "test_v10_core_asgi_assembly."
+            "CoreASGIBridgeTests."
+            "test_no_asgi_mount_without_exact_signed_core_pairing",
+        ):
+            suite.addTests(loader.loadTestsFromName(name))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=19:
+            # Print ONLY Python test method identifiers, never traceback or
+            # original owner / recipient / signed JWT / host HMAC.
+            failed=sorted({
+                t.id().rsplit(".",1)[-1]
+                for t,_ in run.failures+run.errors
+            })
+            print("original signed Core mail HTTP methods denied: "
+                  +",".join(failed[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==19
+                 and not run.skipped and not run.expectedFailures,
+                 "original signed ASGI/WSGI owner mail approval runtime denied")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-signed-core-scheduled-mail-webui.v1",
+            "original_signed_owner_mail_browser_test_cases":run.testsRun,
+            "original_signed_owner_mail_browser_skips":len(run.skipped),
+            "real_signed_rs256_asgi_and_wsgi_owner_browser":True,
+            "original_nine_service_source_pinned":True,
+            "browser_same_session_hmac_csrf_and_job_claim":True,
+            "real_original_v9_scheduled_mail_workflow_guarded":True,
+            "browser_real_owner_revoke_denies_transport":True,
+            "browser_nonowner_jwt_csrf_and_origin_refused":True,
+            "real_mail_smtp_imap_network_calls":0,
+            "user_v9_volume_mounted":False,
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-authenticated-original-smtp-owner"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "real original RS256 owner approval and WAL requires nonroot")
+        loader=unittest.TestLoader()
+        suite=unittest.TestSuite()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_authenticated_original_smtp_owner_consent."
+            "RealRS256OwnerOriginalSMTPWALTests"
+        ))
+        for method in (
+            "test_rs256_signature_cannot_be_forged",
+            "test_alg_confusion_none_hs256_and_missing_kid",
+            "test_local_revoke_blocks_replay_of_same_valid_signed_token",
+        ):
+            suite.addTests(loader.loadTestsFromName(
+                "test_v10_access_jwt_auth.CloudflareAccessJWTTests."+method
+            ))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=20:
+            # Only static, reviewed unittest METHOD NAMES may reach CI;
+            # never print traceback, JWT, sender/recipient or source path.
+            bad=sorted({
+                test.id().rsplit(".",1)[-1]
+                for test,_ in (run.failures+run.errors)
+            })
+            print("original authenticated mail denial methods: "
+                  +",".join(bad[:30]),file=sys.stderr,flush=True)
+        _require(run.wasSuccessful() and run.testsRun==20
+                 and not run.skipped and not run.expectedFailures,
+                 "original signed Access owner session + atomic SMTP WAL source denied")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-rs256-original-mail-owner-atomic-wal.v1",
+            "original_signed_owner_consent_test_cases":run.testsRun,
+            "original_signed_owner_consent_skips":len(run.skipped),
+            "real_rs256_access_jwt_owner_checked":True,
+            "original_v9_owner_record_bound":True,
+            "original_owner_hmac_sealed_in_same_smtp_wal":True,
+            "original_revocation_and_smtp_arm_serialized":True,
+            "no_boolean_only_smtp_arm_after_authenticated_mode":True,
+            "actual_original_scheduled_mail_worker_exercised":True,
+            "real_mail_smtp_imap_network_calls":0,
+            "user_v9_volume_mounted":False,
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-scheduled-smtp-worker"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original ScheduledEmailService must run nonroot in offline OCI")
+        loader=unittest.TestLoader()
+        suite=unittest.TestSuite()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_actual_original_scheduled_mail_journal_dispatch."
+            "OriginalV9ActuallyGuardedSchedulerSMTPTests"
+        ))
+        for method in (
+            "test_due_sends_once_without_second_approval",
+            "test_crash_after_claim_does_not_replay",
+            "test_smtp_exception_is_terminal_without_retries",
+            "test_worker_race_claim_is_atomic",
+        ):
+            suite.addTests(loader.loadTestsFromName(
+                "test_scheduled_email_v98919.ScheduledEmailTests."+method
+            ))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        _require(run.wasSuccessful() and run.testsRun==24
+                 and not run.skipped and not run.expectedFailures,
+                 "original v9 ScheduledEmailService runtime durable handoff tests refused")
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-scheduled-smtp-transport-fence.v1",
+            "original_real_scheduler_and_smtp_adapter_test_cases":run.testsRun,
+            "original_real_scheduler_and_smtp_adapter_skips":len(run.skipped),
+            "actual_v9_scheduled_email_service_process_once_exercised":True,
+            "real_v10_full_wal_handoff_before_fake_smtp_verified":True,
+            "original_pinned_nine_service_source_verified":True,
+            "actual_legacy_v9_scheduling_regression_preserved":True,
+            "real_mail_smtp_imap_network_calls":0,
+            "user_v9_volume_mounted":False,
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-durable-smtp-tests"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,
+                 "actual original durable SMTP nonroot fixture UID required")
+        suite=unittest.TestSuite()
+        loader=unittest.TestLoader()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_core_durable_smtp_handoff_journal."
+            "DurableOriginalSMTPHandoffJournalTests"
+        ))
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_durable_smtp_original_nine_source."
+            "OriginalV9NineServiceDurableSMTPHandoffTests"
+        ))
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_core_smtp_rollback_mail_fence."
+            "OriginalV9RollbackSMTPQuarantineTests"
+        ))
+        sink=StringIO()
+        run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        _require(
+            run.wasSuccessful() and run.testsRun==38
+            and not run.skipped and not run.expectedFailures,
+            "original durable SMTP WAL original-nine-service suite failed closed",
+        )
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-durable-smtp-tests.v1",
+            "durable_smtp_original_nine_service_test_cases":run.testsRun,
+            "durable_smtp_original_nine_service_skips":len(run.skipped),
+            "real_cross_process_sqlite_wal_competition_verified":True,
+            "real_sigkill_after_durable_commit_verified":True,
+            "source_pinned_original_v9_reliability_verified":True,
+            "original_v9_rollback_mail_autonomous_replay_denied":True,
+            "real_smtp_imap_transport_calls":0,
+            "old_user_volume_mounted":False,
+            "nonroot":True,
+            "python":sys.version.split()[0],
+            "real_rust_wasmtime_self_test":True,
+            "production_ready":False,"live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if len(sys.argv)==2 and sys.argv[1] in (
+        "--ci-smtp-journal-seed","--ci-smtp-journal-kill",
+        "--ci-smtp-journal-reopen","--ci-smtp-journal-review",
+        "--ci-smtp-journal-final",
+    ):
+        from v10_container_durable_smtp_handoff_probe import (
+            run_actual_durable_smtp_handoff,
+        )
+        phase=sys.argv[1].removeprefix("--ci-smtp-journal-")
+        report=run_actual_durable_smtp_handoff(phase)
+        # kill phase has printed one complete receipt and must have been
+        # terminated by REAL SIGKILL before the function ever returns.
+        _require(
+            phase!="kill"
+            and report["real_smtp_imap_calls"]==0
+            and report["production_ready"] is False
+            and report["live_cutover_authorized"] is False,
+            "original durable SMTP pretransport process unexpectedly resumed",
+        )
+        print(json.dumps({**report,
+            "original_git_commit":source,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+            "nonroot":True,
+            "real_rust_wasmtime_self_test":True,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-synthetic-migration"]:
+        from v10_container_migration_probe import run_synthetic_original_v9_migration_rehearsal
+        result=run_synthetic_original_v9_migration_rehearsal()
+        _require(result["original_test_cases_run"]>=70,"original v9 migration gate unproven")
+        report={
+            **result,
+            "original_git_commit":source,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+            "network":"none",
+            "nonroot":True,
+            "read_only_rootfs_required":True,
+            "real_rust_wasmtime_self_test":True,
+            "python":sys.version.split()[0],
+        }
+        print(json.dumps(report,sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-supervised-services"]:
+        from v10_container_supervisor_probe import run_original_eight_service_supervision
+        result=run_original_eight_service_supervision()
+        _require(result["original_service_count"]==8 and result["isolated_child_processes"]==3,
+                 "independent original eight-service supervisor unproven")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "read_only_rootfs_required":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-supervised-kernel"]:
+        from v10_container_kernel_supervisor_probe import run_original_kernel_fenced_eight_service_core
+        result=run_original_kernel_fenced_eight_service_core()
+        _require(result["kernel_fence_attached_to_live_service"] is True
+                 and result["original_service_count"]==8
+                 and result["isolated_child_processes"]==3,
+                 "independent original Linux seccomp/Landlock Core proof failed")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "read_only_rootfs_required":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-signed-plugin-full-chain"]:
+        from v10_container_signed_plugin_full_chain import run_original_signed_plugin_full_chain
+        result=run_original_signed_plugin_full_chain()
+        _require(result["actual_cases_run"]==125
+                 and result["actual_cases_skipped"]==0
+                 and result["real_original_ed25519_signed_wasmtime_wit"] is True,
+                 "unmodified original 125-case signed Wasmtime/Core full chain unproven")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "read_only_rootfs_required":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if len(sys.argv)==2 and sys.argv[1] in (
+        "--ci-persistent-v9-seed","--ci-persistent-v10-stage",
+        "--ci-persistent-v9-reopen","--ci-persistent-stage-tamper",
+        "--ci-persistent-fresh",
+    ):
+        from v10_container_cross_restart_rehearsal import run_original_cross_container_rehearsal
+        phase=sys.argv[1].removeprefix("--ci-persistent-")
+        result=run_original_cross_container_rehearsal(phase)
+        _require(result["production_ready"] is False
+                 and result["live_cutover_authorized"] is False
+                 and result["actual_customer_v9_data_loaded"] is False,
+                 "new OCI cross-container synthetic state proof cannot enable production")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-real-loopback-https"]:
+        from v10_container_real_loopback_tls_core import run_original_real_loopback_tls_core
+        result=run_original_real_loopback_tls_core()
+        _require(result["actual_independent_https_listener_lifecycles"]==3
+                 and result["original_mcp_read_authorized_200"] is True
+                 and result["original_scheduler_tamper_network_http_503"] is True
+                 and result["actual_smtp_send_calls"]==0,
+                 "genuine source original eight-service HTTPS/MCP integration unproven")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-signed-catalog-mcp-sdk"]:
+        from v10_container_signed_catalog_sdk_probe import run_original_real_progressive_mcp_sdk
+        result=run_original_real_progressive_mcp_sdk()
+        _require(result["real_original_mcp_sdk_test_cases"]==12
+                 and result["real_original_mcp_sdk_test_skips"]==0
+                 and result["original_revoked_access_session_denied"] is True
+                 and result["actual_original_rust_wasmtime_signed_guest_invocations_in_this_gate"]==0,
+                 "unmodified original signed WIT MCP SDK authorization gate unproven")
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,
+             "python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-actual-mcp-signed-wasmtime"]:
+        from v10_container_actual_mcp_signed_wasmtime_probe import run_original_signed_mcp_through_real_wasmtime
+        result=run_original_signed_mcp_through_real_wasmtime()
+        _require(
+            result["actual_original_signed_mcp_rust_wasmtime_sdk_test_cases"]==6
+            and result["actual_original_signed_mcp_rust_wasmtime_sdk_skips"]==0
+            and result["exact_signed_jwt_actor_across_original_mcp_core_wit_and_rust"] is True
+            and result["actual_mcp_tool_invoke_returns_original_core_verified_guest_score"]==2297
+            and result["live_cutover_authorized"] is False,
+            "original SDK signed JWT to real Rust/Wasmtime guest integration failed",
+        )
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,"python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-real-tls-mcp-signed-wasmtime"]:
+        from v10_container_real_tls_mcp_signed_wasmtime_probe import (
+            run_original_real_tls_mcp_signed_wasmtime,
+        )
+        result=run_original_real_tls_mcp_signed_wasmtime()
+        _require(
+            result["real_tls_signed_mcp_rust_guest_test_cases"]==3
+            and result["real_tls_signed_mcp_rust_guest_skips"]==0
+            and result["actual_loopback_https_tcp_and_uvicorn_lifespan"] is True
+            and result["actual_tls_mcp_signed_guest_score"]==2297
+            and result["cached_mcp_descriptor_rejected_after_owner_revocation"] is True
+            and result["original_jwt_logout_rejected_over_real_tls"] is True
+            and result["external_network_enabled"] is False
+            and result["live_cutover_authorized"] is False,
+            "original trusted real HTTPS MCP JWT to Rust Wasmtime guest unproven",
+        )
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,"python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-original-smtp-replay"]:
+        from io import StringIO
+        _require(os.geteuid()==65532,"strict nonroot original SMTP replay CI UID required")
+        suite=unittest.TestSuite()
+        loader=unittest.TestLoader()
+        suite.addTests(loader.loadTestsFromName(
+            "test_v10_original_smtp_replay_fence.OriginalV9DualSMTPReplayFenceTests"
+        ))
+        for method in (
+            "test_exact_pinned_ninth_service_original_suppression_history_and_all_eight_stores",
+            "test_unified_cli_requires_ninth_service_and_implies_every_prior_store",
+            "test_original_pending_smtp_sent_attempt_cannot_be_requeued_after_repin",
+            "test_original_pending_smtp_submitted_attempt_is_uncertain_not_requeued",
+            "test_original_pending_mail_new_unsubscribe_blocks_strict_migration",
+            "test_strict_original_cross_ledger_proof_never_exports_recipient_data",
+        ):
+            suite.addTests(loader.loadTestsFromName(
+                "test_v10_manifest_pinned_nine_service_preflight."
+                "FullyPinnedOriginalNineServiceMailPreflightTests."+method
+            ))
+        # Never echo any traceback, account, envelope recipient or staged
+        # source path. A single token-free bounded JSON receipt is enough.
+        sink=StringIO()
+        result=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        _require(
+            result.wasSuccessful() and result.testsRun==26
+            and not result.skipped and not result.expectedFailures,
+            "original SMTP scheduler/reliability replay gate denied or incomplete",
+        )
+        print(json.dumps({
+            "kind":"postmaster.v10.preproduction.ci-only-original-smtp-cross-ledger.v1",
+            "original_git_commit":source,
+            "original_v9_replay_cross_ledger_test_cases":result.testsRun,
+            "original_v9_replay_cross_ledger_skips":len(result.skipped),
+            "actual_original_reliability_store_and_scheduler_tested":True,
+            "source_pinned_v3_original_and_stage_verified":True,
+            "original_pending_smtp_attempt_and_sent_replays_denied":True,
+            "original_later_suppressions_block_pending_smtp":True,
+            "original_live_smtp_imap_calls":0,
+            "old_user_volume_mounted":False,
+            "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+            "real_rust_wasmtime_self_test":True,
+            "nonroot":True,"python":sys.version.split()[0],
+            "production_ready":False,"live_cutover_authorized":False,
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    if sys.argv[1:] == ["--ci-watchdog-real-https"]:
+        from v10_container_supervised_https_watchdog import (
+            run_original_watchdog_real_https,
+        )
+        result=run_original_watchdog_real_https()
+        _require(
+            result["real_distinct_original_core_processes"]==4
+            and result["real_parent_verified_https_mcp_rechecks"]==12
+            and result["original_watchdog_saw_real_sigkill_and_closed_listener"] is True
+            and result["synthetic_scheduler_corruption_fenced_actual_https_503"] is True
+            and result["real_mail_smtp_imap_calls"]==0
+            and result["production_ready"] is False
+            and result["live_cutover_authorized"] is False,
+            "original supervised real HTTPS Core crash/restart proof unavailable",
+        )
+        print(json.dumps({**result,
+             "original_git_commit":source,
+             "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+             "real_rust_wasmtime_self_test":True,
+             "nonroot":True,"python":sys.version.split()[0],
+        },sort_keys=True,ensure_ascii=True),flush=True)
+        return
+    _synthetic_core_lifespan_and_runner()
+    print(json.dumps({
+        "kind":"postmaster.v10.preproduction.ci-only-first-python-rust-boot.v1",
+        "original_git_commit":source,
+        "offline_python_lock_sha256":hashlib.sha256(_LOCK.read_bytes()).hexdigest(),
+        "python":sys.version.split()[0],
+        "real_original_v10_core_asgi_lifespan":True,
+        "real_sdk_mcp_file_tool":True,
+        "real_rust_wasmtime_self_test":True,
+        "real_unix_ipc_broker_probe":True,
+        "test_count":len(_TESTS),
+        "network":"none",
+        "nonroot":True,
+        "read_only_rootfs_required":True,
+        "smtp_imap_accounts_absent":True,
+        "container_base_manifest_sha256_pinned":True,
+        "full_v10_daemon_operational":False,
+        "v9_migration_tested":False,
+        "production_ready":False,
+        "live_cutover_authorized":False,
+    },sort_keys=True,ensure_ascii=True),flush=True)
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        # Never echo passwords, host environment, user-provided original paths.
+        print("v10 isolated CI candidate denied: "+type(exc).__name__+": "+str(exc),
+              file=sys.stderr,flush=True)
+        sys.exit(71)

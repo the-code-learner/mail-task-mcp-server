@@ -72,8 +72,8 @@ class LinkTrackingStore(LinkTrackingQueriesMixin):
         self.analytics = analytics or analytics_store()
         self._init_schema()
 
-    def _connect(self):
-        return self.analytics._connect()
+    def _connect(self, *, read_only: bool = False):
+        return self.analytics._connect(read_only=read_only)
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
@@ -291,7 +291,7 @@ class LinkTrackingStore(LinkTrackingQueriesMixin):
         return rewrite_anchor_tags(html, replacements), tracked
 
     def get_by_token(self, token: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute("SELECT * FROM tracking_links WHERE tracking_token=?", (token,)).fetchone()
         if not row:
             raise AnalyticsError("Unknown link tracking token")
@@ -337,7 +337,7 @@ class LinkTrackingStore(LinkTrackingQueriesMixin):
         }
 
     def status(self) -> dict[str, Any]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             links = conn.execute("SELECT COUNT(*) FROM tracking_links").fetchone()[0]
             clicks = conn.execute("SELECT COUNT(*) FROM tracking_clicks").fetchone()[0]
         return {

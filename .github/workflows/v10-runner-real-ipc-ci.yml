@@ -1,0 +1,76 @@
+name: v10 real Core-to-Rust Runner IPC smoke (draft only)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_runner_ipc_v10.py'
+      - 'src/postmaster/plugin_brokered_catalog_v10.py'
+      - 'src/postmaster/plugin_permissions_v10.py'
+      - 'tests/test_v10_runner_real_ipc.py'
+      - '.github/workflows/v10-runner-real-ipc-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-runner-ipc-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Python Core SQLite broker -> Linux UDS -> real Wasmtime component
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Confirm no WASI and no ambient host I/O
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          cargo = Path("plugin-runner/Cargo.toml").read_text()
+          code = Path("plugin-runner/src/lib.rs").read_text()
+          main = Path("plugin-runner/src/main.rs").read_text()
+          assert "default-features = false" in cargo
+          assert "Linker::<PluginStore>::new(&self.engine)" in code
+          assert "wasmtime_wasi" not in cargo
+          assert "reqwest" not in cargo
+          assert "POSTMASTER_V10_DEV_ONLY" in main
+          assert "SO_PEERCRED" in Path("plugin-runner/src/ipc.rs").read_text()
+          print("no WASI/network host APIs; authenticated local smoke only")
+          PY
+      - name: Rust Component Model and strict IPC unit tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Real cross-process Core broker to Rust Wasmtime smoke
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_runner_real_ipc.py' -v
+      - name: Existing Core broker + catalog + extension regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_brokered_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_plugin_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_tool_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_v10_extension_surfaces.py' -v
+      - name: Refuse implicit production launch
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          code=$?
+          set -e
+          test "$code" -ne 0

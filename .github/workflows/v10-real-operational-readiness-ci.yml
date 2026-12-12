@@ -1,0 +1,60 @@
+name: v10 real Scheduler + Tracking + MailAccount no-side-effect Core readiness (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_v10_live_operational_readiness.py'
+      - 'src/postmaster/core_v10_tracking_hmac_restart_v10.py'
+      - 'src/postmaster/core_candidate_reliability_probe_v10.py'
+      - 'src/postmaster/core_v10_live_readiness.py'
+      - 'tests/test_v10_core_live_operational_readiness.py'
+      - 'tests/test_v10_tracking_hmac_restart_continuity.py'
+      - 'tests/test_v10_core_live_reliability_readiness.py'
+      - '.github/workflows/v10-real-operational-readiness-ci.yml'
+      - 'docs/v10-real-operational-readiness.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-real-operational-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  read-only-original-operational:
+    name: Actual v9 Scheduler/ScheduledMail, Analytics/Tracking and MailAccount source-pinned ASGI
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original production MCP/ASGI runtime SDK and signing dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Static compile and verify original v9 live application remains unchanged
+        run: |
+          python -m py_compile src/postmaster/core_v10_live_operational_readiness.py src/postmaster/core_v10_live_readiness.py tests/test_v10_core_live_operational_readiness.py
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('src/postmaster/core_v10_live_operational_readiness.py').read_text()
+          for p in ('_live_sqlite_copy','mode=ro','_compare_one','audit_original_frozen_scheduler_v10','audit_original_frozen_tracking_v10','_pending_mail_accounts','_private_bytes','scheduled_email._thread' if False else 'self._scheduled._thread','exact_original_crypto_keys','production_ready: bool = False'):
+              assert p in s,p
+          for banned in ('.process_once(', '.record_open(', '.record_click(', '.send_email(', '.start(', 'socket.create_connection(', 'smtplib.SMTP(', 'imaplib.IMAP4(', 'subprocess.Popen(', 'urllib.request.urlopen(', 'os.system(', 'eval('):
+              assert banned not in s,banned
+          for prod in ('src/postmaster/server.py','src/postmaster/runtime.py'):
+              assert 'core_v10_live_operational_readiness' not in Path(prod).read_text()
+          PY
+      - name: Actual Core8 scheduled-email/tracking/account read-only ASGI and fail-closed mutations
+        run: python -m unittest discover -s tests -p 'test_v10_core_live_operational_readiness.py' -v
+      - name: Proven original frozen SMTP queue tracking/click/recipient identity audits
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_operational_probes.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_mail_identity_parity.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_live_knowledge_readiness.py' -v
+          python -m unittest discover -s tests -p 'test_v10_tracking_hmac_restart_continuity.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_live_reliability_readiness.py' -v

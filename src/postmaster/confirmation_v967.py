@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 
 CONFIRMATION_TTL_SECONDS = 300
 _CONFIRMATION_KEY_ENV = "POSTMASTER_MCP_CONFIRMATION_KEY_PATH"
@@ -150,10 +152,32 @@ class PersistentConfirmationTokens:
             raise RuntimeError("persistent MCP confirmation key is invalid")
         return raw
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20, isolation_level=None)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Owned one-use authorization transaction or query-only audit.
+
+        Keep isolation_level=None: BEGIN IMMEDIATE and the exact consume
+        and replay-denial sequence must remain atomic across processes.
+        """
+        if read_only:
+            uri = self.db_path.absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, isolation_level=None, uri=True,
+                factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, isolation_level=None,
+                factory=OwnedSQLiteConnection,
+            )
+        try:
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_db(self) -> None:
@@ -272,7 +296,7 @@ class PersistentConfirmationTokens:
             )
 
     def consumed_count(self) -> int:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT COUNT(*) FROM mcp_confirmation_consumed WHERE scope=?",
                 (self.scope,),

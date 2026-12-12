@@ -1,0 +1,25 @@
+{
+  "kind": "postmaster.v10.preproduction.consolidated-snapshot.v1",
+  "source_head": "de42da32fd65167789c12df2ac919079e9d9944f",
+  "preserved_main_head": "496431ec46a14d97e51c3c01c12b34d348ddffbb",
+  "original_source_tree": "ef4d80eed3c899168b34f398afc2fb2aff611258",
+  "main_only_files": {
+    "ci/cloudflare/kaggle-autolaunch/MCP_MULTI_REPO.md": "68c44b678cf5de79ecc1d74beeb094716720cbbd",
+    "docs/compute-mcp-multi-repo.md": "16216419ebd4ecf356b69e222efb9b3e1cd609da"
+  },
+  "preserved_stable_files": {
+    "postmaster-mcp.yml": "f250cc5c33cae66ffe6cd8eea8c30cb49e8203a9",
+    "requirements.txt": "8927c6c5d10251efa247debea957229643b488fc",
+    "VERSION": "66198c29c59789cb0e7b4ccc106880388d8e9eb6"
+  },
+  "operator_host_cutover_authorized": false,
+  "production_ready": false,
+  "unresolved_issues": [
+    130,
+    133,
+    136,
+    381,
+    394,
+    405
+  ]
+}

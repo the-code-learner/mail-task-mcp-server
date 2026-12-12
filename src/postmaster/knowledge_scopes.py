@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from .sqlite_owned_connection_v10 import OwnedSQLiteConnection
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -26,11 +28,26 @@ class KnowledgeScopeStore:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=20000")
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        """Own one scope transaction; never let a SELECT own a writable WAL."""
+        if read_only:
+            uri = Path(self.db_path).absolute().as_uri() + "?mode=ro"
+            conn = sqlite3.connect(
+                uri, timeout=20, uri=True, factory=OwnedSQLiteConnection,
+            )
+        else:
+            conn = sqlite3.connect(
+                self.db_path, timeout=20, factory=OwnedSQLiteConnection,
+            )
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            if read_only:
+                conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA busy_timeout=20000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _init_schema(self) -> None:
@@ -195,7 +212,7 @@ class KnowledgeScopeStore:
         return self.scopes_for(item_id)
 
     def scopes_for(self, item_id: str) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT owner_id,project_id,is_primary,created_at
@@ -250,7 +267,7 @@ class KnowledgeScopeStore:
         sql = "SELECT DISTINCT item_id FROM knowledge_item_scopes"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             return {str(row["item_id"]) for row in conn.execute(sql, args).fetchall()}
 
     def has_scope(
@@ -272,7 +289,7 @@ class KnowledgeScopeStore:
             else:
                 where.append("project_id=?")
             args.append(_project_key(project_id))
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             row = conn.execute(
                 "SELECT 1 FROM knowledge_item_scopes WHERE " + " AND ".join(where) + " LIMIT 1",
                 args,
@@ -280,7 +297,7 @@ class KnowledgeScopeStore:
         return row is not None
 
     def audit(self, item_id: str, limit: int = 100) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connect(read_only=True) as conn:
             rows = conn.execute(
                 """
                 SELECT id,action,details_json,created_at

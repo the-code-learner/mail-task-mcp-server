@@ -1,0 +1,79 @@
+name: v10 brokered typed WIT extension dispatch (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'plugin-runner/**'
+      - 'src/postmaster/plugin_wit_extension_dispatch_v10.py'
+      - 'src/postmaster/plugin_runner_ipc_v10.py'
+      - 'src/postmaster/plugin_scoped_permissions_v10.py'
+      - 'src/postmaster/plugin_authority_ledger_v10.py'
+      - 'src/postmaster/plugin_extension_surfaces_v10.py'
+      - 'tests/test_v10_wit_extension_real.py'
+      - '.github/workflows/v10-wit-extension-dispatch-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-brokered-extension-wit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-wit:
+    name: Rust/Wasmtime real extension WIT, tenant-scoped Core fence and revocation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      PYTHONPATH: "src"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin-runner
+      - name: Confirm new typed WIT proposal has no ambient host imports
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          lib = Path("plugin-runner/src/lib.rs").read_text()
+          ext = Path("plugin-runner/wit/extension-proposal.wit").read_text()
+          source = Path("plugin-runner/src/ipc.rs").read_text()
+          assert "export evaluate-extension: func" in ext
+          assert "get_typed_func::<(u32, u32), (u32,)>" in lib
+          assert "Linker::<PluginStore>::new(&self.engine)" in lib
+          assert '"extension"' in source and "SO_PEERCRED" in source
+          assert "import " not in ext.lower()
+          assert "plugin_wit_extension_dispatch_v10" not in Path("src/postmaster/server.py").read_text()
+          assert "plugin_wit_extension_dispatch_v10" not in Path("src/postmaster/runtime.py").read_text()
+          print("WIT extension fixture has fixed scalar ABI, empty linker, native IPC and remains v10 opt-in")
+          PY
+      - name: Compile Rust and run typed WIT and fuel-trap unit tests
+        run: cargo test --manifest-path plugin-runner/Cargo.toml --all-targets
+      - name: Build development Runner
+        run: cargo build --manifest-path plugin-runner/Cargo.toml
+      - name: Self-test fixed CRM and six-kind extension WIT imports
+        run: cargo run --manifest-path plugin-runner/Cargo.toml -- --self-test
+      - name: Test real Linux IPC and Core brokered extension dispatcher
+        env:
+          POSTMASTER_V10_RUNNER_BIN: ${{ github.workspace }}/plugin-runner/target/debug/postmaster-plugin-runner
+        run: python -m unittest discover -s tests -p 'test_v10_wit_extension_real.py' -v
+      - name: Existing surface, tenant and session security regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_multitenant_extension_surfaces.py' -v
+          python -m unittest discover -s tests -p 'test_v10_scoped_permissions.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_authority_fence.py' -v
+      - name: Production startup still denied
+        run: |
+          set +e
+          plugin-runner/target/debug/postmaster-plugin-runner
+          rc=$?
+          set -e
+          test "$rc" -ne 0

@@ -1,0 +1,69 @@
+name: v10 Linux kernel socketless Core candidate launcher (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'ci/v10-core-no-network-launcher.c'
+      - 'src/postmaster/core_candidate_supervisor_v10.py'
+      - 'tests/test_v10_core_candidate_no_network_kernel.py'
+      - 'tests/test_v10_core_candidate_cgroup_preexec.py'
+      - 'tests/test_v10_core_candidate_landlock_write.py'
+      - 'tests/test_v10_core_candidate_landlock_read.py'
+      - 'src/postmaster/plugin_linux_cgroup_v10.py'
+      - 'tests/test_v10_core_candidate_supervisor.py'
+      - 'docs/v10-core-candidate-kernel-no-network.md'
+      - 'docs/v10-core-candidate-cgroup-preexec.md'
+      - 'docs/v10-core-candidate-landlock-write.md'
+      - 'docs/v10-core-candidate-landlock-read.md'
+      - '.github/workflows/v10-core-candidate-kernel-no-network-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-core-candidate-no-network-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actual-linux-socketless-candidate:
+    name: pinned C seccomp-BPF pre-exec kernel denial inherited by actual Python candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original SchedulerEngine dependencies
+        run: python -m pip install 'croniter>=2,<7' 'cryptography>=45,<51'
+      - name: Build original kernel seccomp launcher, check source and compilation
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -fPIE -pie -D_FORTIFY_SOURCE=2 -o /tmp/v10-core-no-network-test ci/v10-core-no-network-launcher.c
+          python -m py_compile src/postmaster/core_candidate_supervisor_v10.py tests/test_v10_core_candidate_no_network_kernel.py tests/test_v10_core_candidate_cgroup_preexec.py tests/test_v10_core_candidate_landlock_write.py tests/test_v10_core_candidate_landlock_read.py
+          python - <<'PY'
+          from pathlib import Path
+          c=Path('ci/v10-core-no-network-launcher.c').read_text()
+          s=Path('src/postmaster/core_candidate_supervisor_v10.py').read_text()
+          for p in ('PR_SET_NO_NEW_PRIVS','PR_SET_SECCOMP','SECCOMP_MODE_FILTER','SECCOMP_RET_KILL_PROCESS','AUDIT_ARCH_X86_64','__NR_socket','__NR_socketpair','__NR_connect','__NR_sendto','__NR_sendmsg','__NR_io_uring_setup','__NR_pidfd_getfd','execv(argv[1]'):
+              assert p in c,p
+          for p in ('require_kernel_no_network','no_network_launcher','_attest_dev_no_network_kernel','Seccomp_filters','NoNewPrivs','launcher_fd','kernel_no_network_launcher_verified'):
+              assert p in s,p
+          assert 'preexec_fn=' not in s
+          for existing in ('src/postmaster/runtime.py','src/postmaster/server.py','src/postmaster/mail_bridge.py'):
+              assert 'v10-core-no-network-launcher' not in Path(existing).read_text()
+          PY
+      - name: Real Linux x86_64 socket/AF_UNIX/socketpair/direct syscall/grandchild no-network kernel deny
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_no_network_kernel.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_cgroup_preexec.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_landlock_write.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_landlock_read.py' -v
+      - name: Original pinned Core candidate restart, bad SHA, host health and cleanup regression
+        run: |
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_supervisor.py' -v
+          python -m unittest discover -s tests -p 'test_v10_core_candidate_host_health.py' -v
+          python -m unittest discover -s tests -p 'test_v10_settings_restart_gate.py' -v

@@ -1,0 +1,75 @@
+name: v10 original SMTP owner recovery OS exclusive no-send lease (draft)
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_original_migrated_mail_recovery_os_lease.py'
+      - 'tests/test_v10_original_migrated_mail_recovery_os_lease.py'
+      - 'docs/v10-original-mail-recovery-os-exclusive-owner.md'
+      - '.github/workflows/v10-original-smtp-owner-recovery-os-lease-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-original-smtp-owner-recovery-os-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  original-os-quarantine:
+    name: 17 nonroot actual Linux flock fork SIGKILL no split-brain + original immutable v9 source gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      PYTHONPATH: scripts:src
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static compile with no default runner/sender/public startup
+        run: |
+          python -m py_compile scripts/v10_original_migrated_mail_recovery_os_lease.py tests/test_v10_original_migrated_mail_recovery_os_lease.py
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          code=Path("scripts/v10_original_migrated_mail_recovery_os_lease.py").read_text()
+          assert os.name=="posix" and os.geteuid()!=0, "mandatory genuine nonroot Linux"
+          for marker in (
+              "fcntl.LOCK_EX|fcntl.LOCK_NB",
+              "os.O_NOFOLLOW|os.O_CLOEXEC",
+              "mine.st_ino!=other.st_ino",
+              "os.getpid()!=self._pid",
+              "os.fsync(parent_fd)",
+              "audit_original_migrated_mail_restart(",
+              "automatic_restart_or_smtp_replay_allowed",
+              "original_v9_backup_or_rollback_changed",
+              "owner_signed_new_operation_required:bool=True",
+              "production_ready:bool=False",
+          ):
+              assert marker in code, marker
+          for forbidden in (
+              "process_once(","send_email(","worker.start(",
+              "import requests","import httpx","postmaster_plugin_",
+              "subprocess.Popen","os.unlink(", "Path.unlink(",
+              "docker run","smtp.send","requeue",
+          ):
+              assert forbidden not in code, forbidden
+          for production in ("src/postmaster/server.py","src/postmaster/runtime.py"):
+              assert "v10_original_migrated_mail_recovery_os_lease" not in Path(production).read_text()
+          PY
+      - name: Exactly 17 no-skip OS nonroot Linux kernel-lock, hardlink/symlink, SIGKILL and fork cases
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"tests")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+              "test_v10_original_migrated_mail_recovery_os_lease")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==17
+          assert not result.skipped and not result.expectedFailures
+          print("17 actual Linux no-send exclusive Core recovery lock tests passed")
+          PY
+      - name: Original migrated mail source immutable-backup and replay fence source regressions
+        run: |
+          python -m unittest discover -s tests -p test_v10_ci_original_migrated_mail_owner_runtime_gate.py -v
