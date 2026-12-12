@@ -1,0 +1,472 @@
+"""First source-pinned, HMAC-sealed private writable v10 generation restart.
+
+This is an ACTUAL host-owned, offline *clean-shutdown* continuation of the
+original nine-service migrated DATA candidate. It is not crash recovery for
+unsealed in-flight writes, an SMTP permission, a live v9 cutover or a
+production roll-forward controller. There is NO silent repair/rollback.
+
+The original V3 DATA+CODE, independent v9 rollback and SMTP hold never
+change. The first-party FileStore/Knowledge/Scheduler candidate may change;
+after ALL HTTP/SDK writers are drained but BEFORE private kernel leases are
+released, the trusted host may seal exactly one deterministic physical
+generation. New host boot requires independent SHA256 receipt pin and HMAC
+key; any unsealed changes are quarantined. No guest/HTTP/MCP entrypoint.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import socket
+import sqlite3
+import stat
+from typing import Any
+from urllib.parse import quote
+
+from v10_original_eight_db_private_derivative import (
+    _file_sha256,_regular_private,_source_rows,_sync_dir,_write_once,
+)
+from v10_original_file_blobs_private_derivative import _blob_sha_from_fd
+from v10_original_migrated_file_store_core_binding import (
+    OriginalV10MigratedCoreReadOnlyFileStore,
+)
+
+_SCHEMA="postmaster.v10.preproduction.mutable-generation-clean-shutdown.v1"
+_DOMAIN=b"postmaster.v10.offline.mutable-generation.v1\x00"
+_MAX=48*1024*1024
+_MAX_BLOBS=100000
+_MAX_TOTAL=8*1024*1024*1024
+_SHA=re.compile(r"[a-f0-9]{64}\Z")
+_PREFIX=re.compile(r"[a-f0-9]{2}\Z")
+_SUFFIX=re.compile(r"[a-f0-9]{62}\Z")
+_CANDIDATE=re.compile(r"candidate-[a-z][a-z0-9-]{0,40}\Z")
+_ENTRY="generation-00000001.json"
+
+
+class OriginalV10GenerationRecoveryDenied(PermissionError):
+    """Fixed diagnostic: no source paths, JWT, keys or file contents."""
+
+
+def _deny()->None:
+    raise OriginalV10GenerationRecoveryDenied(
+        "original source-migrated writable v10 generation recovery denied"
+    )
+
+
+def _canonical(obj:dict)->bytes:
+    return json.dumps(obj,sort_keys=True,separators=(",",":"),
+                      ensure_ascii=True,allow_nan=False).encode("ascii")
+
+
+def _stat_identity(st:os.stat_result)->tuple[int,...]:
+    """Ignore atime only: O_RDONLY may legitimately update Linux relatime."""
+    return (st.st_dev,st.st_ino,st.st_uid,st.st_gid,st.st_mode,
+            st.st_nlink,st.st_size,st.st_ctime_ns,st.st_mtime_ns)
+
+
+def _pinned_private_file(path:Path,*,minimum:int=1,maximum:int=_MAX)->bytes:
+    _regular_private(path,directory=False)
+    before=path.lstat()
+    if not minimum<=before.st_size<=maximum:
+        _deny()
+    fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
+    try:
+        if _stat_identity(os.fstat(fd))!=_stat_identity(before):
+            _deny()
+        raw=os.pread(fd,before.st_size+1,0)
+        if (
+            len(raw)!=before.st_size
+            or _stat_identity(os.fstat(fd))!=_stat_identity(before)
+            or _stat_identity(path.lstat())!=_stat_identity(before)
+        ):
+            _deny()
+        return raw
+    finally:
+        os.close(fd)
+
+
+def _unique_pairs(pairs):
+    out={}
+    for k,v in pairs:
+        if k in out:
+            _deny()
+        out[k]=v
+    return out
+
+
+def _source_fingerprint(source:OriginalV10MigratedCoreReadOnlyFileStore)->str:
+    if (
+        not isinstance(source,OriginalV10MigratedCoreReadOnlyFileStore)
+        or source._owner_pid!=os.getpid() or not source._mount.open
+        or source._mount._owner_pid!=os.getpid()
+    ):
+        _deny()
+    records=_source_rows(source._mount)
+    source.prove_migrated_original_source()
+    return hashlib.sha256(_canonical({
+        "stage":str(source._mount._stage),
+        "stores":[{
+            "name":name,
+            "relative":records[name]["relative"],
+            "sha":records[name]["source_sha256"],
+            "identity":records[name]["source_identity"],
+        } for name in sorted(records)],
+    })).hexdigest()
+
+
+def _paths(source,root_db:Path,root_blobs:Path,candidate:str,journal:Path)->tuple[Path,Path]:
+    workspace=source._mount._stage.parents[1]
+    if (
+        not isinstance(root_db,Path) or not isinstance(root_blobs,Path)
+        or not isinstance(journal,Path) or not isinstance(candidate,str)
+        or _CANDIDATE.fullmatch(candidate) is None
+        or not all(p.is_absolute() for p in (root_db,root_blobs,journal))
+        or root_db!=workspace/"candidate-derived-v10-sqlite"
+        or root_blobs!=workspace/"candidate-derived-v10-blobs"
+        or journal!=workspace/"candidate-mutable-generation-journal"
+        or any(p.is_symlink() for p in (root_db,root_blobs,journal))
+        or root_db==root_blobs or journal==root_db or journal==root_blobs
+        or source._mount._backup.is_relative_to(root_db)
+        or source._mount._stage.is_relative_to(root_db)
+        or os.path.exists("/data") or os.path.exists("/var/run/docker.sock")
+    ):
+        _deny()
+    for root in (root_db,root_blobs):
+        _regular_private(root,directory=True)
+        _regular_private(root/candidate,directory=True)
+    data=root_db/candidate/"data"
+    blobs=root_blobs/candidate/"blobs"
+    _regular_private(data,directory=True)
+    _regular_private(blobs,directory=True)
+    return data,blobs
+
+
+def _admit(source,root_db,root_blobs,candidate,journal,host_key,explicit)->tuple[Path,Path,str]:
+    if (
+        explicit is not True or os.name!="posix" or os.geteuid()==0
+        or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+        or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        or {n for _,n in socket.if_nameindex()}!={"lo"}
+        or any(os.environ.get(k) for k in (
+            "SMTP_HOST","IMAP_HOST","MAIL_EMAIL","MAIL_PASSWORD",
+            "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
+        ))
+        or type(host_key) is not bytes or len(host_key)<32
+    ):
+        _deny()
+    fingerprint=_source_fingerprint(source)
+    data,blobs=_paths(source,root_db,root_blobs,candidate,journal)
+    return data,blobs,fingerprint
+
+
+def _db_inventory(source,data:Path)->tuple[dict,dict]:
+    # The entire private SQLite namespace must match the eight REAL
+    # original source database paths exactly. No hidden ninth DB, symlinks,
+    # SQLite journals, replacement inodes or extra user files are accepted.
+    expected={PurePosixPath(item.relative).as_posix()
+              for item in source._mount._stores.values()}
+    if len(expected)!=8:
+        _deny()
+    observed=set()
+    for dirpath,dirs,files in os.walk(data,followlinks=False):
+        for d in dirs:
+            _regular_private(Path(dirpath)/d,directory=True)
+        for f in files:
+            path=Path(dirpath)/f
+            _regular_private(path,directory=False)
+            observed.add(path.relative_to(data).as_posix())
+    if observed!=expected:
+        _deny()
+    manifest={}
+    rows={}
+    for name,item in sorted(source._mount._stores.items()):
+        path=data.joinpath(*PurePosixPath(item.relative).parts)
+        _regular_private(path,directory=False)
+        actual_sha=_file_sha256(path)
+        # Real SQLite integrity check on the writable copy in immutable
+        # RO mode, never on a WAL-checkpoint-capable original v9 handle.
+        uri="file:"+quote(str(path),safe="/")+"?mode=ro&immutable=1"
+        db=sqlite3.connect(uri,uri=True,timeout=.25)
+        try:
+            db.execute("PRAGMA query_only=ON")
+            if (
+                db.execute("PRAGMA query_only").fetchone()[0]!=1
+                or db.execute("PRAGMA quick_check").fetchone()[0]!="ok"
+                or db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+                     !=item.table_count
+            ):
+                _deny()
+            if name=="files":
+                file_rows=db.execute(
+                    "SELECT sha256,size_bytes FROM stored_files ORDER BY sha256"
+                ).fetchall()
+                rows["files"]=len(file_rows)
+            elif name=="knowledge":
+                rows["knowledge"]=db.execute(
+                    "SELECT COUNT(*) FROM knowledge_items"
+                ).fetchone()[0]
+            elif name=="scheduler":
+                original_ids={x[0] for x in
+                              source._mount._stores["scheduler"].connection.execute(
+                                  "SELECT id FROM jobs")}
+                cloned_ids={x[0] for x in db.execute("SELECT id FROM jobs")}
+                if not original_ids.issubset(cloned_ids):
+                    _deny()
+                rows["scheduler"]=len(cloned_ids)
+        finally:
+            db.close()
+        manifest[name]={"relative":item.relative,"sha256":actual_sha,
+                        "bytes":path.stat().st_size}
+    if set(rows)!={"files","knowledge","scheduler"}:
+        _deny()
+    return manifest,{"rows":rows,"references":file_rows}
+
+
+def _blob_inventory(blobs:Path,references:list)->dict[str,int]:
+    result={}
+    total=0
+    for prefix in sorted(blobs.iterdir()):
+        if prefix.name==".incoming":
+            _regular_private(prefix,directory=True)
+            if any(prefix.iterdir()):
+                _deny()
+            continue
+        if _PREFIX.fullmatch(prefix.name) is None:
+            _deny()
+        _regular_private(prefix,directory=True)
+        for path in sorted(prefix.iterdir()):
+            digest=prefix.name+path.name
+            if _SUFFIX.fullmatch(path.name) is None or digest in result:
+                _deny()
+            _regular_private(path,directory=False)
+            st=path.lstat()
+            if not 0<=st.st_size<=512*1024*1024:
+                _deny()
+            fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+            try:
+                if _stat_identity(os.fstat(fd))!=_stat_identity(st):
+                    _deny()
+                sha=_blob_sha_from_fd(fd,st.st_size)
+                if (
+                    sha!=digest
+                    or _stat_identity(os.fstat(fd))!=_stat_identity(st)
+                    or _stat_identity(path.lstat())!=_stat_identity(st)
+                ):
+                    _deny()
+                # Persist payload before declaring the HMAC physical seal.
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            result[digest]=st.st_size
+            total+=st.st_size
+            if len(result)>_MAX_BLOBS or total>_MAX_TOTAL:
+                _deny()
+    for sha,size in references:
+        if (
+            type(sha) is not str or _SHA.fullmatch(sha) is None
+            or type(size) is not int or result.get(sha)!=size
+        ):
+            _deny()
+    return result
+
+
+def _inventory(source,root_db,root_blobs,candidate,journal,host_key,explicit)->dict:
+    data,blobs,original_fingerprint=_admit(
+        source,root_db,root_blobs,candidate,journal,host_key,explicit
+    )
+    dbs,sql=_db_inventory(source,data)
+    contents=_blob_inventory(blobs,sql["references"])
+    if (
+        sorted(x.name for x in root_db.joinpath(candidate).iterdir())!=["data","manifest.json"]
+        or sorted(x.name for x in root_blobs.joinpath(candidate).iterdir())!=["blobs","manifest.json"]
+    ):
+        _deny()
+    return {
+        "schema":_SCHEMA,"candidate":candidate,
+        "original_source_fingerprint":original_fingerprint,
+        "db":dbs,"blobs":contents,
+        "rows":sql["rows"],"previous_generation":None,
+        "original_v9_data_and_rollback_untouched":True,
+        "smtp_replay_or_worker_authorized":False,
+        "production_ready":False,
+        "live_cutover_authorized":False,
+    }
+
+
+@dataclass
+class OriginalV10CleanGeneration:
+    """A signed clean, *one-use* restart proof tied to an external SHA pin."""
+    source:OriginalV10MigratedCoreReadOnlyFileStore
+    db_root:Path
+    blob_root:Path
+    journal:Path
+    candidate:str
+    host_key:bytes
+    expected_sha256:str
+    payload:dict
+    owner_pid:int
+    spent:bool=False
+
+    def prove_unmodified_for_boot(self)->None:
+        if self.spent or self.owner_pid!=os.getpid():
+            _deny()
+        raw=_pinned_private_file(self.journal/_ENTRY,minimum=100)
+        if hashlib.sha256(raw).hexdigest()!=self.expected_sha256:
+            _deny()
+        parsed=json.loads(raw,object_pairs_hook=_unique_pairs,
+                          parse_constant=lambda x:_deny())
+        if type(parsed) is not dict or set(parsed)!={"payload","mac"}:
+            _deny()
+        mac=parsed["mac"]
+        candidate=parsed["payload"]
+        if (
+            type(mac) is not str or _SHA.fullmatch(mac) is None
+            or type(candidate) is not dict
+            or candidate!=self.payload
+            or not hmac.compare_digest(
+                mac,hmac.new(self.host_key,_DOMAIN+_canonical(candidate),
+                             hashlib.sha256).hexdigest()
+            )
+        ):
+            _deny()
+        actual=_inventory(self.source,self.db_root,self.blob_root,
+                          self.candidate,self.journal,self.host_key,True)
+        if actual!=self.payload:
+            _deny()
+
+    def spend_by_host_before_mutation(self)->dict:
+        self.prove_unmodified_for_boot()
+        self.spent=True
+        return self.payload
+
+
+def seal_original_clean_mutable_generation_by_host(
+    *,core,root_db:Path,root_blobs:Path,journal:Path,candidate:str,
+    host_key:bytes,explicit_development_opt_in:bool=False,
+)->dict[str,Any]:
+    """Create one-use HMAC generation ONLY after actual app requests drain.
+
+    Caller must own the live first-party Core private kernel leases and
+    *independently* ensure no in-flight SQLite worker or upload stream.
+    This routine does not terminate HTTPS or claim crash-safe recovery.
+    """
+    from v10_original_three_domain_signed_core_runtime import OriginalV10ThreeDomainCore
+    if (
+        explicit_development_opt_in is not True
+        or not isinstance(core,OriginalV10ThreeDomainCore)
+        or core._closed or core.owner_pid!=os.getpid()
+        or core.files.lease.owner_pid!=os.getpid()
+        or not core.files.lease.active
+        or str(core.files.store.db_path)!=str(
+            root_db/candidate/"data"/core.source._mount._stores["files"].relative)
+        or Path(core.files.store.root)!=root_blobs/candidate
+    ):
+        _deny()
+    core.recheck_by_host()
+    if journal.exists() or journal.is_symlink():
+        _deny()
+    # Quiescent: all three first-party writer handles must have closed and
+    # all SQLite WALs must be fully retired, with zero temp upload bytes.
+    data=root_db/candidate/"data"
+    for item in core.source._mount._stores.values():
+        path=data.joinpath(*PurePosixPath(item.relative).parts)
+        _regular_private(path,directory=False)
+        db=sqlite3.connect(str(path),timeout=1.0,isolation_level=None)
+        try:
+            status=db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if status is None or int(status[0])!=0:
+                _deny()
+        finally:
+            db.close()
+        if any(Path(str(path)+suffix).exists() for suffix in
+               ("-wal","-shm","-journal")):
+            _deny()
+        fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    payload=_inventory(
+        core.source,root_db,root_blobs,candidate,journal,host_key,True
+    )
+    raw_payload=_canonical(payload)
+    signed=_canonical({
+        "payload":payload,
+        "mac":hmac.new(host_key,_DOMAIN+raw_payload,hashlib.sha256).hexdigest(),
+    })
+    if not 100<=len(signed)<=_MAX:
+        _deny()
+    # Refuse any existing journal or partial crash bytes. No OVERWRITE or
+    # atomic in-place edit to an already signed generation is authorized.
+    journal.mkdir(mode=0o700)
+    _regular_private(journal,directory=True)
+    _write_once(journal/_ENTRY,signed)
+    _sync_dir(journal)
+    _sync_dir(journal.parent)
+    return {
+        "kind":"postmaster.v10.preproduction.one-clean-mutable-generation-receipt.v1",
+        "generation":1,
+        "sha256":hashlib.sha256(signed).hexdigest(),
+        "original_source_fingerprint":payload["original_source_fingerprint"],
+        "source_sqlite_stores_unchanged":8,
+        "working_first_party_domains_restorable":3,
+        "sql_private_tables_verified":len(payload["db"]),
+        "all_content_addressed_file_blobs_verified":len(payload["blobs"]),
+        "original_v9_data_and_rollback_untouched":True,
+        "unsealed_crash_writes_auto_recoverable":False,
+        "external_anti_rollback_witness_required":True,
+        "production_ready":False,
+        "live_cutover_authorized":False,
+    }
+
+
+def load_original_clean_mutable_generation_by_host(
+    *,source:OriginalV10MigratedCoreReadOnlyFileStore,
+    root_db:Path,root_blobs:Path,journal:Path,candidate:str,
+    host_key:bytes,expected_sha256:str,explicit_development_opt_in:bool=False,
+)->OriginalV10CleanGeneration:
+    """Read one exact external host-pinned receipt; no guest restarts."""
+    if type(expected_sha256) is not str or _SHA.fullmatch(expected_sha256) is None:
+        _deny()
+    _admit(source,root_db,root_blobs,candidate,journal,host_key,
+           explicit_development_opt_in)
+    _regular_private(journal,directory=True)
+    if sorted(x.name for x in journal.iterdir())!=[_ENTRY]:
+        _deny()
+    raw=_pinned_private_file(journal/_ENTRY,minimum=100)
+    if hashlib.sha256(raw).hexdigest()!=expected_sha256:
+        _deny()
+    doc=json.loads(raw,object_pairs_hook=_unique_pairs,
+                   parse_constant=lambda x:_deny())
+    if type(doc) is not dict or set(doc)!={"payload","mac"}:
+        _deny()
+    payload=doc["payload"]
+    mac=doc["mac"]
+    if (
+        type(payload) is not dict
+        or type(mac) is not str or _SHA.fullmatch(mac) is None
+        or not hmac.compare_digest(
+            mac,hmac.new(host_key,_DOMAIN+_canonical(payload),
+                         hashlib.sha256).hexdigest()
+        )
+        or payload.get("schema")!=_SCHEMA
+        or payload.get("candidate")!=candidate
+        or payload.get("previous_generation") is not None
+        or payload.get("original_v9_data_and_rollback_untouched") is not True
+        or any(payload.get(k) is not False for k in (
+            "smtp_replay_or_worker_authorized","production_ready",
+            "live_cutover_authorized",
+        ))
+    ):
+        _deny()
+    proof=OriginalV10CleanGeneration(
+        source=source,db_root=root_db,blob_root=root_blobs,journal=journal,
+        candidate=candidate,host_key=host_key,
+        expected_sha256=expected_sha256,payload=payload,owner_pid=os.getpid(),
+    )
+    proof.prove_unmodified_for_boot()
+    return proof
