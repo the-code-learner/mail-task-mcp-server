@@ -54,6 +54,11 @@ from v10_original_first_working_scheduler_registry import (
 from v10_original_mutable_generation_recovery import (
     OriginalV10CleanGeneration,
 )
+from v10_original_signed_mailbox_read_core import (
+    OriginalV10ReadOnlyMailboxCore,
+    OriginalV10ApprovedMailboxAccounts,
+    attach_original_v10_readonly_mailbox_core,
+)
 from v10_original_signed_project_owner_adoption import (
     OriginalV10ApprovedOwnerAdoption,
 )
@@ -67,6 +72,7 @@ from v10_original_migrated_file_store_core_binding import (
 
 _ORIGINAL_KNOWLEDGE_TOOL="v10_core_knowledge"
 _ORIGINAL_SCHEDULER_TOOL="v10_core_projects_tasks"
+_ORIGINAL_MAILBOX_TOOL="v10_core_mailbox"
 _ID=re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _MAX_CONTENT=16384
 
@@ -83,6 +89,9 @@ def _deny()->None:
 
 _STRICT_KNOWLEDGE_FIELDS=frozenset({
     "action","item_id","kind","query","title","content","expected_revision",
+})
+_STRICT_MAILBOX_FIELDS=frozenset({
+    "action","mailbox","uid","subject","text","page","unread_only",
 })
 _STRICT_TASK_FIELDS=frozenset({
     "action","name","title","when_utc",
@@ -131,6 +140,7 @@ def _check_exact_original_mcp_jsonrpc(raw:bytes)->None:
             CORE_FILE_TOOL_NAME:_STRICT_FILE_FIELDS,
             _ORIGINAL_KNOWLEDGE_TOOL:_STRICT_KNOWLEDGE_FIELDS,
             _ORIGINAL_SCHEDULER_TOOL:_STRICT_TASK_FIELDS,
+            _ORIGINAL_MAILBOX_TOOL:_STRICT_MAILBOX_FIELDS,
         }.get(name)
         if allowed is None or set(rpc["params"]["arguments"])-allowed:
             _deny()
@@ -226,6 +236,8 @@ class OriginalV10ThreeDomainCore:
     files:OriginalV10FirstWorkingFileRuntime
     knowledge:OriginalV10FirstWorkingKnowledgeRuntime
     projects:OriginalV10WorkingSchedulerRegistry
+    mailbox:OriginalV10ReadOnlyMailboxCore|None
+    mailbox_approval:OriginalV10ApprovedMailboxAccounts|None
     signed_gateway:CoreSignedWitAccessGateway
     access_bridge:CoreAccessSessionBridge
     source:OriginalV10MigratedCoreReadOnlyFileStore
@@ -260,6 +272,13 @@ class OriginalV10ThreeDomainCore:
         self.files._active()
         if self.owner_adoption is not None:
             self.owner_adoption.assert_active()
+        if self.mailbox_approval is not None:
+            self.mailbox_approval.assert_active()
+            if self.mailbox is None or self.mailbox.file_runtime is not self.files:
+                _deny()
+            self.mailbox.host_status()
+        elif self.mailbox is not None:
+            _deny()
         if self.files.recovered_clean_generation is not None:
             self.files.recovered_clean_generation.prove_chain_unchanged_while_mutating()
         # Original frozen source remains a physically distinct kernel FD,
@@ -286,6 +305,10 @@ class OriginalV10ThreeDomainCore:
             "kind":"postmaster.v10.preproduction.one-actual-three-domain-core.v1",
             "source_original_sqlite_stores_unchanged":8,
             "actual_first_party_writable_core_domains":3,
+            "original_readonly_cached_mailbox_core_enabled":
+                self.mailbox is not None,
+            "signed_source_pinned_account_mapping_required":True,
+            "original_live_IMAP_or_mail_send_enabled":False,
             "writable_original_file_store_sqlite_and_blobs":True,
             "writable_original_knowledge_and_scopes_fts5":True,
             "writable_original_scheduler_owner_project_registry":True,
@@ -333,6 +356,13 @@ class OriginalV10ThreeDomainCore:
             self.files._active()
             if self.owner_adoption is not None:
                 self.owner_adoption.assert_active()
+            if self.mailbox_approval is not None:
+                self.mailbox_approval.assert_active()
+                if self.mailbox is None or self.mailbox.file_runtime is not self.files:
+                    _deny()
+                self.mailbox.host_status()
+            elif self.mailbox is not None:
+                _deny()
             if self.files.recovered_clean_generation is not None:
                 self.files.recovered_clean_generation.prove_chain_unchanged_while_mutating()
             mount=self.source._mount
@@ -404,6 +434,8 @@ class OriginalV10ThreeDomainCore:
             finally:
                 if self.owner_adoption is not None:
                     self.owner_adoption.close()
+                if self.mailbox_approval is not None:
+                    self.mailbox_approval.close()
 
     def __enter__(self):
         self.recheck_by_host()
@@ -635,6 +667,7 @@ def assemble_first_original_three_domain_signed_core(
     original_signed_gateway_factory:Callable[[FileStore],CoreSignedWitAccessGateway],
     public_host:str,
     approved_owner_adoption_by_host:OriginalV10ApprovedOwnerAdoption|None=None,
+    approved_mailbox_accounts_by_host:OriginalV10ApprovedMailboxAccounts|None=None,
     recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10ThreeDomainCore:
@@ -659,6 +692,13 @@ def assemble_first_original_three_domain_signed_core(
                 )
             )
             or (
+                approved_mailbox_accounts_by_host is not None and (
+                    not isinstance(approved_mailbox_accounts_by_host,
+                                   OriginalV10ApprovedMailboxAccounts)
+                    or approved_mailbox_accounts_by_host.source is not source
+                )
+            )
+            or (
                 recovered_clean_generation_by_host is not None and (
                     not isinstance(recovered_clean_generation_by_host,
                                    OriginalV10CleanGeneration)
@@ -670,6 +710,8 @@ def assemble_first_original_three_domain_signed_core(
             _deny()
         if approved_owner_adoption_by_host is not None:
             approved_owner_adoption_by_host.assert_active()
+        if approved_mailbox_accounts_by_host is not None:
+            approved_mailbox_accounts_by_host.assert_active()
         source._mount.audit_by_core()
         # Reserve ALL historical original v9 owners across FIRST-PARTY
         # SQLite domains, including global FileStore/Knowledge records.
@@ -698,6 +740,11 @@ def assemble_first_original_three_domain_signed_core(
         scheduler=attach_original_v10_private_scheduler_registry(
             knowledge_runtime=knowledge,explicit_development_opt_in=True,
         )
+        mailbox=(
+            attach_original_v10_readonly_mailbox_core(
+                file_runtime=files,explicit_development_opt_in=True,
+            ) if approved_mailbox_accounts_by_host is not None else None
+        )
         gateway=original_signed_gateway_factory(files.store)
         if (
             not isinstance(gateway,CoreSignedWitAccessGateway)
@@ -719,6 +766,7 @@ def assemble_first_original_three_domain_signed_core(
             _deny()
         runtime=OriginalV10ThreeDomainCore(
             files=files,knowledge=knowledge,projects=scheduler,
+            mailbox=mailbox,mailbox_approval=approved_mailbox_accounts_by_host,
             signed_gateway=gateway,access_bridge=access_bridge,
             source=source,original_app=app,app=None,owner_pid=os.getpid(),
             owner_adoption=approved_owner_adoption_by_host,
