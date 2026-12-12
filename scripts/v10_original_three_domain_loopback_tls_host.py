@@ -1,0 +1,246 @@
+"""Actual bound loopback TLS for the ONE original source-migrated writable Core.
+
+Only nonroot, network-disabled, staged v9 DATA+CODE signed CI. This reuses the
+actual unified signed JWT/ASGI/FastMCP application, not an unrelated fake
+Core. Never starts SMTP/IMAP, schedulers, third-party plugins or a production
+controller. Its OS socket is pre-bound to 127.0.0.1 with an ephemeral port;
+public ports, hostname headers and WebUI cannot select network egress.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+import socket
+import time
+from typing import Any
+
+from postmaster.core_v10_supervised_https_host import _private_tls_file
+from postmaster.core_v10_asgi_assembly import _reject
+from v10_original_core_no_live_fork_gate import OriginalV10CoreNoLiveForkGuard
+from v10_original_three_domain_signed_core_runtime import (
+    OriginalV10ThreeDomainCore,
+)
+
+
+class OriginalV10MutableCoreTLSDenied(RuntimeError):
+    """Fixed diagnostic without original files or host certificate material."""
+
+
+def _deny()->None:
+    raise OriginalV10MutableCoreTLSDenied(
+        "source-migrated v10 writable Core TLS service refused"
+    )
+
+
+class _HostRevocableASGI:
+    """Preserve original signed ingress; add a host-only revocation check."""
+
+    def __init__(self,owner:"OriginalV10MutableCoreLoopbackTLS")->None:
+        self.owner=owner
+
+    async def __call__(self,scope,receive,send)->None:
+        if scope.get("type")=="lifespan":
+            await self.owner.core.app(scope,receive,send)
+            return
+        try:
+            if self.owner._revoked or self.owner._owner_pid!=os.getpid():
+                _deny()
+            # Original source SQLite audit occurs on the CORE event thread.
+            # The original private three-domain app separately rechecks
+            # immutable SHA and owner permissions before JWT/MCP parsing.
+            self.owner.core.recheck_by_host()
+        except BaseException:
+            self.owner._revoked=True
+            if scope.get("type")=="http":
+                await _reject(send,503)
+            elif scope.get("type")=="websocket":
+                await send({"type":"websocket.close","code":1013})
+            return
+        await self.owner.core.app(scope,receive,send)
+
+
+class OriginalV10MutableCoreLoopbackTLS:
+    """One real TLS listener over exact original first-party migrated Core."""
+
+    def __init__(
+        self, *,
+        core:OriginalV10ThreeDomainCore,
+        tls_cert_file:Path,
+        tls_key_file:Path,
+        explicit_development_opt_in:bool=False,
+    )->None:
+        if (
+            explicit_development_opt_in is not True
+            or not isinstance(core,OriginalV10ThreeDomainCore)
+            or not isinstance(tls_cert_file,Path)
+            or not isinstance(tls_key_file,Path)
+            or tls_cert_file==tls_key_file
+        ):
+            _deny()
+        self.core=core
+        self._cert=tls_cert_file
+        self._key=tls_key_file
+        self._owner_pid=os.getpid()
+        self._guard=OriginalV10CoreNoLiveForkGuard(
+            explicit_development_opt_in=True
+        )
+        self._revoked=False
+        self._server=None
+        self._task:asyncio.Task|None=None
+        self._watch:asyncio.Task|None=None
+        self._sock:socket.socket|None=None
+        self._port:int|None=None
+
+    def _preflight(self)->None:
+        if (
+            self._revoked or self._owner_pid!=os.getpid()
+            or os.name!="posix" or os.geteuid()==0
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+            or {n for _,n in socket.if_nameindex()}!={"lo"}
+            or Path("/data").exists() or Path("/var/run/docker.sock").exists()
+            or any(os.environ.get(key) for key in (
+                "MAIL_EMAIL","MAIL_PASSWORD","IMAP_HOST","SMTP_HOST",
+                "CF_ACCESS_CLIENT_SECRET","CLOUDFLARE_API_TOKEN",
+            ))
+            or os.environ.get("POSTMASTER_V10_TLS_BIND") not in
+                (None,"127.0.0.1")
+            or os.environ.get("POSTMASTER_V10_TLS_PORT") not in (None,"0")
+            or self.core.owner_pid!=os.getpid()
+            or self.core.app is None
+            or self.core.app._owner is not self.core
+        ):
+            _deny()
+        _private_tls_file(self._cert)
+        _private_tls_file(self._key)
+        receipt=self.core.recheck_by_host()
+        if (
+            receipt.get("actual_first_party_writable_core_domains")!=3
+            or receipt.get("source_original_sqlite_stores_unchanged")!=8
+            or receipt.get("legacy_smtp_and_automatic_worker_allowed") is not False
+            or receipt.get("signed_rust_runner_supervision_enabled") is not False
+            or receipt.get("production_ready") is not False
+            or receipt.get("live_cutover_authorized") is not False
+        ):
+            _deny()
+
+    async def _watch_source(self)->None:
+        """Terminate TLS after any source/lease drift; never auto-restart."""
+        try:
+            while not self._revoked:
+                await asyncio.sleep(.2)
+                if self._revoked:
+                    return
+                try:
+                    self.core.recheck_by_host()
+                except BaseException:
+                    self._revoked=True
+                    if self._server is not None:
+                        self._server.should_exit=True
+                    self.core.close()
+                    return
+        except asyncio.CancelledError:
+            return
+
+    async def start(self)->dict[str,Any]:
+        if self._server is not None or self._task is not None:
+            _deny()
+        self._preflight()
+        sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+        self._sock=sock
+        try:
+            sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,0)
+            sock.bind(("127.0.0.1",0))
+            sock.listen(16)
+            sock.setblocking(False)
+            addr=sock.getsockname()
+            if (
+                len(addr)!=2 or addr[0]!="127.0.0.1"
+                or type(addr[1]) is not int or not 1<=addr[1]<=65535
+            ):
+                _deny()
+            # Every network path now goes through a real nonroot Uvicorn TLS
+            # handshake and SAME signed first-party ASGI/FastMCP app.
+            import uvicorn
+            settings=uvicorn.Config(
+                _HostRevocableASGI(self),
+                host="127.0.0.1",port=addr[1],
+                ssl_certfile=str(self._cert),ssl_keyfile=str(self._key),
+                proxy_headers=False,forwarded_allow_ips="",
+                log_level="error",access_log=False,server_header=False,
+                date_header=False,lifespan="on",workers=1,reload=False,
+                timeout_keep_alive=2,timeout_graceful_shutdown=5,
+            )
+            server=uvicorn.Server(settings)
+            self._server=server
+            # Audit-hook fork fence is armed only during actual live TLS
+            # and is removed after terminating all app and SQLite owners.
+            self._guard.arm_by_host()
+            self._task=asyncio.create_task(server.serve(sockets=[sock]))
+            deadline=time.monotonic()+30
+            while not server.started and not self._task.done():
+                if time.monotonic()>deadline:
+                    _deny()
+                await asyncio.sleep(.035)
+            if not server.started or self._task.done():
+                _deny()
+            servers=server.servers
+            if len(servers)!=1 or len(servers[0].sockets)!=1:
+                _deny()
+            listener=servers[0].sockets[0]
+            if listener.family!=socket.AF_INET or listener.getsockname()!=addr:
+                _deny()
+            self.core.recheck_by_host()
+            self._port=addr[1]
+            self._watch=asyncio.create_task(self._watch_source())
+            return {
+                "kind":"postmaster.v10.preproduction.original-migrated-three-domain-real-https.v1",
+                "tls_host":"127.0.0.1",
+                "ephemeral_tls_port":self._port,
+                "three_original_writable_domains_on_one_signed_https_core":True,
+                "original_sqlite_source_physical_sha256_fenced":8,
+                "all_original_file_blobs_source_immutable":True,
+                "original_sdk_jwt_session_and_browser_lifespan":True,
+                "host_source_watch_and_python_fork_fence_active":True,
+                "smtp_imap_scheduler_workers_or_plugins_enabled":False,
+                "real_rust_runner_supervision_enabled":False,
+                "production_ready":False,
+                "live_cutover_authorized":False,
+            }
+        except BaseException:
+            await self.stop()
+            _deny()
+
+    async def stop(self)->None:
+        self._revoked=True
+        server,task,sock,watch=self._server,self._task,self._sock,self._watch
+        self._server=None
+        self._task=None
+        self._sock=None
+        self._watch=None
+        self._port=None
+        if server is not None:
+            server.should_exit=True
+        try:
+            if watch is not None:
+                watch.cancel()
+                await asyncio.gather(watch,return_exceptions=True)
+            self.core.close()
+            if task is not None:
+                await asyncio.wait_for(task,timeout=12)
+        except (asyncio.TimeoutError,asyncio.CancelledError):
+            if server is not None:
+                server.force_exit=True
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+            _deny()
+        finally:
+            if sock is not None:
+                sock.close()
+            self._guard.disarm_by_host()
+
+    @property
+    def bound_port(self)->int|None:
+        return self._port
