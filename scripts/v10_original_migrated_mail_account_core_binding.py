@@ -49,6 +49,31 @@ class OriginalV10MigratedReadOnlyMailAccountStore(MailAccountStore):
             _deny()
         return self._source.connect_readonly()
 
+    def _public_row(self,row)->dict[str,Any]:
+        # The v9 helper removes exactly two known password columns and
+        # otherwise copies arbitrary future schema columns. On upgrade,
+        # UNKNOWN columns are never automatically public metadata.
+        original=super()._public_row(row)
+        public=(
+            "id","label","email_address","imap_host","imap_port",
+            "imap_security","imap_username","smtp_host","smtp_port",
+            "smtp_security","smtp_username","sent_mailbox","draft_mailbox",
+            "inbox_mailbox","junk_mailbox","enabled","is_default",
+            "amp_enabled","amp_tested","amp_registered",
+            "amp_review_sent_at","amp_notes","tracking_default",
+            "created_at","updated_at","capabilities",
+            "imap_password_saved","smtp_password_saved",
+        )
+        safe={key:original[key] for key in public if key in original}
+        if any(
+            "password" in key.lower() and key not in
+            ("imap_password_saved","smtp_password_saved")
+            or "token" in key.lower() or "secret" in key.lower()
+            for key in safe
+        ):
+            _deny()
+        return safe
+
     def get_account(self,account_id:str|None=None,*,include_secrets:bool=False)->dict[str,Any]:
         if include_secrets is not False:
             _deny()
