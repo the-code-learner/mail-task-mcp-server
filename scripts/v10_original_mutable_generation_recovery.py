@@ -429,37 +429,25 @@ class OriginalV10CleanGeneration:
     expected_sha256:str
     payload:dict
     owner_pid:int
+    generation_index:int=1
     spent:bool=False
 
     def _prove_unmodified_for_boot(self)->None:
         if self.spent or self.owner_pid!=os.getpid():
             _deny()
-        _regular_private(self.journal,directory=True)
-        if sorted(p.name for p in self.journal.iterdir())!=[_ENTRY]:
-            # Unknown or crash-partial files cannot be silently ignored
-            # after an earlier trusted host loaded the receipt.
+        candidate=_journal_chain(
+            journal=self.journal,host_key=self.host_key,
+            candidate=self.candidate,generation=self.generation_index,
+            expected_sha256=self.expected_sha256,
+        )
+        if candidate!=self.payload:
             _deny()
-        raw=_pinned_private_file(self.journal/_ENTRY,minimum=100)
-        if hashlib.sha256(raw).hexdigest()!=self.expected_sha256:
-            _deny()
-        parsed=json.loads(raw,object_pairs_hook=_unique_pairs,
-                          parse_constant=lambda x:_deny())
-        if type(parsed) is not dict or set(parsed)!={"payload","mac"}:
-            _deny()
-        mac=parsed["mac"]
-        candidate=parsed["payload"]
-        if (
-            type(mac) is not str or _SHA.fullmatch(mac) is None
-            or type(candidate) is not dict
-            or candidate!=self.payload
-            or not hmac.compare_digest(
-                mac,hmac.new(self.host_key,_DOMAIN+_canonical(candidate),
-                             hashlib.sha256).hexdigest()
-            )
-        ):
-            _deny()
-        actual=_inventory(self.source,self.db_root,self.blob_root,
-                          self.candidate,self.journal,self.host_key,True)
+        actual=_inventory(
+            self.source,self.db_root,self.blob_root,self.candidate,
+            self.journal,self.host_key,True,
+            generation=self.generation_index,
+            previous_sha256=self.payload["previous_generation"],
+        )
         if actual!=self.payload:
             _deny()
 
