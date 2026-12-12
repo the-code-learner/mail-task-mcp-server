@@ -144,13 +144,30 @@ def _fd_sha256(fd:int,expected_size:int)->str:
     return digest.hexdigest()
 
 
+def _byte_identity(s:os.stat_result)->tuple[int,...]:
+    """Stable inode/content metadata: an O_RDONLY read may update atime.
+
+    Linux relatime/tmpfs can change st_atime_ns on the very FIRST read of a
+    newly copied file. atime does not attest contents or inode provenance;
+    treating that benign event as tampering made real isolated migrations
+    fail nondeterministically. Preserve every content-sensitive check.
+    """
+    return (s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,
+            s.st_size,s.st_ctime_ns,s.st_mtime_ns)
+
+
 def _file_sha256(path:Path)->str:
     stat_before=path.lstat()
     _regular_private(path,directory=False)
     fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
+        if _byte_identity(os.fstat(fd))!=_byte_identity(stat_before):
+            _deny()
         result=_fd_sha256(fd,stat_before.st_size)
-        if path.lstat()!=stat_before or os.fstat(fd).st_ino!=stat_before.st_ino:
+        if (
+            _byte_identity(path.lstat())!=_byte_identity(stat_before)
+            or _byte_identity(os.fstat(fd))!=_byte_identity(stat_before)
+        ):
             _deny()
         return result
     finally:
