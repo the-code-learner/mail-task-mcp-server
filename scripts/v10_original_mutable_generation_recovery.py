@@ -298,10 +298,26 @@ def _inventory(source,root_db,root_blobs,candidate,journal,host_key,explicit)->d
         or sorted(x.name for x in root_blobs.joinpath(candidate).iterdir())!=["blobs","manifest.json"]
     ):
         _deny()
+    # The INITIAL source-pinned clone receipts are immutable, even though
+    # their original DB/blob SHA parity no longer matches AFTER real writes.
+    # A new signed working generation cannot erase/replace the v9 lineage.
+    original_clone_manifests={
+        "db":hashlib.sha256(_pinned_private_file(
+            root_db/candidate/"manifest.json",minimum=50,maximum=64*1024
+        )).hexdigest(),
+        "blobs":hashlib.sha256(_pinned_private_file(
+            root_blobs/candidate/"manifest.json",minimum=50
+        )).hexdigest(),
+    }
+    # Reattest original immutable v9 source after all private I/O, not only
+    # before it; a mid-snapshot source writer would be refused.
+    if _source_fingerprint(source)!=original_fingerprint:
+        _deny()
     return {
         "schema":_SCHEMA,"candidate":candidate,
         "original_source_fingerprint":original_fingerprint,
         "db":dbs,"blobs":contents,
+        "first_copy_hmac_manifest_sha256":original_clone_manifests,
         "rows":sql["rows"],"previous_generation":None,
         "original_v9_data_and_rollback_untouched":True,
         "smtp_replay_or_worker_authorized":False,
