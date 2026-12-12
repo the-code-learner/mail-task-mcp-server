@@ -383,6 +383,9 @@ def derive_private_original_eight_sqlite(
                 target=data.joinpath(*relative.parts)
                 hashes[name]=_one_off_copy_fd(item,target)
             _verify_clones(pending,source,hashes)
+            # Nested configured source DB paths need durable directories.
+            for parent,dirs,_ in os.walk(data,topdown=False,followlinks=False):
+                _sync_dir(Path(parent))
             if source!=_source_rows(mount):
                 _deny()
             payload={
@@ -456,8 +459,22 @@ def verify_private_original_eight_sqlite(
                 or payload.get("source_manifest_sha256")!=
                    offline_install_parameters["pinned_manifest_sha256"]
                 or payload.get("source_signed_commit")!=proof["pinned_source_commit"]
+                or set(payload)!={
+                    "kind","source_manifest_sha256","source_signed_commit",
+                    "original_eight_stores","initial_derived_sha256",
+                    "original_stage_source_untouched",
+                    "original_v9_backup_and_rollback_untouched",
+                    "smtp_or_imap_network_enabled",
+                    "original_sender_or_scheduler_worker_started",
+                    "migrated_credentials_decrypted",
+                    "full_v10_writable_runtime_authorized",
+                    "production_ready","live_cutover_authorized",
+                }
                 or payload.get("original_eight_stores")!=source
-                or set(payload.get("initial_derived_sha256",{}))!=set(_NAMES)
+                or payload.get("original_stage_source_untouched") is not True
+                or payload.get("original_v9_backup_and_rollback_untouched") is not True
+                or type(payload.get("initial_derived_sha256")) is not dict
+                or set(payload["initial_derived_sha256"])!=set(_NAMES)
                 or any(payload.get(k) is not False for k in (
                     "smtp_or_imap_network_enabled",
                     "original_sender_or_scheduler_worker_started",
