@@ -14,7 +14,8 @@ remains mandatory before ANY active send.
 """
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing,contextmanager
+import fcntl
 import hashlib
 import hmac
 import json
@@ -258,6 +259,53 @@ def _receipt(journal:dict,held:int)->dict[str,Any]:
     }
 
 
+@contextmanager
+def _exclusive_original_stage_admission(stage:Path):
+    """Lock the EXISTING private stage inode; never create a lock file.
+
+    A pair of simultaneous first-party adopt attempts must not both
+    cross-read SQLite state and cause competing rollback/sidecar effects.
+    The kernel flock spans the whole ORIGINAL source audit, irreversible
+    claim directory, Core WAL prepare, fsync and signed readback. A crashed
+    winner releases the kernel lock automatically, but its incomplete
+    claimed directory still quarantines the job; nobody resumes it.
+    """
+    fd=-1
+    try:
+        if not isinstance(stage,Path) or not stage.is_absolute():
+            _deny()
+        _private(stage)
+        fd=os.open(stage,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        opened=os.fstat(fd)
+        if (
+            not stat.S_ISDIR(opened.st_mode)
+            or opened.st_uid!=os.geteuid()
+            or stat.S_IMODE(opened.st_mode)!=0o700
+            or (opened.st_dev,opened.st_ino)!=(
+                stage.lstat().st_dev,stage.lstat().st_ino
+            )
+        ):
+            _deny()
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        _private(stage)
+        after=os.fstat(fd)
+        now=stage.lstat()
+        if (
+            (after.st_dev,after.st_ino)!=(now.st_dev,now.st_ino)
+            or (after.st_dev,after.st_ino)!=(opened.st_dev,opened.st_ino)
+        ):
+            _deny()
+        yield
+    except Exception:
+        _deny()
+    finally:
+        if fd>=0:
+            try:
+                fcntl.flock(fd,fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
 def _journal(stage:Path)->tuple[Path,Path,Path]:
     root=stage/_ROOT
     return root,root/_JOURNAL,root/_COMMITTED
@@ -272,63 +320,64 @@ def adopt_original_v9_mail_holds_into_core_wal(
 )->dict[str,Any]:
     """Real one-use prepare() for every source-safe scheduled job, NO SEND."""
     try:
-        grants,holds,replay=_admitted(
-            backup=backup,stage=stage,
-            expected_manifest_sha256=expected_manifest_sha256,
-            no_send_host_key=no_send_host_key,
-            adoption_host_key=adoption_host_key,
-            runtime_generation_sha256=runtime_generation_sha256,
-            scheduler_relative=scheduler_relative,
-            reliability_relative=reliability_relative,
-        )
-        root,store,completed=_journal(stage)
-        # One winner, no resume, no implicit deletion, even after SIGKILL.
-        root.mkdir(mode=0o700)
-        _sync(stage)
-        _private(root)
-        store.mkdir(mode=0o700)
-        _sync(root)
-        journal=DurableSMTPHandoffJournalV10(
-            store,explicit_create=True,
-        )
-        for grant in grants:
-            result=journal.prepare(
-                original_job_id=grant.original_job_id,
-                composer_idempotency_key=grant.original_composer_idempotency_key,
-                source_manifest_sha256=grant.original_manifest_sha256,
-                scheduled_replay_evidence_sha256=grant.original_replay_sha256,
-                approved_payload_sha256=grant.original_approved_payload_sha256,
-                generation_sha256=grant.original_generation_sha256,
+        with _exclusive_original_stage_admission(stage):
+            grants,holds,replay=_admitted(
+                backup=backup,stage=stage,
+                expected_manifest_sha256=expected_manifest_sha256,
+                no_send_host_key=no_send_host_key,
+                adoption_host_key=adoption_host_key,
+                runtime_generation_sha256=runtime_generation_sha256,
+                scheduler_relative=scheduler_relative,
+                reliability_relative=reliability_relative,
             )
-            if result.state!="held" or result.attempt_count!=0:
+            root,store,completed=_journal(stage)
+            # One winner, no resume, no implicit deletion, even after SIGKILL.
+            root.mkdir(mode=0o700)
+            _sync(stage)
+            _private(root)
+            store.mkdir(mode=0o700)
+            _sync(root)
+            journal=DurableSMTPHandoffJournalV10(
+                store,explicit_create=True,
+            )
+            for grant in grants:
+                result=journal.prepare(
+                    original_job_id=grant.original_job_id,
+                    composer_idempotency_key=grant.original_composer_idempotency_key,
+                    source_manifest_sha256=grant.original_manifest_sha256,
+                    scheduled_replay_evidence_sha256=grant.original_replay_sha256,
+                    approved_payload_sha256=grant.original_approved_payload_sha256,
+                    generation_sha256=grant.original_generation_sha256,
+                )
+                if result.state!="held" or result.attempt_count!=0:
+                    _deny()
+            status=journal.audit_all(
+                expected_source_manifest_sha256=expected_manifest_sha256,
+            )
+            if (
+                status["operation_count"]!=len(grants)
+                or status["held"]!=len(grants)
+                or status["event_count"]!=len(grants)
+                or status["in_doubt"] or status["accepted"] or status["operator_review"]
+            ):
                 _deny()
-        status=journal.audit_all(
-            expected_source_manifest_sha256=expected_manifest_sha256,
-        )
-        if (
-            status["operation_count"]!=len(grants)
-            or status["held"]!=len(grants)
-            or status["event_count"]!=len(grants)
-            or status["in_doubt"] or status["accepted"] or status["operator_review"]
-        ):
-            _deny()
-        _write_once(
-            completed,adoption_host_key,
-            _expected(
-                manifest=expected_manifest_sha256,
-                generation=runtime_generation_sha256,
-                replay=replay,no_send=holds,journal=status,
-            ),
-        )
-        return verify_original_v9_mail_core_wal_adoption(
-            backup=backup,stage=stage,
-            expected_manifest_sha256=expected_manifest_sha256,
-            no_send_host_key=no_send_host_key,
-            adoption_host_key=adoption_host_key,
-            runtime_generation_sha256=runtime_generation_sha256,
-            scheduler_relative=scheduler_relative,
-            reliability_relative=reliability_relative,
-        )
+            _write_once(
+                completed,adoption_host_key,
+                _expected(
+                    manifest=expected_manifest_sha256,
+                    generation=runtime_generation_sha256,
+                    replay=replay,no_send=holds,journal=status,
+                ),
+            )
+            return verify_original_v9_mail_core_wal_adoption(
+                backup=backup,stage=stage,
+                expected_manifest_sha256=expected_manifest_sha256,
+                no_send_host_key=no_send_host_key,
+                adoption_host_key=adoption_host_key,
+                runtime_generation_sha256=runtime_generation_sha256,
+                scheduler_relative=scheduler_relative,
+                reliability_relative=reliability_relative,
+            )
     except Exception:
         _deny()
 

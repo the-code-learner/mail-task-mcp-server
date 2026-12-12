@@ -254,3 +254,23 @@ v10 stage root; it still rejects any group/other **WRITE** bits, symlinks,
 hardlinks, stale journal sidecars and inode drift. It never silently
 changes modes of original files or rewrites SQLite data. Two additional
 tests cover a genuine copied legacy `0644` mode and refusal of `0666`.
+
+## Cross-process original SMTP adopted WAL exact one-winner kernel stage lock
+
+An existing original full OCI SMTP WAL adoption test encountered a
+rare **zero-winner** race when both original independent processes
+performed concurrent SQLite-intensive *preclaim* source verification.
+The original one-use O_EXCL stage directory correctly denied unsafe
+adoption, but it did not ensure progress under safe concurrent readers.
+The first-party original
+`scripts/v10_original_scheduled_mail_core_wal_adoption.py` now holds a
+**Linux fcntl.flock(LOCK_EX)** on the already-existing owner-private
+0700 stage DIRECTORY inode for the entire source/held-WAL readback,
+original Core WAL prepare, HMAC fsync commit and final source
+verification. It requires a real owner-private inode under O_NOFOLLOW,
+pins the kernel inode before/after acquiring the lock, and creates
+**no new lock file** in staged user data. The old one-winner and
+SIGKILL/quarantine assertions remain unchanged: one successful
+adoption wins, the other refuses, a failed/crashed winner cannot be
+silently resumed, and no mail is ever sent. The lock does not
+quiesce any running operator v9 writer or authorize production cutover.
