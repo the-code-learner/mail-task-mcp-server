@@ -32,3 +32,18 @@ at-most-once recovery, guest plugin sandbox, or released signed OCI
 image. In particular do not interpret a stage with all eight read
 models as full DATA and CODE service activation. Keep all release
 blockers open and production_ready=false.
+
+## Permanent fast source admission alongside full OCI
+
+CI now audits every original eight-store first-party source module on
+all PRs targeting the preproduction integration branch, not only after
+a branch merge. It parses Python AST and refuses missing/replaced source
+classes, missing bind entrypoints, stage names differing from the exact
+eight known SQL stores, omitted binding calls or missing signed HTTPS
+readiness injection. Twenty-four deterministic adversarial checks cover
+source omission, comment-only masquerading, malformed AST, SQLite store
+name replacement, missing signed app binding and symlink admission.
+
+This fast check supplements, never replaces, the 56 genuine nonroot
+offline OCI signed HTTPS/Rust test cases. The source receipt always
+asserts production_ready=false, cutover_authorized=false and no send.
