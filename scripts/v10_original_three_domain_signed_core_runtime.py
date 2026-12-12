@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -284,6 +285,68 @@ class OriginalV10ThreeDomainCore:
             "live_cutover_authorized":False,
         }
 
+    def recheck_thread_safe_by_host(self)->None:
+        """Actual SDK sync handlers may run in another OS THREAD.
+
+        sqlite3 original immutable connections belong to original Core's
+        ASGI owner thread and MUST NEVER be used from FastMCP worker pools.
+        ASGI already performed full immutable SQLite schema/auth/domain
+        audit before forwarding the HTTP request. This additional per-tool
+        evidence uses ONLY kernel fstat/pread of original pinned FDs, the
+        same private OS lease and fresh per-call working SQLite connections;
+        it never borrows a SQLite connection from another thread.
+        """
+        try:
+            if (
+                self._closed or self.owner_pid!=os.getpid()
+                or self.source is not self.files.source
+                or self.projects.knowledge_runtime is not self.knowledge
+                or self.knowledge.file_runtime is not self.files
+                or self.original_app.state.v10_core_files._store is
+                   not self.files.store
+            ):
+                _deny()
+            self.files._active()
+            mount=self.source._mount
+            if (
+                not mount.open or mount._owner_pid!=os.getpid()
+                or len(mount._stores)!=8
+            ):
+                _deny()
+            for item in mount._stores.values():
+                if (
+                    _identity(item.path)!=item.identity
+                    or os.fstat(item.fd).st_dev!=item.identity[0]
+                    or os.fstat(item.fd).st_ino!=item.identity[1]
+                    or os.fstat(item.fd).st_nlink!=1
+                    or any(
+                        item.path.with_name(item.path.name+s).exists()
+                        or item.path.with_name(item.path.name+s).is_symlink()
+                        for s in ("-wal","-shm","-journal")
+                    )
+                ):
+                    _deny()
+                digest=hashlib.sha256()
+                pos=0
+                expected=item.identity[5]
+                while pos<expected:
+                    chunk=os.pread(item.fd,min(1024*1024,expected-pos),pos)
+                    if not chunk:
+                        _deny()
+                    digest.update(chunk)
+                    pos+=len(chunk)
+                if (
+                    os.pread(item.fd,1,pos)
+                    or digest.hexdigest()!=item.physical_sha256
+                    or _identity(item.path)!=item.identity
+                ):
+                    _deny()
+            self.files.host_status()
+            self.knowledge.host_status()
+            self.projects.host_status()
+        except BaseException:
+            _deny()
+
     def close(self)->None:
         if not self._closed:
             self._closed=True
@@ -314,7 +377,7 @@ def _bind_authenticated_multi_domain_tools(
     router=host.original_app.state.v10_core_files
 
     def require_signed(ctx:Context)->CoreRequestIdentity:
-        host.recheck_by_host()
+        host.recheck_thread_safe_by_host()
         if not isinstance(ctx,Context) or not isinstance(ctx.headers,Mapping):
             _deny()
         try:
@@ -369,7 +432,7 @@ def _bind_authenticated_multi_domain_tools(
         project=identity.caller.tenant_id
         knowledge=host.knowledge.knowledge
         with router._original_session_guard(identity),knowledge._lock:
-            host.recheck_by_host()
+            host.recheck_thread_safe_by_host()
             if action=="list":
                 if any(x is not None for x in (item_id,query,title,content,expected_revision)):
                     _deny()
@@ -458,7 +521,7 @@ def _bind_authenticated_multi_domain_tools(
             _deny()
         scheduler=host.projects.scheduler
         with router._original_session_guard(identity),scheduler._lock:
-            host.recheck_by_host()
+            host.recheck_thread_safe_by_host()
             if action=="projects":
                 if any(x is not None for x in (name,title,when_utc)):
                     _deny()
