@@ -651,11 +651,108 @@ def _bind_authenticated_multi_domain_tools(
                                "next_run_utc":result["next_run_utc"]}}
             _deny()
 
+    def v10_core_mailbox(
+        action:Literal["folders","messages","message"],
+        ctx:Context,
+        mailbox:str|None=None,
+        uid:str|None=None,
+        subject:str|None=None,
+        text:str|None=None,
+        page:int=1,
+        unread_only:bool=False,
+    )->dict[str,Any]:
+        """Read ONLY a HOST-approved account's original v9 cached email.
+
+        No account_id, network, IMAP sync, provider credentials, raw MIME or
+        HTML active resources are exposed. Unapproved JWTs cannot select an
+        original account by guessing its ID, even if they own a project.
+        """
+        identity=require_signed(ctx)
+        if (
+            host.mailbox is None or host.mailbox_approval is None
+            or type(action) is not str
+            or type(page) is not int or not 1<=page<=100
+            or type(unread_only) is not bool
+            or any(
+                type(value) is not str or len(value)>200
+                or any(c in value for c in ("\\x00","\\r","\\n"))
+                for value in (mailbox,subject,text) if value is not None
+            )
+            or (uid is not None and (
+                type(uid) is not str
+                or re.fullmatch(r"[0-9]{1,20}",uid) is None
+            ))
+        ):
+            _deny()
+        account=host.mailbox_approval.resolve(
+            identity.caller.principal_id,identity.caller.tenant_id,
+        )
+        reader=host.mailbox.reader
+        with router._original_session_guard(identity),reader._lock:
+            host.recheck_thread_safe_by_host()
+            if action=="folders":
+                if (
+                    any(v is not None for v in (mailbox,uid,subject,text))
+                    or page!=1 or unread_only
+                ):
+                    _deny()
+                folders=reader.list_mailboxes(account)
+                return {"folders":folders[:100],"truncated":len(folders)>100}
+            if action=="messages":
+                if (
+                    not mailbox or uid is not None
+                    or page>50
+                ):
+                    _deny()
+                result=reader.query_messages(
+                    account_id=account,mailbox=mailbox,
+                    page=page,page_size=20,
+                    subject=subject or "",text=text or "",
+                    unread_only=unread_only,since_days=-1,
+                )
+                safe=("mailbox","uid","message_id","date","from","to",
+                      "subject","snippet","seen","size_bytes","body_cached")
+                return {
+                    "messages":[
+                        {k:value[k] for k in safe if k in value}
+                        for value in result["messages"]
+                    ],
+                    "total":result["total"],"page":page,
+                    "page_size":20,
+                }
+            if action=="message":
+                if (
+                    not mailbox or uid is None
+                    or any(v is not None for v in (subject,text))
+                    or page!=1 or unread_only
+                ):
+                    _deny()
+                value=reader.get_message(
+                    account,mailbox,uid,include_body=True,
+                )
+                if value is None:
+                    return {"message":None}
+                safe=("mailbox","uid","message_id","date","from","to",
+                      "cc","subject","snippet","seen","size_bytes",
+                      "body_cached","content_truncated")
+                message={k:value[k] for k in safe if k in value}
+                body=value.get("body","")
+                if type(body) is not str:
+                    _deny()
+                message["body"]=body[:16384]
+                message["body_response_truncated"]=len(body)>16384
+                return {"message":message}
+            _deny()
+
     mcp.add_tool(v10_core_knowledge,name=_ORIGINAL_KNOWLEDGE_TOOL)
     mcp.add_tool(v10_core_projects_tasks,name=_ORIGINAL_SCHEDULER_TOOL)
-    if {
-        tool.name for tool in mcp._tool_manager.list_tools()
-    }!={CORE_FILE_TOOL_NAME,_ORIGINAL_KNOWLEDGE_TOOL,_ORIGINAL_SCHEDULER_TOOL}:
+    expected={CORE_FILE_TOOL_NAME,_ORIGINAL_KNOWLEDGE_TOOL,_ORIGINAL_SCHEDULER_TOOL}
+    if host.mailbox is not None:
+        if host.mailbox_approval is None:
+            _deny()
+        mcp.add_tool(v10_core_mailbox,name=_ORIGINAL_MAILBOX_TOOL)
+        expected.add(_ORIGINAL_MAILBOX_TOOL)
+    if {tool.name for tool in mcp._tool_manager.list_tools()}!=expected:
         _deny()
 
 
