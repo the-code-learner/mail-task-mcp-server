@@ -44,6 +44,12 @@ from v10_original_migrated_file_store_core_binding import (
     V10OriginalMountedFileStoreDenied,
     create_original_migrated_file_signed_core_app,
 )
+from v10_original_migrated_knowledge_core_binding import (
+    V10OriginalStagedKnowledgeDenied,
+    OriginalV10MigratedKnowledgeReadiness,
+    bind_real_original_migrated_knowledge_to_core,
+)
+
 from postmaster.core_v10_service_lifetime import OriginalV10CoreRunnerServiceLifetime
 import base64
 import hashlib
@@ -397,7 +403,7 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         )
         return store,mount,real,base
 
-    def signed_migrated_file_store_app(self,store,real,base):
+    def signed_migrated_file_store_app(self,store,real,base,knowledge=None):
         gateway=base.fixture.new_gateway(
             settings=store._settings,
             file_store_status=store.status,
@@ -410,7 +416,10 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             public_host=gateway._host,
             signed_access_assertion_by_host=base.fixture.token,
             verified_broker_by_host=real.knowledge.original.broker_policy,
-            verified_knowledge_by_host=real.knowledge.knowledge_policy,
+            verified_knowledge_by_host=(
+                knowledge.readiness if knowledge is not None
+                else real.knowledge.knowledge_policy
+            ),
             verified_operational_by_host=real.op,
             explicit_development_opt_in=True,
         )
@@ -632,6 +641,166 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
                 explicit_development_opt_in=True,
             )
         self.assert_no_send_before_start()
+
+
+    def test_real_migrated_knowledge_and_scope_are_first_party_readable(self):
+        store,mount,_,_=self.mounted_real_file_store()
+        knowledge=bind_real_original_migrated_knowledge_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        self.assertTrue(knowledge.real_original_migrated_knowledge_database)
+        self.assertEqual(knowledge.baseline.original_items,3)
+        self.assertGreaterEqual(knowledge.baseline.original_scoped_links,3)
+        self.assertGreaterEqual(knowledge.baseline.original_embedded_chunks,1)
+        self.assertEqual(knowledge.readiness.verify_by_host(),knowledge.baseline)
+        items=knowledge.store.list_items(limit=30)
+        self.assertEqual(len(items),knowledge.baseline.original_items)
+        for item in items:
+            first_party=knowledge.store.get_item(item["id"])
+            self.assertEqual(first_party["id"],item["id"])
+            self.assertEqual(first_party["kind"],item["kind"])
+            actual_scopes=knowledge.scopes.scopes_for(item["id"])
+            self.assertGreaterEqual(len(actual_scopes),1)
+            for s in actual_scopes:
+                self.assertTrue(knowledge.scopes.has_scope(
+                    item["id"],owner_id=s["owner_id"],project_id=s["project_id"],
+                ))
+        self.assertTrue(store.prove_migrated_original_source()[
+            "actual_first_party_file_store_bound_to_migrated_database"
+        ])
+        self.assert_no_send_before_start()
+
+    def test_first_party_original_knowledge_and_scope_mutators_refuse_before_write(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_real_original_migrated_knowledge_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        path=mount._stores["knowledge"].path
+        before=hashlib.sha256(path.read_bytes()).digest()
+        original=binding.store.list_items(limit=1)[0]
+        for writer in (
+            lambda:binding.store.create_item(
+                kind="memory",owner_id=original["owner_id"],
+                title="Denied",content="no writes",
+            ),
+            lambda:binding.store.update_item(original["id"],title="Tampered"),
+            lambda:binding.store.delete_item(original["id"]),
+            lambda:binding.store.save_embedding("fake",b"data",1,"fake"),
+            lambda:binding.scopes.set_scopes(
+                original["id"],[{"owner_id":original["owner_id"],"project_id":None}],
+                primary_owner_id=original["owner_id"],
+                primary_project_id=None,
+            ),
+            lambda:binding.store._conn(read_only=False),
+            lambda:binding.scopes._connect(read_only=False),
+        ):
+            with self.assertRaises(V10OriginalStagedKnowledgeDenied):
+                writer()
+        self.assertEqual(hashlib.sha256(path.read_bytes()).digest(),before)
+        self.assertEqual(binding.readiness.verify_by_host(),binding.baseline)
+        self.assert_no_send_before_start()
+
+    def test_migrated_knowledge_missing_explicit_opt_in_refuses_without_constructor(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        with self.assertRaises(V10OriginalStagedKnowledgeDenied):
+            bind_real_original_migrated_knowledge_to_core(
+                mount=mount,explicit_development_opt_in=False,
+            )
+        self.assert_no_send_before_start()
+
+    def test_original_migrated_knowledge_exact_inodes_pinned_not_only_row_content(self):
+        _,mount,_,_=self.mounted_real_file_store()
+        binding=bind_real_original_migrated_knowledge_to_core(
+            mount=mount,explicit_development_opt_in=True,
+        )
+        source=mount._stores["knowledge"].path
+        alternate=source.with_name("knowledge-same-content-different-inode.db")
+        os.rename(source,alternate)
+        source.write_bytes(alternate.read_bytes())
+        source.chmod(0o600)
+        with self.assertRaises(V10OriginalStagedKnowledgeDenied):
+            binding.readiness.verify_by_host()
+        self.assert_no_send_before_start()
+
+    def test_real_migrated_file_and_knowledge_core_mcp_https_rust_together(self):
+        async def run():
+            store,mount,real,base=self.mounted_real_file_store()
+            binding=bind_real_original_migrated_knowledge_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            app=self.signed_migrated_file_store_app(store,real,base,knowledge=binding)
+            self.assertIs(
+                app.state.v10_live_readiness_policy._knowledge._knowledge,
+                binding.store,
+            )
+            self.assertIsInstance(
+                app.state.v10_live_readiness_policy._knowledge,
+                OriginalV10MigratedKnowledgeReadiness,
+            )
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(service.wait_until_ready(),90)
+            actual=app.state.v10_core_live_readiness_receipt
+            self.assertEqual(actual.service_count,8)
+            self.assertTrue(actual.real_knowledge_verified)
+            self.assertEqual(
+                actual.original_knowledge_sha256,
+                binding.baseline.original_logical_sha256,
+            )
+            self.assertEqual(actual.original_knowledge_items,3)
+            await self.core.fixture.original.actual_https(port)
+            self.assertTrue(binding.readiness.verify_by_host()==binding.baseline)
+            service.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(task,90)
+            self.assertEqual(
+                receipt["original_eight_staged_sqlite_connections_opened_in_same_core_process"],8,
+            )
+            self.assertFalse(receipt["production_ready"])
+            self.assertTrue(mount.open)
+            self.assert_no_send(service)
+        asyncio.run(run())
+
+    def test_live_migrated_knowledge_content_changed_reaps_actual_https_rust(self):
+        async def run():
+            store,mount,real,base=self.mounted_real_file_store()
+            binding=bind_real_original_migrated_knowledge_to_core(
+                mount=mount,explicit_development_opt_in=True,
+            )
+            app=self.signed_migrated_file_store_app(store,real,base,knowledge=binding)
+            service=OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=app),
+                explicit_development_opt_in=True,
+            )
+            guard=OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=service,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                monitoring_interval_seconds=.07,
+                explicit_development_opt_in=True,
+            )
+            task=asyncio.create_task(guard.serve())
+            await asyncio.wait_for(service.wait_until_ready(),90)
+            source=mount._stores["knowledge"].path
+            with source.open("ab") as out:
+                out.write(b"knowledge-changed-after-signed-core-open")
+                out.flush()
+                os.fsync(out.fileno())
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(task,90)
+            self.assertTrue(service._supervisor.failed_closed)
+            self.assertIsNone(service._supervisor.child_pid)
+            self.assert_no_send(service)
+        asyncio.run(run())
 
 
 if __name__=="__main__":

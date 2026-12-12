@@ -285,3 +285,32 @@ SMTP provider or third-party plugin execution is introduced.
 Remaining: the other seven application service objects still rely on
 disposable test sources; owner identity migration and complete first-
 party operational bootstrap on actual v10 volumes are pending.
+
+## Original staged KnowledgeStore + scope service bound into the same Core
+
+The new host-only scripts/v10_original_migrated_knowledge_core_binding.py
+opens the previously V3 source-pinned actual migrated Knowledge/Context
+SQLite file as a first-party KnowledgeStore AND KnowledgeScopeStore.
+Neither original constructor is called because both can create schema,
+scope index tables and FTS. Their real first-party get_item, list_items,
+lexical_search, embedding and scope lookup methods now read using
+immutable/query_only SQLite; CREATE, update, embedding writes, delete,
+scope synchronization and writer connections are denied. Exact source
+inode and physically pinned V3 SHA256 are verified on each use.
+
+OriginalV10MigratedKnowledgeReadiness subclasses the existing first-
+party live Core knowledge source policy, pins original history,
+revisions, multi-project scopes, FTS5 and embedding bytes from the
+genuine staged snapshot, and invokes the source inode check on every
+browser/MCP readiness verification. The existing original Core HTTPS
+and MCP application may now combine BOTH migrated FileStore and
+migrated Knowledge/Scope actual service objects alongside six other
+separately sourced preproduction service fixtures. The real Rust
+Wasmtime child still has no direct access to either staged service.
+
+Six new real isolated OCI cases verify genuine historic memory/skills
+and scope reads, disabled mutators/no rewritten SQLite, opt-in,
+knowledge inode replacement denial, signed live eight-service JWT/MCP
+TLS with *both* migrated services and fail-503/reap on source mutation.
+Original owner identity remapping and production plugin execution
+remain blocked, as do the other six application service mount gaps.
