@@ -230,7 +230,7 @@ def main():
         live_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(live_suite)
-        if not live_run.wasSuccessful() or live_run.testsRun!=45:
+        if not live_run.wasSuccessful() or live_run.testsRun!=52:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in live_run.failures+live_run.errors})
             print("original signed stage Core live guard test denied: "+
@@ -246,9 +246,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(live_run.wasSuccessful() and live_run.testsRun==45
+        _require(live_run.wasSuccessful() and live_run.testsRun==52
                  and not live_run.skipped and not live_run.expectedFailures,
-                 "forty-five original real stage FileStore, Knowledge, MailboxCache, Analytics, SchedulerEngine and MailAccountStore metadata signed HTTPS/MCP plus kernel Rust cases unproven")
+                 "fifty-two original real stage FileStore, Knowledge, MailboxCache, Analytics, Scheduler, MailAccounts, Contacts and TrackingApproval signed HTTPS/MCP plus kernel Rust cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -266,6 +266,9 @@ def main():
             "original_migrated_mail_account_metadata_host_only_verified":True,
             "original_mail_account_credential_key_loaded":False,
             "original_mail_account_smtp_or_imap_network_enabled":False,
+            "original_all_eight_sqlite_store_classes_host_readonly_bound":True,
+            "historical_tracking_approvals_or_contacts_authorize_send":False,
+            "original_approval_preview_consume_or_replay_enabled":False,
             "other_six_core_services_wired_to_migrated_data":False,
             "original_file_store_writes_denied_before_any_source_mutation":True,
             "other_seven_core_services_on_staged_data":False,
