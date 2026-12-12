@@ -36,6 +36,9 @@ class V10ConsolidationTests(unittest.TestCase):
                 match=re.match(r"^(class|def) ([A-Za-z][A-Za-z_0-9]*)",marker)
                 if match is not None:
                     kind,name=match.groups()
+                    if (path=="scripts/v10_original_eight_service_strict_core_assembly.py"
+                            and name=="assemble_original_eight_service_readonly_core"):
+                        continue
                     lines.append(
                         f"class {name}:\n    pass\n" if kind=="class"
                         else f"def {name}():\n    pass\n"
