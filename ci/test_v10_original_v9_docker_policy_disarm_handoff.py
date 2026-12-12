@@ -1,4 +1,4 @@
-"""16 mandatory synthetic Docker restart-policy/disarm inspect validation cases.
+"""17 mandatory synthetic Docker restart-policy/disarm inspect validation cases.
 
 No docker socket, daemon mutation or live DATA accessed by these tests.
 The separate host workflow runs a REAL Docker restart=always/kill/restart/
@@ -42,6 +42,19 @@ class OriginalDockerPolicyDisarmParsingTests(unittest.TestCase):
     def deny(self,raw,**opts):
         with self.assertRaises(V10SyntheticRestartDisarmDenied):
             self.accept(raw,**opts)
+
+    def test_real_crash_is_pidfd_bound_not_docker_manual_stop(self):
+        # Docker classifies `docker kill` as a manual stop and may
+        # deliberately suppress restart=always. Actual source-owner
+        # crash evidence MUST be an unexpected kernel death, PIDFD bound.
+        source=(Path(__file__).resolve().parent/
+                "v10_original_v9_docker_policy_disarm_handoff.py").read_text()
+        self.assertIn("signal.pidfd_send_signal(pidfd,signal.SIGKILL,None,0)",source)
+        self.assertIn("pidfd=os.pidfd_open(original_pid,0)",source)
+        self.assertIn("if not _pidfd_exited(pidfd):",source)
+        self.assertLess(source.index("signal.pidfd_send_signal("),
+                        source.index('"docker","update","--restart=no"'))
+        self.assertNotIn("os.kill(original_pid",source)
 
     def test_exact_owned_always_running_writer_verified(self):
         state=self.accept(record())
