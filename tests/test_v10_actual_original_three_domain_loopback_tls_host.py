@@ -16,7 +16,7 @@ import unittest
 
 import httpx
 
-from ci.v10_container_real_loopback_tls_core import _make_ephemeral_tls
+from v10_container_real_loopback_tls_core import _make_ephemeral_tls
 from test_v10_actual_original_three_domain_signed_core_runtime import (
     RealOriginalThreeDomainSignedCoreIntegrationTests,
 )
