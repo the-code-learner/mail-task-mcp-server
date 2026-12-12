@@ -84,12 +84,12 @@ class ComposeTransitionTests(unittest.TestCase):
 
     def test_candidate_has_inert_default_profile_and_missing_entrypoints(self):
         text = CANDIDATE.read_text(encoding="utf-8")
-        self.assertEqual(text.count("profiles:"), 2)
+        self.assertEqual(text.count("profiles:"), 3)
         self.assertEqual(text.count("- v10-unreleased"), 2)
         self.assertEqual(text.count(
             "/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"
-        ), 2)
-        self.assertEqual(text.count('restart: "no"'), 2)
+        ), 3)
+        self.assertEqual(text.count('restart: "no"'), 3)
         self.assertNotIn("restart: unless-stopped", text)
 
     def test_candidate_never_autocreates_original_or_destination_volumes(self):
@@ -152,13 +152,46 @@ class ComposeTransitionTests(unittest.TestCase):
 
     def test_candidate_defaults_no_network_or_published_ports(self):
         text = CANDIDATE.read_text(encoding="utf-8")
-        self.assertEqual(text.count("network_mode: none"), 2)
-        self.assertEqual(text.count("read_only: true"), 4)
-        self.assertEqual(text.count("cap_drop: [ALL]"), 2)
-        self.assertEqual(text.count("no-new-privileges:true"), 2)
-        self.assertEqual(text.count("pull_policy: never"), 2)
+        self.assertEqual(text.count("network_mode: none"), 3)
+        self.assertEqual(text.count("read_only: true"), 5)
+        self.assertEqual(text.count("cap_drop: [ALL]"), 3)
+        self.assertEqual(text.count("no-new-privileges:true"), 3)
+        self.assertEqual(text.count("pull_policy: never"), 3)
         self.assertNotIn("ports:", text)
         self.assertNotIn("network_mode: host", text)
+
+
+    def test_fresh_core_never_sees_original_v9_data_code_or_venv(self):
+        text = CANDIDATE.read_text(encoding="utf-8")
+        core = text.split("  core:\n", 1)[1].split(
+            "\n  offline-migration:", 1
+        )[0]
+        self.assertIn("source: new-v10-data", core)
+        self.assertNotIn("source: original-v9-data", core)
+        self.assertNotIn("source: original-v9-code", core)
+        self.assertNotIn("source: mcp_venv", core)
+        self.assertNotIn("target: /original-v9-", core)
+
+    def test_original_volumes_only_enter_explicit_one_shot_migration(self):
+        text = CANDIDATE.read_text(encoding="utf-8")
+        migrator = text.split("  offline-migration:\n", 1)[1].split(
+            "\n  plugin-runner:", 1
+        )[0]
+        self.assertIn("- v10-offline-migration-unreleased", migrator)
+        self.assertNotIn("- v10-unreleased\n", migrator)
+        for old in ("original-v9-data","original-v9-code"):
+            self.assertRegex(migrator,
+                "source: "+old+r"\n\s+target: /"+old+r"\n\s+read_only: true")
+        self.assertIn("source: new-v10-data", migrator)
+        self.assertIn("restart: \"no\"", migrator)
+        self.assertIn("/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN", migrator)
+
+    def test_single_compose_supports_fresh_without_old_volume_mounts(self):
+        text = CANDIDATE.read_text(encoding="utf-8")
+        self.assertIn("fresh_install_requires_legacy_volumes: false", text)
+        self.assertIn("legacy_migration_is_separate_one_shot_process: true", text)
+        self.assertEqual(text.count("  offline-migration:"), 1)
+        self.assertIn("x-postmaster-deployment:", text)
 
 
 if __name__ == "__main__":

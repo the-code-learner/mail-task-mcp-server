@@ -98,3 +98,11 @@ files now executes in CI with real Docker Compose normalized config and
 up-to-date v9 release feed major-9 guards. See
 `docs/v10-compose-transition-preproduction-contract.md`. This is not a
 production installer or operator migration cutover.
+
+## Corrected one-YAML fresh/upgrade source isolation
+
+A new install never needs v9 volumes in its Core mount namespace. The
+separate disabled `offline-migration` profile alone may see legacy DATA+CODE
+RO during a separately authorized upgrade; both ordinary Core and Runner
+have no direct legacy mount. CI checks the actual normalized three-service
+Compose rather than relying only on YAML text.

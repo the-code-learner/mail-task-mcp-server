@@ -13,10 +13,39 @@ x-postmaster-deployment:
   original_v9_must_remain_operational: true
   requires_operator_reviewed_backup_and_rollback: true
   original_v9_github_latest_beta_untouched: true
+  fresh_install_requires_legacy_volumes: false
+  legacy_migration_is_separate_one_shot_process: true
 services:
   core:
     profiles:
       - v10-unreleased
+    image: ghcr.io/the-code-learner/postmaster-mcp@sha256:REPLACE_WITH_VERIFIED_IMAGE_DIGEST
+    pull_policy: never
+    init: true
+    user: "65532:65532"
+    working_dir: /opt/postmaster
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=805306368,mode=1777
+    pids_limit: 256
+    mem_limit: 3g
+    cpus: 2.0
+    restart: "no"
+    entrypoint:
+      - /nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN
+    volumes:
+      - type: volume
+        source: new-v10-data
+        target: /v10-data
+  # The legacy v9 volumes are only visible to this strictly optional,
+  # finite offline migration process, NEVER to the ordinary Core/Runner.
+  # Fresh installation never needs to enable this profile.
+  offline-migration:
+    profiles:
+      - v10-offline-migration-unreleased
     image: ghcr.io/the-code-learner/postmaster-mcp@sha256:REPLACE_WITH_VERIFIED_IMAGE_DIGEST
     pull_policy: never
     init: true

@@ -58,12 +58,13 @@ jobs:
           set -euo pipefail
           python -m unittest discover -s tests -p test_v10_compose_transition_contract.py -v
           docker compose -f postmaster-mcp-v10.candidate.yml \
-            --profile v10-unreleased config --format json > /tmp/postmaster-v10-inert-config.json
+            --profile v10-unreleased --profile v10-offline-migration-unreleased \
+            config --format json > /tmp/postmaster-v10-inert-config.json
           python - <<'PY'
           import json
           cfg=json.load(open("/tmp/postmaster-v10-inert-config.json", encoding="utf-8"))
           assert cfg["name"]=="postmaster-v10-unreleased-candidate"
-          assert set(cfg["services"])=={"core","plugin-runner"}
+          assert set(cfg["services"])=={"core","offline-migration","plugin-runner"}
           services=cfg["services"]
           assert set(cfg["volumes"])=={"original-v9-data","original-v9-code","new-v10-data","plugin-private"}
           assert all(x["external"] is True for x in cfg["volumes"].values())
@@ -72,14 +73,23 @@ jobs:
               assert service["read_only"] is True
               assert not service.get("ports")
               assert service.get("privileged",False) is False
-              assert "v10-unreleased" in service["profiles"]
+              expected_profile=(
+                  "v10-offline-migration-unreleased"
+                  if name=="offline-migration" else "v10-unreleased"
+              )
+              assert service["profiles"]==[expected_profile]
               assert service["entrypoint"]==["/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"]
               assert service["restart"]=="no"
               assert "REPLACE_WITH_VERIFIED_" in service["image"]
-          mounts={m["source"]:m for m in services["core"]["volumes"]}
-          assert mounts["original-v9-data"]["read_only"] is True
-          assert mounts["original-v9-code"]["read_only"] is True
-          assert mounts["new-v10-data"].get("read_only",False) is False
+          core_mounts={m["source"]:m for m in services["core"]["volumes"]}
+          assert set(core_mounts)=={"new-v10-data"}
+          assert core_mounts["new-v10-data"].get("read_only",False) is False
+          assert services["offline-migration"]["profiles"]==["v10-offline-migration-unreleased"]
+          migration_mounts={m["source"]:m for m in services["offline-migration"]["volumes"]}
+          assert set(migration_mounts)=={"original-v9-data","original-v9-code","new-v10-data"}
+          assert migration_mounts["original-v9-data"]["read_only"] is True
+          assert migration_mounts["original-v9-code"]["read_only"] is True
+          assert migration_mounts["new-v10-data"].get("read_only",False) is False
           assert {m["source"] for m in services["plugin-runner"]["volumes"]}=={"plugin-private"}
           print("Actual normalized candidate is inert; legacy source bytes unchanged; zero Docker resources created")
           PY

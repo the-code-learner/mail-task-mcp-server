@@ -13,9 +13,11 @@ current primary YAML byte-for-byte, after stripping that comment.
 
 The added `postmaster-mcp-v10.candidate.yml` is the first **declarative
 schema-2 single-YAML architectural placeholder**, NOT the production
-installer. It illustrates two independent services: Core (original v9
-DATA+CODE volumes read-only and separate v10 target) and a Runner that
-mounts only its own plugin-private volume. The original source physical
+installer. It illustrates three independently scoped services: an ordinary Core
+with **only new v10 data**, a separately profiled one-shot migration process
+with original v9 DATA+CODE mounted **read-only** and disjoint writable
+v10 staging, and a Runner that mounts only its own plugin-private volume.
+A true fresh install never requires an original v9 volume at runtime. The original source physical
 volume names must be independently inspected and supplied — **Compose
 volume prefixes vary across Portainer projects**, and using a fresh
 empty replacement is prohibited. All four volumes are external, so the
@@ -64,3 +66,18 @@ volumes, host restart prevention or any production/cutover authority**.
 Seventeen synthetic real-Linux metadata/alias/label/collision cases run
 in the existing Compose CI; actual operator host collection and approval
 are not activated.
+
+## Fresh install and legacy upgrade are now distinct process permissions
+
+The first candidate placed read-only legacy volumes in the ordinary Core,
+which would give even a fresh v10 Core unnecessary access to previous mail
+accounts and secrets. The corrected schema-2 draft eliminates that access:
+`core` mounts **only** `new-v10-data`, `plugin-runner` mounts **only**
+`plugin-private`, and the separately disabled `offline-migration`
+profile is the **only** process allowed to see original v9 DATA/CODE as
+read-only sources. This offline job also mounts a distinct writable v10
+target for staged migration and is never part of the ordinary Core/Runner
+boot profile. The missing verified production entrypoint, signed OCI image
+and owner-authored migration controller continue to deny all deployment.
+The real Docker Compose normalized CI now enforces all three service
+mount boundaries, including a first-install Core without legacy mounts.
