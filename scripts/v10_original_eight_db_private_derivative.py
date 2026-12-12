@@ -14,6 +14,7 @@ until a later, separately authorized writable runtime takes ownership.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import hmac
 import json
@@ -21,6 +22,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+from contextlib import contextmanager
 import sqlite3
 import stat
 from typing import Any
@@ -67,6 +69,22 @@ def _regular_private(path:Path,*,directory:bool)->None:
         or stat.S_IMODE(st.st_mode)!=(0o700 if directory else 0o600)
     ):
         _deny()
+
+
+@contextmanager
+def _locked_root(root:Path,*,exclusive:bool):
+    """Kernel flock is mandatory; no two host PIDs may derive concurrently."""
+    fd=os.open(str(root),os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        _regular_private(root,directory=True)
+        fcntl.flock(fd,(fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+        if os.fstat(fd).st_ino!=root.lstat().st_ino:
+            _deny()
+        yield
+    except (OSError,BlockingIOError):
+        _deny()
+    finally:
+        os.close(fd)
 
 
 def _sync_dir(path:Path)->None:
@@ -349,47 +367,48 @@ def derive_private_original_eight_sqlite(
             offline_install_parameters=offline_install_parameters,
             root=root,candidate_name=candidate_name,host_key=host_key,
         )
-        # One derivative per root. An abandoned crash-partial is a hard
-        # quarantine, not an invitation to erase/overwrite/retry.
-        if any(root.iterdir()):
-            _deny()
-        pending=root/(candidate_name+".partial-"+secrets.token_hex(12))
-        pending.mkdir(mode=0o700)
-        data=pending/"data"
-        data.mkdir(mode=0o700)
-        hashes={}
-        for name in sorted(_NAMES):
-            item=mount._stores[name]
-            relative=PurePosixPath(item.relative)
-            target=data.joinpath(*relative.parts)
-            hashes[name]=_one_off_copy_fd(item,target)
-        _verify_clones(pending,source,hashes)
-        if source!=_source_rows(mount):
-            _deny()
-        payload={
-            "kind":"postmaster.v10.preproduction.original-eight-private-derivative.v1",
-            "source_manifest_sha256":offline_install_parameters["pinned_manifest_sha256"],
-            "source_signed_commit":proof["pinned_source_commit"],
-            "original_eight_stores":source,
-            "initial_derived_sha256":hashes,
-            "original_stage_source_untouched":True,
-            "original_v9_backup_and_rollback_untouched":True,
-            "smtp_or_imap_network_enabled":False,
-            "original_sender_or_scheduler_worker_started":False,
-            "migrated_credentials_decrypted":False,
-            "full_v10_writable_runtime_authorized":False,
-            "production_ready":False,
-            "live_cutover_authorized":False,
-        }
-        mac=hmac.new(host_key,_canonical(payload),hashlib.sha256).hexdigest()
-        _write_once(
-            pending/"manifest.json",
-            _canonical({"payload":payload,"mac":mac})+b"\n",
-        )
-        _sync_dir(data)
-        _sync_dir(pending)
-        os.rename(str(pending),str(root/candidate_name))
-        _sync_dir(root)
+        with _locked_root(root,exclusive=True):
+            # One derivative per root. An abandoned crash-partial is a hard
+            # quarantine, not an invitation to erase/overwrite/retry.
+            if any(root.iterdir()):
+                _deny()
+            pending=root/(candidate_name+".partial-"+secrets.token_hex(12))
+            pending.mkdir(mode=0o700)
+            data=pending/"data"
+            data.mkdir(mode=0o700)
+            hashes={}
+            for name in sorted(_NAMES):
+                item=mount._stores[name]
+                relative=PurePosixPath(item.relative)
+                target=data.joinpath(*relative.parts)
+                hashes[name]=_one_off_copy_fd(item,target)
+            _verify_clones(pending,source,hashes)
+            if source!=_source_rows(mount):
+                _deny()
+            payload={
+                "kind":"postmaster.v10.preproduction.original-eight-private-derivative.v1",
+                "source_manifest_sha256":offline_install_parameters["pinned_manifest_sha256"],
+                "source_signed_commit":proof["pinned_source_commit"],
+                "original_eight_stores":source,
+                "initial_derived_sha256":hashes,
+                "original_stage_source_untouched":True,
+                "original_v9_backup_and_rollback_untouched":True,
+                "smtp_or_imap_network_enabled":False,
+                "original_sender_or_scheduler_worker_started":False,
+                "migrated_credentials_decrypted":False,
+                "full_v10_writable_runtime_authorized":False,
+                "production_ready":False,
+                "live_cutover_authorized":False,
+            }
+            mac=hmac.new(host_key,_canonical(payload),hashlib.sha256).hexdigest()
+            _write_once(
+                pending/"manifest.json",
+                _canonical({"payload":payload,"mac":mac})+b"\n",
+            )
+            _sync_dir(data)
+            _sync_dir(pending)
+            os.rename(str(pending),str(root/candidate_name))
+            _sync_dir(root)
         return verify_private_original_eight_sqlite(
             mount=mount,preview_parameters=preview_parameters,
             offline_install_parameters=offline_install_parameters,
@@ -416,47 +435,48 @@ def verify_private_original_eight_sqlite(
             offline_install_parameters=offline_install_parameters,
             root=root,candidate_name=candidate_name,host_key=host_key,
         )
-        if sorted(p.name for p in root.iterdir())!=[candidate_name]:
-            _deny()
-        directory=root/candidate_name
-        _regular_private(directory,directory=True)
-        if sorted(p.name for p in directory.iterdir())!=["data","manifest.json"]:
-            _deny()
-        parsed=_read_manifest(directory/"manifest.json")
-        payload=parsed["payload"]
-        mac=parsed["mac"]
-        if (
-            type(payload) is not dict
-            or type(mac) is not str or _SHA.fullmatch(mac) is None
-            or not hmac.compare_digest(
-                mac,hmac.new(host_key,_canonical(payload),hashlib.sha256).hexdigest()
-            )
-            or payload.get("kind")!=
-               "postmaster.v10.preproduction.original-eight-private-derivative.v1"
-            or payload.get("source_manifest_sha256")!=
-               offline_install_parameters["pinned_manifest_sha256"]
-            or payload.get("source_signed_commit")!=proof["pinned_source_commit"]
-            or payload.get("original_eight_stores")!=source
-            or set(payload.get("initial_derived_sha256",{}))!=set(_NAMES)
-            or any(payload.get(k) is not False for k in (
-                "smtp_or_imap_network_enabled",
-                "original_sender_or_scheduler_worker_started",
-                "migrated_credentials_decrypted",
-                "full_v10_writable_runtime_authorized",
-                "production_ready","live_cutover_authorized",
-            ))
-        ):
-            _deny()
-        hashes=payload["initial_derived_sha256"]
-        if any(
-            type(x) is not str or _SHA.fullmatch(x) is None
-            or x!=source[n]["source_sha256"]
-            for n,x in hashes.items()
-        ):
-            _deny()
-        _verify_clones(directory,source,hashes)
-        if source!=_source_rows(mount):
-            _deny()
+        with _locked_root(root,exclusive=False):
+            if sorted(p.name for p in root.iterdir())!=[candidate_name]:
+                _deny()
+            directory=root/candidate_name
+            _regular_private(directory,directory=True)
+            if sorted(p.name for p in directory.iterdir())!=["data","manifest.json"]:
+                _deny()
+            parsed=_read_manifest(directory/"manifest.json")
+            payload=parsed["payload"]
+            mac=parsed["mac"]
+            if (
+                type(payload) is not dict
+                or type(mac) is not str or _SHA.fullmatch(mac) is None
+                or not hmac.compare_digest(
+                    mac,hmac.new(host_key,_canonical(payload),hashlib.sha256).hexdigest()
+                )
+                or payload.get("kind")!=
+                   "postmaster.v10.preproduction.original-eight-private-derivative.v1"
+                or payload.get("source_manifest_sha256")!=
+                   offline_install_parameters["pinned_manifest_sha256"]
+                or payload.get("source_signed_commit")!=proof["pinned_source_commit"]
+                or payload.get("original_eight_stores")!=source
+                or set(payload.get("initial_derived_sha256",{}))!=set(_NAMES)
+                or any(payload.get(k) is not False for k in (
+                    "smtp_or_imap_network_enabled",
+                    "original_sender_or_scheduler_worker_started",
+                    "migrated_credentials_decrypted",
+                    "full_v10_writable_runtime_authorized",
+                    "production_ready","live_cutover_authorized",
+                ))
+            ):
+                _deny()
+            hashes=payload["initial_derived_sha256"]
+            if any(
+                type(x) is not str or _SHA.fullmatch(x) is None
+                or x!=source[n]["source_sha256"]
+                for n,x in hashes.items()
+            ):
+                _deny()
+            _verify_clones(directory,source,hashes)
+            if source!=_source_rows(mount):
+                _deny()
         return {
             "kind":"postmaster.v10.preproduction.original-eight-private-derivative-readback.v1",
             "actual_first_party_original_sqlite_copies_verified":8,
