@@ -339,6 +339,36 @@ def main():
         _require(opaque_run.wasSuccessful() and opaque_run.testsRun==9
                  and not opaque_run.skipped and not opaque_run.expectedFailures,
                  "nine original signed private v9 key/unknown residual data AES256-GCM vault no-loss cases unproven")
+        # Union of THREE separately HMAC/AEAD verified private working
+        # copies MUST cover every single original V3 DATA path, type,
+        # size, digest and mode, including orphan blobs, inert symlinks,
+        # original unknown secret files and empty folder/xattr records.
+        union_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_data_three_copy_exact_coverage."
+            "RealOriginalDataThreeCopyExactCoverageTests"
+        )
+        union_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(union_suite)
+        if not union_run.wasSuccessful() or union_run.testsRun!=4:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in union_run.failures+union_run.errors})
+            print("original V3 three-copy DATA exact-coverage gate denied: "+
+                  ",".join(bad[:4]),file=sys.stderr,flush=True)
+            for _,trace in union_run.failures+union_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_data_three_copy_exact_coverage.py|scripts/v10_original_data_three_copy_exact_coverage.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original source coverage denial line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(union_run.wasSuccessful() and union_run.testsRun==4
+                 and not union_run.skipped and not union_run.expectedFailures,
+                 "four signed original V3 DATA strict full coverage / no-omission tests unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -348,6 +378,10 @@ def main():
             "real_original_private_writable_derivative_cases":derivative_run.testsRun,
             "real_original_private_file_blob_derivative_cases":blob_run.testsRun,
             "real_original_private_opaque_data_sealed_vault_cases":opaque_run.testsRun,
+            "real_original_data_three_copy_coverage_cases":union_run.testsRun,
+            "original_v9_data_manifest_exact_three_copy_union_verified":True,
+            "original_all_v9_data_files_modes_digests_and_symlinks_accounted":True,
+            "original_no_legacy_unknown_path_silently_discarded":True,
             "original_v9_residual_data_aes256gcm_host_sealed":True,
             "inert_v9_symlink_directory_and_xattr_metadata_retained":True,
             "remaining_original_legacy_state_source_sha256_pinned":True,
@@ -389,7 +423,7 @@ def main():
             "runtime_datastores_mounted_from_staged_original":False,
             "real_original_release_archive_staging_bound_to_full_data_code":True,
             "signed_original_smtp_replay_still_held":True,
-            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(opaque_run.skipped),
+            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(opaque_run.skipped)+len(union_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,
