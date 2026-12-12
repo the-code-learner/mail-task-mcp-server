@@ -824,6 +824,10 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         proof=binding.verify_by_host()
         self.assertTrue(proof["actual_first_party_original_mailbox_cache"])
         self.assertTrue(proof["actual_first_party_original_analytics"])
+        # The real ASGI ingress runs readiness inside asyncio.to_thread:
+        # never reuse the 8 mounted SQLite handles from the owner thread.
+        threaded=asyncio.run(asyncio.to_thread(binding.verify_by_host))
+        self.assertEqual(threaded,proof)
         self.assertFalse(proof["application_mailbox_http_or_mcp_routes_enabled"])
         self.assertFalse(proof["production_ready"])
         self.assertNotIn(str(mount._stage),str(proof))
@@ -987,6 +991,8 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         self.assertIsInstance(binding.scheduler,OriginalV10MigratedReadOnlySchedulerEngine)
         proof=binding.verify_by_host()
         self.assertTrue(proof["actual_first_party_original_scheduler_engine"])
+        threaded=asyncio.run(asyncio.to_thread(binding.verify_by_host))
+        self.assertEqual(threaded,proof)
         self.assertGreaterEqual(proof["original_scheduled_email_rows_observed"],1)
         self.assertFalse(proof["scheduler_worker_started"])
         self.assertFalse(proof["smtp_delivery_or_schedule_claim_allowed"])
