@@ -460,7 +460,7 @@ jobs:
             --mount "type=bind,source=${ORIGINAL_ROOT},target=/export" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py build
-      - name: REAL Docker unexpected kernel PIDFD SIGKILL must trigger always-restart RW alias; disarm policy then stop and remove
+      - name: REAL Docker explicit supervisor restart reattaches original RW source after PIDFD exit; disarm then prove manual start still possible
         run: |
           set -euo pipefail
           sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
