@@ -191,7 +191,7 @@ class RealOriginalFirstWorkingFileRuntimeTests(unittest.TestCase):
             filename="source-migrated-v10-owner-signed.txt",
             data=b"real authenticated first-party v10 private copy",
         )
-        other_token=sdk.fixture.sign(subject="unrelated-v10-owner")
+        other_token=sdk.fixture.sign(subject="person-2")
         # The production Access bridge creates a host-revocable session
         # before the other JWT may obtain an authenticated SDK response.
         # A detached synthetic token alone is correctly refused (403).
