@@ -286,8 +286,15 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                 if self._mounted is not None:
                     self._mounted.close()
             finally:
-                # Disarm only after TLS/Rust shutdown AND all original
-                # staged SQLite source handles have closed.
+                # Never permit a late Python fork after a partially failed
+                # shutdown. The process-level audit hook remains armed if
+                # the original TLS/Rust supervisor or a staged SQLite
+                # source handle is still live.
+                if (
+                    self._runtime._supervisor.phase!="stopped"
+                    or (self._mounted is not None and self._mounted.open)
+                ):
+                    _deny()
                 self._fork_guard.disarm_by_host()
             self._phase="stopped"
             self._stopped.set()
