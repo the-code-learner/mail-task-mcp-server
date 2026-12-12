@@ -104,7 +104,7 @@ production installer or operator migration cutover.
 A new install never needs v9 volumes in its Core mount namespace. The
 separate disabled `offline-migration` profile alone may see legacy DATA+CODE
 RO during a separately authorized upgrade; both ordinary Core and Runner
-have no direct legacy mount. CI checks the actual normalized three-service
+have no direct legacy mount. CI checks the actual normalized two-service Core-parent
 Compose rather than relying only on YAML text.
 
 ## Signed OCI archive and original complete-install readback (2026-12-12)
@@ -112,7 +112,7 @@ Compose rather than relying only on YAML text.
 The candidate now has an explicit first-party release-to-install readback:
 `scripts/v10_operator_signed_staging_preview.py` combines the real
 independently signed manifest, the original private OCI archive bytes,
-the immutable Git commit, the actual three-service Compose normalization
+the immutable Git commit, the actual two-service Core-parent Compose normalization
 and exact Docker volume metadata. Its follow-up
 `verify_original_v10_complete_install_bound_to_signed_preview`
 **re-runs** the existing complete original offline installation verifier:
@@ -134,3 +134,21 @@ v10 publisher, persistent hostwide source/restart fence, owner-approved
 Portainer controller and production mail/network authorities are not
 implemented by this verification layer. Refer to
 `docs/v10-operator-signed-oci-volume-compose-preview.md`.
+
+## Resolved incompatible Core/Runner container PID model
+
+The preproduction YAML previously contained a standalone
+`plugin-runner` container while the ORIGINAL Rust Runner authenticated
+an exact Core-parent Linux PID. That independent Compose service could
+never satisfy the actual trusted Core parent PID (UID-only authorization
+would be a security downgrade). The updated `postmaster-mcp-v10.candidate.yml`
+now models the already-real tested architecture: **one Core container
+launches the signed Rust Runner as an independently sandboxed OS child**;
+**one separately profiled offline migration container** alone may mount
+original v9 DATA+CODE read-only. Core owns only distinct *new* v10 DATA
+and plugin-private package storage. Final Linux/WASI plugin filesystem
+isolation, all plugin activation and real production startup remain gated
+by #136/#130. The signed OCI/Compose preview and Docker normalization
+refuse adding an independent Runner service. This corrected a deployment
+architecture incompatibility; it did NOT activate user v9 or turn the
+preproduction candidate into a production image.

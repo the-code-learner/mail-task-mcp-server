@@ -27,7 +27,6 @@ REPO="registry.example.invalid/postmaster-v10"
 SOURCE="a"*40
 OCI="b"*64
 IMAGE="ghcr.io/the-code-learner/postmaster-mcp@sha256:REPLACE_WITH_VERIFIED_IMAGE_DIGEST"
-RUNNER="ghcr.io/the-code-learner/postmaster-plugin-runner@sha256:REPLACE_WITH_VERIFIED_RUNNER_IMAGE_DIGEST"
 ENTRY="/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"
 
 
@@ -39,7 +38,7 @@ def _service(*,name,mounts):
     return {
         "profiles":["v10-offline-migration-unreleased"
                     if name=="offline-migration" else "v10-unreleased"],
-        "image":RUNNER if name=="plugin-runner" else IMAGE,
+        "image":IMAGE,
         "pull_policy":"never","entrypoint":[ENTRY],
         "network_mode":"none","read_only":True,"init":True,
         "user":"65532:65532","restart":"no","cap_drop":["ALL"],
@@ -53,14 +52,12 @@ def _compose():
         "services":{
             "core":_service(name="core",mounts=[
                 _mount("new-v10-data","/v10-data"),
+                _mount("plugin-private","/plugin-private"),
             ]),
             "offline-migration":_service(name="offline-migration",mounts=[
                 _mount("original-v9-data","/original-v9-data",True),
                 _mount("original-v9-code","/original-v9-code",True),
                 _mount("new-v10-data","/v10-data"),
-            ]),
-            "plugin-runner":_service(name="plugin-runner",mounts=[
-                _mount("plugin-private","/plugin-private"),
             ]),
         },
         "volumes":{
@@ -174,7 +171,7 @@ class OriginalSignedPredeploymentEvidenceTests(unittest.TestCase):
             receipt=self.preview(
                 normalized_compose_json=Path(path).read_bytes()
             )
-        self.assertTrue(receipt["three_service_compose_is_inert"])
+        self.assertTrue(receipt["core_parent_runner_two_service_compose_is_inert"])
 
     def test_ed25519_rejects_foreign_signer(self):
         self.deny(detached_release_signature=Ed25519PrivateKey.generate().sign(self.body))
@@ -242,9 +239,19 @@ class OriginalSignedPredeploymentEvidenceTests(unittest.TestCase):
         )
         self.deny()
 
-    def test_reject_runner_reading_core_data(self):
-        self.compose["services"]["plugin-runner"]["volumes"].append(
-            _mount("new-v10-data","/v10-data",True)
+    def test_reject_separate_runner_container_that_cannot_meet_parent_pid(self):
+        self.compose["services"]["plugin-runner"]=_service(
+            name="plugin-runner",mounts=[_mount("plugin-private","/plugin-private")]
+        )
+        self.deny()
+
+    def test_reject_core_without_plugin_private_brokered_package_store(self):
+        self.compose["services"]["core"]["volumes"].pop()
+        self.deny()
+
+    def test_reject_runner_plugin_volume_if_mounted_writable_into_migrator(self):
+        self.compose["services"]["offline-migration"]["volumes"].append(
+            _mount("plugin-private","/plugin-private")
         )
         self.deny()
 

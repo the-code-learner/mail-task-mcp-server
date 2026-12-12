@@ -13,10 +13,14 @@ current primary YAML byte-for-byte, after stripping that comment.
 
 The added `postmaster-mcp-v10.candidate.yml` is the first **declarative
 schema-2 single-YAML architectural placeholder**, NOT the production
-installer. It illustrates three independently scoped services: an ordinary Core
-with **only new v10 data**, a separately profiled one-shot migration process
-with original v9 DATA+CODE mounted **read-only** and disjoint writable
-v10 staging, and a Runner that mounts only its own plugin-private volume.
+installer. It illustrates TWO independently scoped Docker services: the ordinary
+Core process that launches the signed Rust Runner **as its exact kernel
+child** and mounts distinct new v10 DATA plus private plugin package
+storage, and the separately profiled one-shot migration process that
+alone sees original v9 DATA+CODE mounted **read-only**. The Runner is
+a real separately supervised/sandboxed OS process, **not an independent
+Docker container**; the Linux SO_PEERCRED and PPid protocol requires
+the trusted Core to be its exact parent.
 A true fresh install never requires an original v9 volume at runtime. The original source physical
 volume names must be independently inspected and supplied — **Compose
 volume prefixes vary across Portainer projects**, and using a fresh
@@ -71,13 +75,34 @@ are not activated.
 
 The first candidate placed read-only legacy volumes in the ordinary Core,
 which would give even a fresh v10 Core unnecessary access to previous mail
-accounts and secrets. The corrected schema-2 draft eliminates that access:
-`core` mounts **only** `new-v10-data`, `plugin-runner` mounts **only**
-`plugin-private`, and the separately disabled `offline-migration`
-profile is the **only** process allowed to see original v9 DATA/CODE as
-read-only sources. This offline job also mounts a distinct writable v10
+accounts and secrets. The corrected schema-2 draft eliminates access to original v9
+volumes from the ordinary Core. The trusted `core` mounts
+`new-v10-data` and `plugin-private` but **never original v9 DATA/CODE**.
+Only the explicitly disabled `offline-migration` profile sees legacy
+DATA/CODE as immutable read-only volumes. The signed Rust Runner is an
+independent child OS process supervised from inside Core, not a second
+Docker service. The guest code must still be denied access to Core data
+by the actual Rust Wasmtime/WASI, seccomp and Landlock sandbox; this
+production filesystem-isolation acceptance remains OPEN under #136. This offline job also mounts a distinct writable v10
 target for staged migration and is never part of the ordinary Core/Runner
 boot profile. The missing verified production entrypoint, signed OCI image
 and owner-authored migration controller continue to deny all deployment.
-The real Docker Compose normalized CI now enforces all three service
+The real Docker Compose normalized CI now enforces both Docker service
 mount boundaries, including a first-install Core without legacy mounts.
+
+## Corrected parent-PID protocol topology
+
+The original kernel-authenticated Rust Runner's UDS checks SO_PEERCRED,
+UID and the **exact PID of its Core parent process**. A sidecar Runner
+Docker service started by Compose does not have the Core as its real
+Linux parent; retaining it would make that architecture either unusable
+or tempt a dangerous UID-only authentication downgrade. The new
+schema-2 candidate therefore declares one Core-owned Rust OS child
+and one separate offline migration *service*. The trusted Core owns
+plugin package storage and v10 DATA, but untrusted guest code must
+still prove it cannot access Core DBs through its Wasmtime/OS sandbox.
+The parent-child topology is real in the existing
+`OriginalV10CoreRunnerSupervisor` integration tests. This YAML is
+**not a runtime launch**: the verified production Core startup
+factory, release publisher and controlled operator deployment remain
+blocked. No deployment, v9 volume or v9 transport change occurs.

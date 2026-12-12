@@ -2,7 +2,8 @@
 # Never deploy in Portainer or run 'docker compose up' against real v9 volumes.
 # All image digests, original volume identities and new destination identities
 # deliberately require external independent verification before release.
-# There is NO production Core/Runner entrypoint in this source candidate.
+# No production Core/Runner entrypoint exists: Core will own a Rust Runner OS child.
+# A distinct Runner Docker service cannot meet the existing kernel parent-PID contract.
 name: postmaster-v10-unreleased-candidate
 x-postmaster-deployment:
   schema: 2
@@ -15,6 +16,11 @@ x-postmaster-deployment:
   original_v9_github_latest_beta_untouched: true
   fresh_install_requires_legacy_volumes: false
   legacy_migration_is_separate_one_shot_process: true
+  runner_topology: core-owned-exact-kernel-child
+  runner_embedded_in_same_immutable_core_image: true
+  runner_exact_parent_pid_required_before_ingress: true
+  separate_runner_docker_service_forbidden: true
+  plugin_runner_sandbox_production_verified: false
 services:
   core:
     profiles:
@@ -40,6 +46,11 @@ services:
       - type: volume
         source: new-v10-data
         target: /v10-data
+      # Trusted Core owns package storage; untrusted WASM can only receive
+      # bytes through the grant-checked Core broker, never a filesystem mount.
+      - type: volume
+        source: plugin-private
+        target: /plugin-private
   # The legacy v9 volumes are only visible to this strictly optional,
   # finite offline migration process, NEVER to the ordinary Core/Runner.
   # Fresh installation never needs to enable this profile.
@@ -75,29 +86,7 @@ services:
       - type: volume
         source: new-v10-data
         target: /v10-data
-  plugin-runner:
-    profiles:
-      - v10-unreleased
-    image: ghcr.io/the-code-learner/postmaster-plugin-runner@sha256:REPLACE_WITH_VERIFIED_RUNNER_IMAGE_DIGEST
-    pull_policy: never
-    init: true
-    user: "65532:65532"
-    read_only: true
-    network_mode: none
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs:
-      - /tmp:rw,nosuid,nodev,size=268435456,mode=1777
-    pids_limit: 128
-    mem_limit: 1g
-    cpus: 1.0
-    restart: "no"
-    entrypoint:
-      - /nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN
-    volumes:
-      - type: volume
-        source: plugin-private
-        target: /plugin-private
+
 volumes:
   original-v9-data:
     external: true

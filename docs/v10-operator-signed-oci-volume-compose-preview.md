@@ -4,7 +4,7 @@
 
 Prior v10 source proofs independently verified ephemeral Ed25519 OCI
 release metadata, an on-disk OCI archive, an intentionally nonstarting
-three-profile schema-2 candidate YAML, and exact original Docker v9
+two-profile schema-2 candidate YAML, and exact original Docker v9
 volume metadata. None established that **one independent host choice**
 bound the same Git commit, signed manifest, physical archive bytes,
 actual normalized Compose topology and original v9 volume evidence.
@@ -25,15 +25,20 @@ All archive bytes are hashed and checked against the independent digest
 **and the detached Ed25519-signed digest**, with complete FD/path inode,
 ownership, size, mode, ctime and mtime rechecks after reading.
 
-The normalized Compose contract checks all three source roles:
-- **fresh Core:** no original DATA/CODE/venv mount, only a new v10 DATA
-  target, no mail ports/networks or provider sidecars;
+The normalized Compose contract checks BOTH Docker service roles
+and the actual Linux parent-PID runner topology:
+- **fresh Core:** no original DATA/CODE/venv mount; only a new v10 DATA
+  and distinct trusted plugin-package volume, no mail ports/networks
+  or provider sidecars. The verified Core supervisor must spawn the Rust
+  Runner as its exact kernel child, before starting its own ingress;
 - **offline upgrade:** original v9 DATA and CODE mounted read-only in a
   separate opt-in one-shot migration profile; writable v10 staging has
   a distinct volume name and original v9 metadata is verified against
   the operator-chosen Compose project;
-- **isolated Runner:** plugin-private volume only, no direct original
-  or Core state, no host Docker socket.
+- **isolated Runner OS child:** NOT a separate Docker service. All
+  untrusted guest filesystem/network access must be denied through
+  the actual Wasmtime/WASI + Linux seccomp/Landlock sandbox, whose
+  final production acceptance remains an independent release blocker.
 
 All profiles are still disabled and still have nonexistent entrypoints
 and impossible-to-pull digest placeholders. For a first installation,
@@ -54,7 +59,7 @@ No unverifiable source JSON may set any production-ready flag.
 
 Mandatory GitHub CI runs real `docker compose config --format json`,
 tests the original verifier with a random disposable Ed25519 private
-key and a real private on-disk archive, and exercises 34 adversarial
+key and a real private on-disk archive, and exercises 36 adversarial
 fresh/upgrade/source/volume/signature/rollback-scope cases. No runner
 ever contacts a provider or the operator's host.
 
@@ -86,7 +91,7 @@ fresh install before re-reading the full signed binding. The upgrade
 test then tampers with the actual OCI archive bytes and verifies refusal
 without changing the original source. Both are run in the existing
 signed candidate OCI full migration workflow **in addition to** its
-original fixed 15 one-use install tests; 34 fast synthetic/fresh/upgrade
+original fixed 15 one-use install tests; 36 fast synthetic/fresh/upgrade
 signature/volume/mode/forgery tests remain mandatory in the separate
 Docker Compose preview CI.
 
@@ -99,3 +104,17 @@ count and reject a forged Boolean. These are unit-level adapter checks;
 the independent full original nonroot OCI workflow performs the real
 two-mode staging readback. The real OCI image is still CI-only and
 the signing keys used in this proof are ephemeral test keys.
+
+## No more impossible separate Runner container
+
+The real Rust Runner authenticates the **parent PID of the trusted Core**.
+The earlier three-service Compose candidate placed it in an unrelated
+container, which could not satisfy the kernel parent relationship. It is
+now a supervised Core child process in the SAME OCI image (the existing
+CI Dockerfile already includes the compiled Rust binary). The trusted
+Core owns both new DATA and plugin-package volumes; it must never expose
+these mounts directly to untrusted guests. The signed preview refuses
+an arbitrary extra Runner container and verifies the two Docker services.
+The existing proven Core-owned Rust child integration remains mandatory.
+No claim is made that the production Wasmtime filesystem sandbox is already
+accepted for arbitrary plugins; #136 remains open.

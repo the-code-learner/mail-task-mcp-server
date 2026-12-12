@@ -32,7 +32,6 @@ from postmaster.core_v10_signed_release_feed import (
 _SHA1=re.compile(r"[0-9a-f]{40}\Z")
 _SHA256=re.compile(r"[0-9a-f]{64}\Z")
 _IMAGE="ghcr.io/the-code-learner/postmaster-mcp@sha256:REPLACE_WITH_VERIFIED_IMAGE_DIGEST"
-_RUNNER="ghcr.io/the-code-learner/postmaster-plugin-runner@sha256:REPLACE_WITH_VERIFIED_RUNNER_IMAGE_DIGEST"
 _ENTRY="/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"
 _NAMES={
     "original-v9-data":"REPLACE_WITH_INSPECTED_ACTUAL_MCP_DATA_VOLUME_NAME",
@@ -41,13 +40,15 @@ _NAMES={
     "plugin-private":"REPLACE_WITH_DISTINCT_NEW_PLUGIN_VOLUME_NAME",
 }
 _MOUNTS={
-    "core":{"new-v10-data":("/v10-data",False)},
+    "core":{
+        "new-v10-data":("/v10-data",False),
+        "plugin-private":("/plugin-private",False),
+    },
     "offline-migration":{
         "original-v9-data":("/original-v9-data",True),
         "original-v9-code":("/original-v9-code",True),
         "new-v10-data":("/v10-data",False),
     },
-    "plugin-runner":{"plugin-private":("/plugin-private",False)},
 }
 
 
@@ -109,7 +110,7 @@ def _normalized_compose(raw:bytes)->dict:
             "v10-offline-migration-unreleased" if name=="offline-migration"
             else "v10-unreleased"
         )
-        expected_image=_RUNNER if name=="plugin-runner" else _IMAGE
+        expected_image=_IMAGE
         if (
             not isinstance(service,dict)
             or service.get("image")!=expected_image
@@ -295,7 +296,7 @@ def preview_signed_v10_operator_staging(
             "release_version":signed["release_version"],
             "release_sequence":signed["release_sequence"],
             "legacy_volume_digest":volume_digest,
-            "candidate":"unreleased-three-service-inert",
+            "candidate":"unreleased-core-owned-runner-child-inert",
         }
         body=json.dumps(
             claims,sort_keys=True,separators=(",",":"),ensure_ascii=True
@@ -313,8 +314,11 @@ def preview_signed_v10_operator_staging(
             "original_v9_volumes_verified":mode=="upgrade",
             "fresh_core_mounts_only_new_v10_data":True,
             "legacy_source_mounts_only_separate_offline_profile":True,
-            "runner_mounts_only_plugin_private_data":True,
-            "three_service_compose_is_inert":True,
+            "runner_core_child_topology_declared":True,
+            "runner_exact_kernel_parent_pid_live_verified":False,
+            "core_mounts_new_v10_data_and_plugin_package_storage":True,
+            "guest_direct_core_filesystem_access_production_verified":False,
+            "core_parent_runner_two_service_compose_is_inert":True,
             "independent_original_archive_bytes_and_ed25519_verified":True,
             "ephemeral_evidence_hmac_sha256":witness,
             "real_v10_release_published":False,
