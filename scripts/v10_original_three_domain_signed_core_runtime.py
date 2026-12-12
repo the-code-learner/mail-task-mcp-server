@@ -260,6 +260,8 @@ class OriginalV10ThreeDomainCore:
         self.files._active()
         if self.owner_adoption is not None:
             self.owner_adoption.assert_active()
+        if self.files.recovered_clean_generation is not None:
+            self.files.recovered_clean_generation.prove_chain_unchanged_while_mutating()
         # Original frozen source remains a physically distinct kernel FD,
         # never a mutable private candidate. The original source itself
         # and ALL legacy file blobs must remain unchanged after v10 writes.
@@ -331,6 +333,8 @@ class OriginalV10ThreeDomainCore:
             self.files._active()
             if self.owner_adoption is not None:
                 self.owner_adoption.assert_active()
+            if self.files.recovered_clean_generation is not None:
+                self.files.recovered_clean_generation.prove_chain_unchanged_while_mutating()
             mount=self.source._mount
             if (
                 not mount.open or mount._owner_pid!=os.getpid()
