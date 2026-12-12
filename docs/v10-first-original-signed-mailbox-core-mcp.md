@@ -40,7 +40,11 @@ The trusted host must independently issue a source-SHA-bound
 `approved-original-mailbox-accounts.json` in its own mode-0700
 private workspace and sign exact
 `(Access principal, Access tenant) → original account_id` bindings
-under a distinct 256-bit HMAC domain. File is 0600, O_EXCL, fsynced,
+under a distinct 256-bit HMAC domain. The host checks EVERY proposed
+account ID against the genuine immutable original v9 `mail_accounts`
+SQLite `SELECT id` inventory before signing OR loading an approval;
+an invented ID is denied without creating a manifest or leaking secrets.
+File is 0600, O_EXCL, fsynced,
 pinned by non-symlink inode FD, revalidated on every Core request.
 Duplicate signed identity/account grants are denied. Core cannot
 create this approval through MCP, browser, plugin or model arguments.
@@ -61,7 +65,9 @@ setup as the other first-party Core tests. Test-only first-party
 `MailboxCacheStore` seeds a disposable UID in the PRIVATE cache,
 never in original v9; signed JWT MCP retrieves approved folders,
 headers and plain-text body, but foreign JWT and attacker-controlled
-`account_id` do not. Existing three Core services remain functional.
+`account_id` do not. A second **real original** account is also seeded
+with a distinct private UID/title in the same canonical candidate cache;
+the approved account can neither search nor guess/read its message. Existing three Core services remain functional.
 A second case corrupts the host-HMAC account mapping and verifies
 HTTP 503 from **all four** Core tools. The unapproved baseline
 three-tool suite remains mandatory, as do the signed original
