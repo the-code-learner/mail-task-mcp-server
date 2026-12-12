@@ -79,6 +79,20 @@ class OriginalV10WorkingPrivateFileStore(FileStore):
         self._v10_lease.assert_active()
         return super()._conn(read_only=read_only)
 
+    def save_stream(self,*args,**kwargs):
+        # FileStore stages upload bytes before its first SQL transaction.
+        # Deny immediately if the Core-owned kernel lease was closed.
+        self._v10_lease.assert_active()
+        return super().save_stream(*args,**kwargs)
+
+    def update_metadata(self,*args,**kwargs):
+        self._v10_lease.assert_active()
+        return super().update_metadata(*args,**kwargs)
+
+    def delete(self,*args,**kwargs):
+        self._v10_lease.assert_active()
+        return super().delete(*args,**kwargs)
+
 
 @dataclass
 class OriginalV10FirstWorkingFileRuntime:
