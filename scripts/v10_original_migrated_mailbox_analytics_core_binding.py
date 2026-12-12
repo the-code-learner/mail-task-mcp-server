@@ -51,7 +51,7 @@ class _OriginalPhysicalReadModel:
             or os.environ.get("POSTMASTER_V10_DEV_ONLY") != "1"
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY") != "1"
             or os.getpid() != mount._owner_pid
-            or name not in ("mailbox_cache", "analytics", "scheduler")
+            or name not in ("mailbox_cache", "analytics", "scheduler", "mail_accounts")
         ):
             _deny()
         try:
