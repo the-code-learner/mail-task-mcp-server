@@ -45,3 +45,22 @@ patterns for the separate v9 stable/beta feed, so they provided no real
 assurance. This implementation supplies both files and updates assertions
 to the actual v9-major-only publisher guards. It is an intermediate
 release-readiness prerequisite under #130/#133, not their closure.
+
+## Explicit original v9 Compose volume identity preview
+
+`scripts/v10_operator_volume_map_preview.py` is a no-Docker, read-only
+review of **already inspected** Docker-volume metadata, with three mandatory
+exact physical legacy names (`mcp_data`, `mcp_code`, `mcp_venv`) under
+one operator-specified Compose project and two **disjoint, explicit** planned
+v10/Runner volume names. It validates Docker local driver/scope, project and
+Compose volume labels, canonical physical `<volume>/_data` directory identity,
+no bind-driver options, no symlinks, no reused inode and no source/target
+collision. A missing, unlabeled, reused or project-mismatched volume
+refuses rather than guessing an empty path. It reads no SQLite contents,
+secrets, original email state or mounted file bytes, and never invokes
+`docker create`, `docker compose` or `docker volume` itself. Its
+redacted receipt **does not claim source quiescence, nonexistence of new
+volumes, host restart prevention or any production/cutover authority**.
+Seventeen synthetic real-Linux metadata/alias/label/collision cases run
+in the existing Compose CI; actual operator host collection and approval
+are not activated.

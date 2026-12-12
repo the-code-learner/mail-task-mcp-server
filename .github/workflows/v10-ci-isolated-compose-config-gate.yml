@@ -21,6 +21,8 @@ on:
       - 'postmaster-mcp-v9-legacy.yml'
       - 'postmaster-mcp-v10.candidate.yml'
       - 'tests/test_v10_compose_transition_contract.py'
+      - 'scripts/v10_operator_volume_map_preview.py'
+      - 'tests/test_v10_operator_volume_map_preview.py'
       - 'ci/v10-offline-stateful-operator-compose-rehearsal.yml'
       - 'scripts/v10_ci_stateful_compose_isolation_audit.py'
       - 'tests/test_v10_ci_stateful_compose_isolation_audit.py'
@@ -77,9 +79,19 @@ jobs:
           mounts={m["source"]:m for m in services["core"]["volumes"]}
           assert mounts["original-v9-data"]["read_only"] is True
           assert mounts["original-v9-code"]["read_only"] is True
-          assert mounts["new-v10-data"]["read_only"] is False
+          assert mounts["new-v10-data"].get("read_only",False) is False
           assert {m["source"] for m in services["plugin-runner"]["volumes"]}=={"plugin-private"}
           print("Actual normalized candidate is inert; legacy source bytes unchanged; zero Docker resources created")
+          PY
+      - name: Seventeen original physical named-volume identity and v10 disjointness negatives
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/v10_operator_volume_map_preview.py tests/test_v10_operator_volume_map_preview.py
+          PYTHONPATH=scripts python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_operator_volume_map_preview")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==17 and not result.skipped and not result.expectedFailures
           PY
       - name: Run real source-backed Compose isolation auditor and full mutation suite
         run: |
