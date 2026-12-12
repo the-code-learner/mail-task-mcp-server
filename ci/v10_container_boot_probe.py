@@ -230,7 +230,7 @@ def main():
         live_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(live_suite)
-        if not live_run.wasSuccessful() or live_run.testsRun!=56:
+        if not live_run.wasSuccessful() or live_run.testsRun!=60:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in live_run.failures+live_run.errors})
             print("original signed stage Core live guard test denied: "+
@@ -238,7 +238,7 @@ def main():
             for _,trace in live_run.failures+live_run.errors:
                 for line in trace.splitlines():
                     matched=__import__("re").search(
-                        r'File "/opt/postmaster/(tests/test_v10_actual_original_signed_stage_live_service.py|scripts/v10_original_signed_stage_runtime_guard.py|src/postmaster/core_v10_service_lifetime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_signed_stage_live_service.py|scripts/v10_original_signed_stage_runtime_guard.py|scripts/v10_original_core_no_live_fork_gate.py|src/postmaster/core_v10_service_lifetime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
                         line,
                     )
                     if matched:
@@ -246,9 +246,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(live_run.wasSuccessful() and live_run.testsRun==56
+        _require(live_run.wasSuccessful() and live_run.testsRun==60
                  and not live_run.skipped and not live_run.expectedFailures,
-                 "fifty-six original real stage eight database service classes plus strict all-or-nothing signed Core HTTPS/MCP/Rust assembly cases unproven")
+                 "sixty original staged eight-service signed Core HTTPS/Rust cases including fail-closed fork-after-live-SQLite admission unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -270,6 +270,8 @@ def main():
             "historical_tracking_approvals_or_contacts_authorize_send":False,
             "original_approval_preview_consume_or_replay_enabled":False,
             "original_all_eight_source_services_strict_signed_core_assembly_proven":True,
+            "original_live_tls_sqlite_python_fork_forbidden":True,
+            "safe_separately_execed_child_with_closed_fds_verified":True,
             "strict_all_eight_assembly_mail_network_or_new_mcp_tools_enabled":False,
             "other_six_core_services_wired_to_migrated_data":False,
             "original_file_store_writes_denied_before_any_source_mutation":True,
