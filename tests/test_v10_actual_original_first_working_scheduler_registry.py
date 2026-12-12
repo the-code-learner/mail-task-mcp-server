@@ -13,6 +13,7 @@ import unittest
 from test_v10_actual_original_first_working_knowledge_runtime import (
     RealOriginalFirstWorkingKnowledgeRuntimeTests,
 )
+from v10_original_first_working_file_runtime import OriginalV10WorkingFileRuntimeDenied
 from v10_original_first_working_scheduler_registry import (
     OriginalV10WorkingSchedulerDenied,
     attach_original_v10_private_scheduler_registry,
@@ -152,9 +153,10 @@ class RealOriginalFirstWorkingSchedulerRegistryTests(unittest.TestCase):
 
     def test_shared_owner_lease_closed_prevents_all_scheduler_private_writes(self):
         self.parent.original.runtime.close()
-        with self.assertRaises(OriginalV10WorkingSchedulerDenied):
+        with self.assertRaises((OriginalV10WorkingSchedulerDenied,
+                                OriginalV10WorkingFileRuntimeDenied)):
             self.runtime.host_status()
-        with self.assertRaises(Exception):
+        with self.assertRaises(OriginalV10WorkingFileRuntimeDenied):
             self.runtime.scheduler.create_owner(
                 "denied-after-close","No owner may be written",
             )
