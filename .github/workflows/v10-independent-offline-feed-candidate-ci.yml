@@ -1,6 +1,11 @@
 name: v10 independent offline Ed25519 metadata candidate, never legacy v9 GitHub feed (draft)
 
 on:
+  push:
+    branches:
+      - ci/v10-consolidated-native-oci-release-feed-proof-20261212
+    paths:
+      - '.github/workflows/v10-independent-offline-feed-candidate-ci.yml'
   pull_request:
     paths:
       - 'ci/v10_offline_independent_feed_candidate.py'

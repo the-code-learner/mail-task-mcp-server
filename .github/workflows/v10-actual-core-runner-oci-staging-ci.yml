@@ -1,6 +1,11 @@
 name: v10 signed native ELF glibc byte-closure + original Core wheel OCI staging (draft)
 
 on:
+  push:
+    branches:
+      - ci/v10-consolidated-native-oci-release-feed-proof-20261212
+    paths:
+      - '.github/workflows/v10-actual-core-runner-oci-staging-ci.yml'
   pull_request:
     paths:
       - 'scripts/v10_actual_core_runner_dev_oci.py'
