@@ -45,7 +45,7 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
         self.fixture=fixture
         original_open=fixture.open_core
         self.host_key=os.urandom(32)
-        self.account="original-mailbox-host-approved-2026"
+        self.account=None
         self.manifest=None
 
         # The host approval is one-shot and MUST exist BEFORE creating
@@ -54,6 +54,24 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             if self.manifest is None:
                 source=fixture.original.file_store
                 root=source._mount._stage.parents[1]/"candidate-mailbox-account-adoption"
+                # Pick the REAL immutable v9 account ID, not an arbitrary
+                # test principal or a newly invented cache-only account.
+                record=source._mount._stores["mail_accounts"].connection.execute(
+                    "SELECT id FROM mail_accounts ORDER BY id LIMIT 1"
+                ).fetchone()
+                fixture.assertIsNotNone(record)
+                self.account=record[0]
+                with fixture.assertRaises(OriginalV10MailboxCoreDenied):
+                    approve_original_v10_mailbox_accounts_by_host(
+                        source=source,root=root,host_key=self.host_key,
+                        bindings=[{
+                            "signed_principal":fixture.sdk.fixture.admin_principal,
+                            "signed_tenant":"tenant-a",
+                            "account_id":"nonexistent-original-v9-account-999",
+                        }],
+                        explicit_development_opt_in=True,
+                    )
+                fixture.assertFalse(root.exists())
                 self.manifest=approve_original_v10_mailbox_accounts_by_host(
                     source=source,root=root,host_key=self.host_key,
                     bindings=[{
