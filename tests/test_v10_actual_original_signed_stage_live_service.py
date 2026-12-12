@@ -33,6 +33,10 @@ from v10_original_signed_stage_runtime_guard import (
     OriginalV10SignedStageCoreRuntimeGuard,
     V10OriginalSignedStageRuntimeDenied,
 )
+from v10_original_stage_sqlite_core_mount import (
+    V10OriginalStageDataMountDenied,
+    open_original_migrated_eight_sqlite_in_core,
+)
 
 
 class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
@@ -218,6 +222,126 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             self.assertTrue(runtime._supervisor.failed_closed)
             self.assert_no_send(runtime)
         asyncio.run(run())
+
+
+    def test_real_original_eight_sqlite_opened_in_same_core_host_before_mcp(self):
+        async def run():
+            guard,runtime=self.guard()
+            running=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(runtime.wait_until_ready(),90)
+            mounted=guard.original_migrated_sqlite_mount
+            self.assertIsNotNone(mounted)
+            self.assertTrue(mounted.open)
+            self.assertEqual(len(mounted.names),8)
+            self.assertEqual(set(mounted.names),{
+                "files","scheduler","analytics","mail_accounts",
+                "knowledge","mailbox_cache","contacts","tracking_approvals",
+            })
+            report=mounted.audit_by_core()
+            self.assertEqual(report["actual_migrated_sqlite_connections_open"],8)
+            self.assertGreaterEqual(report["original_sqlite_schema_tables_opened"],8)
+            self.assertTrue(report["actual_sqlite_opened_in_same_core_process"])
+            self.assertFalse(report["core_application_services_bound_to_these_connections"])
+            self.assertFalse(report["production_ready"])
+            self.assertGreaterEqual(
+                report["original_source_scheduler_email_rows_readonly_observed"],1,
+            )
+            # This request goes through original signed HTTPS/JWT/MCP;
+            # DB handles belong to the same Core but are not yet the app.
+            await self.core.fixture.original.actual_https(port)
+            runtime.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(running,90)
+            self.assertEqual(
+                receipt["original_eight_staged_sqlite_connections_opened_in_same_core_process"],
+                8,
+            )
+            self.assertFalse(receipt["app_services_bound_to_real_migrated_sqlite_connections"])
+            self.assertFalse(receipt["actual_core_datastores_mounted_from_staged_install"])
+            self.assertFalse(mounted.open)
+            with self.assertRaises(V10OriginalStageDataMountDenied):
+                mounted.audit_by_core()
+            self.assert_no_send(runtime)
+        asyncio.run(run())
+
+    def test_real_fresh_install_has_no_legacy_sqlite_mounts(self):
+        complete_original_v10_offline_install(
+            self.signed.base.workspace,"signed-fresh",mode="fresh",
+            candidate_environment=self.signed.base.candidate_env,
+            runtime_uid=os.geteuid(),admission_host_key=self.signed.base.key,
+        )
+        async def run():
+            guard,runtime=self.guard(mode="fresh")
+            running=asyncio.create_task(guard.serve())
+            await asyncio.wait_for(runtime.wait_until_ready(),90)
+            self.assertIsNone(guard.original_migrated_sqlite_mount)
+            runtime.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(running,90)
+            self.assertEqual(receipt["install_mode"],"fresh")
+            self.assertEqual(
+                receipt["original_eight_staged_sqlite_connections_opened_in_same_core_process"],0,
+            )
+            self.assert_no_send(runtime)
+        asyncio.run(run())
+
+    def test_actual_eight_original_sqlite_source_refuses_filename_hardlink(self):
+        stage=self.signed.base.paths()[0]
+        target=stage/"data"/"scheduler.db"
+        alias=stage/"data"/"unreviewed-scheduler-hardlink.alias"
+        os.link(target,alias)
+        with self.assertRaises(V10OriginalStageDataMountDenied):
+            open_original_migrated_eight_sqlite_in_core(
+                offline_install_parameters=self.signed.stage("upgrade"),
+                explicit_readonly_core_opt_in=True,
+            )
+        self.assert_no_send_before_start()
+
+    def test_original_stage_sqlite_mount_refuses_preexisting_wal_sidecar(self):
+        target=self.signed.base.paths()[0]/"data"/"scheduler.db-wal"
+        # An uncheckpointed WAL might contain rows invisible to immutable
+        # SQLite readers; never silently view a stale main DB.
+        target.write_bytes(b"synthetic untrusted WAL")
+        with self.assertRaises(V10OriginalStageDataMountDenied):
+            open_original_migrated_eight_sqlite_in_core(
+                offline_install_parameters=self.signed.stage("upgrade"),
+                explicit_readonly_core_opt_in=True,
+            )
+        self.assert_no_send_before_start()
+
+    def test_actual_original_core_mount_is_not_allowed_without_developer_optin(self):
+        with self.assertRaises(V10OriginalStageDataMountDenied):
+            open_original_migrated_eight_sqlite_in_core(
+                offline_install_parameters=self.signed.stage("upgrade"),
+                explicit_readonly_core_opt_in=False,
+            )
+        self.assert_no_send_before_start()
+
+    def test_actual_stage_inode_swap_while_core_https_live_reaps_runner(self):
+        async def run():
+            guard,runtime=self.guard()
+            running=asyncio.create_task(guard.serve())
+            await asyncio.wait_for(runtime.wait_until_ready(),90)
+            mount=guard.original_migrated_sqlite_mount
+            self.assertIsNotNone(mount)
+            target=self.signed.base.paths()[0]/"data"/"scheduler.db"
+            replacement=target.with_name("scheduler-swapped.original")
+            os.rename(target,replacement)
+            # Even replacing with identical bytes would differ in inode
+            # identity, and the original signed stage no longer matches.
+            target.write_bytes(replacement.read_bytes())
+            target.chmod(0o600)
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(running,90)
+            self.assertTrue(guard.stage_failed_closed)
+            self.assertTrue(runtime._supervisor.failed_closed)
+            self.assertFalse(mount.open)
+            self.assert_no_send(runtime)
+        asyncio.run(run())
+
+    def assert_no_send_before_start(self):
+        self.assertEqual(self.core.fixture.fixture.client.send_calls,0)
+        self.signed.base.assert_original_untouched()
+        self.assertIsNone(self.core.fixture.fixture.service._thread)
+        self.assertIsNone(self.core.fixture.fixture.scheduler._thread)
 
 
 if __name__=="__main__":

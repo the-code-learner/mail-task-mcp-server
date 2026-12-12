@@ -31,6 +31,10 @@ from postmaster.core_v10_service_lifetime import (
 from v10_operator_signed_staging_preview import (
     verify_original_v10_complete_install_bound_to_signed_preview,
 )
+from v10_original_stage_sqlite_core_mount import (
+    open_original_migrated_eight_sqlite_in_core,
+    OriginalV10MountedEightSQLiteSource,
+)
 
 
 class V10OriginalSignedStageRuntimeDenied(RuntimeError):
@@ -92,6 +96,10 @@ class OriginalV10SignedStageCoreRuntimeGuard:
         self._ever_started=False
         self._stage_failed=False
         self._initial:dict[str,Any]|None=None
+        # These are genuine physically opened original staged SQLite
+        # databases in this Core process, NOT the synthetic 8-service ASGI
+        # app's storage wiring. Fresh install has no historical DBs.
+        self._mounted:OriginalV10MountedEightSQLiteSource|None=None
         self._stopped=asyncio.Event()
 
     def _verify_sources(self)->dict[str,Any]:
@@ -136,6 +144,10 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                 fresh=await asyncio.to_thread(self._verify_sources)
                 if fresh!=self._initial:
                     _deny()
+                if self._mounted is not None:
+                    report=self._mounted.audit_by_core()
+                    if report["actual_migrated_sqlite_connections_open"]!=8:
+                        _deny()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -164,6 +176,17 @@ class OriginalV10SignedStageCoreRuntimeGuard:
         try:
             initial=await asyncio.to_thread(self._verify_sources)
             self._initial=initial
+            if initial["install_mode"]=="upgrade":
+                self._mounted=open_original_migrated_eight_sqlite_in_core(
+                    offline_install_parameters=self._offline,
+                    explicit_readonly_core_opt_in=True,
+                )
+                if self._mounted.audit_by_core()[
+                    "actual_migrated_sqlite_connections_open"
+                ]!=8:
+                    _deny()
+            elif initial["install_mode"]!="fresh":
+                _deny()
             self._phase="starting"
             service_task=asyncio.create_task(self._runtime.serve())
             watch_task=asyncio.create_task(self._watch(service_task))
@@ -188,6 +211,10 @@ class OriginalV10SignedStageCoreRuntimeGuard:
             final=await asyncio.to_thread(self._verify_sources)
             if final!=initial:
                 _deny()
+            if self._mounted is not None and self._mounted.audit_by_core()[
+                "actual_migrated_sqlite_connections_open"
+            ]!=8:
+                _deny()
             if (
                 service_receipt.get("original_core_https_listener_closed") is not True
                 or service_receipt.get("rust_runner_kernel_child_reaped") is not True
@@ -209,6 +236,10 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                 "signed_stage_periodically_reverified_while_live":True,
                 "signed_stage_reverified_after_stop":True,
                 "actual_core_datastores_mounted_from_staged_install":False,
+                "original_eight_staged_sqlite_connections_opened_in_same_core_process":(
+                    8 if self._mounted is not None else 0
+                ),
+                "app_services_bound_to_real_migrated_sqlite_connections":False,
                 "hostwide_original_v9_writers_fenced":False,
                 "portainer_stack_modified":False,
                 "mail_egress_or_scheduler_activated":False,
@@ -240,8 +271,15 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                     await self._runtime._supervisor.stop()
                 except BaseException:
                     pass
+            if self._mounted is not None:
+                self._mounted.close()
             self._phase="stopped"
             self._stopped.set()
+
+    @property
+    def original_migrated_sqlite_mount(self)->OriginalV10MountedEightSQLiteSource|None:
+        # Host-only Python property; no HTTP/MCP endpoint or guest mount.
+        return self._mounted if self._phase in ("starting","live") else None
 
     @property
     def phase(self)->str:

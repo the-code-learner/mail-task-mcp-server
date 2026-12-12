@@ -186,3 +186,38 @@ complete v10 daemon, a signed production OCI registry release,
 operational plugin WASI filesystem sandbox, hostwide v9 writer/restart
 fence or authorized Portainer cutover. The original v9 and main
 are unmodified.
+
+## Real staged eight-database SQLite handles inside the Core process
+
+The prior bridge rechecked a genuine complete original staged installation
+while the Core's actual HTTPS app used separate disposable stores. The new
+`scripts/v10_original_stage_sqlite_core_mount.py` opens **the eight
+original migrated SQLite databases** in the same Linux Core process
+that owns the supervised Rust Wasmtime child. It independently re-runs
+the complete first-party offline install verifier before opening any FD.
+It resolves six original configured paths from the source V3 backup and
+private original/candidate configuration, plus the two fixed historical
+contact and tracking-approval databases, never from MCP/browser/guest
+inputs. It checks every inode, owner-only mode, one-link identity, the
+independently pinned original manifest SHA256 of each actual database,
+refuses live WAL/SHM/journal sidecars, and starts an immutable/query-only
+SQLite transaction on every real staged file.
+
+The existing signed-stage guard opens these real DB handles **before**
+it permits the first-party HTTPS/MCP/Rust startup and rechecks them
+during every stage-integrity poll. Any switched source inode, altered
+scheduler, unexpected WAL, missing table or unsigned changed file
+causes the original 503 Core fence and Rust child reaping. All SQLite
+handles are closed on success or failure. Truly fresh installs do not
+invent old v9 database handles. Additional real nonroot OCI cases
+verify all eight actual source handles and their schemas during signed
+HTTPS/MCP calls, independent fresh no-v9 boot, forbidden hardlinks and
+WAL, missing explicit opt-in and inode swapping while running.
+
+**Not yet complete**: the existing 8-service application's *own*
+FileStore/Mail/Scheduler/Tracking/Knowledge objects still point to
+separate test sources. Opening these physical migrated handles makes
+the staged data real and accessible to the trusted Core host, but does
+NOT yet wire all eight services to these new handles or produce a
+full deployable Postmaster daemon. No v9 volumes, Portainer, SMTP,
+public ingress, plugin install or official OCI publication is changed.
