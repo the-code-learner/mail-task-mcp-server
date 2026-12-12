@@ -182,8 +182,6 @@ def _inventory(store:OriginalV10MigratedCoreReadOnlyFileStore,db_parameters:dict
         total+=record["bytes"]
         if len(files)+len(symlinks)>_MAX_FILES or total>_MAX_TOTAL:
             _deny()
-    if not files:
-        _deny()
     directories=[
         x for x in manifest["backup_directories"] if x.get("scope")=="data"
     ]
@@ -279,7 +277,12 @@ def _aad(pin:str,relative:str,counter:int)->bytes:
 def _copy_encrypted(src:Path,dst:Path,record:dict,key:bytes,pin:str,rel:str,root:Path)->None:
     original=_source_hash(src,root,record)
     prefix=secrets.token_bytes(8)
-    cipher=AESGCM(key)
+    # Domain separate each file even if two random nonce prefixes collide.
+    per_file=hmac.new(
+        key,b"postmaster.v10.opaque-per-file.v1\x00"+rel.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    cipher=AESGCM(per_file)
     in_fd=os.open(str(src),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
         if _identity(src)!=original or os.fstat(in_fd).st_ino!=original[1]:
@@ -319,7 +322,12 @@ def _verify_encrypted(path:Path,record:dict,key:bytes,pin:str,rel:str)->None:
     expected=16+record["size"]+count*16
     if path.lstat().st_size!=expected:
         _deny()
-    cipher=AESGCM(key)
+    # Domain separate each file even if two random nonce prefixes collide.
+    per_file=hmac.new(
+        key,b"postmaster.v10.opaque-per-file.v1\x00"+rel.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    cipher=AESGCM(per_file)
     fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
         header=os.pread(fd,16,0)
