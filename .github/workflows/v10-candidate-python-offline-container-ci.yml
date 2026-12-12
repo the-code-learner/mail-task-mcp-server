@@ -1245,7 +1245,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 60 real migrated first-party eight-store signed MCP/HTTPS and source-owned SQLite/Runner cases incl live Python fork denial and safe exec
+      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 64 real staged original first-party eight-store signed MCP/HTTPS source-bound ASGI/observer and kernel Rust cases, no-fork
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1287,7 +1287,7 @@ jobs:
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-complete-offline-install.v1"
           assert row["real_original_complete_offline_install_cases"]==15
-          assert row["real_original_signed_stage_long_lived_core_cases"]==60
+          assert row["real_original_signed_stage_long_lived_core_cases"]==64
           assert row["original_migrated_first_party_knowledge_and_scope_service_readonly"] is True
           assert row["two_first_party_services_operating_on_real_staged_data"] is True
           assert row["original_mailbox_cache_and_analytics_readonly_services_source_bound"] is True
@@ -1303,6 +1303,8 @@ jobs:
           assert row["original_all_eight_source_services_strict_signed_core_assembly_proven"] is True
           assert row["original_live_tls_sqlite_python_fork_forbidden"] is True
           assert row["safe_separately_execed_child_with_closed_fds_verified"] is True
+          assert row["strict_signed_core_app_same_source_inodes_as_stage_watcher_verified"] is True
+          assert row["strict_signed_core_app_cross_stage_or_unrelated_supervisor_denied"] is True
           assert row["strict_all_eight_assembly_mail_network_or_new_mcp_tools_enabled"] is False
           assert row["other_six_core_services_wired_to_migrated_data"] is False
           assert row["original_migrated_first_party_file_service_behind_signed_mcp_verified"] is True
