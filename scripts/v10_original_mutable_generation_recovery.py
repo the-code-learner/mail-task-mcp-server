@@ -266,6 +266,9 @@ def _blob_inventory(blobs:Path,references:list)->dict[str,dict]:
                 os.fsync(fd)
             finally:
                 os.close(fd)
+            # Source hash has been pinned; fsync directory entry created
+            # by canonical FileStore.link() before signing its existence.
+            _sync_dir(prefix)
             result[digest]={
                 "size":st.st_size,
                 "inode_identity":list(_stat_identity(st)),
@@ -273,6 +276,7 @@ def _blob_inventory(blobs:Path,references:list)->dict[str,dict]:
             total+=st.st_size
             if len(result)>_MAX_BLOBS or total>_MAX_TOTAL:
                 _deny()
+    _sync_dir(blobs)
     for sha,size in references:
         if (
             type(sha) is not str or _SHA.fullmatch(sha) is None
@@ -408,6 +412,11 @@ def _seal_original_clean_mutable_generation_by_host(
             os.fsync(fd)
         finally:
             os.close(fd)
+        # WAL unlink and SQLite checkpoint metadata must survive a host
+        # power loss before the signed generation becomes recoverable.
+        _sync_dir(path.parent)
+    _sync_dir(data)
+    _sync_dir(root_db/candidate)
     payload=_inventory(
         core.source,root_db,root_blobs,candidate,journal,host_key,True
     )
