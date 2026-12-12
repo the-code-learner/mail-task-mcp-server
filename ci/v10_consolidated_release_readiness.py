@@ -34,6 +34,7 @@ _MANDATORY_SOURCE = (
     "scripts/v10_original_first_working_file_runtime.py",
     "scripts/v10_original_first_working_knowledge_runtime.py",
     "scripts/v10_original_first_working_scheduler_registry.py",
+    "scripts/v10_original_three_domain_signed_core_runtime.py",
     "ci/v10_original_v9_nine_service_ro_mount_handoff.py",
     "ci/v10_original_v9_continuous_source_watch_handoff.py",
     "ci/v10_original_v9_source_hardlink_gate.py",
