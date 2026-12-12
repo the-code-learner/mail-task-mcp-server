@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from v10_legacy_release_feed_major_guard import (
+from ci.v10_legacy_release_feed_major_guard import (
     V10LegacyFeedPublicationDenied,
     audit_legacy_v9_publication_candidate,
 )
