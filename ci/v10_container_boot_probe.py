@@ -309,6 +309,66 @@ def main():
         _require(blob_run.wasSuccessful() and blob_run.testsRun==7
                  and not blob_run.skipped and not blob_run.expectedFailures,
                  "seven original first-party StoredFile content-addressed private blob-copy/source-preservation cases unproven")
+        # Original V3 source credentials + project/opaque data outside
+        # the eight first-party SQLite and StoredFile content-addressed
+        # copies MUST also persist, encrypted and inert. Nine real signed
+        # source-backed nonroot OCI cases prove no key/tool exposure.
+        opaque_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_opaque_data_sealed_vault."
+            "RealOriginalOpaqueDataSealedVaultTests"
+        )
+        opaque_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(opaque_suite)
+        if not opaque_run.wasSuccessful() or opaque_run.testsRun!=9:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in opaque_run.failures+opaque_run.errors})
+            print("original secret/opaque-data sealed vault denied: "+
+                  ",".join(bad[:9]),file=sys.stderr,flush=True)
+            for _,trace in opaque_run.failures+opaque_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_opaque_data_sealed_vault.py|scripts/v10_original_opaque_data_sealed_vault.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original opaque vault failure source line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(opaque_run.wasSuccessful() and opaque_run.testsRun==9
+                 and not opaque_run.skipped and not opaque_run.expectedFailures,
+                 "nine original signed private v9 key/unknown residual data AES256-GCM vault no-loss cases unproven")
+        # Union of THREE separately HMAC/AEAD verified private working
+        # copies MUST cover every single original V3 DATA path, type,
+        # size, digest and mode, including orphan blobs, inert symlinks,
+        # original unknown secret files and empty folder/xattr records.
+        union_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_data_three_copy_exact_coverage."
+            "RealOriginalDataThreeCopyExactCoverageTests"
+        )
+        union_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(union_suite)
+        if not union_run.wasSuccessful() or union_run.testsRun!=4:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in union_run.failures+union_run.errors})
+            print("original V3 three-copy DATA exact-coverage gate denied: "+
+                  ",".join(bad[:4]),file=sys.stderr,flush=True)
+            for _,trace in union_run.failures+union_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_data_three_copy_exact_coverage.py|scripts/v10_original_data_three_copy_exact_coverage.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original source coverage denial line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(union_run.wasSuccessful() and union_run.testsRun==4
+                 and not union_run.skipped and not union_run.expectedFailures,
+                 "four signed original V3 DATA strict full coverage / no-omission tests unproven")
         # FIRST ACTUAL source-migrated first-party FileStore writable v10
         # runtime over PRIVATE SQLite and StoredFile blobs. Signed JWT,
         # real MCP SDK, WebUI and authentic FileStore CRUD are mandatory.
@@ -422,6 +482,15 @@ def main():
             "original_migrated_writable_file_mcp_jwt_webui_access_verified":True,
             "original_migrated_file_service_concurrent_owner_kernel_fenced":True,
             "original_first_party_file_store_mutations_exclude_v9_source":True,
+            "real_original_private_opaque_data_sealed_vault_cases":opaque_run.testsRun,
+            "real_original_data_three_copy_coverage_cases":union_run.testsRun,
+            "original_v9_data_manifest_exact_three_copy_union_verified":True,
+            "original_all_v9_data_files_modes_digests_and_symlinks_accounted":True,
+            "original_no_legacy_unknown_path_silently_discarded":True,
+            "original_v9_residual_data_aes256gcm_host_sealed":True,
+            "inert_v9_symlink_directory_and_xattr_metadata_retained":True,
+            "remaining_original_legacy_state_source_sha256_pinned":True,
+            "opaque_credentials_unavailable_to_core_guest_or_mail":True,
             "original_first_party_file_blobs_private_sha256_derivative_verified":True,
             "original_blob_orphans_preserved_without_data_loss":True,
             "original_blob_copy_bound_to_eight_db_manifest_hmac":True,
@@ -459,7 +528,7 @@ def main():
             "runtime_datastores_mounted_from_staged_original":False,
             "real_original_release_archive_staging_bound_to_full_data_code":True,
             "signed_original_smtp_replay_still_held":True,
-            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(writable_run.skipped)+len(knowledge_run.skipped)+len(scheduler_run.skipped),
+            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(opaque_run.skipped)+len(union_run.skipped)+len(writable_run.skipped)+len(knowledge_run.skipped)+len(scheduler_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,
