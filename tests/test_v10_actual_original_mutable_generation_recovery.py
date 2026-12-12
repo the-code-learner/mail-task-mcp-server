@@ -323,12 +323,18 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
             },522,self.headers)
             self.assertEqual(t.status_code,200,t.text[:250])
             self.assertIn("Second post-reboot chained reminder",t.text)
+            # Manipulating ANY ancestor HMAC file revokes the existing
+            # signed MCP ingress immediately, even though first-party
+            # private SQL remains protected and readable to the HOST.
+            oldest=self.parameters["journal"]/"generation-00000001.json"
+            oldest.write_bytes(oldest.read_bytes()+b"x")
+            denied=await self.rpc(client,"v10_core_files",
+                                  {"action":"list"},523,self.headers)
+            self.assertEqual(denied.status_code,503,denied.text[:200])
         fixture.run_http(third)
         fixture.untouched()
-        # Tampering an older receipt cannot pass under an authentic newest
-        # external SHA (and does not delete any private user file).
-        oldest=self.parameters["journal"]/"generation-00000001.json"
-        oldest.write_bytes(oldest.read_bytes()+b"x")
+        # Tampered ancestor prevents a third boot under a genuine external
+        # SHA pin without rolling back or erasing either generation.
         with self.assertRaises(OriginalV10GenerationRecoveryDenied):
             load_original_clean_mutable_generation_by_host(
                 **self.parameters,
