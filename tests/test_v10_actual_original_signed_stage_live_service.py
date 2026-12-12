@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -28,6 +30,10 @@ from postmaster.core_v10_service_lifetime import (
 )
 from v10_original_complete_offline_install_workflow import (
     complete_original_v10_offline_install,
+)
+from v10_original_core_no_live_fork_gate import (
+    OriginalV10CoreNoLiveForkGuard,
+    OriginalV10LiveSQLiteForkDenied,
 )
 from v10_original_signed_stage_runtime_guard import (
     OriginalV10SignedStageCoreRuntimeGuard,
@@ -1540,6 +1546,116 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
             self.assertTrue(service._supervisor.failed_closed)
             self.assertIsNone(service._supervisor.child_pid)
             self.assert_no_send(service)
+        asyncio.run(run())
+
+    def test_original_core_no_fork_gate_explicit_one_use_host_policy(self):
+        with self.assertRaises(OriginalV10LiveSQLiteForkDenied):
+            OriginalV10CoreNoLiveForkGuard(explicit_development_opt_in=False)
+        policy=OriginalV10CoreNoLiveForkGuard(
+            explicit_development_opt_in=True,
+        )
+        self.assertFalse(policy.active)
+        policy.arm_by_host()
+        try:
+            self.assertTrue(policy.active)
+            with self.assertRaises(OriginalV10LiveSQLiteForkDenied):
+                os.fork()
+            with self.assertRaises(OriginalV10LiveSQLiteForkDenied):
+                policy.arm_by_host()
+        finally:
+            policy.disarm_by_host()
+        self.assertFalse(policy.active)
+        with self.assertRaises(OriginalV10LiveSQLiteForkDenied):
+            policy.arm_by_host()
+        self.assert_no_send_before_start()
+
+    def test_real_original_https_sqlite_active_direct_fork_denied_no_db_drift(self):
+        async def run():
+            guard,runtime=self.guard()
+            running=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(runtime.wait_until_ready(),90)
+            await self.core.fixture.original.actual_https(port)
+            mount=guard.original_migrated_sqlite_mount
+            self.assertIsNotNone(mount)
+            self.assertEqual(len(mount._stores),8)
+            snapshot={
+                name:hashlib.sha256(item.path.read_bytes()).digest()
+                for name,item in mount._stores.items()
+            }
+            self.assertTrue(guard._fork_guard.active)
+            for _ in range(3):
+                with self.assertRaises(OriginalV10LiveSQLiteForkDenied):
+                    os.fork()
+            self.assertFalse(running.done())
+            self.assertFalse(runtime._supervisor.failed_closed)
+            await self.core.fixture.original.actual_https(port)
+            self.assertEqual(snapshot,{
+                name:hashlib.sha256(item.path.read_bytes()).digest()
+                for name,item in mount._stores.items()
+            })
+            runtime.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(running,90)
+            self.assertTrue(receipt["unsafe_original_core_live_python_fork_denied"])
+            self.assertFalse(guard._fork_guard.active)
+            self.assertFalse(mount.open)
+            self.assert_no_send(runtime)
+        asyncio.run(run())
+
+    def test_real_original_https_worker_thread_fork_denied_before_creation(self):
+        async def run():
+            guard,runtime=self.guard()
+            running=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(runtime.wait_until_ready(),90)
+            await self.core.fixture.original.actual_https(port)
+            mount=guard.original_migrated_sqlite_mount
+            self.assertIsNotNone(mount)
+            for _ in range(2):
+                with self.assertRaises(OriginalV10LiveSQLiteForkDenied):
+                    await asyncio.to_thread(os.fork)
+            self.assertTrue(guard._fork_guard.active)
+            self.assertFalse(running.done())
+            await self.core.fixture.original.actual_https(port)
+            runtime.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(running,90)
+            self.assertTrue(receipt["unsafe_original_core_live_python_fork_denied"])
+            self.assertFalse(guard._fork_guard.active)
+            self.assert_no_send(runtime)
+        asyncio.run(run())
+
+    def test_real_original_https_exec_closed_fds_allowed_without_raw_fork(self):
+        async def run():
+            guard,runtime=self.guard()
+            running=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(runtime.wait_until_ready(),90)
+            await self.core.fixture.original.actual_https(port)
+            mount=guard.original_migrated_sqlite_mount
+            self.assertIsNotNone(mount)
+            before={
+                name:hashlib.sha256(item.path.read_bytes()).digest()
+                for name,item in mount._stores.items()
+            }
+            self.assertTrue(guard._fork_guard.active)
+            # A separately exec'd minimal process is the safe recovery
+            # pattern: only the known absolute Python executable is run,
+            # with no inherited original SQLite/TLS FDs or secrets.
+            run_result=await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable,"-c","print('safe-separate-exec')"],
+                check=True,capture_output=True,text=True,
+                close_fds=True,timeout=12,
+                env={"PATH":"/usr/bin:/bin","PYTHONDONTWRITEBYTECODE":"1"},
+            )
+            self.assertEqual(run_result.stdout.strip(),"safe-separate-exec")
+            self.assertEqual(before,{
+                name:hashlib.sha256(item.path.read_bytes()).digest()
+                for name,item in mount._stores.items()
+            })
+            self.assertFalse(running.done())
+            runtime.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(running,90)
+            self.assertTrue(receipt["unsafe_original_core_live_python_fork_denied"])
+            self.assertFalse(guard._fork_guard.active)
+            self.assert_no_send(runtime)
         asyncio.run(run())
 
 

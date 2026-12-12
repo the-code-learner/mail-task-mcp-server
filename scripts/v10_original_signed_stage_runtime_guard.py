@@ -31,6 +31,9 @@ from postmaster.core_v10_service_lifetime import (
 from v10_operator_signed_staging_preview import (
     verify_original_v10_complete_install_bound_to_signed_preview,
 )
+from v10_original_core_no_live_fork_gate import (
+    OriginalV10CoreNoLiveForkGuard,
+)
 from v10_original_stage_sqlite_core_mount import (
     open_original_migrated_eight_sqlite_in_core,
     OriginalV10MountedEightSQLiteSource,
@@ -101,6 +104,9 @@ class OriginalV10SignedStageCoreRuntimeGuard:
         # app's storage wiring. Fresh install has no historical DBs.
         self._mounted:OriginalV10MountedEightSQLiteSource|None=None
         self._stopped=asyncio.Event()
+        self._fork_guard=OriginalV10CoreNoLiveForkGuard(
+            explicit_development_opt_in=True,
+        )
 
     def _verify_sources(self)->dict[str,Any]:
         try:
@@ -187,6 +193,10 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                     _deny()
             elif initial["install_mode"]!="fresh":
                 _deny()
+            # No Python fork after original SQLite handles are opened and
+            # before real TLS HTTPS/Rust starts. Exec child via the existing
+            # supervised runner remains allowed and closes inherited FDs.
+            self._fork_guard.arm_by_host()
             self._phase="starting"
             service_task=asyncio.create_task(self._runtime.serve())
             watch_task=asyncio.create_task(self._watch(service_task))
@@ -235,6 +245,7 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                 "original_https_mcp_and_rust_service_served_and_stopped":True,
                 "signed_stage_periodically_reverified_while_live":True,
                 "signed_stage_reverified_after_stop":True,
+                "unsafe_original_core_live_python_fork_denied":True,
                 "actual_core_datastores_mounted_from_staged_install":False,
                 "original_eight_staged_sqlite_connections_opened_in_same_core_process":(
                     8 if self._mounted is not None else 0
@@ -271,8 +282,20 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                     await self._runtime._supervisor.stop()
                 except BaseException:
                     pass
-            if self._mounted is not None:
-                self._mounted.close()
+            try:
+                if self._mounted is not None:
+                    self._mounted.close()
+            finally:
+                # Never permit a late Python fork after a partially failed
+                # shutdown. The process-level audit hook remains armed if
+                # the original TLS/Rust supervisor or a staged SQLite
+                # source handle is still live.
+                if (
+                    self._runtime._supervisor.phase!="stopped"
+                    or (self._mounted is not None and self._mounted.open)
+                ):
+                    _deny()
+                self._fork_guard.disarm_by_host()
             self._phase="stopped"
             self._stopped.set()
 
