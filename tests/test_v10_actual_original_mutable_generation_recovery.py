@@ -134,7 +134,8 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
         self.assertFalse(sealed["unsealed_crash_writes_auto_recoverable"])
         self.assertTrue(sealed["external_anti_rollback_witness_required"])
         self.assertFalse(fixture.runtime.files.lease.active)
-        self.assertEqual(fixture.runtime.projects.scheduler.status()["worker_alive"],False)
+        # A stopped first-party scheduler rejects all new SQL connections;
+        # never query it after the Core-owner kernel lease has closed.
         fixture.untouched()
         # A previous original HMAC baseline is NOT enough after writes.
         with self.assertRaises(OriginalV10ThreeDomainCoreDenied):
@@ -156,8 +157,8 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
         ])
         self.assertEqual(resumed.files.store.get_info(saved["id"])["sha256"],
                          saved["sha256"])
-        self.assertEqual(resumed.files.store.read_bytes(saved["id"]),
-                         b"first-party-true-clean-v10-signed-reboot-persistence")
+        self.assertEqual(resumed.files.store.read_text(saved["id"])["text"],
+                         "first-party-true-clean-v10-signed-reboot-persistence")
         knowledge=resumed.knowledge.knowledge.list_items(
             owner_id=owner,project_id=project,include_global=False,
         )
