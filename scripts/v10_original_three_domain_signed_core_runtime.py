@@ -571,7 +571,10 @@ def _bind_authenticated_multi_domain_tools(
             if action=="projects":
                 if any(x is not None for x in (name,title,when_utc)):
                     _deny()
-                return {"projects":scheduler.list_projects(owner)}
+                # An approved tenant owns exactly one project group, NOT
+                # every project belonging to the historical v9 owner.
+                return {"projects":[row for row in scheduler.list_projects(owner)
+                                    if row.get("id")==project]}
             if action=="jobs":
                 if any(x is not None for x in (name,title,when_utc)):
                     _deny()
