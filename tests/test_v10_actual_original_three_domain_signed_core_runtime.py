@@ -324,9 +324,6 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
 
     def test_original_frozen_stage_source_mutation_fails_closed_before_all_mcp(self):
         original=self.original.stage.mount._stores["scheduler"]
-        before=self.original.stage.original["original_backup"] if (
-            isinstance(self.original.stage.original,dict)
-        ) else None
         # Tamper ONLY disposable signed staged original source, not a v9
         # backup or installed volume; unchanged source inode cannot hide
         # changed bytes/ctime from host Core pin.
@@ -337,7 +334,6 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(denied.status_code,503,denied.text[:300])
         self.run_http(run)
-        self.assertFalse(self.runtime.recheck_by_host()["production_ready"]) if False else None
 
     def test_wrong_trusted_bridge_or_missing_optin_cannot_start_three_domains(self):
         self.runtime.close()
