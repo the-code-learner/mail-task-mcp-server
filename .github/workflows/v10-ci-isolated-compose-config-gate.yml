@@ -87,7 +87,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m py_compile scripts/v10_operator_volume_map_preview.py tests/test_v10_operator_volume_map_preview.py
-          PYTHONPATH=scripts python - <<'PY'
+          PYTHONPATH=scripts:tests python - <<'PY'
           import unittest
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_operator_volume_map_preview")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
