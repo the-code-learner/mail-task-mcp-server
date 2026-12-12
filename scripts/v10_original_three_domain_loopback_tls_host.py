@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import socket
 import time
-from typing import Any
+from typing import Any,Callable
 
 from postmaster.core_v10_supervised_https_host import _private_tls_file
 from postmaster.core_v10_asgi_assembly import _reject
@@ -56,6 +56,11 @@ class _HostRevocableASGI:
             # The original private three-domain app separately rechecks
             # immutable SHA and owner permissions before JWT/MCP parsing.
             self.owner.core.recheck_by_host()
+            if (
+                self.owner._additional_admission is not None
+                and self.owner._additional_admission() is not True
+            ):
+                _deny()
         except BaseException:
             self.owner._revoked=True
             # A request can detect source tamper BEFORE the periodic source
@@ -82,6 +87,7 @@ class OriginalV10MutableCoreLoopbackTLS:
         tls_key_file:Path,
         generation_seal_host_parameters:dict[str,Any]|None=None,
         host_head_witness_parameters:dict[str,Any]|None=None,
+        additional_host_only_admission:Callable[[],bool]|None=None,
         explicit_development_opt_in:bool=False,
     )->None:
         if (
@@ -98,6 +104,10 @@ class OriginalV10MutableCoreLoopbackTLS:
                         "root_db","root_blobs","journal","candidate","host_key"
                     }
                 )
+            )
+            or (
+                additional_host_only_admission is not None
+                and not callable(additional_host_only_admission)
             )
             or (
                 host_head_witness_parameters is not None and (
@@ -121,6 +131,7 @@ class OriginalV10MutableCoreLoopbackTLS:
             dict(host_head_witness_parameters)
             if host_head_witness_parameters is not None else None
         )
+        self._additional_admission=additional_host_only_admission
         self.clean_generation_receipt:dict[str,Any]|None=None
         self.clean_host_witness_receipt:dict[str,Any]|None=None
         self._started=False
@@ -161,6 +172,11 @@ class OriginalV10MutableCoreLoopbackTLS:
         _private_tls_file(self._key)
         receipt=self.core.recheck_by_host()
         if (
+            self._additional_admission is not None
+            and self._additional_admission() is not True
+        ):
+            _deny()
+        if (
             receipt.get("actual_first_party_writable_core_domains")!=3
             or receipt.get("source_original_sqlite_stores_unchanged")!=8
             or receipt.get("legacy_smtp_and_automatic_worker_allowed") is not False
@@ -179,6 +195,11 @@ class OriginalV10MutableCoreLoopbackTLS:
                     return
                 try:
                     self.core.recheck_by_host()
+                    if (
+                        self._additional_admission is not None
+                        and self._additional_admission() is not True
+                    ):
+                        _deny()
                 except BaseException:
                     self._revoked=True
                     if self._server is not None:
@@ -240,6 +261,11 @@ class OriginalV10MutableCoreLoopbackTLS:
             if listener.family!=socket.AF_INET or listener.getsockname()!=addr:
                 _deny()
             self.core.recheck_by_host()
+            if (
+                self._additional_admission is not None
+                and self._additional_admission() is not True
+            ):
+                _deny()
             self._port=addr[1]
             self._started=True
             self._watch=asyncio.create_task(self._watch_source())
@@ -261,7 +287,16 @@ class OriginalV10MutableCoreLoopbackTLS:
             await self.stop()
             _deny()
 
-    async def stop(self)->None:
+    async def stop(self,*,allow_clean_seal:bool=True)->None:
+        if type(allow_clean_seal) is not bool:
+            _deny()
+        # A previous Core/Runner watchdog revocation, source drift or
+        # unexpected TLS exit is NOT an authorized clean shutdown. Do not
+        # HMAC-seal an uncertain generation after a child SIGKILL.
+        clean_requested=(
+            allow_clean_seal and not self._revoked and self._started
+            and self._task is not None and not self._task.done()
+        )
         self._revoked=True
         server,task,sock,watch=self._server,self._task,self._sock,self._watch
         self._server=None
@@ -297,7 +332,14 @@ class OriginalV10MutableCoreLoopbackTLS:
                 sock.close()
             if fully_drained:
                 try:
-                    if was_started and self._generation_seal is not None:
+                    if (
+                        was_started and clean_requested
+                        and self._generation_seal is not None
+                        and (
+                            self._additional_admission is None
+                            or self._additional_admission() is True
+                        )
+                    ):
                         # Uvicorn has fully drained all SDK workers. The
                         # original private Linux flocks remain held here.
                         # Atomic one-use HMAC seals EXACTLY the clean DB/blob
