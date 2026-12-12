@@ -12,6 +12,8 @@ on:
       - 'ci/test_v10_original_v9_sqlite_detached_forensics.py'
       - 'ci/v10_original_v9_docker_writer_inventory.py'
       - 'ci/v10_original_v9_source_hardlink_gate.py'
+      - 'ci/v10_original_v9_docker_hardlink_alias_host_handoff.py'
+      - 'ci/test_v10_original_v9_docker_hardlink_alias_host_handoff.py'
       - 'ci/test_v10_original_v9_source_hardlink_gate.py'
       - 'docs/v10-original-v9-source-hardlink-alias-ci.md'
       - 'ci/v10_original_v9_docker_policy_disarm_handoff.py'
@@ -224,6 +226,16 @@ jobs:
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_source_hardlink_gate")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==22 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Twelve mandatory source-external hardlink Docker inspect and host scope tests
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_docker_hardlink_alias_host_handoff.py ci/test_v10_original_v9_docker_hardlink_alias_host_handoff.py
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_hardlink_alias_host_handoff")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==12 and not result.skipped and not result.expectedFailures
           PY
       - name: Seventeen mandatory Docker restart policy/PIDFD ownership, alias and source-contract tests
         run: |
@@ -473,6 +485,17 @@ jobs:
             --mount "type=bind,source=${ORIGINAL_ROOT},target=/export" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py build
+      - name: REAL Docker source mount under outside hardlink aliases original inode but pathname-only inventory misses it
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_docker_hardlink_alias_host_handoff.py host
       - name: REAL Docker explicit supervisor restart reattaches original RW source after PIDFD exit; disarm then prove manual start still possible
         run: |
           set -euo pipefail
