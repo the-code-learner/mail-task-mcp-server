@@ -398,6 +398,37 @@ def main():
         _require(writable_run.wasSuccessful() and writable_run.testsRun==7
                  and not writable_run.skipped and not writable_run.expectedFailures,
                  "seven genuine first-party original source-migrated writable FileStore/Access/MCP SDK/WebUI cases unproven")
+        # SECOND actual source-migrated FIRST-PARTY v10 writable Core
+        # service: KnowledgeStore + KnowledgeScopeStore operate on the
+        # verified PRIVATE cloned knowledge.db, using SAME OS kernel
+        # lease as first-party FileStore. Real FTS5, revision, owner and
+        # multi-project scope SQL, never original v9 DATA source writes.
+        knowledge_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_first_working_knowledge_runtime."
+            "RealOriginalFirstWorkingKnowledgeRuntimeTests"
+        )
+        knowledge_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(knowledge_suite)
+        if not knowledge_run.wasSuccessful() or knowledge_run.testsRun!=5:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in knowledge_run.failures+knowledge_run.errors})
+            print("original first-party writable Knowledge + Scope denied: "+
+                  ",".join(bad[:5]),file=sys.stderr,flush=True)
+            for _,trace in knowledge_run.failures+knowledge_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_first_working_knowledge_runtime.py|scripts/v10_original_first_working_knowledge_runtime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original writable knowledge refusal source line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(knowledge_run.wasSuccessful() and knowledge_run.testsRun==5
+                 and not knowledge_run.skipped and not knowledge_run.expectedFailures,
+                 "five true original first-party source-migrated writable KnowledgeStore/Scopes FTS5/revisions tests unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -407,6 +438,11 @@ def main():
             "real_original_private_writable_derivative_cases":derivative_run.testsRun,
             "real_original_private_file_blob_derivative_cases":blob_run.testsRun,
             "real_original_first_writable_file_service_cases":writable_run.testsRun,
+            "real_original_first_writable_knowledge_scope_cases":knowledge_run.testsRun,
+            "first_party_source_migrated_writable_knowledge_and_scopes":True,
+            "real_knowledge_fts5_revisions_project_scope_private_writes":True,
+            "same_kernel_lease_pins_both_writable_core_services":True,
+            "original_knowledge_and_file_source_data_unchanged":True,
             "genuine_original_first_party_file_store_private_crud_verified":True,
             "original_migrated_writable_file_mcp_jwt_webui_access_verified":True,
             "original_migrated_file_service_concurrent_owner_kernel_fenced":True,
@@ -457,7 +493,7 @@ def main():
             "runtime_datastores_mounted_from_staged_original":False,
             "real_original_release_archive_staging_bound_to_full_data_code":True,
             "signed_original_smtp_replay_still_held":True,
-            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(opaque_run.skipped)+len(union_run.skipped)+len(writable_run.skipped),
+            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(opaque_run.skipped)+len(union_run.skipped)+len(writable_run.skipped)+len(knowledge_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,

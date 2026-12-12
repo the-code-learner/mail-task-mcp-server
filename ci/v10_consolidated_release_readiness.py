@@ -32,6 +32,7 @@ _MANDATORY_SOURCE = (
     "scripts/v10_original_eight_db_private_derivative.py",
     "scripts/v10_original_file_blobs_private_derivative.py",
     "scripts/v10_original_first_working_file_runtime.py",
+    "scripts/v10_original_first_working_knowledge_runtime.py",
     "scripts/v10_original_opaque_data_sealed_vault.py",
     "scripts/v10_original_data_three_copy_exact_coverage.py",
     "ci/v10_original_v9_nine_service_ro_mount_handoff.py",
