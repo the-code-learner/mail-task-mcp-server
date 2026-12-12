@@ -371,3 +371,82 @@ def publish_v10_local_signed_feed(
                 fcntl.flock(fd,fcntl.LOCK_UN)
             finally:
                 os.close(fd)
+
+
+
+def verify_v10_local_signed_feed_for_staging(
+    *,private_release_root:Path,
+    owner_policy:OriginalV10SignedFeedOwnerPolicy,
+    independently_pinned_source_commit:str,
+    archive_path:Path,independently_pinned_archive_sha256:str,
+)->dict[str,Any]:
+    """Independently verify the local publisher's committed output.
+
+    Not a publisher: NO private signing key, Docker registry, GitHub Release,
+    plugin install, v9 source mount, SMTP delivery or activation capability.
+    This is the intended future offline installer *input*, never its consent.
+    """
+    try:
+        _owner_dir(private_release_root)
+        if (
+            not isinstance(owner_policy,OriginalV10SignedFeedOwnerPolicy)
+            or type(independently_pinned_source_commit) is not str
+            or _SHA1.fullmatch(independently_pinned_source_commit) is None
+            or type(independently_pinned_archive_sha256) is not str
+            or _SHA256.fullmatch(independently_pinned_archive_sha256) is None
+            or not isinstance(archive_path,Path)
+            or archive_path.is_relative_to(private_release_root)
+            or private_release_root.is_relative_to(archive_path.parent)
+        ):
+            _deny()
+        feed=private_release_root/owner_policy.channel
+        _owner_dir(feed)
+        pointer=_read_pointer(feed,owner_policy)
+        if pointer is None:
+            _deny()
+        target=feed/pointer["release_dir"]
+        manifest=_private_bytes(target/_MANIFEST,4096)
+        signature=_private_bytes(target/_SIG,64)
+        # Re-evaluate the *caller's* independently selected monotonic floor
+        # and prior-version policy, not just the published ledger's history.
+        metadata=verify_original_v10_independent_signed_release(
+            manifest_bytes=manifest,detached_signature=signature,
+            owner_policy=owner_policy,explicit_offline_verification=True,
+        )
+        expected_archive=_verified_archive(
+            archive_path,independently_pinned_archive_sha256,
+        )
+        if (
+            not hmac.compare_digest(
+                metadata["source_commit"],independently_pinned_source_commit
+            )
+            or not hmac.compare_digest(metadata["archive_sha256"],expected_archive)
+            or metadata["release_sequence"]!=pointer["sequence"]
+            or metadata["release_version"]!=pointer["version"]
+            or metadata["detached_ed25519_verified"] is not True
+            or metadata["production_ready"] is not False
+            or metadata["live_cutover_authorized"] is not False
+            or metadata["operator_migration_required"] is not True
+        ):
+            _deny()
+        return {
+            "kind":"postmaster.v10.preproduction.independent-local-signed-feed-readback.v1",
+            "source_commit":metadata["source_commit"],
+            "release_version":metadata["release_version"],
+            "release_sequence":metadata["release_sequence"],
+            "immutable_image_ref":metadata["image_ref"],
+            "archive_sha256":expected_archive,
+            "trusted_public_ed25519_verified":True,
+            "local_publisher_monotonic_pointer_verified":True,
+            "current_archive_physical_bytes_verified":True,
+            "external_source_commit_anchor_verified":True,
+            "host_operator_approval_verified":False,
+            "operator_host_writers_fenced":False,
+            "original_v9_data_code_migrated":False,
+            "registry_image_publisher_provenance_verified":False,
+            "real_v10_production_release_published":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+    except Exception:
+        _deny()

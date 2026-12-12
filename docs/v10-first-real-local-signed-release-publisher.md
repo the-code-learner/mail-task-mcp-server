@@ -63,3 +63,26 @@ publisher key/HSM, independently attested real Core+Runner OCI builds,
 an operator-approved independent v10 remote feed/registry publisher
 and controlled image rollouts. This stage deliberately does not
 publish to the v9 GitHub feed.
+
+## Independent installer-side reader: no signer, no promotion
+
+`verify_v10_local_signed_feed_for_staging` is the complementary
+read-only consumer for the output directory. Its input is the operator's
+independently preinstalled Ed25519 **public** key, chosen stable/beta
+channel, source commit, real archive location and external SHA256; the
+publisher's signing private key is deliberately neither needed nor
+accepted. The reader audits the durable signed current pointer and
+the actual original on-disk signature and manifest, enforces the
+consumer's **own** rollback sequence and prior version floor, and
+re-hashes the full local archive after publication. A stale signer,
+modified release pointer, substituted archive or forged source commit
+is refused before any installer receives a validated digest.
+
+Its result identifies the exact current immutable OCI image, source
+commit and sequence, but explicitly denies any claim about OCI
+registry/publisher provenance, host migration, live v9 writers,
+production readiness or Portainer cutover. The publisher+reader
+together are a **locally functional v10 signed metadata feed**:
+neither component fetches an image nor alters the v9 GitHub feed.
+Seven additional on-disk consumer tests exercise the success path and
+public-key, source, archive, rollback and pointer refusal cases.

@@ -34,7 +34,7 @@ jobs:
         run: |
           python -m py_compile scripts/v10_local_signed_release_publisher.py \
             tests/test_v10_local_signed_release_publisher.py
-      - name: Twenty-six actual Ed25519 local publish, atomic and monotonic tests
+      - name: Thirty-three actual Ed25519 local publish, readback, atomic and monotonic tests
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -43,7 +43,7 @@ jobs:
             "test_v10_local_signed_release_publisher"
           )
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==26
+          assert result.wasSuccessful() and result.testsRun==33
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Ensure publisher has no network, GitHub Release or Docker side effects

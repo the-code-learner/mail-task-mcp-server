@@ -19,6 +19,7 @@ from postmaster.core_v10_signed_release_feed import (
 from v10_local_signed_release_publisher import (
     V10OfflineReleasePublishDenied,
     publish_v10_local_signed_feed,
+    verify_v10_local_signed_feed_for_staging,
 )
 
 
@@ -249,6 +250,77 @@ class ActualIndependentV10LocalPublisherTests(unittest.TestCase):
                     bad+=1
         self.assertEqual((good,bad),(1,1))
         self.assertEqual(self.current()["sequence"],1)
+
+
+    def readback(self,*,policy=None,source=None,archive=None,archive_sha=None):
+        return verify_v10_local_signed_feed_for_staging(
+            private_release_root=self.feed,
+            owner_policy=self.policy if policy is None else policy,
+            independently_pinned_source_commit=(
+                self.source_commit if source is None else source
+            ),
+            archive_path=self.archive if archive is None else archive,
+            independently_pinned_archive_sha256=(
+                self.archive_sha if archive_sha is None else archive_sha
+            ),
+        )
+
+    def test_independent_public_key_reader_reopens_actual_committed_release(self):
+        published=self.publish()
+        got=self.readback()
+        self.assertTrue(got["trusted_public_ed25519_verified"])
+        self.assertTrue(got["local_publisher_monotonic_pointer_verified"])
+        self.assertTrue(got["current_archive_physical_bytes_verified"])
+        self.assertEqual(got["immutable_image_ref"],published["immutable_image_ref"])
+        self.assertEqual(got["archive_sha256"],published["archive_sha256"])
+        self.assertFalse(got["production_ready"])
+        self.assertFalse(got["live_cutover_authorized"])
+
+    def test_independent_public_key_reader_requires_existing_durable_feed(self):
+        with self.assertRaises(V10OfflineReleasePublishDenied):
+            self.readback()
+        self.assertFalse((self.feed/"stable").exists())
+
+    def test_independent_public_key_reader_rejects_foreign_root(self):
+        self.publish()
+        rogue=Ed25519PrivateKey.generate()
+        policy=OriginalV10SignedFeedOwnerPolicy(
+            public_ed25519_key=rogue.public_key().public_bytes(
+                serialization.Encoding.Raw,serialization.PublicFormat.Raw,
+            ),
+            source_repository="the-code-learner/mail-task-mcp-server",
+            image_repository=self.repo,channel="stable",
+        )
+        with self.assertRaises(V10OfflineReleasePublishDenied):
+            self.readback(policy=policy)
+
+    def test_independent_reader_denies_source_commit_disagreement(self):
+        self.publish()
+        with self.assertRaises(V10OfflineReleasePublishDenied):
+            self.readback(source="f"*40)
+
+    def test_independent_reader_denies_archive_byte_mutation(self):
+        self.publish()
+        self.archive.write_bytes(b"physical changed")
+        with self.assertRaises(V10OfflineReleasePublishDenied):
+            self.readback()
+
+    def test_independent_reader_enforces_newer_operator_rollback_floor(self):
+        self.publish()
+        policy=OriginalV10SignedFeedOwnerPolicy(
+            public_ed25519_key=self.pub,
+            source_repository="the-code-learner/mail-task-mcp-server",
+            image_repository=self.repo,channel="stable",sequence_floor=1,
+        )
+        with self.assertRaises(V10OfflineReleasePublishDenied):
+            self.readback(policy=policy)
+
+    def test_independent_reader_refuses_current_pointer_rebinding(self):
+        self.publish()
+        current=self.feed/"stable"/"current.json"
+        current.write_bytes(current.read_bytes().replace(b"release-1-",b"release-2-"))
+        with self.assertRaises(V10OfflineReleasePublishDenied):
+            self.readback()
 
 
 if __name__=="__main__":
