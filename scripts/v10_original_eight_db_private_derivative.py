@@ -22,6 +22,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import socket
 from contextlib import contextmanager
 import sqlite3
 import stat
@@ -207,11 +208,25 @@ def _host_admit(
         or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
         or os.path.exists("/var/run/docker.sock")
         or os.path.exists("/data")
+        or {n for _,n in socket.if_nameindex()}!={"lo"}
+        or any(os.environ.get(k) for k in (
+            "SMTP_HOST","IMAP_HOST","MAIL_PASSWORD","MAIL_EMAIL",
+            "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
+        ))
         or not isinstance(mount,OriginalV10MountedEightSQLiteSource)
         or not isinstance(preview_parameters,dict)
         or not isinstance(offline_install_parameters,dict)
         or offline_install_parameters.get("mode")!="upgrade"
         or type(host_key) is not bytes or len(host_key)<32
+        or any(
+            type(other) is bytes and hmac.compare_digest(host_key,other)
+            for other in (
+                offline_install_parameters.get("admission_host_key"),
+                offline_install_parameters.get("no_send_host_key"),
+                offline_install_parameters.get("adoption_host_key"),
+                preview_parameters.get("host_evidence_key"),
+            )
+        )
         or type(candidate_name) is not str or _NAME.fullmatch(candidate_name) is None
         or not isinstance(root,Path) or not root.is_absolute()
         or root.name!=_ROOT_NAME or root.is_symlink()
