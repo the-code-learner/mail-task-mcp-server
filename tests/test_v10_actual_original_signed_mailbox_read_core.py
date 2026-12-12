@@ -68,8 +68,8 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             return original_open(**changes)
 
         fixture.open_core=approved_open
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         self.assertIsNotNone(fixture.runtime.mailbox)
         self.assertEqual(fixture.runtime.mailbox_approval,self.manifest)
         self.assertTrue(fixture.runtime.recheck_by_host()[
