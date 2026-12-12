@@ -484,6 +484,11 @@ class OriginalV10CleanGeneration:
 
     def spend_by_host_before_mutation(self)->dict:
         self.prove_unmodified_for_boot()
+        if self.host_head_guard is not None:
+            # Close admission→first canonical first-party SQL constructor
+            # race. No host witness may be detached or modified while the
+            # signed Core is about to spend this single-use generation.
+            self.host_head_guard.assert_active()
         self.spent=True
         return self.payload
 
