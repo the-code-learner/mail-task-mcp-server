@@ -72,7 +72,7 @@ _STRICT_EIGHT_SOURCE = {
     "scripts/v10_original_migrated_mail_account_core_binding.py":(
         "class OriginalV10MigratedReadOnlyMailAccountStore(",
         "def bind_original_migrated_mail_account_metadata_to_core(",
-        "future_vendor_secret",
+        "safe={key:original[key] for key in public if key in original}",
     ),
     "scripts/v10_original_migrated_contacts_approvals_core_binding.py":(
         "class OriginalV10MigratedReadOnlyContactBook(",
