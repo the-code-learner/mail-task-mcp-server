@@ -1,0 +1,65 @@
+# Independent v10 local Ed25519 release publishing (real filesystem output)
+
+**Preproduction; never a production release, registry upload, GitHub Release
+publication, Portainer operation, container deploy, provider call or cutover.**
+
+`scripts/v10_local_signed_release_publisher.py` now writes **actual**
+canonical v10 version/channel metadata and detached 64-byte Ed25519
+signatures into an operator-owned **mode 0700 local release directory**.
+This is no longer an in-memory synthetic signer-only receipt. It is
+operator-invoked offline code with an explicit one-use signing opt-in;
+the caller retains exclusive control of the private signing object,
+and supplies a separately pinned public Ed25519 trust anchor,
+immutable source commit, registry OCI manifest SHA and independent
+on-disk OCI archive SHA. The private key is never loaded from Git,
+a plugin, Core, Runner, HTTP/MCP, environment variables or a file by
+the publisher.
+
+A real local publishing attempt:
+1. Requires an absolute canonical owner-owned, 0700 release root and
+   separately private, one-link archive file (no symlink, hardlink,
+   group/other read or inode drift).
+2. Takes an exclusive Linux `flock` on an owner-only 0600 lock file.
+   Re-reads the currently published signed manifest/signature and
+   independently checks its Ed25519 signature, prior monotonic
+   sequence and original source version. Invalid or interrupted
+   prior transactions block a new publication; automatic resume
+   and race-based overwrite are prohibited.
+3. Reads and SHA256-checks **every original OCI archive byte**
+   through an O_NOFOLLOW file descriptor with post-read inode
+   identity/ownership/ctime/mtime verification.
+4. Creates a canonical, digest-addressed manifest for a version in
+   `v10.x.y` or `v10.x.y-beta.n`; signs using a separate in-memory
+   Ed25519 key. Re-verifies via the existing first-party independent
+   release verifier, which requires an operator-provided host policy
+   and **strictly refuses** `production_ready=true` or
+   `live_cutover_authorized=true`.
+5. Writes `release-<sequence>-<version>/manifest.json` and
+   `manifest.ed25519`, each mode 0600, `fsync`s files/dir, commits
+   the immutable release directory through same-filesystem rename,
+   and atomically replaces `current.json` with an O_EXCL temporary
+   pointer after another full signed readback. A crash between
+   immutable release rename and pointer commit leaves an orphan:
+   the next invocation **refuses**, requiring human review.
+6. Returns a redacted local receipt without any signing secret,
+   operator filename, original emails or login tokens.
+
+Stable and beta have **distinct subdirectories and monotonically
+independent sequence floors** under this local offline destination.
+The code never uses or writes GitHub Releases. It also never moves
+an OCI image to a registry, attests official compiler provenance,
+enables a Core/Runner entrypoint, or authorizes a live migration.
+
+**26 real Linux/cryptography test cases** exercise the signed on-disk
+manifest and readback, multi-version publishing, beta/stable separation,
+actual archive mutation, forbidden symlinks/hardlinks, wrong signer,
+wrong major version, replay/downgrade, signed-metadata corruption,
+orphan interrupted transaction, and simultaneous publishers with
+one winner. The GitHub CI runs these tests without access to operator
+signing keys, v9 data, network mail or Portainer.
+
+**Remaining release gate #133:** use a separately provisioned real
+publisher key/HSM, independently attested real Core+Runner OCI builds,
+an operator-approved independent v10 remote feed/registry publisher
+and controlled image rollouts. This stage deliberately does not
+publish to the v9 GitHub feed.

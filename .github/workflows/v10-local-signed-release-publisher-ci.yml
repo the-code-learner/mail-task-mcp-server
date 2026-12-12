@@ -1,0 +1,70 @@
+name: v10 real local independent Ed25519 signed feed publisher (no remote publication)
+on:
+  push:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
+    paths:
+      - 'scripts/v10_local_signed_release_publisher.py'
+      - 'tests/test_v10_local_signed_release_publisher.py'
+      - '.github/workflows/v10-local-signed-release-publisher-ci.yml'
+  pull_request:
+    paths:
+      - 'scripts/v10_local_signed_release_publisher.py'
+      - 'tests/test_v10_local_signed_release_publisher.py'
+      - '.github/workflows/v10-local-signed-release-publisher-ci.yml'
+permissions:
+  contents: read
+jobs:
+  independently-signed-local-feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: scripts:src:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned real Ed25519 provider
+        run: python -m pip install 'cryptography==50.0.2'
+      - name: Compile real local offline publisher and all test sources
+        run: |
+          python -m py_compile scripts/v10_local_signed_release_publisher.py \
+            tests/test_v10_local_signed_release_publisher.py
+      - name: Twenty-six actual Ed25519 local publish, atomic and monotonic tests
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_local_signed_release_publisher"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==26
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Ensure publisher has no network, GitHub Release or Docker side effects
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("scripts/v10_local_signed_release_publisher.py").read_text()
+          for essential in (
+            "fcntl.flock(", "os.O_NOFOLLOW", "os.fsync(",
+            "os.rename(", "os.replace(", "_verified_archive(",
+            "verify_original_v10_independent_signed_release(",
+            "local_signed_manifest_committed",
+            "production_ready",
+            "live_cutover_authorized",
+          ):
+            assert essential in code, essential
+          for forbidden in (
+            "requests.", "httpx.", "urllib.request",
+            "subprocess.", "docker run", "docker compose up",
+            "smtplib.", "os.system(", "github.release.",
+          ):
+            assert forbidden not in code,forbidden
+          PY
