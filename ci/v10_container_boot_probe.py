@@ -459,6 +459,36 @@ def main():
         _require(scheduler_run.wasSuccessful() and scheduler_run.testsRun==6
                  and not scheduler_run.skipped and not scheduler_run.expectedFailures,
                  "six first-party original source-migrated writable Scheduler owner/projects/reminders cases unproven")
+        # FIRST ONE-APP signed JWT/ASGI MCP SDK with 3 genuinely writable
+        # original first-party migrated domains. 2 exact-scoped extra
+        # MCP tools, actor and tenant pinned by signed host session;
+        # old email jobs and provider egress remain permanently disabled.
+        multi_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_three_domain_signed_core_runtime."
+            "RealOriginalThreeDomainSignedCoreIntegrationTests"
+        )
+        multi_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(multi_suite)
+        if not multi_run.wasSuccessful() or multi_run.testsRun!=7:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in multi_run.failures+multi_run.errors})
+            print("one signed original 3-domain Core runtime denied: "+
+                  ",".join(bad[:7]),file=sys.stderr,flush=True)
+            for _,trace in multi_run.failures+multi_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("3-domain Core refusal source line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(multi_run.wasSuccessful() and multi_run.testsRun==7
+                 and not multi_run.skipped and not multi_run.expectedFailures,
+                 "seven genuine source-migrated original 3-domain signed JWT/MCP/ASGI and no-mail cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -470,6 +500,12 @@ def main():
             "real_original_first_writable_file_service_cases":writable_run.testsRun,
             "real_original_first_writable_knowledge_scope_cases":knowledge_run.testsRun,
             "real_original_first_writable_scheduler_registry_cases":scheduler_run.testsRun,
+            "real_original_one_signed_three_domain_core_cases":multi_run.testsRun,
+            "one_real_signed_core_app_hosts_three_writable_original_domains":True,
+            "real_original_jwt_mcp_knowledge_and_project_registry_tools":True,
+            "original_strict_mcp_jsonrpc_denies_forged_principal_or_email_actions":True,
+            "original_three_domain_runtime_http_503_after_owner_lifetime_revoked":True,
+            "actual_legacy_sender_jobs_and_original_data_immutable":True,
             "original_first_party_private_scheduler_project_registry_writable":True,
             "new_manual_task_creation_without_legacy_smtp_replay":True,
             "source_original_owner_project_and_email_job_ids_unchanged":True,
@@ -528,7 +564,7 @@ def main():
             "runtime_datastores_mounted_from_staged_original":False,
             "real_original_release_archive_staging_bound_to_full_data_code":True,
             "signed_original_smtp_replay_still_held":True,
-            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(opaque_run.skipped)+len(union_run.skipped)+len(writable_run.skipped)+len(knowledge_run.skipped)+len(scheduler_run.skipped),
+            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(opaque_run.skipped)+len(union_run.skipped)+len(writable_run.skipped)+len(knowledge_run.skipped)+len(scheduler_run.skipped)+len(multi_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,
