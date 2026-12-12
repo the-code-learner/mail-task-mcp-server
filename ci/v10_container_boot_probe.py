@@ -369,6 +369,36 @@ def main():
         _require(knowledge_run.wasSuccessful() and knowledge_run.testsRun==5
                  and not knowledge_run.skipped and not knowledge_run.expectedFailures,
                  "five true original first-party source-migrated writable KnowledgeStore/Scopes FTS5/revisions tests unproven")
+        # THIRD actual original signed v9→v10 writable first-party
+        # Core domain: Scheduler owner/project/reminder task registry.
+        # Same private kernel owner as FileStore+Knowledge, no imported
+        # SMTP approval, no job worker, no automatic mail or plugin.
+        scheduler_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_first_working_scheduler_registry."
+            "RealOriginalFirstWorkingSchedulerRegistryTests"
+        )
+        scheduler_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(scheduler_suite)
+        if not scheduler_run.wasSuccessful() or scheduler_run.testsRun!=6:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in scheduler_run.failures+scheduler_run.errors})
+            print("original first-party writable Scheduler registry denied: "+
+                  ",".join(bad[:6]),file=sys.stderr,flush=True)
+            for _,trace in scheduler_run.failures+scheduler_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_first_working_scheduler_registry.py|scripts/v10_original_first_working_scheduler_registry.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original writable scheduler refusal source line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(scheduler_run.wasSuccessful() and scheduler_run.testsRun==6
+                 and not scheduler_run.skipped and not scheduler_run.expectedFailures,
+                 "six first-party original source-migrated writable Scheduler owner/projects/reminders cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -379,6 +409,11 @@ def main():
             "real_original_private_file_blob_derivative_cases":blob_run.testsRun,
             "real_original_first_writable_file_service_cases":writable_run.testsRun,
             "real_original_first_writable_knowledge_scope_cases":knowledge_run.testsRun,
+            "real_original_first_writable_scheduler_registry_cases":scheduler_run.testsRun,
+            "original_first_party_private_scheduler_project_registry_writable":True,
+            "new_manual_task_creation_without_legacy_smtp_replay":True,
+            "source_original_owner_project_and_email_job_ids_unchanged":True,
+            "one_kernel_lease_pins_first_three_writable_core_domains":True,
             "first_party_source_migrated_writable_knowledge_and_scopes":True,
             "real_knowledge_fts5_revisions_project_scope_private_writes":True,
             "same_kernel_lease_pins_both_writable_core_services":True,
@@ -424,7 +459,7 @@ def main():
             "runtime_datastores_mounted_from_staged_original":False,
             "real_original_release_archive_staging_bound_to_full_data_code":True,
             "signed_original_smtp_replay_still_held":True,
-            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(writable_run.skipped)+len(knowledge_run.skipped),
+            "skips":len(run.skipped)+len(signed_run.skipped)+len(live_run.skipped)+len(derivative_run.skipped)+len(blob_run.skipped)+len(writable_run.skipped)+len(knowledge_run.skipped)+len(scheduler_run.skipped),
             "real_full_v9_data_code_restore_verified":True,
             "full_nine_service_and_original_unknown_secret_inventory":True,
             "real_original_external_config_and_crypto_reconciled":True,
