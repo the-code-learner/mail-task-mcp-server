@@ -1,0 +1,223 @@
+"""Third genuine first-party original v9→v10 writable Core domain: Scheduler.
+
+First-party SchedulerEngine is constructed only on its original signed
+eight-DB-derived PRIVATE scheduler.db, while FileStore and KnowledgeStore
+already share the exact same exclusive Linux kernel writable-generation
+lease. Existing owner/project/profile/job IDs, historic queued email
+status and SMTP WAL remain immutable at source.
+
+Only registry owner/project creation and NEW manual reminder/action_required
+job creation are admitted. Historical jobs, email job approval, updates,
+worker execution, automatic mail and post-crash dispatch are NOT authorized.
+Host-only private service, no direct MCP/HTTP guest endpoint or Portainer.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import sqlite3
+
+from postmaster.scheduler_engine import SchedulerEngine,SchedulerSettings
+from v10_original_eight_db_private_derivative import (
+    _file_sha256,_regular_private,_source_rows,
+)
+from v10_original_first_working_knowledge_runtime import (
+    OriginalV10FirstWorkingKnowledgeRuntime,
+)
+
+
+class OriginalV10WorkingSchedulerDenied(PermissionError):
+    """Fixed refusal; never leak owner/job text, credentials, data or paths."""
+
+
+def _deny()->None:
+    raise OriginalV10WorkingSchedulerDenied(
+        "migrated private v10 Scheduler/owner/project registry denied"
+    )
+
+
+class _PrivateOriginalScheduler(SchedulerEngine):
+    """Canonical Scheduler SQL, but never start imported SMTP/worker."""
+
+    def __init__(self,settings:SchedulerSettings,*,lease,old_job_ids:frozenset[str]):
+        self._v10_lease=lease
+        self._v10_old_job_ids=old_job_ids
+        super().__init__(settings,mail_client=None)
+
+    def _connect(self,*,read_only:bool=False)->sqlite3.Connection:
+        self._v10_lease.assert_active()
+        return super()._connect(read_only=read_only)
+
+    def _seed_defaults(self)->None:
+        # Historical owner/project IDs and permissions must never be
+        # implicitly reseeded from host environment defaults at adoption.
+        self._v10_lease.assert_active()
+        return None
+
+    def start(self)->None:_deny()
+    def _worker(self)->None:_deny()
+    def _process_due_jobs(self)->None:_deny()
+    def _execute_action(self,*args,**kwargs):_deny()
+    def approve_job(self,*args,**kwargs):_deny()
+    def complete_job(self,*args,**kwargs):_deny()
+
+    def create_job(self,*,action_type:str,approval_mode:str,**kwargs):
+        self._v10_lease.assert_active()
+        if (
+            type(action_type) is not str
+            or action_type not in ("reminder","action_required")
+            or type(approval_mode) is not str
+            or approval_mode!="manual_only"
+            or kwargs.get("execution_profile_id") is not None
+        ):
+            _deny()
+        return super().create_job(
+            action_type=action_type,
+            approval_mode=approval_mode,
+            **kwargs,
+        )
+
+    def update_job(self,job_id:str,**kwargs):_deny()
+    def delete_job(self,job_id:str):_deny()
+    def pause_job(self,job_id:str):_deny()
+    def resume_job(self,job_id:str):_deny()
+
+
+@dataclass
+class OriginalV10WorkingSchedulerRegistry:
+    scheduler:_PrivateOriginalScheduler
+    knowledge_runtime:OriginalV10FirstWorkingKnowledgeRuntime
+    source_owner_count:int
+    source_project_count:int
+    source_job_count:int
+    owner_pid:int
+
+    def host_status(self)->dict:
+        self.knowledge_runtime.file_runtime._active()
+        if self.owner_pid!=os.getpid():
+            _deny()
+        with self.scheduler._connect(read_only=True) as db:
+            if db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok":
+                _deny()
+            current=db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            historical_ids={row[0] for row in db.execute(
+                "SELECT id FROM jobs"
+            )}
+            if (
+                type(current) is not int or current<self.source_job_count
+                or not self.scheduler._v10_old_job_ids.issubset(historical_ids)
+            ):
+                _deny()
+        return {
+            "kind":"postmaster.v10.preproduction.first-working-original-scheduler-registry.v1",
+            "actual_original_scheduler_sqlite_writable_on_private_clone":True,
+            "original_owner_ids_preserved":self.source_owner_count,
+            "original_project_ids_preserved":self.source_project_count,
+            "original_job_ids_retained":self.source_job_count,
+            "current_private_scheduler_jobs":current,
+            "actual_first_party_owner_project_registry_mutable":True,
+            "new_manual_reminder_jobs_mutable":True,
+            "original_historical_email_jobs_readonly_and_held":True,
+            "autonomous_scheduler_or_mail_worker_started":False,
+            "live_owner_approval_or_smtp_transport_allowed":False,
+            "same_kernel_lifetime_as_file_and_knowledge_services":True,
+            "original_v9_data_code_and_rollback_unchanged":True,
+            "original_tenant_principal_auto_rebinding_allowed":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+
+
+def attach_original_v10_private_scheduler_registry(
+    *,knowledge_runtime:OriginalV10FirstWorkingKnowledgeRuntime,
+    explicit_development_opt_in:bool=False,
+)->OriginalV10WorkingSchedulerRegistry:
+    """Source-verified original first-party Scheduler, no mail execution."""
+    try:
+        if (
+            explicit_development_opt_in is not True
+            or not isinstance(knowledge_runtime,OriginalV10FirstWorkingKnowledgeRuntime)
+            or os.geteuid()==0 or os.name!="posix"
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            _deny()
+        file=knowledge_runtime.file_runtime
+        file._active()
+        original=file.source._mount
+        _source_rows(original)
+        if (
+            not original.open or original._owner_pid!=os.getpid()
+            or "scheduler" not in original._stores
+            or "files" not in original._stores
+            or file.owner_pid!=os.getpid()
+        ):
+            _deny()
+        root=Path(file.store.db_path)
+        rel=Path(original._stores["files"].relative)
+        for part in rel.parts:
+            root=root.parent
+        if (
+            root.name!="data"
+            or root.parent.name!=file.store.root.name
+            or root.parent.parent.name!="candidate-derived-v10-sqlite"
+            or root.parent.parent.parent!=file.store.root.parent.parent
+        ):
+            _deny()
+        pinned=original._stores["scheduler"]
+        private=root/pinned.relative
+        if (
+            private==pinned.path
+            or not private.is_relative_to(root)
+            or private.is_symlink()
+            or private.resolve(strict=True)!=private
+        ):
+            _deny()
+        _regular_private(private,directory=False)
+        if (
+            private.stat().st_size!=pinned.identity[5]
+            or _file_sha256(private)!=pinned.physical_sha256
+            or (private.stat().st_dev,private.stat().st_ino)==
+               (pinned.identity[0],pinned.identity[1])
+        ):
+            _deny()
+        # Read original historical IDs from the already pinned immutable
+        # staged connection. NEVER context-manage (commit) that source FD.
+        db=pinned.connection
+        original_owner_count=db.execute("SELECT COUNT(*) FROM owners").fetchone()[0]
+        original_project_count=db.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
+        old_ids=frozenset(row[0] for row in db.execute("SELECT id FROM jobs"))
+        settings=SchedulerSettings(
+            db_path=str(private),
+            seed_tinkerer_project=False,seed_tinkerer_profile=False,
+            allow_automatic_email_jobs=False,
+        )
+        scheduler=_PrivateOriginalScheduler(
+            settings,lease=file.lease,old_job_ids=old_ids,
+        )
+        result=OriginalV10WorkingSchedulerRegistry(
+            scheduler=scheduler,
+            knowledge_runtime=knowledge_runtime,
+            source_owner_count=original_owner_count,
+            source_project_count=original_project_count,
+            source_job_count=len(old_ids),
+            owner_pid=os.getpid(),
+        )
+        with scheduler._connect(read_only=True) as private_db:
+            if (
+                private_db.execute("SELECT COUNT(*) FROM owners").fetchone()[0]!=
+                    original_owner_count
+                or private_db.execute("SELECT COUNT(*) FROM projects").fetchone()[0]!=
+                    original_project_count
+                or frozenset(row[0] for row in private_db.execute(
+                    "SELECT id FROM jobs"
+                ))!=old_ids
+            ):
+                _deny()
+        if not result.host_status()["original_historical_email_jobs_readonly_and_held"]:
+            _deny()
+        _source_rows(original)
+        return result
+    except BaseException:
+        _deny()
