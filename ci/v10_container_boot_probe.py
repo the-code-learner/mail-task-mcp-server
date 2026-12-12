@@ -549,7 +549,7 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+matched.group(3),
                               file=sys.stderr,flush=True)
-        _require(recovery_run.wasSuccessful() and recovery_run.testsRun==2
+        _require(recovery_run.wasSuccessful() and recovery_run.testsRun==3
                  and not recovery_run.skipped and not recovery_run.expectedFailures,
                  "three ORIGINAL signed single/chained clean v10 generations, ancestor HMAC tamper and unsealed crash quarantine cases unproven")
         print(json.dumps({
