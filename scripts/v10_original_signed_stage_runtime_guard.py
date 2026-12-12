@@ -82,6 +82,8 @@ class OriginalV10SignedStageCoreRuntimeGuard:
             or runtime.phase!="unstarted"
             or runtime._core_pid!=os.getpid()
             or runtime._supervisor.phase!="unstarted"
+            or not isinstance(preview_parameters,dict)
+            or not isinstance(offline_install_parameters,dict)
             or (
                 strict_original_eight_service_core is not None
                 and (
@@ -94,13 +96,11 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                     or strict_original_eight_service_core.mount._stage!=
                        offline_install_parameters.get("workspace") /
                        offline_install_parameters.get("job_id") / "candidate-v10"
-                    or strict_original_eight_service_core.mount._backup is not
+                    or strict_original_eight_service_core.mount._backup !=
                        offline_install_parameters.get("original_backup")
                     or not strict_original_eight_service_core.mount.open
                 )
             )
-            or not isinstance(preview_parameters,dict)
-            or not isinstance(offline_install_parameters,dict)
             or type(monitoring_interval_seconds) not in (float,int)
             or not 0.05<=monitoring_interval_seconds<=2.0
             or any(os.environ.get(k) for k in (
