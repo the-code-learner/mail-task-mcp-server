@@ -541,7 +541,7 @@ def main():
             for _,trace in recovery_run.failures+recovery_run.errors:
                 for line in trace.splitlines():
                     matched=__import__("re").search(
-                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
                         line,
                     )
                     if matched:
