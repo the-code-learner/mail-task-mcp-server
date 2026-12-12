@@ -400,6 +400,7 @@ jobs:
           install -m 0500 /tmp/v10-real-eight-service-kernel "$CTX/bin/postmaster-v10-eight-service-kernel"
           install -m 0644 /tmp/v10-eight-service-compiled.sha256 "$CTX/ci/EIGHT_SERVICE_LAUNCHER.sha256"
           install -m 0644 ci/v10_container_boot_probe.py "$CTX/ci/v10_container_boot_probe.py"
+          install -m 0644 ci/v10_container_long_lived_service_child.py "$CTX/ci/v10_container_long_lived_service_child.py"
           install -m 0644 ci/v10_container_migration_probe.py "$CTX/ci/v10_container_migration_probe.py"
           install -m 0644 ci/v10_container_supervisor_probe.py "$CTX/ci/v10_container_supervisor_probe.py"
           install -m 0644 ci/v10_container_supervised_child.py "$CTX/ci/v10_container_supervised_child.py"
