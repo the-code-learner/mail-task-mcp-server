@@ -37,6 +37,9 @@ from postmaster.core_v10_live_readiness import CoreV10LiveFileMcpReadiness
 from postmaster.core_v10_file_app_factory import create_v10_core_files_app
 from v10_external_config_audit import read_private_env_values
 from v10_strict_four_store_preflight import _resolve
+from v10_original_migrated_contacts_approvals_core_binding import (
+    OriginalV10MigratedContactsApprovalBinding,
+)
 from v10_original_migrated_mail_account_core_binding import (
     OriginalV10MigratedMailAccountsMetadataBinding,
 )
@@ -311,6 +314,7 @@ class OriginalV10MigratedCoreFileReadiness(CoreV10LiveFileMcpReadiness):
                  verified_mail_read_model_by_host:OriginalV10MigratedMailAndTrackingBinding|None=None,
                  verified_scheduler_by_host:OriginalV10MigratedSchedulerReadOnlyBinding|None=None,
                  verified_mail_accounts_by_host:OriginalV10MigratedMailAccountsMetadataBinding|None=None,
+                 verified_contacts_approvals_by_host:OriginalV10MigratedContactsApprovalBinding|None=None,
                  **core_kwargs):
         if not isinstance(mounted_file_store,OriginalV10MigratedCoreReadOnlyFileStore):
             _deny()
@@ -347,6 +351,20 @@ class OriginalV10MigratedCoreFileReadiness(CoreV10LiveFileMcpReadiness):
             )
         ):
             _deny()
+        if (
+            verified_contacts_approvals_by_host is not None
+            and (
+                not isinstance(
+                    verified_contacts_approvals_by_host,
+                    OriginalV10MigratedContactsApprovalBinding,
+                )
+                or verified_contacts_approvals_by_host._mount is not mounted_file_store._mount
+            )
+        ):
+            _deny()
+        self._original_contacts_approvals=verified_contacts_approvals_by_host
+        if verified_contacts_approvals_by_host is not None:
+            verified_contacts_approvals_by_host.verify_by_host()
         self._original_mail_accounts=verified_mail_accounts_by_host
         if verified_mail_accounts_by_host is not None:
             verified_mail_accounts_by_host.verify_by_host()
@@ -387,6 +405,8 @@ class OriginalV10MigratedCoreFileReadiness(CoreV10LiveFileMcpReadiness):
                 self._original_scheduler.verify_by_host()
             if self._original_mail_accounts is not None:
                 self._original_mail_accounts.verify_by_host()
+            if self._original_contacts_approvals is not None:
+                self._original_contacts_approvals.verify_by_host()
             return current["original_file_metadata_integrity_sha256"]
         except Exception:
             _deny()
@@ -402,6 +422,7 @@ def create_original_migrated_file_signed_core_app(
     verified_mail_read_model_by_host:OriginalV10MigratedMailAndTrackingBinding|None=None,
     verified_scheduler_by_host:OriginalV10MigratedSchedulerReadOnlyBinding|None=None,
     verified_mail_accounts_by_host:OriginalV10MigratedMailAccountsMetadataBinding|None=None,
+    verified_contacts_approvals_by_host:OriginalV10MigratedContactsApprovalBinding|None=None,
     explicit_development_opt_in:bool=False,
 ):
     """Real first-party MCP SDK/ASGI route over original migrated v9 files.
@@ -422,6 +443,7 @@ def create_original_migrated_file_signed_core_app(
         verified_mail_read_model_by_host=verified_mail_read_model_by_host,
         verified_scheduler_by_host=verified_scheduler_by_host,
         verified_mail_accounts_by_host=verified_mail_accounts_by_host,
+        verified_contacts_approvals_by_host=verified_contacts_approvals_by_host,
     )
     app=create_v10_core_files_app(
         signed_gateway=signed_gateway,access_bridge=access_bridge,
@@ -433,4 +455,5 @@ def create_original_migrated_file_signed_core_app(
     app.state.v10_migrated_original_mail_read_model=verified_mail_read_model_by_host
     app.state.v10_migrated_original_scheduler=verified_scheduler_by_host
     app.state.v10_migrated_original_mail_accounts=verified_mail_accounts_by_host
+    app.state.v10_migrated_original_contacts_approvals=verified_contacts_approvals_by_host
     return app
