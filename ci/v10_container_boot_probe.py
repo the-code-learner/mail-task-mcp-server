@@ -230,7 +230,7 @@ def main():
         live_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(live_suite)
-        if not live_run.wasSuccessful() or live_run.testsRun!=29:
+        if not live_run.wasSuccessful() or live_run.testsRun!=35:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in live_run.failures+live_run.errors})
             print("original signed stage Core live guard test denied: "+
@@ -246,9 +246,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(live_run.wasSuccessful() and live_run.testsRun==29
+        _require(live_run.wasSuccessful() and live_run.testsRun==35
                  and not live_run.skipped and not live_run.expectedFailures,
-                 "twenty-nine original real stage FileStore plus Knowledge/Scopes, original signed HTTPS/MCP and kernel Rust cases unproven")
+                 "thirty-five original real stage FileStore, Knowledge, mailbox cache and analytics signed HTTPS/MCP plus kernel Rust cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -259,6 +259,8 @@ def main():
             "original_migrated_first_party_file_service_behind_signed_mcp_verified":True,
             "original_migrated_first_party_knowledge_and_scope_service_readonly":True,
             "two_first_party_services_operating_on_real_staged_data":True,
+            "original_mailbox_cache_and_analytics_readonly_services_source_bound":True,
+            "mailbox_tracking_mcp_routes_enabled":False,
             "other_six_core_services_wired_to_migrated_data":False,
             "original_file_store_writes_denied_before_any_source_mutation":True,
             "other_seven_core_services_on_staged_data":False,
