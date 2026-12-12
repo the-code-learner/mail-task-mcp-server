@@ -26,6 +26,7 @@ import socket
 from contextlib import contextmanager
 import sqlite3
 import stat
+import sys
 from typing import Any
 from urllib.parse import quote
 
@@ -374,6 +375,7 @@ def derive_private_original_eight_sqlite(
     explicit_development_opt_in:bool=False,
 )->dict:
     """One-use signed source byte copies; NEVER a production writable daemon."""
+    phase="host-admission-and-source"
     try:
         if explicit_development_opt_in is not True:
             _deny()
@@ -382,6 +384,7 @@ def derive_private_original_eight_sqlite(
             offline_install_parameters=offline_install_parameters,
             root=root,candidate_name=candidate_name,host_key=host_key,
         )
+        phase="exclusive-root-lock"
         with _locked_root(root,exclusive=True):
             # One derivative per root. An abandoned crash-partial is a hard
             # quarantine, not an invitation to erase/overwrite/retry.
@@ -392,15 +395,18 @@ def derive_private_original_eight_sqlite(
             data=pending/"data"
             data.mkdir(mode=0o700)
             hashes={}
+            phase="copy-pinned-eight-sqlite"
             for name in sorted(_NAMES):
                 item=mount._stores[name]
                 relative=PurePosixPath(item.relative)
                 target=data.joinpath(*relative.parts)
                 hashes[name]=_one_off_copy_fd(item,target)
+            phase="first-readback-eight-sqlite"
             _verify_clones(pending,source,hashes)
             # Nested configured source DB paths need durable directories.
             for parent,dirs,_ in os.walk(data,topdown=False,followlinks=False):
                 _sync_dir(Path(parent))
+            phase="original-source-repin"
             if source!=_source_rows(mount):
                 _deny()
             payload={
@@ -418,6 +424,7 @@ def derive_private_original_eight_sqlite(
                 "production_ready":False,
                 "live_cutover_authorized":False,
             }
+            phase="hmac-sign-derivative"
             mac=hmac.new(host_key,_canonical(payload),hashlib.sha256).hexdigest()
             _write_once(
                 pending/"manifest.json",
@@ -425,15 +432,26 @@ def derive_private_original_eight_sqlite(
             )
             _sync_dir(data)
             _sync_dir(pending)
+            phase="atomic-publish"
             os.rename(str(pending),str(root/candidate_name))
             _sync_dir(root)
+        phase="independent-derivative-readback"
         return verify_private_original_eight_sqlite(
             mount=mount,preview_parameters=preview_parameters,
             offline_install_parameters=offline_install_parameters,
             root=root,candidate_name=candidate_name,host_key=host_key,
             explicit_development_opt_in=True,
         )
-    except BaseException:
+    except BaseException as exc:
+        # Only bounded reviewed stage identifiers and a class, never an
+        # old file, recipient, path, key or exception message in CI logs.
+        if (
+            os.geteuid()==65532
+            and os.environ.get("POSTMASTER_V10_DEV_ONLY")=="1"
+            and os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")=="1"
+        ):
+            print("original private SQLite derivative denied phase="+phase+
+                  " type="+type(exc).__name__,file=sys.stderr,flush=True)
         _deny()
 
 
