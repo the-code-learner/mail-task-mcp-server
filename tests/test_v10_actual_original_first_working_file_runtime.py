@@ -109,10 +109,10 @@ class RealOriginalFirstWorkingFileRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(updated["description"],"first authorized private copy update")
         self.assertIn("version-10",updated["tags"])
-        self.assertEqual(store.status()["stored_files"],
+        self.assertEqual(store.status()["files"],
                          self.initial["original_first_party_file_store_readback_rows"]+1)
         deleted=store.delete(row["id"],expected_sha256=row["sha256"])
-        self.assertEqual(deleted["id"],row["id"])
+        self.assertEqual(deleted["deleted"],row["id"])
         self.untouched()
         self.assertFalse(self.runtime.host_status()["production_ready"])
 
