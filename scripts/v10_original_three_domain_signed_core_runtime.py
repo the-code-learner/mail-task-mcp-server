@@ -1,0 +1,463 @@
+"""ONE signed Core ASGI/MCP app over THREE genuine original writable domains.
+
+Host-only, nondeployable, networkless preproduction assembler. A SINGLE
+source-pinned v9 DATA+CODE, signed offline v10 archive and eight original
+SQLite+StoredFile clones backs the real first-party:
+* FileStore (+ original authenticated upload/browser/MCP SDK)
+* KnowledgeStore/KnowledgeScopeStore (real FTS5/revisions/multi-project)
+* SchedulerEngine (original owner/project/reminder task registry; NO workers)
+
+The same nonroot Core process owns BOTH private derivative kernel directory
+flocks for the entire ASGI lifespan. The signed JWT session and original
+Core broker lock gate every new domain tool, and model inputs NEVER select
+an owner, project group, JWT, source path or pre-existing mail job.
+Original v9 owner/project mapping is NOT automatic; previously installed
+records remain preserved but inaccessible until trusted host maps them.
+No SMTP/IMAP/network, plugin runtime, production installer, Portainer or
+automatic restart/rollback is enabled by this source candidate.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import asyncio
+import os
+import re
+from typing import Any,Callable,Literal,Mapping
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
+from starlette.applications import Starlette
+
+from postmaster.core_mcp_file_dispatch_v10 import CORE_FILE_TOOL_NAME
+from postmaster.file_store import FileStore
+from postmaster.system_settings_v10 import SystemSettingsV10
+from postmaster.plugin_access_jwt_v10 import (
+    CoreAccessSessionBridge,CoreRequestIdentity,AccessAuthenticationDenied,
+)
+from postmaster.plugin_signed_wit_access_gateway_v10 import (
+    CoreSignedWitAccessGateway,
+)
+from v10_original_first_working_file_runtime import (
+    OriginalV10FirstWorkingFileRuntime,
+    open_first_working_original_v10_file_service,
+)
+from v10_original_first_working_knowledge_runtime import (
+    OriginalV10FirstWorkingKnowledgeRuntime,
+    attach_original_v10_private_working_knowledge,
+)
+from v10_original_first_working_scheduler_registry import (
+    OriginalV10WorkingSchedulerRegistry,
+    attach_original_v10_private_scheduler_registry,
+)
+from v10_original_stage_sqlite_core_mount import (
+    OriginalV10MountedEightSQLiteSource,
+    _identity,
+)
+from v10_original_migrated_file_store_core_binding import (
+    OriginalV10MigratedCoreReadOnlyFileStore,
+)
+
+_ORIGINAL_KNOWLEDGE_TOOL="v10_core_knowledge"
+_ORIGINAL_SCHEDULER_TOOL="v10_core_projects_tasks"
+_ID=re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
+_MAX_CONTENT=16384
+
+
+class OriginalV10ThreeDomainCoreDenied(PermissionError):
+    """Constant diagnostic, no source path, title, payload, tenant or key."""
+
+
+def _deny()->None:
+    raise OriginalV10ThreeDomainCoreDenied(
+        "one-instance signed v10 first-party Core runtime denied"
+    )
+
+
+class _PrivateSignedThreeDomainIngress:
+    """Fail-closed host fence BEFORE original JWT/browser/MCP ASGI handlers."""
+
+    def __init__(self,original:Starlette,owner:"OriginalV10ThreeDomainCore"):
+        self._app=original
+        self._owner=owner
+        self.router=original.router
+
+    async def __call__(self,scope,receive,send):
+        if scope.get("type")=="lifespan":
+            await self._app(scope,receive,send)
+            return
+        try:
+            # Verify outside event loop, including 8 immutable source DB
+            # hashes, original file blob evidence, and all 3 active private
+            # writable DBs. A client cannot supply or skip this host proof.
+            await asyncio.to_thread(self._owner.recheck_by_host)
+        except BaseException:
+            if scope.get("type")=="http":
+                from postmaster.core_v10_asgi_assembly import _reject
+                await _reject(send,503)
+            elif scope.get("type")=="websocket":
+                await send({"type":"websocket.close","code":1013})
+            return
+        await self._app(scope,receive,send)
+
+
+@dataclass
+class OriginalV10ThreeDomainCore:
+    """ONE real live first-party Core assembly, same kernel+JWT provenance."""
+
+    files:OriginalV10FirstWorkingFileRuntime
+    knowledge:OriginalV10FirstWorkingKnowledgeRuntime
+    projects:OriginalV10WorkingSchedulerRegistry
+    signed_gateway:CoreSignedWitAccessGateway
+    access_bridge:CoreAccessSessionBridge
+    source:OriginalV10MigratedCoreReadOnlyFileStore
+    original_app:Starlette
+    app:_PrivateSignedThreeDomainIngress|None
+    owner_pid:int
+    _closed:bool=False
+
+    def recheck_by_host(self)->dict[str,Any]:
+        if (
+            self._closed or self.owner_pid!=os.getpid()
+            or self.knowledge.file_runtime is not self.files
+            or self.projects.knowledge_runtime is not self.knowledge
+            or self.signed_gateway._files is None
+            or self.signed_gateway._files._store is not self.files.store
+            or self.signed_gateway._bridge is not self.access_bridge
+            or self.source is not self.files.source
+            or not self.source._mount.open
+            or self.app is None
+            or self.app._owner is not self
+            or self.app._app is not self.original_app
+            or self.original_app.state.v10_signed_browser.store is not self.files.store
+            or self.original_app.state.v10_core_files._store is not self.files.store
+        ):
+            _deny()
+        self.files._active()
+        # Original frozen source remains a physically distinct kernel FD,
+        # never a mutable private candidate. The original source itself
+        # and ALL legacy file blobs must remain unchanged after v10 writes.
+        mount=self.source._mount
+        receipt=mount.audit_by_core()
+        if receipt.get("actual_migrated_sqlite_connections_open")!=8:
+            _deny()
+        self.source.prove_migrated_original_source()
+        knowledge=self.knowledge.host_status()
+        scheduler=self.projects.host_status()
+        files=self.files.host_status()
+        if (
+            not knowledge["actual_first_party_knowledge_writable_on_v10_private_clone"]
+            or not scheduler["actual_original_scheduler_sqlite_writable_on_private_clone"]
+            or not files["original_first_party_file_store_writable_on_private_copy"]
+            or files["production_ready"] is not False
+            or scheduler["autonomous_scheduler_or_mail_worker_started"] is not False
+            or knowledge["signed_mcp_knowledge_mutation_routes_active"] is not False
+        ):
+            _deny()
+        return {
+            "kind":"postmaster.v10.preproduction.one-actual-three-domain-core.v1",
+            "source_original_sqlite_stores_unchanged":8,
+            "actual_first_party_writable_core_domains":3,
+            "writable_original_file_store_sqlite_and_blobs":True,
+            "writable_original_knowledge_and_scopes_fts5":True,
+            "writable_original_scheduler_owner_project_registry":True,
+            "actual_one_mcp_sdk_and_jwt_browser_app":True,
+            "original_signed_owner_session_reverified_each_domain_call":True,
+            "kernel_directory_lock_generation_shared_across_three_domains":True,
+            "legacy_smtp_and_automatic_worker_allowed":False,
+            "signed_rust_runner_supervision_enabled":False,
+            "original_v9_data_and_rollback_unchanged":True,
+            "reboot_safe_generation_journal_completed":False,
+            "original_account_credential_adoption_enabled":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+
+    def close(self)->None:
+        if not self._closed:
+            self._closed=True
+            self.files.close()
+
+    def __enter__(self):
+        self.recheck_by_host()
+        return self
+
+    def __exit__(self,typ,value,traceback):
+        self.close()
+
+
+def _bind_authenticated_multi_domain_tools(
+    host:OriginalV10ThreeDomainCore,
+)->None:
+    """TWO grouped Core tools with SDK request-local JWT; no principal args."""
+    mcp=host.original_app.state.v10_core_mcp
+    if (
+        not isinstance(mcp,MCPServer)
+        or not isinstance(host.access_bridge,CoreAccessSessionBridge)
+        or [tool.name for tool in mcp._tool_manager.list_tools()]!=[
+            CORE_FILE_TOOL_NAME
+        ]
+        or host.original_app.state.v10_core_files._bridge is not host.access_bridge
+    ):
+        _deny()
+    router=host.original_app.state.v10_core_files
+
+    def require_signed(ctx:Context)->CoreRequestIdentity:
+        host.recheck_by_host()
+        if not isinstance(ctx,Context) or not isinstance(ctx.headers,Mapping):
+            _deny()
+        try:
+            identity=host.access_bridge.authenticate_headers(ctx.headers)
+            with router._original_session_guard(identity):
+                pass
+            return identity
+        except (AccessAuthenticationDenied,Exception):
+            # Never include an untrusted JWT or protected tenant in errors.
+            _deny()
+
+    def _owned(item:dict,identity:CoreRequestIdentity)->None:
+        if (
+            item.get("owner_id")!=identity.caller.principal_id
+            or item.get("project_id")!=identity.caller.tenant_id
+        ):
+            _deny()
+
+    def v10_core_knowledge(
+        action:Literal["list","search","inspect","create","update","delete"],
+        ctx:Context,
+        item_id:str|None=None,
+        kind:Literal["memory","skill"]|None=None,
+        query:str|None=None,
+        title:str|None=None,
+        content:str|None=None,
+        expected_revision:int|None=None,
+    )->dict[str,Any]:
+        """Manage only YOUR verified v10 memories and skills, with original signed JWT.
+
+        Owner, project group, Access JWT, provider secrets and source paths
+        are derived ONLY from trusted original MCP transport context, never
+        from model-supplied JSON. Updates need exact revision precondition.
+        """
+        identity=require_signed(ctx)
+        if (
+            type(action) is not str
+            or (item_id is not None
+                and (type(item_id) is not str or _ID.fullmatch(item_id) is None))
+            or (title is not None
+                and (type(title) is not str or not 1<=len(title)<=300))
+            or (content is not None
+                and (type(content) is not str or not 1<=len(content)<=_MAX_CONTENT))
+            or (query is not None
+                and (type(query) is not str or len(query)>256))
+            or (expected_revision is not None
+                and (type(expected_revision) is not int
+                     or not 1<=expected_revision<=1000000000))
+        ):
+            _deny()
+        owner=identity.caller.principal_id
+        project=identity.caller.tenant_id
+        knowledge=host.knowledge.knowledge
+        with router._original_session_guard(identity),knowledge._lock:
+            host.recheck_by_host()
+            if action=="list":
+                if any(x is not None for x in (item_id,query,title,content,expected_revision)):
+                    _deny()
+                return {"items":knowledge.list_items(
+                    kind=kind,owner_id=owner,project_id=project,
+                    include_global=False,limit=50,
+                )}
+            if action=="search":
+                if query is None or any(x is not None for x in (
+                    item_id,kind,title,content,expected_revision
+                )):
+                    _deny()
+                return {"items":knowledge.lexical_search(
+                    query,owner_id=owner,project_id=project,
+                    include_global=False,limit=30,
+                )}
+            if action=="create":
+                if (
+                    item_id is not None or query is not None
+                    or expected_revision is not None
+                    or kind not in {"memory","skill"}
+                    or not title or not content
+                ):
+                    _deny()
+                created=knowledge.create_item(
+                    kind=kind,owner_id=owner,project_id=project,
+                    title=title,content=content,actor="signed-core-mcp",
+                )
+                _owned(created,identity)
+                return {"item":created}
+            if kind is not None or query is not None or not item_id:
+                _deny()
+            current=knowledge.get_item(item_id)
+            _owned(current,identity)
+            if action=="inspect":
+                if any(x is not None for x in (title,content,expected_revision)):
+                    _deny()
+                return {"item":current}
+            if (
+                type(expected_revision) is not int
+                or current["revision"]!=expected_revision
+            ):
+                _deny()
+            if action=="update":
+                if title is None and content is None:
+                    _deny()
+                updated=knowledge.update_item(
+                    item_id,title=title,content=content,actor="signed-core-mcp",
+                )
+                _owned(updated,identity)
+                return {"item":updated}
+            if action=="delete":
+                if title is not None or content is not None:
+                    _deny()
+                return knowledge.delete_item(
+                    item_id,actor="signed-core-mcp",
+                )
+            _deny()
+
+    def v10_core_projects_tasks(
+        action:Literal["projects","jobs","create_project","create_reminder"],
+        ctx:Context,
+        name:str|None=None,
+        title:str|None=None,
+        when_utc:str|None=None,
+    )->dict[str,Any]:
+        """Manage YOUR signed project and manual task registry; never send mail.
+
+        Owner, tenant/project and approvals are verified at the signed
+        Core host edge. There is NO guest-supplied SMTP, schedule worker,
+        owner_id, project_id, provider identity or historical job mutation.
+        """
+        identity=require_signed(ctx)
+        owner=identity.caller.principal_id
+        project=identity.caller.tenant_id
+        if (
+            type(action) is not str
+            or len(owner)>64 or len(project)>64
+            or (name is not None
+                and (type(name) is not str or not 1<=len(name)<=120))
+            or (title is not None
+                and (type(title) is not str or not 1<=len(title)<=200))
+            or (when_utc is not None
+                and (type(when_utc) is not str or not 10<=len(when_utc)<=64))
+        ):
+            _deny()
+        scheduler=host.projects.scheduler
+        with router._original_session_guard(identity),scheduler._lock:
+            host.recheck_by_host()
+            if action=="projects":
+                if any(x is not None for x in (name,title,when_utc)):
+                    _deny()
+                return {"projects":scheduler.list_projects(owner)}
+            if action=="jobs":
+                if any(x is not None for x in (name,title,when_utc)):
+                    _deny()
+                jobs=scheduler.list_jobs(
+                    owner_id=owner,project_id=project,limit=50,
+                )
+                # Historic mail payloads can contain recipient/provider
+                # details; never serialize them back to v10 tool results.
+                allowed=("id","title","action_type","status","next_run_utc",
+                         "approval_mode","created_at")
+                return {"jobs":[{k:job[k] for k in allowed if k in job}
+                                for job in jobs]}
+            if action=="create_project":
+                if name is None or title is not None or when_utc is not None:
+                    _deny()
+                # Original owner MUST have been approved in trusted Core
+                # host before this request. Do not invent remappings.
+                return scheduler.create_project(
+                    owner_id=owner,project_id=project,name=name,
+                )
+            if action=="create_reminder":
+                if name is not None or not title or not when_utc:
+                    _deny()
+                result=scheduler.create_job(
+                    owner_id=owner,project_id=project,
+                    title=title,description="",
+                    action_type="reminder",execution_profile_id=None,
+                    payload={},schedule_type="once",schedule_value=when_utc,
+                    timezone="UTC",approval_mode="manual_only",
+                )
+                return {"job":{"id":result["id"],"title":result["title"],
+                               "status":result["status"],"action_type":result["action_type"],
+                               "next_run_utc":result["next_run_utc"]}}
+            _deny()
+
+    mcp.add_tool(v10_core_knowledge,name=_ORIGINAL_KNOWLEDGE_TOOL)
+    mcp.add_tool(v10_core_projects_tasks,name=_ORIGINAL_SCHEDULER_TOOL)
+    if {
+        tool.name for tool in mcp._tool_manager.list_tools()
+    }!={CORE_FILE_TOOL_NAME,_ORIGINAL_KNOWLEDGE_TOOL,_ORIGINAL_SCHEDULER_TOOL}:
+        _deny()
+
+
+def assemble_first_original_three_domain_signed_core(
+    *,source:OriginalV10MigratedCoreReadOnlyFileStore,
+    blob_derivative_parameters:dict[str,Any],
+    settings:SystemSettingsV10,
+    access_bridge:CoreAccessSessionBridge,
+    original_signed_gateway_factory:Callable[[FileStore],CoreSignedWitAccessGateway],
+    public_host:str,
+    explicit_development_opt_in:bool=False,
+)->OriginalV10ThreeDomainCore:
+    """ONE original v9 DATA+CODE→3 writable services→signed MCP/ASGI boot."""
+    files=None
+    try:
+        if (
+            explicit_development_opt_in is not True
+            or os.name!="posix" or os.geteuid()==0
+            or not isinstance(source,OriginalV10MigratedCoreReadOnlyFileStore)
+            or not isinstance(settings,SystemSettingsV10)
+            or not isinstance(access_bridge,CoreAccessSessionBridge)
+            or not callable(original_signed_gateway_factory)
+            or type(public_host) is not str or not 3<=len(public_host)<=250
+            or source._owner_pid!=os.getpid()
+            or not isinstance(source._mount,OriginalV10MountedEightSQLiteSource)
+        ):
+            _deny()
+        files=open_first_working_original_v10_file_service(
+            source=source,
+            blob_derivative_parameters=blob_derivative_parameters,
+            settings=settings,explicit_development_opt_in=True,
+        )
+        knowledge=attach_original_v10_private_working_knowledge(
+            file_runtime=files,explicit_development_opt_in=True,
+        )
+        scheduler=attach_original_v10_private_scheduler_registry(
+            knowledge_runtime=knowledge,explicit_development_opt_in=True,
+        )
+        gateway=original_signed_gateway_factory(files.store)
+        if (
+            not isinstance(gateway,CoreSignedWitAccessGateway)
+            or gateway._bridge is not access_bridge
+            or gateway._files is None
+            or gateway._files._store is not files.store
+        ):
+            _deny()
+        app=files.assemble_signed_files_core_app(
+            signed_gateway=gateway,access_bridge=access_bridge,
+            public_host=public_host,explicit_development_opt_in=True,
+        )
+        if (
+            app.state.v10_live_readiness_policy is not None
+            or app.state.v10_reviewed_plugin_tools is not None
+            or [tool.name for tool in app.state.v10_core_mcp._tool_manager.list_tools()]
+               !=[CORE_FILE_TOOL_NAME]
+        ):
+            _deny()
+        runtime=OriginalV10ThreeDomainCore(
+            files=files,knowledge=knowledge,projects=scheduler,
+            signed_gateway=gateway,access_bridge=access_bridge,
+            source=source,original_app=app,app=None,owner_pid=os.getpid(),
+        )
+        _bind_authenticated_multi_domain_tools(runtime)
+        runtime.app=_PrivateSignedThreeDomainIngress(app,runtime)
+        runtime.recheck_by_host()
+        return runtime
+    except BaseException:
+        if files is not None:
+            files.close()
+        _deny()
