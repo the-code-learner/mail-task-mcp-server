@@ -82,6 +82,52 @@ def _race_closed_native_writer(root:Path) -> bool:
             _deny()
 
 
+def _race_external_hardlink_after_inventory(root:Path)->bool:
+    """Hardlink appears AND disappears outside source between two scans.
+
+    Linux IN_ATTRIB on watched source inode persists even though a
+    pathname-only inventory, no-link recheck and unchanged file body
+    would all observe a clean source afterward. Fixture is separate
+    from actual nine-service DATA/CODE and uses no Docker, mail or SMTP.
+    """
+    with tempfile.TemporaryDirectory(
+        prefix="synthetic-outside-hardlink-race-",dir=root,
+    ) as directory:
+        fixture=Path(directory)
+        watched=fixture/"source"
+        watched.mkdir(mode=0o700)
+        original=watched/"synthetic.db"
+        raw=b"original disposable source hardlink race"
+        original.write_bytes(raw)
+        outside=fixture/"unrelated-volume-file"
+        original_inode=original.stat().st_ino
+        _require_quiet_host((watched,))
+        with OriginalSourceInotifyWatch((watched,)) as watcher:
+            watcher.assert_quiet()
+            _require_quiet_host((watched,))
+            os.link(original,outside,follow_symlinks=False)
+            if (
+                outside.stat().st_ino!=original_inode
+                or original.stat().st_nlink!=2
+            ):
+                _deny()
+            outside.unlink()
+            if (
+                original.stat().st_nlink!=1
+                or original.stat().st_ino!=original_inode
+                or original.read_bytes()!=raw
+            ):
+                _deny()
+            # Both point-in-time inventories report no source-bound
+            # writer and nlink=1 once again, but kernel event persists.
+            _require_quiet_host((watched,))
+            try:
+                watcher.assert_quiet()
+            except OriginalSourceWatchDenied:
+                return True
+            _deny()
+
+
 def _verify_across_independent_oci(
     root:Path,workspace:str,image:str,
     roots:tuple[Path,...],
@@ -139,6 +185,8 @@ def _host() -> None:
     root,workspace,image=_source_host_root()
     if not _race_closed_native_writer(root):
         _deny()
+    if not _race_external_hardlink_after_inventory(root):
+        _deny()
     if not prove_transient_rw_docker_alias_denied(
         root,workspace,image,run_id=os.environ["GITHUB_RUN_ID"],
     ):
@@ -195,6 +243,7 @@ def _host() -> None:
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.original-v9-continuous-source-watch.v1",
             "native_after_first_scan_writer_exited_before_second_scan_denied":True,
+            "outside_hardlink_created_and_unlinked_after_inventory_denied":True,
             "ephemeral_docker_rw_alias_create_start_removed_denied":True,
             "only_original_ro_oci_docker_create_start_admitted":True,
             "original_source_kernel_inotify_monitored_during_entire_ro_oci":True,

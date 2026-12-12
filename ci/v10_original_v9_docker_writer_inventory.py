@@ -12,6 +12,10 @@ from pathlib import Path
 import re
 import subprocess
 
+from v10_original_v9_source_hardlink_gate import (
+    OriginalV9HardlinkSourceDenied, audit_original_single_link_trees,
+)
+
 class OriginalWriterInventoryDenied(RuntimeError):
     pass
 
@@ -131,7 +135,15 @@ def inspect_running_writer_mounts(
     """Read ALL Docker container IDs, not names or a preselected list."""
     if os.name!="posix" or os.geteuid()!=0 or not protected:
         _deny()
-    source=tuple(str(p.resolve(strict=True)) for p in protected)
+    # Validate the ORIGINAL supplied roots before canonicalizing paths.
+    # Resolving first would erase evidence that a root itself was a
+    # symlink. The two-pass metadata witness also catches hidden links
+    # to original file inodes, irrespective of Docker mount names.
+    try:
+        audit_original_single_link_trees(protected)
+    except (OriginalV9HardlinkSourceDenied, OSError, TypeError):
+        _deny()
+    source=tuple(str(p) for p in protected)
     raw=_docker("ps","-aq","--no-trunc")
     ids=raw.splitlines() if raw else []
     if len(ids)>_MAX_CONTAINERS or len(ids)!=len(set(ids)):
