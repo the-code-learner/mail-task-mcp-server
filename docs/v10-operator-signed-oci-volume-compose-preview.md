@@ -54,11 +54,11 @@ No unverifiable source JSON may set any production-ready flag.
 
 Mandatory GitHub CI runs real `docker compose config --format json`,
 tests the original verifier with a random disposable Ed25519 private
-key and a real private on-disk archive, and exercises 29 adversarial
+key and a real private on-disk archive, and exercises 34 adversarial
 fresh/upgrade/source/volume/signature/rollback-scope cases. No runner
 ever contacts a provider or the operator's host.
 
-**Still required:** first-party full-data+code one-use staging, hostwide
+**Still required:** operator-host execution of the already CI-tested full-data+code one-use staging, hostwide
 no-writer/restart fence, source+key+SMTP reviewed rollback, official
 publisher/registry signing provenance, live Core/Runner egress/ingress,
 explicit operator-approved deployment controller. None is granted here.
@@ -86,6 +86,16 @@ fresh install before re-reading the full signed binding. The upgrade
 test then tampers with the actual OCI archive bytes and verifies refusal
 without changing the original source. Both are run in the existing
 signed candidate OCI full migration workflow **in addition to** its
-original fixed 15 one-use install tests; 32 fast synthetic/fresh/upgrade
+original fixed 15 one-use install tests; 34 fast synthetic/fresh/upgrade
 signature/volume/mode/forgery tests remain mandatory in the separate
 Docker Compose preview CI.
+
+The source-backed scheduler adapter produces an **integer count** for
+`original_historical_mail_not_requeued` (which can legitimately be zero),
+not a Boolean. The release/staging bridge now checks the strict
+nonnegative integer type, and includes the count inside its private HMAC.
+Two additional adapter tests explicitly accept a genuine-shaped zero
+count and reject a forged Boolean. These are unit-level adapter checks;
+the independent full original nonroot OCI workflow performs the real
+two-mode staging readback. The real OCI image is still CI-only and
+the signing keys used in this proof are ephemeral test keys.

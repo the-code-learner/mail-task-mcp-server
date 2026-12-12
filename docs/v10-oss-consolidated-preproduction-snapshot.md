@@ -106,3 +106,31 @@ separate disabled `offline-migration` profile alone may see legacy DATA+CODE
 RO during a separately authorized upgrade; both ordinary Core and Runner
 have no direct legacy mount. CI checks the actual normalized three-service
 Compose rather than relying only on YAML text.
+
+## Signed OCI archive and original complete-install readback (2026-12-12)
+
+The candidate now has an explicit first-party release-to-install readback:
+`scripts/v10_operator_signed_staging_preview.py` combines the real
+independently signed manifest, the original private OCI archive bytes,
+the immutable Git commit, the actual three-service Compose normalization
+and exact Docker volume metadata. Its follow-up
+`verify_original_v10_complete_install_bound_to_signed_preview`
+**re-runs** the existing complete original offline installation verifier:
+fresh installs cannot inherit v9 files or SMTP claims; upgrades require
+the already-tested complete original DATA+CODE rollback, nine-service
+secret inventory and Core WAL held-mail reconciliation. The output is
+an ephemeral HMAC-bound **preproduction observation**, never an upgrade
+token or provider send authority.
+
+Mandatory fast CI now covers **34 cases** plus actual Docker Compose
+normalization. In the actual reviewed nonroot/networkless v10 OCI build,
+**two additional end-to-end cases** replay the real original nine-service
+fixture through independent signed-staging verification after the 15
+unchanged original complete-install cases. The upgrade case deliberately
+mutates the test archive and refuses re-admission; the fresh case
+requires zero phantom old mail or old-volume state. The original signed
+image and source trust anchor are synthetic/ephemeral in CI; an official
+v10 publisher, persistent hostwide source/restart fence, owner-approved
+Portainer controller and production mail/network authorities are not
+implemented by this verification layer. Refer to
+`docs/v10-operator-signed-oci-volume-compose-preview.md`.
