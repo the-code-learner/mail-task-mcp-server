@@ -61,7 +61,7 @@ def read_pinned_original_mail_witness(
     try:
         if (
             os.name!="posix" or not hasattr(os,"O_NOFOLLOW")
-            or type(path) is not Path or not path.is_absolute()
+            or not isinstance(path,Path) or not path.is_absolute()
             or type(owner_key) is not bytes or len(owner_key)!=32
             or type(version) is not str
             or not version.startswith("postmaster.v10.")
