@@ -1,5 +1,8 @@
 name: v10 consolidated OSS source contract (draft, no deployment)
 on:
+  pull_request:
+    branches:
+      - integration/v10-oss-consolidated-preproduction-20261212
   push:
     branches:
       - integration/v10-oss-consolidated-preproduction-20261212
@@ -11,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v10-consolidated-source-integrity
+  group: v10-consolidated-source-integrity-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,14 +34,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = "refs/heads/integration/v10-oss-consolidated-preproduction-20261212"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            test "$GITHUB_BASE_REF" = "integration/v10-oss-consolidated-preproduction-20261212"
+          else
+            test "$GITHUB_REF" = "refs/heads/integration/v10-oss-consolidated-preproduction-20261212"
+          fi
           test "$(cut -d. -f1 VERSION)" = 9
           python ci/v10_consolidated_release_readiness.py
       - name: Verify all first party Core, host and CI Python syntax
         run: |
           set -euo pipefail
           python -W error::SyntaxWarning -m compileall -q ci scripts src tests
-      - name: Sixteen deterministic source-integrity adversarial tests
+      - name: Twenty-four deterministic source-integrity adversarial tests
         shell: bash
         run: |
           set -euo pipefail
@@ -46,7 +53,7 @@ jobs:
           import unittest
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_consolidated_release_readiness")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==16 and not result.skipped and not result.expectedFailures
+          assert result.wasSuccessful() and result.testsRun==24 and not result.skipped and not result.expectedFailures
           PY
       - name: Fifty-two previously verified original Linux source+Docker+inotify regressions
         shell: bash
