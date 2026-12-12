@@ -292,6 +292,10 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
                 rows["knowledge"]=db.execute(
                     "SELECT COUNT(*) FROM knowledge_items"
                 ).fetchone()[0]
+            elif name=="mailbox_cache":
+                rows["mailbox_cache"]=db.execute(
+                    "SELECT COUNT(*) FROM mailbox_cache_messages"
+                ).fetchone()[0]
             elif name=="scheduler":
                 original_ids={x[0] for x in
                               source._mount._stores["scheduler"].connection.execute(
@@ -306,7 +310,7 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
         manifest[name]={"relative":item.relative,"sha256":actual_sha,
                         "bytes":state.st_size,
                         "inode_identity":list(_stat_identity(state))}
-    if set(rows)!={"files","knowledge","scheduler"}:
+    if set(rows)!={"files","knowledge","scheduler","mailbox_cache"}:
         _deny()
     return manifest,{"rows":rows,"references":file_rows}
 
