@@ -213,5 +213,139 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
         fixture.untouched()
 
 
+    def test_second_clean_https_mcp_generation_has_append_only_hmac_parent_and_no_stale_boot(self):
+        fixture=self.fixture
+        owner=fixture.sdk.fixture.admin_principal
+        fixture.runtime.projects.scheduler.create_owner(
+            owner,"Second generation original source owner",
+        )
+        saved=fixture.runtime.files.store.save_bytes(
+            owner_id=owner,project_id="tenant-a",
+            filename="preserve-first-clean-generation.txt",
+            data=b"real-first-clean-generation-private-file-payload",
+        )
+        seal_args={
+            k:v for k,v in self.parameters.items()
+            if k not in ("source","explicit_development_opt_in")
+        }
+        def host(core):
+            return OriginalV10MutableCoreLoopbackTLS(
+                core=core,tls_cert_file=self.cert,tls_key_file=self.key,
+                generation_seal_host_parameters=seal_args,
+                explicit_development_opt_in=True,
+            )
+        async def live_round(server,operations):
+            await server.start()
+            verify=ssl.create_default_context(cafile=str(self.ca))
+            try:
+                async with httpx.AsyncClient(
+                    verify=verify,trust_env=False,
+                    base_url=f"https://127.0.0.1:{server.bound_port}",
+                    timeout=httpx.Timeout(30.0),http2=False,
+                ) as client:
+                    await operations(client)
+            finally:
+                await server.stop()
+            self.assertIsNotNone(server.clean_generation_receipt)
+            return server.clean_generation_receipt
+        async def first(client):
+            p=await self.rpc(client,"v10_core_projects_tasks",{
+                "action":"create_project","name":"Real chained generations group",
+            },501,self.headers)
+            self.assertEqual(p.status_code,200,p.text[:250])
+            f=await self.rpc(client,"v10_core_files",
+                             {"action":"list"},502,self.headers)
+            self.assertEqual(f.status_code,200,f.text[:250])
+            self.assertIn(saved["id"],f.text)
+        first_receipt=asyncio.run(live_round(host(fixture.runtime),first))
+        self.assertEqual(first_receipt["generation"],1)
+        self.assertIsNone(first_receipt["previous_generation_sha256"])
+        prev=load_original_clean_mutable_generation_by_host(
+            **self.parameters,expected_sha256=first_receipt["sha256"],
+            expected_generation=1,
+        )
+        second_core=fixture.open_core(recovered_clean_generation_by_host=prev)
+        self.addCleanup(second_core.close)
+        self.assertTrue(prev.spent)
+        async def second(client):
+            k=await self.rpc(client,"v10_core_knowledge",{
+                "action":"create","kind":"memory",
+                "title":"Second original signed generation memory",
+                "content":"signed-two-consecutive-clean-boot-generations",
+            },511,self.headers)
+            self.assertEqual(k.status_code,200,k.text[:250])
+            task=await self.rpc(client,"v10_core_projects_tasks",{
+                "action":"create_reminder",
+                "title":"Second post-reboot chained reminder",
+                "when_utc":"2032-01-02T10:00:00+00:00",
+            },512,self.headers)
+            self.assertEqual(task.status_code,200,task.text[:250])
+            f=await self.rpc(client,"v10_core_files",
+                             {"action":"list"},513,self.headers)
+            self.assertIn(saved["id"],f.text)
+        second_receipt=asyncio.run(live_round(host(second_core),second))
+        self.assertEqual(second_receipt["generation"],2)
+        self.assertEqual(second_receipt["previous_generation_sha256"],
+                         first_receipt["sha256"])
+        self.assertNotEqual(second_receipt["sha256"],first_receipt["sha256"])
+        self.assertFalse(second_core.files.lease.active)
+        # A stale external witness may not rewind from generation 2 to 1.
+        for index,digest in ((1,first_receipt["sha256"]),
+                             (2,first_receipt["sha256"]),
+                             (3,second_receipt["sha256"])):
+            with self.assertRaises(OriginalV10GenerationRecoveryDenied):
+                load_original_clean_mutable_generation_by_host(
+                    **self.parameters,
+                    expected_generation=index,expected_sha256=digest,
+                )
+        latest=load_original_clean_mutable_generation_by_host(
+            **self.parameters,expected_generation=2,
+            expected_sha256=second_receipt["sha256"],
+        )
+        third_core=fixture.open_core(recovered_clean_generation_by_host=latest)
+        self.addCleanup(third_core.close)
+        self.assertTrue(latest.spent)
+        self.assertEqual(third_core.files.store.get_info(saved["id"])["sha256"],
+                         saved["sha256"])
+        self.assertEqual(
+            third_core.files.store.read_text(saved["id"])["text"],
+            "real-first-clean-generation-private-file-payload",
+        )
+        fixture.runtime=third_core
+        async def third(client):
+            k=await self.rpc(client,"v10_core_knowledge",{
+                "action":"search","query":"consecutive",
+            },521,self.headers)
+            self.assertEqual(k.status_code,200,k.text[:250])
+            self.assertIn("Second original signed generation memory",k.text)
+            t=await self.rpc(client,"v10_core_projects_tasks",{
+                "action":"jobs",
+            },522,self.headers)
+            self.assertEqual(t.status_code,200,t.text[:250])
+            self.assertIn("Second post-reboot chained reminder",t.text)
+            # Manipulating ANY ancestor HMAC file revokes the existing
+            # signed MCP ingress immediately, even though first-party
+            # private SQL remains protected and readable to the HOST.
+            oldest=self.parameters["journal"]/"generation-00000001.json"
+            oldest.write_bytes(oldest.read_bytes()+b"x")
+            denied=await self.rpc(client,"v10_core_files",
+                                  {"action":"list"},523,self.headers)
+            self.assertEqual(denied.status_code,503,denied.text[:200])
+        fixture.run_http(third)
+        fixture.untouched()
+        # Tampered ancestor prevents a third boot under a genuine external
+        # SHA pin without rolling back or erasing either generation.
+        with self.assertRaises(OriginalV10GenerationRecoveryDenied):
+            load_original_clean_mutable_generation_by_host(
+                **self.parameters,
+                expected_generation=2,expected_sha256=second_receipt["sha256"],
+            )
+        self.assertEqual(
+            third_core.files.store.read_text(saved["id"])["text"],
+            "real-first-clean-generation-private-file-payload",
+        )
+        fixture.untouched()
+
+
 if __name__=="__main__":
     unittest.main()

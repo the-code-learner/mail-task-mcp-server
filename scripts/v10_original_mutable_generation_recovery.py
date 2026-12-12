@@ -45,6 +45,86 @@ _PREFIX=re.compile(r"[a-f0-9]{2}\Z")
 _SUFFIX=re.compile(r"[a-f0-9]{62}\Z")
 _CANDIDATE=re.compile(r"candidate-[a-z][a-z0-9-]{0,40}\Z")
 _ENTRY="generation-00000001.json"
+_MAX_GENERATIONS=256
+
+
+def _entry(index:int)->str:
+    if type(index) is not int or not 1<=index<=_MAX_GENERATIONS:
+        _deny()
+    return f"generation-{index:08d}.json"
+
+
+def _journal_chain(*,journal:Path,host_key:bytes,candidate:str,
+                   generation:int,expected_sha256:str)->dict:
+    """Verify every immutable predecessor HMAC + SHA in the append-only chain.
+
+    The expected current SHA *must* originate from the trusted host/external
+    monotonic witness, NEVER from a self-described latest file in DATA.
+    Older receipts' private SQL identities must NOT be compared to later
+    generations' legitimately modified databases.
+    """
+    if (
+        type(expected_sha256) is not str
+        or _SHA.fullmatch(expected_sha256) is None
+        or type(host_key) is not bytes or len(host_key)<32
+    ):
+        _deny()
+    expected=[_entry(i) for i in range(1,generation+1)]
+    _regular_private(journal,directory=True)
+    if sorted(x.name for x in journal.iterdir())!=expected:
+        _deny()
+    previous_sha=None
+    baseline=None
+    origin=None
+    last=None
+    for i in range(1,generation+1):
+        raw=_pinned_private_file(journal/_entry(i),minimum=100)
+        sha=hashlib.sha256(raw).hexdigest()
+        parsed=json.loads(raw,object_pairs_hook=_unique_pairs,
+                          parse_constant=lambda x:_deny())
+        if type(parsed) is not dict or set(parsed)!={"payload","mac"}:
+            _deny()
+        payload=parsed["payload"]
+        mac=parsed["mac"]
+        if (
+            type(payload) is not dict
+            or type(mac) is not str or _SHA.fullmatch(mac) is None
+            or not hmac.compare_digest(
+                mac,hmac.new(host_key,_DOMAIN+_canonical(payload),
+                             hashlib.sha256).hexdigest()
+            )
+            or payload.get("schema")!=_SCHEMA
+            or payload.get("candidate")!=candidate
+            or payload.get("generation")!=i
+            or payload.get("previous_generation")!=previous_sha
+            or payload.get("original_v9_data_and_rollback_untouched") is not True
+            or any(payload.get(k) is not False for k in (
+                "smtp_replay_or_worker_authorized","production_ready",
+                "live_cutover_authorized",
+            ))
+        ):
+            _deny()
+        if i==1:
+            baseline=payload.get("first_copy_hmac_manifest_sha256")
+            origin=payload.get("original_source_fingerprint")
+            if (
+                type(baseline) is not dict or set(baseline)!={"db","blobs"}
+                or any(type(v) is not str or _SHA.fullmatch(v) is None
+                       for v in baseline.values())
+                or type(origin) is not str or _SHA.fullmatch(origin) is None
+            ):
+                _deny()
+        if (
+            payload.get("first_copy_hmac_manifest_sha256")!=baseline
+            or payload.get("original_source_fingerprint")!=origin
+        ):
+            _deny()
+        previous_sha=sha
+        last=payload
+    if previous_sha!=expected_sha256:
+        _deny()
+    return last
+
 
 
 class OriginalV10GenerationRecoveryDenied(PermissionError):
@@ -287,7 +367,17 @@ def _blob_inventory(blobs:Path,references:list)->dict[str,dict]:
     return result
 
 
-def _inventory(source,root_db,root_blobs,candidate,journal,host_key,explicit)->dict:
+def _inventory(source,root_db,root_blobs,candidate,journal,host_key,explicit,
+               *,generation:int=1,previous_sha256:str|None=None)->dict:
+    if (
+        type(generation) is not int or not 1<=generation<=_MAX_GENERATIONS
+        or (generation==1 and previous_sha256 is not None)
+        or (generation>1 and (
+            type(previous_sha256) is not str or
+            _SHA.fullmatch(previous_sha256) is None
+        ))
+    ):
+        _deny()
     data,blobs,original_fingerprint=_admit(
         source,root_db,root_blobs,candidate,journal,host_key,explicit
     )
@@ -318,7 +408,8 @@ def _inventory(source,root_db,root_blobs,candidate,journal,host_key,explicit)->d
         "original_source_fingerprint":original_fingerprint,
         "db":dbs,"blobs":contents,
         "first_copy_hmac_manifest_sha256":original_clone_manifests,
-        "rows":sql["rows"],"previous_generation":None,
+        "rows":sql["rows"],"generation":generation,
+        "previous_generation":previous_sha256,
         "original_v9_data_and_rollback_untouched":True,
         "smtp_replay_or_worker_authorized":False,
         "production_ready":False,
@@ -338,43 +429,46 @@ class OriginalV10CleanGeneration:
     expected_sha256:str
     payload:dict
     owner_pid:int
+    generation_index:int=1
     spent:bool=False
 
     def _prove_unmodified_for_boot(self)->None:
         if self.spent or self.owner_pid!=os.getpid():
             _deny()
-        _regular_private(self.journal,directory=True)
-        if sorted(p.name for p in self.journal.iterdir())!=[_ENTRY]:
-            # Unknown or crash-partial files cannot be silently ignored
-            # after an earlier trusted host loaded the receipt.
+        candidate=_journal_chain(
+            journal=self.journal,host_key=self.host_key,
+            candidate=self.candidate,generation=self.generation_index,
+            expected_sha256=self.expected_sha256,
+        )
+        if candidate!=self.payload:
             _deny()
-        raw=_pinned_private_file(self.journal/_ENTRY,minimum=100)
-        if hashlib.sha256(raw).hexdigest()!=self.expected_sha256:
-            _deny()
-        parsed=json.loads(raw,object_pairs_hook=_unique_pairs,
-                          parse_constant=lambda x:_deny())
-        if type(parsed) is not dict or set(parsed)!={"payload","mac"}:
-            _deny()
-        mac=parsed["mac"]
-        candidate=parsed["payload"]
-        if (
-            type(mac) is not str or _SHA.fullmatch(mac) is None
-            or type(candidate) is not dict
-            or candidate!=self.payload
-            or not hmac.compare_digest(
-                mac,hmac.new(self.host_key,_DOMAIN+_canonical(candidate),
-                             hashlib.sha256).hexdigest()
-            )
-        ):
-            _deny()
-        actual=_inventory(self.source,self.db_root,self.blob_root,
-                          self.candidate,self.journal,self.host_key,True)
+        actual=_inventory(
+            self.source,self.db_root,self.blob_root,self.candidate,
+            self.journal,self.host_key,True,
+            generation=self.generation_index,
+            previous_sha256=self.payload["previous_generation"],
+        )
         if actual!=self.payload:
             _deny()
 
     def prove_unmodified_for_boot(self)->None:
         try:
             self._prove_unmodified_for_boot()
+        except BaseException:
+            _deny()
+
+    def prove_chain_unchanged_while_mutating(self)->None:
+        """Live Core may mutate DBs, but predecessor receipts are immutable."""
+        try:
+            if not self.spent or self.owner_pid!=os.getpid():
+                _deny()
+            current=_journal_chain(
+                journal=self.journal,host_key=self.host_key,
+                candidate=self.candidate,generation=self.generation_index,
+                expected_sha256=self.expected_sha256,
+            )
+            if current!=self.payload:
+                _deny()
         except BaseException:
             _deny()
 
@@ -410,8 +504,34 @@ def _seal_original_clean_mutable_generation_by_host(
     # Admit exact signed physical source, separate worktrees, host-only
     # nonroot/networkless policy BEFORE the first private SQLite checkpoint.
     _admit(core.source,root_db,root_blobs,candidate,journal,host_key,True)
-    if journal.exists() or journal.is_symlink():
-        _deny()
+    parent=core.files.recovered_clean_generation
+    if parent is None:
+        generation=1
+        previous_sha=None
+        if journal.exists() or journal.is_symlink():
+            _deny()
+    else:
+        # A new generation is legal ONLY after a genuinely verified and
+        # SPENT earlier receipt was used to start THIS signed Core. It may
+        # not append to an unrelated copied directory or an abandoned boot.
+        if (
+            not isinstance(parent,OriginalV10CleanGeneration)
+            or not parent.spent or parent.owner_pid!=os.getpid()
+            or parent.source is not core.source
+            or parent.candidate!=candidate
+            or parent.db_root!=root_db or parent.blob_root!=root_blobs
+            or parent.journal!=journal
+            or not hmac.compare_digest(parent.host_key,host_key)
+        ):
+            _deny()
+        _journal_chain(
+            journal=journal,host_key=host_key,candidate=candidate,
+            generation=parent.generation_index,
+            expected_sha256=parent.expected_sha256,
+        )
+        generation=parent.generation_index+1
+        _entry(generation)  # bound append-only journal length
+        previous_sha=parent.expected_sha256
     # Quiescent: all three first-party writer handles must have closed and
     # all SQLite WALs must be fully retired, with zero temp upload bytes.
     data=root_db/candidate/"data"
@@ -439,7 +559,8 @@ def _seal_original_clean_mutable_generation_by_host(
     _sync_dir(data)
     _sync_dir(root_db/candidate)
     payload=_inventory(
-        core.source,root_db,root_blobs,candidate,journal,host_key,True
+        core.source,root_db,root_blobs,candidate,journal,host_key,True,
+        generation=generation,previous_sha256=previous_sha,
     )
     raw_payload=_canonical(payload)
     signed=_canonical({
@@ -448,16 +569,23 @@ def _seal_original_clean_mutable_generation_by_host(
     })
     if not 100<=len(signed)<=_MAX:
         _deny()
-    # Refuse any existing journal or partial crash bytes. No OVERWRITE or
-    # atomic in-place edit to an already signed generation is authorized.
-    journal.mkdir(mode=0o700)
+    # No overwrite or in-place edits: first generation makes a NEW private
+    # journal, later ones require the exact verified history and append ONE
+    # new O_EXCL fsynced receipt with continuous HMAC/SHA predecessor link.
+    if generation==1:
+        journal.mkdir(mode=0o700)
     _regular_private(journal,directory=True)
-    _write_once(journal/_ENTRY,signed)
+    if sorted(x.name for x in journal.iterdir())!=[
+        _entry(i) for i in range(1,generation)
+    ]:
+        _deny()
+    _write_once(journal/_entry(generation),signed)
     _sync_dir(journal)
     _sync_dir(journal.parent)
     return {
-        "kind":"postmaster.v10.preproduction.one-clean-mutable-generation-receipt.v1",
-        "generation":1,
+        "kind":"postmaster.v10.preproduction.chained-clean-mutable-generation-receipt.v1",
+        "generation":generation,
+        "previous_generation_sha256":previous_sha,
         "sha256":hashlib.sha256(signed).hexdigest(),
         "original_source_fingerprint":payload["original_source_fingerprint"],
         "source_sqlite_stores_unchanged":8,
@@ -475,46 +603,21 @@ def _seal_original_clean_mutable_generation_by_host(
 def _load_original_clean_mutable_generation_by_host(
     *,source:OriginalV10MigratedCoreReadOnlyFileStore,
     root_db:Path,root_blobs:Path,journal:Path,candidate:str,
-    host_key:bytes,expected_sha256:str,explicit_development_opt_in:bool=False,
+    host_key:bytes,expected_sha256:str,expected_generation:int=1,
+    explicit_development_opt_in:bool=False,
 )->OriginalV10CleanGeneration:
-    """Read one exact external host-pinned receipt; no guest restarts."""
-    if type(expected_sha256) is not str or _SHA.fullmatch(expected_sha256) is None:
-        _deny()
+    """Only HOST-external current generation and SHA permit next Core boot."""
     _admit(source,root_db,root_blobs,candidate,journal,host_key,
            explicit_development_opt_in)
-    _regular_private(journal,directory=True)
-    if sorted(x.name for x in journal.iterdir())!=[_ENTRY]:
-        _deny()
-    raw=_pinned_private_file(journal/_ENTRY,minimum=100)
-    if hashlib.sha256(raw).hexdigest()!=expected_sha256:
-        _deny()
-    doc=json.loads(raw,object_pairs_hook=_unique_pairs,
-                   parse_constant=lambda x:_deny())
-    if type(doc) is not dict or set(doc)!={"payload","mac"}:
-        _deny()
-    payload=doc["payload"]
-    mac=doc["mac"]
-    if (
-        type(payload) is not dict
-        or type(mac) is not str or _SHA.fullmatch(mac) is None
-        or not hmac.compare_digest(
-            mac,hmac.new(host_key,_DOMAIN+_canonical(payload),
-                         hashlib.sha256).hexdigest()
-        )
-        or payload.get("schema")!=_SCHEMA
-        or payload.get("candidate")!=candidate
-        or payload.get("previous_generation") is not None
-        or payload.get("original_v9_data_and_rollback_untouched") is not True
-        or any(payload.get(k) is not False for k in (
-            "smtp_replay_or_worker_authorized","production_ready",
-            "live_cutover_authorized",
-        ))
-    ):
-        _deny()
+    payload=_journal_chain(
+        journal=journal,host_key=host_key,candidate=candidate,
+        generation=expected_generation,expected_sha256=expected_sha256,
+    )
     proof=OriginalV10CleanGeneration(
         source=source,db_root=root_db,blob_root=root_blobs,journal=journal,
         candidate=candidate,host_key=host_key,
-        expected_sha256=expected_sha256,payload=payload,owner_pid=os.getpid(),
+        expected_sha256=expected_sha256,payload=payload,
+        owner_pid=os.getpid(),generation_index=expected_generation,
     )
     proof.prove_unmodified_for_boot()
     return proof
@@ -538,7 +641,8 @@ def seal_original_clean_mutable_generation_by_host(
 def load_original_clean_mutable_generation_by_host(
     *,source:OriginalV10MigratedCoreReadOnlyFileStore,
     root_db:Path,root_blobs:Path,journal:Path,candidate:str,
-    host_key:bytes,expected_sha256:str,explicit_development_opt_in:bool=False,
+    host_key:bytes,expected_sha256:str,expected_generation:int=1,
+    explicit_development_opt_in:bool=False,
 )->OriginalV10CleanGeneration:
     """Trusted externally SHA-pinned restore; never reveal private metadata."""
     try:
@@ -546,6 +650,7 @@ def load_original_clean_mutable_generation_by_host(
             source=source,root_db=root_db,root_blobs=root_blobs,
             journal=journal,candidate=candidate,host_key=host_key,
             expected_sha256=expected_sha256,
+            expected_generation=expected_generation,
             explicit_development_opt_in=explicit_development_opt_in,
         )
     except BaseException:
