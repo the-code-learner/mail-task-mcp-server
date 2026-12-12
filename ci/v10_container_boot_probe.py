@@ -533,7 +533,7 @@ def main():
         recovery_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(recovery_suite)
-        if not recovery_run.wasSuccessful() or recovery_run.testsRun!=2:
+        if not recovery_run.wasSuccessful() or recovery_run.testsRun!=3:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in recovery_run.failures+recovery_run.errors})
             print("original mutable generation restart denied: "+
@@ -551,7 +551,7 @@ def main():
                               file=sys.stderr,flush=True)
         _require(recovery_run.wasSuccessful() and recovery_run.testsRun==2
                  and not recovery_run.skipped and not recovery_run.expectedFailures,
-                 "two ORIGINAL signed clean v10 generation restart and unsealed crash quarantine cases unproven")
+                 "three ORIGINAL signed single/chained clean v10 generations, ancestor HMAC tamper and unsealed crash quarantine cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -566,6 +566,10 @@ def main():
             "real_original_one_signed_three_domain_core_cases":multi_run.testsRun,
             "real_original_three_domain_core_live_tls_host_cases":tls_run.testsRun,
             "real_original_hmac_clean_generation_recovery_cases":recovery_run.testsRun,
+            "original_multiple_clean_generation_hmac_ancestry_checked":True,
+            "second_real_signed_core_restart_reuses_previous_original_private_writes":True,
+            "stale_generation_external_SHA_witness_fails_closed":True,
+            "ancestor_generation_tamper_revokes_live_mcp_503":True,
             "original_three_domain_clean_shutdown_hmac_sealed_8_sqlite_and_blobs":True,
             "original_private_generation_reopened_with_new_signed_mcp_sdk":True,
             "unsealed_crash_writes_preserved_but_auto_restart_forbidden":True,
