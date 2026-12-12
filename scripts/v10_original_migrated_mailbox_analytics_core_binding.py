@@ -114,10 +114,31 @@ class _OriginalPhysicalReadModel:
                     _deny()
             finally:
                 os.close(fd)
-            if self._mount.audit_by_core()[
-                "actual_migrated_sqlite_connections_open"
-            ] != 8:
+            # Mounted SQLite connections belong to their creation thread.
+            # HTTP/MCP readiness runs in asyncio.to_thread: never execute
+            # SQL on the original pinned eight same-thread connections here.
+            # Check every source's physical FD/path/sidecar, then open a NEW
+            # immutable query-only SQLite handle in the current thread.
+            stores = self._mount._stores
+            if len(stores) != 8 or os.getpid() != self._mount._owner_pid:
                 _deny()
+            for pinned_item in stores.values():
+                if (
+                    _identity(pinned_item.path) != pinned_item.identity
+                    or (
+                        os.fstat(pinned_item.fd).st_dev,
+                        os.fstat(pinned_item.fd).st_ino,
+                        os.fstat(pinned_item.fd).st_nlink,
+                    ) != (
+                        pinned_item.identity[0], pinned_item.identity[1], 1,
+                    )
+                    or any(
+                        pinned_item.path.with_name(pinned_item.path.name + suffix).exists()
+                        or pinned_item.path.with_name(pinned_item.path.name + suffix).is_symlink()
+                        for suffix in ("-wal", "-shm", "-journal")
+                    )
+                ):
+                    _deny()
         except BaseException:
             _deny()
 
