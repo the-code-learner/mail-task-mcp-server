@@ -87,6 +87,10 @@ on:
       - 'scripts/v10_migration_safety.py'
       - 'scripts/v10_state_transition.py'
       - 'ci/test_v10_fresh_install_private_state_admission.py'
+      - 'scripts/v10_original_mail_restart_witness_pin.py'
+      - 'scripts/v10_original_migrated_mail_restart_audit.py'
+      - 'ci/test_v10_original_mail_restart_witness_inode.py'
+      - 'docs/v10-original-mail-restart-hmac-inode-pin.md'
       - 'tests/test_v10_state_transition.py'
       - 'docs/v10-fresh-install-private-stage-networkless-oci.md'
       - 'docs/v10-original-nine-service-cross-oci-readonly-upgrade.md'
@@ -252,6 +256,10 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==6 and not result.skipped and not result.expectedFailures
           PY
+      - name: Compile original signed SMTP restart witness physical nofollow admission
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/v10_original_mail_restart_witness_pin.py scripts/v10_original_migrated_mail_restart_audit.py ci/test_v10_original_mail_restart_witness_inode.py
       - name: Compile v10 fresh/upgrade state code and 35 hostile fresh private-stage tests
         run: |
           set -euo pipefail
@@ -263,6 +271,17 @@ jobs:
             -t postmaster-v10-original-nine-cross-oci:${{ github.run_id }} .
           docker image inspect postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             --format '{{.Id}}'
+      - name: Twenty-six mandatory real Linux signed original SMTP restart HMAC witness physical inode tests
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=never --network=none --read-only \
+            --user 65532:65532 --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=64 \
+            --memory=1g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=536870912,mode=1777,uid=65532,gid=65532 \
+            --mount "type=bind,source=${{ github.workspace }},target=/repo,readonly" \
+            postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
+            -c 'import unittest; suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_mail_restart_witness_inode"); result=unittest.TextTestRunner(verbosity=2).run(suite); assert result.wasSuccessful() and result.testsRun==26 and not result.skipped and not result.expectedFailures'
       - name: Thirty-five mandatory fresh and genuine Core offline completion stage tests plus ten original upgrade regressions
         run: |
           set -euo pipefail
