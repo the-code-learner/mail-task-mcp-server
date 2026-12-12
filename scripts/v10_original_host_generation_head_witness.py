@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -78,7 +79,8 @@ def _root(source:OriginalV10MigratedCoreReadOnlyFileStore,root:Path,
 
 
 def _verify_host_chain(*,root:Path,key:bytes,candidate:str,generation:int,
-                       sha256:str,source_fingerprint:str)->dict:
+                       sha256:str,source_fingerprint:str,
+                       generation_journal:Path|None=None)->dict:
     if (
         type(sha256) is not str or _SHA.fullmatch(sha256) is None
         or type(source_fingerprint) is not str
@@ -125,11 +127,50 @@ def _verify_host_chain(*,root:Path,key:bytes,candidate:str,generation:int,
             )
         ):
             _deny()
+        if generation_journal is not None:
+            # Head journal and Core data journal are independent HMAC
+            # domains; every host head must reference the EXACT physical
+            # signed Core-generation receipt in its matching position.
+            generation_raw=_pinned_private_file(
+                generation_journal/_generation_entry(i),minimum=100,
+            )
+            if (
+                hashlib.sha256(generation_raw).hexdigest()
+                !=payload["generation_receipt_sha256"]
+            ):
+                _deny()
         previous=hashlib.sha256(raw).hexdigest()
         last=payload
     if previous!=sha256:
         _deny()
     return last
+
+
+@dataclass
+class OriginalV10HostHeadGuard:
+    """Live SDK thread-safe independent host HEAD chain, no source SQL."""
+    root:Path
+    generation_journal:Path
+    witness_host_key:bytes
+    candidate:str
+    source_fingerprint:str
+    generation:int
+    expected_witness_sha256:str
+    owner_pid:int
+
+    def assert_active(self)->None:
+        try:
+            if self.owner_pid!=os.getpid():
+                _deny()
+            _verify_host_chain(
+                root=self.root,key=self.witness_host_key,
+                candidate=self.candidate,generation=self.generation,
+                sha256=self.expected_witness_sha256,
+                source_fingerprint=self.source_fingerprint,
+                generation_journal=self.generation_journal,
+            )
+        except BaseException:
+            _deny()
 
 
 def _append_host_head(
@@ -153,6 +194,7 @@ def _append_host_head(
             root=root,key=witness_host_key,candidate=candidate,
             generation=generation-1,sha256=previous_witness_sha256,
             source_fingerprint=_source_fingerprint(source),
+            generation_journal=generation_journal,
         )
         if previous["generation"]!=generation-1:
             _deny()
@@ -252,6 +294,7 @@ def load_original_v10_host_witness_bound_generation_by_host(
             root=root,key=witness_host_key,candidate=candidate,
             generation=expected_generation,sha256=expected_host_witness_sha256,
             source_fingerprint=_source_fingerprint(source),
+            generation_journal=generation_journal,
         )
         proof=load_original_clean_mutable_generation_by_host(
             source=source,root_db=generation_root_db,
@@ -261,6 +304,15 @@ def load_original_v10_host_witness_bound_generation_by_host(
             expected_sha256=payload["generation_receipt_sha256"],
             explicit_development_opt_in=True,
         )
+        proof.host_head_guard=OriginalV10HostHeadGuard(
+            root=root,generation_journal=generation_journal,
+            witness_host_key=witness_host_key,candidate=candidate,
+            source_fingerprint=payload["source_fingerprint"],
+            generation=expected_generation,
+            expected_witness_sha256=expected_host_witness_sha256,
+            owner_pid=os.getpid(),
+        )
+        proof.host_head_guard.assert_active()
         return proof
     except BaseException:
         _deny()
