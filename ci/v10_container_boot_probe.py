@@ -520,6 +520,38 @@ def main():
         _require(tls_run.wasSuccessful() and tls_run.testsRun==2
                  and not tls_run.skipped and not tls_run.expectedFailures,
                  "two ORIGINAL v9-data-backed real signed HTTPS three-domain Core and tamper shutdown cases unproven")
+        # Actual source-backed first writable generation continuation:
+        # one signed HTTPS Core performs real first-party writes, clean
+        # drains, HMAC-seals all 8 SQL + every live StoredFile blob, and
+        # a NEW Core/MCP SDK process-local application reopens the same
+        # verified SQL/private generation under independent SHA256 pin.
+        # Unknown crash writes remain preserved but NOT auto-restarted.
+        recovery_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_mutable_generation_recovery."
+            "RealOriginalMigratedCleanGenerationRecoveryTests"
+        )
+        recovery_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(recovery_suite)
+        if not recovery_run.wasSuccessful() or recovery_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in recovery_run.failures+recovery_run.errors})
+            print("original mutable generation restart denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in recovery_run.failures+recovery_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("3-domain source recovery refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(recovery_run.wasSuccessful() and recovery_run.testsRun==2
+                 and not recovery_run.skipped and not recovery_run.expectedFailures,
+                 "two ORIGINAL signed clean v10 generation restart and unsealed crash quarantine cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -533,6 +565,11 @@ def main():
             "real_original_first_writable_scheduler_registry_cases":scheduler_run.testsRun,
             "real_original_one_signed_three_domain_core_cases":multi_run.testsRun,
             "real_original_three_domain_core_live_tls_host_cases":tls_run.testsRun,
+            "real_original_hmac_clean_generation_recovery_cases":recovery_run.testsRun,
+            "original_three_domain_clean_shutdown_hmac_sealed_8_sqlite_and_blobs":True,
+            "original_private_generation_reopened_with_new_signed_mcp_sdk":True,
+            "unsealed_crash_writes_preserved_but_auto_restart_forbidden":True,
+            "external_generation_anti_rollback_witness_still_required":True,
             "source_migrated_three_domain_single_signed_https_listener_verified":True,
             "real_tls_signed_mcp_file_knowledge_and_manual_scheduler_writes_verified":True,
             "real_tls_source_drift_503_listener_reaped_without_email":True,
