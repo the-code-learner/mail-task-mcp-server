@@ -14,8 +14,6 @@ from __future__ import annotations
 
 from contextlib import closing
 import hashlib
-import hmac
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -35,8 +33,11 @@ from postmaster.core_v10_scheduled_smtp_guard import (
 from v10_original_complete_offline_install_workflow import (
     verify_original_v10_complete_offline_install_after_mail_claim,
 )
+from v10_original_mail_restart_witness_pin import (
+    read_pinned_original_mail_witness,V10OriginalMailWitnessPinDenied,
+)
 from v10_original_migrated_mail_owner_runtime import (
-    _DB,_ROOT,_WITNESS,_VERSION,_host,_private,_seal,
+    _DB,_ROOT,_WITNESS,_VERSION,_host,_private,
     _readonly_original_job_ids,
 )
 from v10_original_scheduled_mail_no_send_adapter import _input
@@ -100,48 +101,17 @@ def _safe_regular(path:Path,*,max_bytes:int)->None:
 
 
 def _read_original_witness(path:Path,owner_key:bytes)->dict[str,Any]:
-    _safe_regular(path,max_bytes=4096)
-    fd=None
+    """Source witness must be pinned physically AND cryptographically.
+
+    The legacy caller still catches every failure and never starts SMTP.
+    No signer identity, raw path or original job leaves the trusted host.
+    """
     try:
-        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
-        meta=os.fstat(fd)
-        if (
-            not stat.S_ISREG(meta.st_mode)
-            or meta.st_uid!=os.geteuid()
-            or stat.S_IMODE(meta.st_mode)!=0o600
-            or meta.st_nlink!=1
-            or not 1<=meta.st_size<=4096
-        ):
-            _deny()
-        with os.fdopen(fd,"rb") as stream:
-            fd=None
-            raw=stream.read(4097)
-        if len(raw)>4096:
-            _deny()
-
-        def unique(pairs:list[tuple[str,Any]])->dict:
-            result={}
-            for key,value in pairs:
-                if key in result:
-                    _deny()
-                result[key]=value
-            return result
-
-        data=json.loads(raw,object_pairs_hook=unique)
-        if type(data) is not dict or set(data)!=_WITNESS_FIELDS|{"hmac_sha256"}:
-            _deny()
-        signature=data.pop("hmac_sha256")
-        if (
-            type(signature) is not str or len(signature)!=64
-            or not hmac.compare_digest(signature,_seal(owner_key,data))
-        ):
-            _deny()
-        return data
-    except (OSError,ValueError,TypeError,UnicodeError,OverflowError):
+        return read_pinned_original_mail_witness(
+            path,owner_key,version=_VERSION,required_fields=_WITNESS_FIELDS,
+        )
+    except V10OriginalMailWitnessPinDenied:
         _deny()
-    finally:
-        if fd is not None:
-            os.close(fd)
 
 
 def _check_working_inodes(root:Path)->Path:
