@@ -122,20 +122,24 @@ def _private_path(path:Path)->os.stat_result:
     return s
 
 
+def _stable_stat(value:os.stat_result)->tuple[int,...]:
+    # Access-time alone may change during a valid O_RDONLY/pread; it does
+    # not attest content identity and must NOT trigger false quarantine.
+    return (value.st_dev,value.st_ino,value.st_uid,value.st_mode,
+            value.st_nlink,value.st_size,value.st_ctime_ns,value.st_mtime_ns)
+
+
 def _read_pinned(fd:int,path:Path)->bytes:
     before=_private_path(path)
     f=os.fstat(fd)
-    if (
-        (f.st_dev,f.st_ino,f.st_size,f.st_ctime_ns,f.st_mtime_ns)!=
-        (before.st_dev,before.st_ino,before.st_size,
-         before.st_ctime_ns,before.st_mtime_ns)
-    ):
+    if _stable_stat(f)!=_stable_stat(before):
         _deny()
     raw=os.pread(fd,before.st_size+1,0)
     after=_private_path(path)
     if (
-        len(raw)!=before.st_size or after!=before
-        or os.fstat(fd)!=f
+        len(raw)!=before.st_size
+        or _stable_stat(after)!=_stable_stat(before)
+        or _stable_stat(os.fstat(fd))!=_stable_stat(f)
     ):
         _deny()
     return raw
