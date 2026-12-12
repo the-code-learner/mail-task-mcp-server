@@ -489,6 +489,37 @@ def main():
         _require(multi_run.wasSuccessful() and multi_run.testsRun==8
                  and not multi_run.skipped and not multi_run.expectedFailures,
                  "eight genuine signed source-migrated original 3-domain Core cases including approved historical owner adoption unproven")
+        # FIRST real TLS/socket lifecycle over the SAME original private
+        # three writable first-party Core domains, not a second fake app.
+        # Require a genuine signed SDK owner session, all THREE grouped
+        # tools over loopback Uvicorn, source physical tamper 503 and
+        # actual socket revocation with no SMTP/IMAP/network or plugin.
+        tls_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_three_domain_loopback_tls_host."
+            "RealOriginalMigratedThreeDomainHTTPSTests"
+        )
+        tls_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(tls_suite)
+        if not tls_run.wasSuccessful() or tls_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in tls_run.failures+tls_run.errors})
+            print("original writable three-domain TLS host denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in tls_run.failures+tls_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("3-domain source TLS refusal source line "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(tls_run.wasSuccessful() and tls_run.testsRun==2
+                 and not tls_run.skipped and not tls_run.expectedFailures,
+                 "two ORIGINAL v9-data-backed real signed HTTPS three-domain Core and tamper shutdown cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -501,6 +532,10 @@ def main():
             "real_original_first_writable_knowledge_scope_cases":knowledge_run.testsRun,
             "real_original_first_writable_scheduler_registry_cases":scheduler_run.testsRun,
             "real_original_one_signed_three_domain_core_cases":multi_run.testsRun,
+            "real_original_three_domain_core_live_tls_host_cases":tls_run.testsRun,
+            "source_migrated_three_domain_single_signed_https_listener_verified":True,
+            "real_tls_signed_mcp_file_knowledge_and_manual_scheduler_writes_verified":True,
+            "real_tls_source_drift_503_listener_reaped_without_email":True,
             "one_real_signed_core_app_hosts_three_writable_original_domains":True,
             "real_original_jwt_mcp_knowledge_and_project_registry_tools":True,
             "original_strict_mcp_jsonrpc_denies_forged_principal_or_email_actions":True,
