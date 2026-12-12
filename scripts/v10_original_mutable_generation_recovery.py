@@ -457,6 +457,21 @@ class OriginalV10CleanGeneration:
         except BaseException:
             _deny()
 
+    def prove_chain_unchanged_while_mutating(self)->None:
+        """Live Core may mutate DBs, but predecessor receipts are immutable."""
+        try:
+            if not self.spent or self.owner_pid!=os.getpid():
+                _deny()
+            current=_journal_chain(
+                journal=self.journal,host_key=self.host_key,
+                candidate=self.candidate,generation=self.generation_index,
+                expected_sha256=self.expected_sha256,
+            )
+            if current!=self.payload:
+                _deny()
+        except BaseException:
+            _deny()
+
     def spend_by_host_before_mutation(self)->dict:
         self.prove_unmodified_for_boot()
         self.spent=True
