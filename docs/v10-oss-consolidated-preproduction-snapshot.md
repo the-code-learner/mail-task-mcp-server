@@ -86,3 +86,15 @@ and Compose checks are still **CI-disposable only**: no real operator v9
 mounts, production secrets, network mail transport, Portainer deployment
 or authorization of a live cutover. Green tests distinguish this integrated
 candidate from the still-unimplemented operator-owned final activation.
+
+## Explicit root Compose transition — source files now tracked
+
+The integrated candidate now includes an exact v9 bootstrap source copy
+(`postmaster-mcp-v9-legacy.yml`, with DEPRECATED banner) and a deliberately
+inert single-file schema-2 architecture candidate
+(`postmaster-mcp-v10.candidate.yml`). The original `postmaster-mcp.yml`
+remains untouched. The transition test that previously referenced missing
+files now executes in CI with real Docker Compose normalized config and
+up-to-date v9 release feed major-9 guards. See
+`docs/v10-compose-transition-preproduction-contract.md`. This is not a
+production installer or operator migration cutover.

@@ -1,0 +1,84 @@
+# NOT DEPLOYABLE: v10 OSS architecture candidate, not an installer or release.
+# Never deploy in Portainer or run 'docker compose up' against real v9 volumes.
+# All image digests, original volume identities and new destination identities
+# deliberately require external independent verification before release.
+# There is NO production Core/Runner entrypoint in this source candidate.
+name: postmaster-v10-unreleased-candidate
+x-postmaster-deployment:
+  schema: 2
+  core_release_channel: independently-signed-v10-only
+  plugin_api_version: 1
+  production_ready: false
+  live_cutover_authorized: false
+  original_v9_must_remain_operational: true
+  requires_operator_reviewed_backup_and_rollback: true
+  original_v9_github_latest_beta_untouched: true
+services:
+  core:
+    profiles:
+      - v10-unreleased
+    image: ghcr.io/the-code-learner/postmaster-mcp@sha256:REPLACE_WITH_VERIFIED_IMAGE_DIGEST
+    pull_policy: never
+    init: true
+    user: "65532:65532"
+    working_dir: /opt/postmaster
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=805306368,mode=1777
+    pids_limit: 256
+    mem_limit: 3g
+    cpus: 2.0
+    restart: "no"
+    entrypoint:
+      - /nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN
+    volumes:
+      - type: volume
+        source: original-v9-data
+        target: /original-v9-data
+        read_only: true
+      - type: volume
+        source: original-v9-code
+        target: /original-v9-code
+        read_only: true
+      - type: volume
+        source: new-v10-data
+        target: /v10-data
+  plugin-runner:
+    profiles:
+      - v10-unreleased
+    image: ghcr.io/the-code-learner/postmaster-plugin-runner@sha256:REPLACE_WITH_VERIFIED_RUNNER_IMAGE_DIGEST
+    pull_policy: never
+    init: true
+    user: "65532:65532"
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=268435456,mode=1777
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+    restart: "no"
+    entrypoint:
+      - /nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN
+    volumes:
+      - type: volume
+        source: plugin-private
+        target: /plugin-private
+volumes:
+  original-v9-data:
+    external: true
+    name: REPLACE_WITH_INSPECTED_ACTUAL_MCP_DATA_VOLUME_NAME
+  original-v9-code:
+    external: true
+    name: REPLACE_WITH_INSPECTED_ACTUAL_MCP_CODE_VOLUME_NAME
+  new-v10-data:
+    external: true
+    name: REPLACE_WITH_DISTINCT_NEW_V10_DATA_VOLUME_NAME
+  plugin-private:
+    external: true
+    name: REPLACE_WITH_DISTINCT_NEW_PLUGIN_VOLUME_NAME

@@ -11,10 +11,16 @@ on:
       - 'plugin-runner/**'
       - 'scripts/v10_*'
       - 'tests/test_v10_*'
+      - 'postmaster-mcp-v9-legacy.yml'
+      - 'postmaster-mcp-v10.candidate.yml'
+      - 'postmaster-mcp.yml'
       - 'ci/v10_*'
   pull_request:
     paths:
       - 'ci/v10-offline-operator-compose-smoke.yml'
+      - 'postmaster-mcp-v9-legacy.yml'
+      - 'postmaster-mcp-v10.candidate.yml'
+      - 'tests/test_v10_compose_transition_contract.py'
       - 'ci/v10-offline-stateful-operator-compose-rehearsal.yml'
       - 'scripts/v10_ci_stateful_compose_isolation_audit.py'
       - 'tests/test_v10_ci_stateful_compose_isolation_audit.py'
@@ -45,6 +51,36 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify legacy byte parity and non-deployable v10 candidate contract
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tests -p test_v10_compose_transition_contract.py -v
+          docker compose -f postmaster-mcp-v10.candidate.yml \
+            --profile v10-unreleased config --format json > /tmp/postmaster-v10-inert-config.json
+          python - <<'PY'
+          import json
+          cfg=json.load(open("/tmp/postmaster-v10-inert-config.json", encoding="utf-8"))
+          assert cfg["name"]=="postmaster-v10-unreleased-candidate"
+          assert set(cfg["services"])=={"core","plugin-runner"}
+          services=cfg["services"]
+          assert set(cfg["volumes"])=={"original-v9-data","original-v9-code","new-v10-data","plugin-private"}
+          assert all(x["external"] is True for x in cfg["volumes"].values())
+          for name,service in services.items():
+              assert service["network_mode"]=="none"
+              assert service["read_only"] is True
+              assert not service.get("ports")
+              assert service.get("privileged",False) is False
+              assert "v10-unreleased" in service["profiles"]
+              assert service["entrypoint"]==["/nonexistent/POSTMASTER-V10-PREPRODUCTION-DO-NOT-RUN"]
+              assert service["restart"]=="no"
+              assert "REPLACE_WITH_VERIFIED_" in service["image"]
+          mounts={m["source"]:m for m in services["core"]["volumes"]}
+          assert mounts["original-v9-data"]["read_only"] is True
+          assert mounts["original-v9-code"]["read_only"] is True
+          assert mounts["new-v10-data"]["read_only"] is False
+          assert {m["source"] for m in services["plugin-runner"]["volumes"]}=={"plugin-private"}
+          print("Actual normalized candidate is inert; legacy source bytes unchanged; zero Docker resources created")
+          PY
       - name: Run real source-backed Compose isolation auditor and full mutation suite
         run: |
           set -euo pipefail
