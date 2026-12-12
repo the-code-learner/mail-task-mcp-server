@@ -135,11 +135,10 @@ def attach_original_v10_private_working_knowledge(
             root=root.parent
         if (
             root.name!="data"
-            or root.parent.name.startswith("candidate-") is False
+            or root.parent.name!=file_runtime.store.root.name
+            or root.parent.parent.name!="candidate-derived-v10-sqlite"
+            or root.parent.parent.parent!=file_runtime.store.root.parent.parent
             or not root.is_absolute()
-            or not root.is_relative_to(
-                file_runtime.store.root.parent.parent.parent
-            )
         ):
             _deny()
         target=root/original._stores["knowledge"].relative
@@ -159,10 +158,11 @@ def attach_original_v10_private_working_knowledge(
             or _file_sha256(target)!=pinned.physical_sha256
         ):
             _deny()
-        with pinned.connection as ro:
-            source_rows=ro.execute(
-                "SELECT COUNT(*) FROM knowledge_items"
-            ).fetchone()[0]
+        # Never context-manage the original long-lived read transaction:
+        # sqlite3.__exit__ commits/rolls it back and would unpin the host.
+        source_rows=pinned.connection.execute(
+            "SELECT COUNT(*) FROM knowledge_items"
+        ).fetchone()[0]
         if type(source_rows) is not int or source_rows<0:
             _deny()
         knowledge=_WorkingKnowledgeStore(
