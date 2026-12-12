@@ -43,18 +43,22 @@ class OriginalDockerPolicyDisarmParsingTests(unittest.TestCase):
         with self.assertRaises(V10SyntheticRestartDisarmDenied):
             self.accept(raw,**opts)
 
-    def test_real_crash_is_pidfd_bound_not_docker_manual_stop(self):
-        # Docker classifies `docker kill` as a manual stop and may
-        # deliberately suppress restart=always. Actual source-owner
-        # crash evidence MUST be an unexpected kernel death, PIDFD bound.
+    def test_actual_docker_supervisor_restart_and_pidfd_exit_are_required(self):
+        # A manual docker restart reattaches the RW original source with
+        # the same CID and new Linux PID. Never claim our CI daemon
+        # autonomously restarted a SIGKILLed test container if it did not.
         source=(Path(__file__).resolve().parent/
                 "v10_original_v9_docker_policy_disarm_handoff.py").read_text()
-        self.assertIn("signal.pidfd_send_signal(pidfd,signal.SIGKILL,None,0)",source)
-        self.assertIn("pidfd=os.pidfd_open(original_pid,0)",source)
-        self.assertIn("if not _pidfd_exited(pidfd):",source)
-        self.assertLess(source.index("signal.pidfd_send_signal("),
+        self.assertIn('pidfd=os.pidfd_open(original_pid,0)',source)
+        self.assertIn('_run("docker","restart","--time=0",cid)',source)
+        self.assertIn('_pidfd_exited(pidfd)',source)
+        self.assertIn('_run("docker","start",cid)',source)
+        self.assertLess(source.index('"docker","restart","--time=0"'),
                         source.index('"docker","update","--restart=no"'))
-        self.assertNotIn("os.kill(original_pid",source)
+        self.assertLess(source.index('"docker","update","--restart=no"'),
+                        source.index('"docker","start",cid'))
+        self.assertNotIn("signal.pidfd_send_signal(",source)
+
 
     def test_exact_owned_always_running_writer_verified(self):
         state=self.accept(record())
