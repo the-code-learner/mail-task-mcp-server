@@ -350,6 +350,13 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                 })
             ),(old_owner,old_project),
         )
+        # A second project under the SAME v9 owner must not be visible
+        # through a JWT approved for only one original project group.
+        sibling="v10-other-private-project"
+        host.projects.scheduler.create_project(
+            owner_id=old_owner,project_id=sibling,
+            name="Unapproved sibling project",
+        )
         # First-party physical FileStore on the SAME mutable v10 generation.
         record=host.files.store.save_bytes(
             owner_id=old_owner,project_id=old_project,
@@ -371,6 +378,8 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                                     {"action":"projects"},self.headers,363)
             self.assertEqual(projects.status_code,200,projects.text[:250])
             self.assertIn(old_project,projects.text)
+            self.assertNotIn(sibling,projects.text)
+            self.assertNotIn("Unapproved sibling project",projects.text)
             knowledge=await self.rpc(client,"v10_core_knowledge",{
                 "action":"create","kind":"memory",
                 "title":"V9 existing owner retained",
