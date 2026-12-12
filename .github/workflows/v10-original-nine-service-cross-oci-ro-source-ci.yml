@@ -212,14 +212,14 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
           PY
-      - name: Sixteen mandatory original Docker restart-policy ownership and mount alias negative unit tests
+      - name: Seventeen mandatory Docker restart policy/PIDFD ownership, alias and source-contract tests
         run: |
           set -euo pipefail
           PYTHONPATH=ci python3 - <<'PY'
           import unittest
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_policy_disarm_handoff")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==16 and not result.skipped and not result.expectedFailures
+          assert result.wasSuccessful() and result.testsRun==17 and not result.skipped and not result.expectedFailures
           PY
       - name: Twenty-two mandatory AST Core SQLite ownership and broker CAS close-in-finally regressions
         run: |
@@ -460,7 +460,7 @@ jobs:
             --mount "type=bind,source=${ORIGINAL_ROOT},target=/export" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py build
-      - name: REAL Docker always-restart RW alias must resurrect after SIGKILL; disarm no-restart then stop and remove
+      - name: REAL Docker unexpected kernel PIDFD SIGKILL must trigger always-restart RW alias; disarm policy then stop and remove
         run: |
           set -euo pipefail
           sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
