@@ -25,7 +25,7 @@ The root-only disposable host Docker inventory executes this check before
 examining container mounts. In isolated Linux tests, hardlinks outside
 original DATA/CODE, hardlinks inside another directory, hardlinked original
 CODE and nested data aliases are all rejected **even with no matching Docker
-mount name and no visible running writer**. Fifteen mandatory tests also
+mount name and no visible running writer**. Twenty-two mandatory tests also
 prove unchanged file bytes/inodes/times after an admitted source inspection,
 reject unsafe special files, and verify independent copies remain allowed.
 
@@ -42,3 +42,7 @@ silently rewritten to make a preflight pass. Operator-approved quiescence
 and rollback/SMTP no-replay controls remain open blockers.
 
 Do not deploy, migrate or promote from this CI-only proof.
+
+## Second-pass source identity fence (follow-up)
+
+The host inventory now verifies the *unmodified supplied root paths* before calling any path canonicalization. This refuses a symlinked DATA/CODE root instead of silently turning it into an accepted path. Metadata-only fwalk performs **two full, identical source-tree walks** covering every root, nested directory and regular file, hashing device/inode, mode, UID/GID, nlink, size, mtime_ns and ctime_ns. Each open directory FD is compared to its original path before and after child enumeration. CI forces equal-byte inode replacement, chmod, late hardlink creation, same-byte rewrite and nested directory replacement between the two scans. These must all refuse; no Docker command may execute when root validation fails. A new privileged writer after the final scan is still possible; only mandatory continuous kernel/source/host fencing can mitigate that separate TOCTOU.

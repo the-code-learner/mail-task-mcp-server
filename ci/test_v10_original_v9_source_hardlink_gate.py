@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import v10_original_v9_source_hardlink_gate as gate
+import v10_original_v9_docker_writer_inventory as inventory
 from v10_original_v9_source_hardlink_gate import (
     OriginalV9HardlinkSourceDenied, audit_original_single_link_trees,
 )
@@ -126,6 +128,75 @@ class OriginalV9SourceHardlinkGateTests(unittest.TestCase):
             return st
         with mock.patch.object(Path, "lstat", changed):
             self.denied()
+
+
+    def mutate_between_walks(self, mutation):
+        original = gate._scan_once
+        count = 0
+        def interpose(roots):
+            nonlocal count
+            count += 1
+            result = original(roots)
+            if count == 1:
+                mutation()
+            return result
+        with mock.patch.object(gate, "_scan_once", side_effect=interpose):
+            self.denied()
+        self.assertEqual(count, 2)
+
+    def test_same_bytes_different_inode_between_walks_denied(self):
+        def replace():
+            source = self.data / "analytics.db"
+            replacement = self.home / "replacement"
+            replacement.write_bytes(source.read_bytes())
+            os.replace(replacement, source)
+        self.mutate_between_walks(replace)
+
+    def test_changed_file_mode_between_walks_denied(self):
+        self.mutate_between_walks(
+            lambda: (self.data / "analytics.db").chmod(0o600)
+        )
+
+    def test_hardlink_created_after_first_walk_denied(self):
+        self.mutate_between_walks(
+            lambda: os.link(
+                self.data / "analytics.db", self.home / "late-hardlink"
+            )
+        )
+
+    def test_same_payload_rewrite_changes_metadata_between_walks(self):
+        def rewrite():
+            path = self.data / "analytics.db"
+            path.write_bytes(path.read_bytes())
+        self.mutate_between_walks(rewrite)
+
+    def test_nested_directory_inode_replaced_between_walks_denied(self):
+        nested = self.data / "nested"
+        nested.mkdir()
+        (nested / "one").write_text("fixture")
+        def replace():
+            old = self.home / "renamed-out-of-tree"
+            nested.rename(old)
+            nested.mkdir()
+            (nested / "one").write_text("fixture")
+        self.mutate_between_walks(replace)
+
+    def test_original_root_symlink_denied_before_docker_process_scan(self):
+        alias = self.home / "root-alias"
+        alias.symlink_to(self.data, target_is_directory=True)
+        with mock.patch.object(inventory.os, "geteuid", return_value=0), \
+             mock.patch.object(inventory, "_docker",
+                               side_effect=AssertionError("no Docker expected")):
+            with self.assertRaises(inventory.OriginalWriterInventoryDenied):
+                inventory.inspect_running_writer_mounts((alias, self.code))
+
+    def test_original_file_hardlink_denied_before_docker_process_scan(self):
+        os.link(self.data / "analytics.db", self.home / "external-volume")
+        with mock.patch.object(inventory.os, "geteuid", return_value=0), \
+             mock.patch.object(inventory, "_docker",
+                               side_effect=AssertionError("no Docker expected")):
+            with self.assertRaises(inventory.OriginalWriterInventoryDenied):
+                inventory.inspect_running_writer_mounts((self.data, self.code))
 
 
 if __name__ == "__main__":

@@ -215,7 +215,7 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
           PY
-      - name: Fifteen mandatory actual Linux original DATA+CODE outside-hardlink inode denial tests
+      - name: Twenty-two mandatory Linux original DATA+CODE inode two-pass + root-symlink alias tests
         run: |
           set -euo pipefail
           python3 -m py_compile ci/v10_original_v9_source_hardlink_gate.py ci/test_v10_original_v9_source_hardlink_gate.py
@@ -223,7 +223,7 @@ jobs:
           import unittest
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_source_hardlink_gate")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==15 and not result.skipped and not result.expectedFailures
+          assert result.wasSuccessful() and result.testsRun==22 and not result.skipped and not result.expectedFailures
           PY
       - name: Seventeen mandatory Docker restart policy/PIDFD ownership, alias and source-contract tests
         run: |
