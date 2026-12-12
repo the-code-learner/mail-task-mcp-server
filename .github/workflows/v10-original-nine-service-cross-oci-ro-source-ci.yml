@@ -11,6 +11,9 @@ on:
       - 'ci/v10_original_v9_sqlite_prequiescence_forensics.py'
       - 'ci/test_v10_original_v9_sqlite_detached_forensics.py'
       - 'ci/v10_original_v9_docker_writer_inventory.py'
+      - 'ci/v10_original_v9_docker_policy_disarm_handoff.py'
+      - 'ci/test_v10_original_v9_docker_policy_disarm_handoff.py'
+      - 'docs/v10-original-v9-docker-restart-policy-disarm-ci.md'
       - 'ci/test_v10_original_v9_docker_writer_inventory.py'
       - 'ci/v10_original_v9_multiwriter_host_handoff.py'
       - 'ci/v10_original_v9_native_host_procfs_admission.py'
@@ -127,6 +130,10 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - name: Compile real ephemeral Docker restart/no-restart source policy proof and 16 strict inspect cases
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_docker_policy_disarm_handoff.py ci/test_v10_original_v9_docker_policy_disarm_handoff.py
       - name: Static source/rollback/no-sender contract compiled before any containers
         run: |
           set -euo pipefail
@@ -204,6 +211,15 @@ jobs:
           suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_writer_inventory")
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==23 and not result.skipped and not result.expectedFailures
+          PY
+      - name: Sixteen mandatory original Docker restart-policy ownership and mount alias negative unit tests
+        run: |
+          set -euo pipefail
+          PYTHONPATH=ci python3 - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_original_v9_docker_policy_disarm_handoff")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==16 and not result.skipped and not result.expectedFailures
           PY
       - name: Twenty-two mandatory AST Core SQLite ownership and broker CAS close-in-finally regressions
         run: |
@@ -444,6 +460,17 @@ jobs:
             --mount "type=bind,source=${ORIGINAL_ROOT},target=/export" \
             postmaster-v10-original-nine-cross-oci:${{ github.run_id }} \
             /repo/ci/v10_original_v9_nine_service_ro_mount_handoff.py build
+      - name: REAL Docker always-restart RW alias must resurrect after SIGKILL; disarm no-restart then stop and remove
+        run: |
+          set -euo pipefail
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            ORIGINAL_ROOT="${ORIGINAL_ROOT}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_docker_policy_disarm_handoff.py host
       - name: Host-only two native Linux SQLite process writers and inode symlink alias must block migration
         run: |
           set -euo pipefail
