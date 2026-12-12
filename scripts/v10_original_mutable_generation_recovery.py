@@ -219,14 +219,16 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
                 rows["scheduler"]=len(cloned_ids)
         finally:
             db.close()
+        state=path.lstat()
         manifest[name]={"relative":item.relative,"sha256":actual_sha,
-                        "bytes":path.stat().st_size}
+                        "bytes":state.st_size,
+                        "inode_identity":list(_stat_identity(state))}
     if set(rows)!={"files","knowledge","scheduler"}:
         _deny()
     return manifest,{"rows":rows,"references":file_rows}
 
 
-def _blob_inventory(blobs:Path,references:list)->dict[str,int]:
+def _blob_inventory(blobs:Path,references:list)->dict[str,dict]:
     result={}
     total=0
     for prefix in sorted(blobs.iterdir()):
@@ -261,14 +263,18 @@ def _blob_inventory(blobs:Path,references:list)->dict[str,int]:
                 os.fsync(fd)
             finally:
                 os.close(fd)
-            result[digest]=st.st_size
+            result[digest]={
+                "size":st.st_size,
+                "inode_identity":list(_stat_identity(st)),
+            }
             total+=st.st_size
             if len(result)>_MAX_BLOBS or total>_MAX_TOTAL:
                 _deny()
     for sha,size in references:
         if (
             type(sha) is not str or _SHA.fullmatch(sha) is None
-            or type(size) is not int or result.get(sha)!=size
+            or type(size) is not int
+            or sha not in result or result[sha]["size"]!=size
         ):
             _deny()
     return result
