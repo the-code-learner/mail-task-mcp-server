@@ -61,7 +61,7 @@ def _regular_private(path:Path,*,directory:bool)->None:
     st=path.lstat()
     if (
         path.is_symlink() or st.st_uid!=os.geteuid()
-        or st.st_nlink!= (2 if directory else 1) and not directory
+        or (not directory and st.st_nlink!=1)
         or not (stat.S_ISDIR(st.st_mode) if directory
                 else stat.S_ISREG(st.st_mode))
         or stat.S_IMODE(st.st_mode)!=(0o700 if directory else 0o600)
@@ -247,9 +247,10 @@ def _verify_clone_file(path:Path,source:dict,*,expected_hash:str)->None:
     uri="file:"+quote(str(path),safe="/")+"?mode=ro&immutable=1"
     connection=sqlite3.connect(uri,uri=True,timeout=0.25)
     try:
+        # SQLite immutable=1 does NOT imply query_only=ON on all builds.
+        # Set it explicitly before any SQL query, without touching bytes.
+        connection.execute("PRAGMA query_only=ON")
         if connection.execute("PRAGMA query_only").fetchone()[0]!=1:
-            # SQLite URI immutable does not imply query_only=ON on all builds.
-            # Set explicitly before any user-selected SQL statement.
             _deny()
     finally:
         connection.close()
