@@ -57,7 +57,7 @@ jobs:
           python - <<'PY'
           import unittest
           suite=unittest.defaultTestLoader.loadTestsFromName(
-            "test_v10_local_release_cli"
+            "test_v10_local_release_cli.ActualPrivateOperatorV10ReleaseCLITests"
           )
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==11
