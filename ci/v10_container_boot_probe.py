@@ -230,7 +230,7 @@ def main():
         live_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(live_suite)
-        if not live_run.wasSuccessful() or live_run.testsRun!=60:
+        if not live_run.wasSuccessful() or live_run.testsRun!=64:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in live_run.failures+live_run.errors})
             print("original signed stage Core live guard test denied: "+
@@ -246,9 +246,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(live_run.wasSuccessful() and live_run.testsRun==60
+        _require(live_run.wasSuccessful() and live_run.testsRun==64
                  and not live_run.skipped and not live_run.expectedFailures,
-                 "sixty original staged eight-service signed Core HTTPS/Rust cases including fail-closed fork-after-live-SQLite admission unproven")
+                 "sixty-four original staged eight-service strict Core HTTPS/Rust same-source and no-fork cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -272,6 +272,8 @@ def main():
             "original_all_eight_source_services_strict_signed_core_assembly_proven":True,
             "original_live_tls_sqlite_python_fork_forbidden":True,
             "safe_separately_execed_child_with_closed_fds_verified":True,
+            "strict_signed_core_app_same_source_inodes_as_stage_watcher_verified":True,
+            "strict_signed_core_app_cross_stage_or_unrelated_supervisor_denied":True,
             "strict_all_eight_assembly_mail_network_or_new_mcp_tools_enabled":False,
             "other_six_core_services_wired_to_migrated_data":False,
             "original_file_store_writes_denied_before_any_source_mutation":True,

@@ -1659,5 +1659,114 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         asyncio.run(run())
 
 
+    def strict_original_stage_guard(self,*,optin=True,wrong_app=False):
+        store,mount,real,base=self.mounted_real_file_store()
+        assembly=self.complete_signed_staged_original_core(store,mount,real,base)
+        runtime=(
+            self.core.lifetime()
+            if wrong_app else
+            OriginalV10CoreRunnerServiceLifetime(
+                self.core.fixture.supervisor(app=assembly.app),
+                explicit_development_opt_in=True,
+            )
+        )
+        guard=OriginalV10SignedStageCoreRuntimeGuard(
+            runtime=runtime,
+            preview_parameters=self.signed.inputs("upgrade"),
+            offline_install_parameters=self.signed.stage("upgrade"),
+            strict_original_eight_service_core=assembly,
+            monitoring_interval_seconds=.07,
+            explicit_development_opt_in=optin,
+        )
+        return guard,runtime,assembly
+
+    def test_strict_real_eight_app_observer_source_same_inode_different_owned_fds(self):
+        async def run():
+            guard,runtime,assembly=self.strict_original_stage_guard()
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(runtime.wait_until_ready(),90)
+            observed=guard.original_migrated_sqlite_mount
+            self.assertIsNotNone(observed)
+            self.assertIsNot(observed,assembly.mount)
+            self.assertEqual(len(observed._stores),8)
+            self.assertIs(
+                runtime._supervisor._app,
+                assembly.app,
+            )
+            for name in observed._stores:
+                a=observed._stores[name]
+                b=assembly.mount._stores[name]
+                self.assertEqual(a.identity,b.identity)
+                self.assertEqual(a.physical_sha256,b.physical_sha256)
+                self.assertEqual(a.path,b.path)
+                self.assertNotEqual(a.fd,b.fd)
+            await self.core.fixture.original.actual_https(port)
+            self.assertFalse(task.done())
+            self.assertTrue(guard._fork_guard.active)
+            runtime.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(task,90)
+            self.assertTrue(receipt[
+                "strict_original_eight_source_bound_to_running_signed_core_app"
+            ])
+            self.assertFalse(observed.open)
+            self.assertFalse(assembly.mount.open)
+            self.assertFalse(guard._fork_guard.active)
+            self.assert_no_send(runtime)
+        asyncio.run(run())
+
+    def test_strict_guard_denies_unrelated_signed_core_app_before_any_https(self):
+        store,mount,real,base=self.mounted_real_file_store()
+        assembly=self.complete_signed_staged_original_core(store,mount,real,base)
+        unrelated=self.core.lifetime()
+        with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+            OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=unrelated,
+                preview_parameters=self.signed.inputs("upgrade"),
+                offline_install_parameters=self.signed.stage("upgrade"),
+                strict_original_eight_service_core=assembly,
+                explicit_development_opt_in=True,
+            )
+        self.assertEqual(unrelated.phase,"unstarted")
+        self.assertFalse(unrelated._supervisor._admission_enabled)
+        self.assert_no_send_before_start()
+
+    def test_strict_guard_fresh_install_cannot_inherit_original_upgrade_core(self):
+        store,mount,real,base=self.mounted_real_file_store()
+        assembly=self.complete_signed_staged_original_core(store,mount,real,base)
+        runtime=OriginalV10CoreRunnerServiceLifetime(
+            self.core.fixture.supervisor(app=assembly.app),
+            explicit_development_opt_in=True,
+        )
+        with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+            OriginalV10SignedStageCoreRuntimeGuard(
+                runtime=runtime,
+                preview_parameters=self.signed.inputs("fresh"),
+                offline_install_parameters=self.signed.stage("fresh"),
+                strict_original_eight_service_core=assembly,
+                explicit_development_opt_in=True,
+            )
+        self.assertEqual(runtime.phase,"unstarted")
+        self.assert_no_send_before_start()
+
+    def test_original_strict_signed_app_evidence_corrupted_while_https_live_reaps_rust(self):
+        async def run():
+            guard,runtime,assembly=self.strict_original_stage_guard()
+            task=asyncio.create_task(guard.serve())
+            port=await asyncio.wait_for(runtime.wait_until_ready(),90)
+            await self.core.fixture.original.actual_https(port)
+            original=assembly.mount._stores["contacts"]
+            self.assertTrue(guard._fork_guard.active)
+            original.physical_sha256="0"*64
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(task,90)
+            self.assertTrue(runtime._supervisor.failed_closed)
+            self.assertTrue(guard.stage_failed_closed)
+            self.assertFalse(assembly.mount.open)
+            self.assertFalse(guard._fork_guard.active)
+            self.assertIsNone(runtime._supervisor.child_pid)
+            self.assert_no_send(runtime)
+        asyncio.run(run())
+
+
 if __name__=="__main__":
     unittest.main()

@@ -31,6 +31,9 @@ from postmaster.core_v10_service_lifetime import (
 from v10_operator_signed_staging_preview import (
     verify_original_v10_complete_install_bound_to_signed_preview,
 )
+from v10_original_eight_service_strict_core_assembly import (
+    OriginalV10EightStoreStagedCoreAssembly,
+)
 from v10_original_core_no_live_fork_gate import (
     OriginalV10CoreNoLiveForkGuard,
 )
@@ -64,6 +67,7 @@ class OriginalV10SignedStageCoreRuntimeGuard:
         preview_parameters:dict[str,Any],
         offline_install_parameters:dict[str,Any],
         monitoring_interval_seconds:float=0.25,
+        strict_original_eight_service_core:OriginalV10EightStoreStagedCoreAssembly|None=None,
         explicit_development_opt_in:bool=False,
     )->None:
         if (
@@ -80,6 +84,23 @@ class OriginalV10SignedStageCoreRuntimeGuard:
             or runtime._supervisor.phase!="unstarted"
             or not isinstance(preview_parameters,dict)
             or not isinstance(offline_install_parameters,dict)
+            or (
+                strict_original_eight_service_core is not None
+                and (
+                    not isinstance(strict_original_eight_service_core,
+                                   OriginalV10EightStoreStagedCoreAssembly)
+                    or runtime._supervisor._app is not strict_original_eight_service_core.app
+                    or offline_install_parameters.get("mode")!="upgrade"
+                    or strict_original_eight_service_core.owner_pid!=os.getpid()
+                    or strict_original_eight_service_core.mount._owner_pid!=os.getpid()
+                    or strict_original_eight_service_core.mount._stage!=
+                       offline_install_parameters.get("workspace") /
+                       offline_install_parameters.get("job_id") / "candidate-v10"
+                    or strict_original_eight_service_core.mount._backup !=
+                       offline_install_parameters.get("original_backup")
+                    or not strict_original_eight_service_core.mount.open
+                )
+            )
             or type(monitoring_interval_seconds) not in (float,int)
             or not 0.05<=monitoring_interval_seconds<=2.0
             or any(os.environ.get(k) for k in (
@@ -103,6 +124,7 @@ class OriginalV10SignedStageCoreRuntimeGuard:
         # databases in this Core process, NOT the synthetic 8-service ASGI
         # app's storage wiring. Fresh install has no historical DBs.
         self._mounted:OriginalV10MountedEightSQLiteSource|None=None
+        self._strict_original_eight=strict_original_eight_service_core
         self._stopped=asyncio.Event()
         self._fork_guard=OriginalV10CoreNoLiveForkGuard(
             explicit_development_opt_in=True,
@@ -131,6 +153,53 @@ class OriginalV10SignedStageCoreRuntimeGuard:
         except Exception:
             _deny()
 
+    def _verify_same_original_physical_app_by_host(self)->None:
+        """No independent/foreign app mount can pass signed guard startup.
+
+        The Core ASGI policy and our separate stage observer must hold their
+        own FD handles to the SAME v9 source inode, SHA256 and original
+        rollback, rather than merely compare two self-reported receipts.
+        This method runs on the owner Python event-loop thread.
+        """
+        if self._strict_original_eight is None:
+            return
+        try:
+            app=self._strict_original_eight
+            own=self._mounted
+            if (
+                own is None or not own.open or not app.mount.open
+                or app.owner_pid!=self._owner_pid
+                or app.mount._owner_pid!=self._owner_pid
+                or self._runtime._supervisor._app is not app.app
+                or app.mount._stage!=own._stage
+                or app.mount._backup!=own._backup
+                or set(app.mount._stores)!=set(own._stores)
+                or len(own._stores)!=8
+            ):
+                _deny()
+            for name, original in own._stores.items():
+                candidate=app.mount._stores[name]
+                if (
+                    candidate.path!=original.path
+                    or candidate.identity!=original.identity
+                    or candidate.physical_sha256!=original.physical_sha256
+                    or candidate.relative!=original.relative
+                    or os.fstat(candidate.fd).st_ino!=os.fstat(original.fd).st_ino
+                    or os.fstat(candidate.fd).st_dev!=os.fstat(original.fd).st_dev
+                ):
+                    _deny()
+            receipt=app.verify_by_host()
+            if (
+                receipt.get("actual_staged_original_sqlite_store_classes_bound")!=8
+                or receipt.get("production_ready") is not False
+                or receipt.get("live_cutover_authorized") is not False
+                or receipt.get("smtp_or_imap_network_started") is not False
+                or receipt.get("scheduler_worker_or_mail_sender_started") is not False
+            ):
+                _deny()
+        except BaseException:
+            _deny()
+
     def _fence_by_host(self)->None:
         """Only this ORIGINAL Core PID can fail-close the existing ingress."""
         self._stage_failed=True
@@ -154,6 +223,8 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                     report=self._mounted.audit_by_core()
                     if report["actual_migrated_sqlite_connections_open"]!=8:
                         _deny()
+                if self._strict_original_eight is not None:
+                    self._verify_same_original_physical_app_by_host()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -196,7 +267,12 @@ class OriginalV10SignedStageCoreRuntimeGuard:
             # No Python fork after original SQLite handles are opened and
             # before real TLS HTTPS/Rust starts. Exec child via the existing
             # supervised runner remains allowed and closes inherited FDs.
+            # Source/app pairing must be complete BEFORE a TLS listener or
+            # guest Rust subprocess can exist. No permissive fallback.
+            # Close the last fork window immediately after original SQLite
+            # mount admission, before the independent signed app proof.
             self._fork_guard.arm_by_host()
+            self._verify_same_original_physical_app_by_host()
             self._phase="starting"
             service_task=asyncio.create_task(self._runtime.serve())
             watch_task=asyncio.create_task(self._watch(service_task))
@@ -225,6 +301,7 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                 "actual_migrated_sqlite_connections_open"
             ]!=8:
                 _deny()
+            self._verify_same_original_physical_app_by_host()
             if (
                 service_receipt.get("original_core_https_listener_closed") is not True
                 or service_receipt.get("rust_runner_kernel_child_reaped") is not True
@@ -246,6 +323,9 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                 "signed_stage_periodically_reverified_while_live":True,
                 "signed_stage_reverified_after_stop":True,
                 "unsafe_original_core_live_python_fork_denied":True,
+                "strict_original_eight_source_bound_to_running_signed_core_app":(
+                    self._strict_original_eight is not None
+                ),
                 "actual_core_datastores_mounted_from_staged_install":False,
                 "original_eight_staged_sqlite_connections_opened_in_same_core_process":(
                     8 if self._mounted is not None else 0
@@ -285,6 +365,10 @@ class OriginalV10SignedStageCoreRuntimeGuard:
             try:
                 if self._mounted is not None:
                     self._mounted.close()
+                # Guard owns the complete original strict app stage for its
+                # one-use lifetime: close ALL external reader handles too.
+                if self._strict_original_eight is not None:
+                    self._strict_original_eight.mount.close()
             finally:
                 # Never permit a late Python fork after a partially failed
                 # shutdown. The process-level audit hook remains armed if
@@ -293,6 +377,8 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                 if (
                     self._runtime._supervisor.phase!="stopped"
                     or (self._mounted is not None and self._mounted.open)
+                    or (self._strict_original_eight is not None
+                        and self._strict_original_eight.mount.open)
                 ):
                     _deny()
                 self._fork_guard.disarm_by_host()
