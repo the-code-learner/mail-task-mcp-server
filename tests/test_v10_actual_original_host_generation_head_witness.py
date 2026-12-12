@@ -195,6 +195,7 @@ class RealOriginalHostGenerationHeadWitnessTests(unittest.TestCase):
         )
         # Simulates power loss AFTER Core wrote a signed generation receipt
         # but BEFORE an independent host-head was durably acknowledged.
+        saved_blob=fixture.runtime.files.store._blob_path(saved["sha256"])
         bare=self.host(fixture.runtime,with_head=False)
         async def stop_only():
             await bare.start()
@@ -205,7 +206,7 @@ class RealOriginalHostGenerationHeadWitnessTests(unittest.TestCase):
         self.assertFalse(self.head["root"].exists())
         with self.assertRaises(OriginalV10HostGenerationWitnessDenied):
             self.witness_loader(1,"0"*64)
-        self.assertTrue(fixture.runtime.files.store._blob_path(saved["sha256"]).is_file())
+        self.assertTrue(saved_blob.is_file())
         fixture.untouched()
 
 
