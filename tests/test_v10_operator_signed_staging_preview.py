@@ -4,6 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
+import types
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -360,6 +363,71 @@ class OriginalSignedPredeploymentEvidenceTests(unittest.TestCase):
             verify_original_v10_complete_install_bound_to_signed_preview(
                 preview_parameters=required,offline_install_parameters=original,
             )
+
+
+    def _fake_actual_original_stage_inputs(self, historical):
+        args={
+            "mode":"upgrade","expected_source_commit":SOURCE,
+            "owner_release_policy":self.policy,
+            "signed_release_manifest":self.body,
+            "detached_release_signature":self.signer.sign(self.body),
+            "archive_path":self.archive,"expected_archive_sha256":self.archive_sha,
+            "normalized_compose_json":json.dumps(self.compose).encode(),
+            "host_evidence_key":self.key,
+            "legacy_compose_project":self.project,
+            "original_volume_names":self.original,
+            "proposed_new_volume_names":self.new,
+            "original_volume_inspection":self.inspected,
+        }
+        stage={
+            "workspace":self.root,"job_id":"test-original-9-store",
+            "mode":"upgrade","candidate_environment":self.root/"private",
+            "runtime_uid":os.geteuid(),"admission_host_key":self.key,
+        }
+        receipt={
+            "install_mode":"upgrade",
+            "production_ready":False,"live_cutover_authorized":False,
+            "full_v10_daemon_operational":False,
+            "automatic_delivery_allowed":False,
+            "owner_explicitly_authorized_active_mail":False,
+            "smtp_provider_or_scheduler_worker_launched":False,
+            "all_original_data_immutable_and_v9_operational":True,
+            "fresh_has_zero_phantom_v9_mail":False,
+            "original_pending_mail_in_core_full_wal_held":1,
+            "original_full_v9_data_code_restore_verified":True,
+            "original_9_service_and_unknown_secrets_verified":True,
+            "original_external_config_and_crypto_verified":True,
+            "original_historical_mail_not_requeued":historical,
+        }
+        return args,stage,receipt
+
+    def test_adapter_accepts_integer_historical_count_from_first_party_reverification(self):
+        # Adapter logic only: real filesystem/SMTP source admission is
+        # exercised separately in the nonroot full nine-service OCI test.
+        args,stage,receipt=self._fake_actual_original_stage_inputs(0)
+        with patch.dict(sys.modules,{
+            "v10_original_complete_offline_install_workflow":types.SimpleNamespace(
+                verify_original_v10_complete_offline_install=lambda **kw:receipt,
+            )
+        }):
+            bound=verify_original_v10_complete_install_bound_to_signed_preview(
+                preview_parameters=args,offline_install_parameters=stage,
+            )
+        self.assertTrue(bound["full_first_party_offline_transaction_reverified"])
+        self.assertEqual(bound["original_smtp_core_wal_jobs_held"],1)
+        self.assertFalse(bound["live_cutover_authorized"])
+
+    def test_adapter_refuses_boolean_historical_count_instead_of_integer(self):
+        args,stage,receipt=self._fake_actual_original_stage_inputs(True)
+        with patch.dict(sys.modules,{
+            "v10_original_complete_offline_install_workflow":types.SimpleNamespace(
+                verify_original_v10_complete_offline_install=lambda **kw:receipt,
+            )
+        }):
+            with self.assertRaises(V10OperatorSignedStagingDenied):
+                verify_original_v10_complete_install_bound_to_signed_preview(
+                    preview_parameters=args,offline_install_parameters=stage,
+                )
 
 
 if __name__=="__main__":

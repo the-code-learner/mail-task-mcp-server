@@ -407,7 +407,8 @@ def verify_original_v10_complete_install_bound_to_signed_preview(
                 stage.get("original_full_v9_data_code_restore_verified") is not True
                 or stage.get("original_9_service_and_unknown_secrets_verified") is not True
                 or stage.get("original_external_config_and_crypto_verified") is not True
-                or stage.get("original_historical_mail_not_requeued") is not True
+                or type(stage.get("original_historical_mail_not_requeued")) is not int
+                or stage["original_historical_mail_not_requeued"]<0
                 or preview["original_v9_volumes_verified"] is not True
             ):
                 _deny()
@@ -436,6 +437,7 @@ def verify_original_v10_complete_install_bound_to_signed_preview(
             ),
             "mode":mode,
             "original_mail_held":held,
+            "historical_closed_mail_not_requeued":stage.get("original_historical_mail_not_requeued"),
             "rollback_verified":stage["original_full_v9_data_code_restore_verified"],
             "original_secrets_verified":stage["original_external_config_and_crypto_verified"],
         }

@@ -57,7 +57,7 @@ jobs:
           assert c['services']['core']['network_mode']=='none'
           assert c['services']['offline-migration']['profiles']==['v10-offline-migration-unreleased']
           PY
-      - name: Thirty-two real Ed25519 archive, exact Compose and original metadata tests
+      - name: Thirty-four real Ed25519 archive, exact Compose and original metadata tests
         env:
           POSTMASTER_V10_REAL_COMPOSE_JSON: /tmp/postmaster-v10-inert-signed.json
         run: |
@@ -70,7 +70,7 @@ jobs:
               'test_v10_operator_signed_staging_preview'
           )
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==32
+          assert result.wasSuccessful() and result.testsRun==34
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Confirm no operator authority, secrets or current runtime coupling
