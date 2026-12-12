@@ -394,12 +394,11 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                                        {"action":"list"},other_headers,365)
             self.assertNotIn("signed-historical-owner-adoption-memory",
                              foreign_mem.text)
-        self.run_http(run)
-        self.untouched()
-        # A host-side HMAC manifest mutation or inode replacement must deny
-        # ALL signed domains before SDK/transport access, not re-adopt.
-        self.adoption.path.write_bytes(self.adoption.path.read_bytes()+b"x")
-        async def after_tamper(client):
+            # Exercise post-tamper 503 within the SAME official FastMCP
+            # ASGI lifespan. The SDK's session manager is intentionally
+            # single-use; reopening a closed lifespan would falsely test a
+            # second boot rather than source-approval revocation.
+            self.adoption.path.write_bytes(self.adoption.path.read_bytes()+b"x")
             for name in ("v10_core_files","v10_core_knowledge",
                          "v10_core_projects_tasks"):
                 denied=await self.rpc(client,name,{"action":"list"}
@@ -407,7 +406,7 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                                       else {"action":"projects"},
                                       self.headers,371)
                 self.assertEqual(denied.status_code,503,denied.text[:200])
-        self.run_http(after_tamper)
+        self.run_http(run)
         self.untouched()
 
     def test_real_signed_core_host_close_revokes_all_domain_mcp_even_with_valid_jwt(self):
