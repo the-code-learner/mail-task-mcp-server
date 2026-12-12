@@ -57,7 +57,7 @@ No original scheduled mail is rearmed and no public MCP route is added.
 Production deployment, kernel plugin isolation, signed owner cutover
 and automatic rollback acceptance still block v10.
 
-Mandatory staged suite grows to **95 source-backed cases**:
+Mandatory staged suite grows to **94 source-backed cases**:
 64 signed Core HTTPS/Rust + 10 SQLite private + 7 StoredFile blobs
 + 9 AES sealed original DATA + 4 exact V3 file-partition checks.
 All must pass with zero skip before this component can be integrated
