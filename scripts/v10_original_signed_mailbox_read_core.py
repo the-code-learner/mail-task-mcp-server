@@ -73,6 +73,43 @@ def _host_bound(source,root:Path,host_key:bytes,explicit:bool)->None:
     source.prove_migrated_original_source()
 
 
+def _source_account_inventory(source:OriginalV10MigratedCoreReadOnlyFileStore)->frozenset[str]:
+    """Original v9 AccountStore identity is authoritative, NEVER MCP input.
+
+    Query only the already immutable, read-only original source SQLite
+    connection. Do not decrypt a v9 credential, start IMAP or reveal
+    account identifiers in errors or tool schemas.
+    """
+    try:
+        mount=source._mount
+        source.prove_migrated_original_source()
+        if (
+            not mount.open or mount._owner_pid!=os.getpid()
+            or "mail_accounts" not in mount._stores
+        ):
+            _deny()
+        actual=mount._stores["mail_accounts"].connection.execute(
+            "SELECT id FROM mail_accounts"
+        ).fetchall()
+        found=frozenset(str(item[0]) for item in actual)
+        if (
+            len(found)!=len(actual) or not found
+            or any(_ID.fullmatch(value) is None for value in found)
+        ):
+            _deny()
+        return found
+    except BaseException:
+        _deny()
+
+
+def _require_original_accounts(
+    source:OriginalV10MigratedCoreReadOnlyFileStore,bindings:dict[tuple[str,str],str],
+)->None:
+    actual=_source_account_inventory(source)
+    if not set(bindings.values()).issubset(actual):
+        _deny()
+
+
 def _entries(bindings:list)->dict[tuple[str,str],str]:
     if type(bindings) is not list or not 1<=len(bindings)<=128:
         _deny()
@@ -170,6 +207,7 @@ def load_original_v10_mailbox_accounts_by_host(
         ):
             _deny()
         entries=_entries(payload["bindings"])
+        _require_original_accounts(source,entries)
         result=OriginalV10ApprovedMailboxAccounts(
             source=source,path=path,fd=fd,
             signed_sha256=hashlib.sha256(raw).hexdigest(),
@@ -192,7 +230,7 @@ def approve_original_v10_mailbox_accounts_by_host(
     """Host alone authorizes known principal/tenant → original mailbox ID."""
     try:
         _host_bound(source,root,host_key,explicit_development_opt_in)
-        _entries(bindings)
+        _require_original_accounts(source,_entries(bindings))
         if root.exists() or root.is_symlink():
             _deny()
         root.mkdir(mode=0o700)
