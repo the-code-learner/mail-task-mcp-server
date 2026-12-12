@@ -37,26 +37,26 @@ class V10ConsolidationTests(unittest.TestCase):
                 if match is not None:
                     kind,name=match.groups()
                     lines.append(
-                        f"class {name}:\\n    pass\\n" if kind=="class"
-                        else f"def {name}():\\n    pass\\n"
+                        f"class {name}:\n    pass\n" if kind=="class"
+                        else f"def {name}():\n    pass\n"
                     )
             if path=="scripts/v10_original_eight_service_strict_core_assembly.py":
                 lines.append("_NAMES=frozenset("+repr(tuple(sorted(_ORIGINAL_EIGHT_NAMES)))+")")
                 factory=(
-                    "def assemble_original_eight_service_readonly_core():\\n"
-                    + "".join("    "+name+"()\\n" for name in sorted(_MANDATORY_EIGHT_BINDING_CALLS))
-                    + "    return create_original_migrated_file_signed_core_app(\\n"
-                    + "        verified_knowledge_by_host=None,\\n"
-                    + "        verified_mail_read_model_by_host=None,\\n"
-                    + "        verified_scheduler_by_host=None,\\n"
-                    + "        verified_mail_accounts_by_host=None,\\n"
-                    + "        verified_contacts_approvals_by_host=None,\\n"
-                    + "    )\\n"
+                    "def assemble_original_eight_service_readonly_core():\n"
+                    + "".join("    "+name+"()\n" for name in sorted(_MANDATORY_EIGHT_BINDING_CALLS))
+                    + "    return create_original_migrated_file_signed_core_app(\n"
+                    + "        verified_knowledge_by_host=None,\n"
+                    + "        verified_mail_read_model_by_host=None,\n"
+                    + "        verified_scheduler_by_host=None,\n"
+                    + "        verified_mail_accounts_by_host=None,\n"
+                    + "        verified_contacts_approvals_by_host=None,\n"
+                    + "    )\n"
                 )
                 # Override the earlier placeholder function with a real
                 # synthetic call graph in a separately parsed final def.
                 lines.append(factory)
-            self.write(path,("\\n".join(lines)+"\\n").encode())
+            self.write(path,("\n".join(lines)+"\n").encode())
         for i in range(30):
             self.write(f".github/workflows/v10-{i:02d}.yml",b"name: synthetic\n")
         self.write("src/postmaster/placeholder.py",b"# synthetic\n")
