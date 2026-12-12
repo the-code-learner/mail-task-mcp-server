@@ -675,7 +675,7 @@ def _bind_authenticated_multi_domain_tools(
             or type(unread_only) is not bool
             or any(
                 type(value) is not str or len(value)>200
-                or any(c in value for c in ("\\x00","\\r","\\n"))
+                or any(c in value for c in ("\x00","\r","\n"))
                 for value in (mailbox,subject,text) if value is not None
             )
             or (uid is not None and (
