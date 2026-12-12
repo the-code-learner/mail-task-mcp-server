@@ -188,7 +188,18 @@ def _host_source(
             or type(candidate_name) is not str or _NAME.fullmatch(candidate_name) is None
             or type(host_key) is not bytes or len(host_key)<32
             or type(database_derivative_parameters.get("host_key")) is not bytes
-            or hmac.compare_digest(host_key,database_derivative_parameters["host_key"])
+            or not isinstance(database_derivative_parameters.get("offline_install_parameters"),dict)
+            or not isinstance(database_derivative_parameters.get("preview_parameters"),dict)
+            or any(
+                type(other) is bytes and hmac.compare_digest(host_key,other)
+                for other in (
+                    database_derivative_parameters["host_key"],
+                    database_derivative_parameters["offline_install_parameters"].get("admission_host_key"),
+                    database_derivative_parameters["offline_install_parameters"].get("no_send_host_key"),
+                    database_derivative_parameters["offline_install_parameters"].get("adoption_host_key"),
+                    database_derivative_parameters["preview_parameters"].get("host_evidence_key"),
+                )
+            )
             or database_derivative_parameters.get("mount") is not store._mount
             or database_derivative_parameters.get("candidate_name")!=candidate_name
             or not isinstance(database_derivative_parameters.get("root"),Path)
