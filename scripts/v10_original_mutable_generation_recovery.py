@@ -69,6 +69,9 @@ def _stat_identity(st:os.stat_result)->tuple[int,...]:
 
 
 def _pinned_private_file(path:Path,*,minimum:int=1,maximum:int=_MAX)->bytes:
+    # Parent journal authority is pinned every time, not just at initial
+    # load: a post-load rename of 0700 private directory is an attack.
+    _regular_private(path.parent,directory=True)
     _regular_private(path,directory=False)
     before=path.lstat()
     if not minimum<=before.st_size<=maximum:
@@ -373,6 +376,9 @@ def seal_original_clean_mutable_generation_by_host(
     ):
         _deny()
     core.recheck_by_host()
+    # Admit exact signed physical source, separate worktrees, host-only
+    # nonroot/networkless policy BEFORE the first private SQLite checkpoint.
+    _admit(core.source,root_db,root_blobs,candidate,journal,host_key,True)
     if journal.exists() or journal.is_symlink():
         _deny()
     # Quiescent: all three first-party writer handles must have closed and
