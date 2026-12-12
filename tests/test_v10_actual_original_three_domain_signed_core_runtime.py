@@ -21,6 +21,9 @@ from test_v10_actual_original_file_blobs_private_derivative import (
     RealOriginalStoredFilePrivateDerivativeTests,
 )
 from test_v10_core_mcp_asgi_real_sdk import RealSDKCoreFileASGIAssemblyTests,HOST,ORIGIN
+from v10_original_signed_project_owner_adoption import (
+    approve_original_v10_owner_projects_by_host,
+)
 from v10_original_three_domain_signed_core_runtime import (
     OriginalV10ThreeDomainCoreDenied,
     assemble_first_original_three_domain_signed_core,
@@ -62,7 +65,35 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                 "FILE_STORE_MAX_FILES":"100000",
             },
         )
-        self.runtime=self.open_core()
+        # A genuine historical original v9 owner+project is adopted ONLY
+        # in this dedicated test, with a different signed Access identity.
+        # All other tests retain the NO-AUTOMATIC-MAPPING safety baseline.
+        self.adoption=None
+        if self._testMethodName==(
+            "test_source_pinned_host_signed_original_owner_adoption_all_three_mcp_domains"
+        ):
+            scheduler=original.file_store._mount._stores["scheduler"].connection
+            pair=scheduler.execute(
+                "SELECT owner_id,id FROM projects WHERE active=1 "
+                "ORDER BY id LIMIT 1"
+            ).fetchone()
+            self.assertIsNotNone(pair,"real original scheduler project required")
+            self.old_owner,self.old_project=pair[0],pair[1]
+            self.assertNotEqual(self.old_owner,sdk.fixture.admin_principal)
+            self.adoption=approve_original_v10_owner_projects_by_host(
+                source=original.file_store,
+                root=original.stage.signed.base.workspace/"candidate-owner-adoption",
+                host_key=os.urandom(32),
+                bindings=[{
+                    "signed_principal":sdk.fixture.admin_principal,
+                    "signed_tenant":"tenant-a",
+                    "original_owner":self.old_owner,
+                    "original_project":self.old_project,
+                }],
+                explicit_development_opt_in=True,
+            )
+            self.addCleanup(self.adoption.close)
+        self.runtime=self.open_core(approved_owner_adoption_by_host=self.adoption)
         self.addCleanup(self.runtime.close)
         self.headers={
             "Cf-Access-Jwt-Assertion":sdk.fixture.token,
@@ -301,6 +332,80 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             self.assertNotIn("action_type",forge.text)
             self.assertFalse(self.runtime.projects.scheduler.status()["autonomous_execution"])
             self.assertEqual(self.runtime.projects.scheduler.status()["worker_alive"],False)
+        self.run_http(run)
+        self.untouched()
+
+    def test_source_pinned_host_signed_original_owner_adoption_all_three_mcp_domains(self):
+        host=self.runtime
+        old_owner,old_project=self.old_owner,self.old_project
+        proof=host.recheck_by_host()
+        self.assertTrue(proof["original_host_approved_project_owner_adoption_active"])
+        self.assertTrue(proof["original_historical_owner_scope_fenced"])
+        self.assertEqual(proof["host_approved_original_scope_pairs"],1)
+        self.assertFalse(proof["legacy_browser_owner_adoption_routes_enabled"])
+        self.assertEqual(
+            host.effective_scope_by_host(
+                host.access_bridge.authenticate_headers({
+                    "Cf-Access-Jwt-Assertion":self.sdk.fixture.token,
+                })
+            ),(old_owner,old_project),
+        )
+        # A second project under the SAME v9 owner must not be visible
+        # through a JWT approved for only one original project group.
+        sibling="v10-other-private-project"
+        host.projects.scheduler.create_project(
+            owner_id=old_owner,project_id=sibling,
+            name="Unapproved sibling project",
+        )
+        # First-party physical FileStore on the SAME mutable v10 generation.
+        record=host.files.store.save_bytes(
+            owner_id=old_owner,project_id=old_project,
+            filename="historical-mapped-source.txt",
+            data=b"private-original-project-historical-mcp-proof",
+        )
+        other_headers={**self.headers,"Cf-Access-Jwt-Assertion":
+                       self.sdk.fixture.sign(subject="person-2")}
+        async def run(client):
+            files=await self.rpc(client,"v10_core_files",
+                                 {"action":"list"},self.headers,361)
+            self.assertEqual(files.status_code,200,files.text[:250])
+            self.assertIn(record["id"],files.text)
+            foreign=await self.rpc(client,"v10_core_files",
+                                   {"action":"list"},other_headers,362)
+            self.assertEqual(foreign.status_code,200,foreign.text[:250])
+            self.assertNotIn(record["id"],foreign.text)
+            projects=await self.rpc(client,"v10_core_projects_tasks",
+                                    {"action":"projects"},self.headers,363)
+            self.assertEqual(projects.status_code,200,projects.text[:250])
+            self.assertIn(old_project,projects.text)
+            self.assertNotIn(sibling,projects.text)
+            self.assertNotIn("Unapproved sibling project",projects.text)
+            knowledge=await self.rpc(client,"v10_core_knowledge",{
+                "action":"create","kind":"memory",
+                "title":"V9 existing owner retained",
+                "content":"signed-historical-owner-adoption-memory",
+            },self.headers,364)
+            self.assertEqual(knowledge.status_code,200,knowledge.text[:250])
+            row=host.knowledge.knowledge.list_items(
+                owner_id=old_owner,project_id=old_project,include_global=False,
+            )
+            self.assertTrue(any(x["title"]=="V9 existing owner retained" for x in row))
+            foreign_mem=await self.rpc(client,"v10_core_knowledge",
+                                       {"action":"list"},other_headers,365)
+            self.assertNotIn("signed-historical-owner-adoption-memory",
+                             foreign_mem.text)
+            # Exercise post-tamper 503 within the SAME official FastMCP
+            # ASGI lifespan. The SDK's session manager is intentionally
+            # single-use; reopening a closed lifespan would falsely test a
+            # second boot rather than source-approval revocation.
+            self.adoption.path.write_bytes(self.adoption.path.read_bytes()+b"x")
+            for name in ("v10_core_files","v10_core_knowledge",
+                         "v10_core_projects_tasks"):
+                denied=await self.rpc(client,name,{"action":"list"}
+                                      if name!="v10_core_projects_tasks"
+                                      else {"action":"projects"},
+                                      self.headers,371)
+                self.assertEqual(denied.status_code,503,denied.text[:200])
         self.run_http(run)
         self.untouched()
 

@@ -470,7 +470,7 @@ def main():
         multi_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(multi_suite)
-        if not multi_run.wasSuccessful() or multi_run.testsRun!=7:
+        if not multi_run.wasSuccessful() or multi_run.testsRun!=8:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in multi_run.failures+multi_run.errors})
             print("one signed original 3-domain Core runtime denied: "+
@@ -486,9 +486,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+matched.group(3),
                               file=sys.stderr,flush=True)
-        _require(multi_run.wasSuccessful() and multi_run.testsRun==7
+        _require(multi_run.wasSuccessful() and multi_run.testsRun==8
                  and not multi_run.skipped and not multi_run.expectedFailures,
-                 "seven genuine source-migrated original 3-domain signed JWT/MCP/ASGI and no-mail cases unproven")
+                 "eight genuine signed source-migrated original 3-domain Core cases including approved historical owner adoption unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -509,6 +509,7 @@ def main():
             "original_first_party_private_scheduler_project_registry_writable":True,
             "new_manual_task_creation_without_legacy_smtp_replay":True,
             "source_original_owner_project_and_email_job_ids_unchanged":True,
+            "host_signed_original_owner_project_adoption_full_mcp_chain_tested":True,
             "one_kernel_lease_pins_first_three_writable_core_domains":True,
             "first_party_source_migrated_writable_knowledge_and_scopes":True,
             "real_knowledge_fts5_revisions_project_scope_private_writes":True,

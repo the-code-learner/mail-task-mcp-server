@@ -51,6 +51,9 @@ from v10_original_first_working_scheduler_registry import (
     OriginalV10WorkingSchedulerRegistry,
     attach_original_v10_private_scheduler_registry,
 )
+from v10_original_signed_project_owner_adoption import (
+    OriginalV10ApprovedOwnerAdoption,
+)
 from v10_original_stage_sqlite_core_mount import (
     OriginalV10MountedEightSQLiteSource,
     _identity,
@@ -226,6 +229,8 @@ class OriginalV10ThreeDomainCore:
     original_app:Starlette
     app:_PrivateSignedThreeDomainIngress|None
     owner_pid:int
+    owner_adoption:OriginalV10ApprovedOwnerAdoption|None
+    historical_owner_ids:frozenset[str]
     _closed:bool=False
 
     def recheck_by_host(self)->dict[str,Any]:
@@ -243,9 +248,15 @@ class OriginalV10ThreeDomainCore:
             or self.app._app is not self.original_app
             or self.original_app.state.v10_signed_browser.store is not self.files.store
             or self.original_app.state.v10_core_files._store is not self.files.store
+            or getattr(
+                getattr(self.original_app.state.v10_core_files,
+                        "_trusted_scope_resolver",None),"__self__",None
+            ) is not self
         ):
             _deny()
         self.files._active()
+        if self.owner_adoption is not None:
+            self.owner_adoption.assert_active()
         # Original frozen source remains a physically distinct kernel FD,
         # never a mutable private candidate. The original source itself
         # and ALL legacy file blobs must remain unchanged after v10 writes.
@@ -281,6 +292,12 @@ class OriginalV10ThreeDomainCore:
             "original_v9_data_and_rollback_unchanged":True,
             "reboot_safe_generation_journal_completed":False,
             "original_account_credential_adoption_enabled":False,
+            "original_host_approved_project_owner_adoption_active":
+                self.owner_adoption is not None,
+            "original_historical_owner_scope_fenced":True,
+            "host_approved_original_scope_pairs":
+                len(self.owner_adoption.bindings) if self.owner_adoption else 0,
+            "legacy_browser_owner_adoption_routes_enabled":False,
             "production_ready":False,
             "live_cutover_authorized":False,
         }
@@ -307,6 +324,8 @@ class OriginalV10ThreeDomainCore:
             ):
                 _deny()
             self.files._active()
+            if self.owner_adoption is not None:
+                self.owner_adoption.assert_active()
             mount=self.source._mount
             if (
                 not mount.open or mount._owner_pid!=os.getpid()
@@ -347,10 +366,35 @@ class OriginalV10ThreeDomainCore:
         except BaseException:
             _deny()
 
+    def effective_scope_by_host(
+        self,identity:CoreRequestIdentity,
+    )->tuple[str,str]:
+        """Resolve only a signed session; never a model-provided owner/group.
+
+        Existing historical owner IDs remain reserved unless a separate
+        source-bound host HMAC has explicitly adopted the exact pair.
+        """
+        if not isinstance(identity,CoreRequestIdentity):
+            _deny()
+        self.files._active()
+        principal=identity.caller.principal_id
+        tenant=identity.caller.tenant_id
+        if self.owner_adoption is not None:
+            approved=self.owner_adoption.resolve(principal,tenant)
+            if approved is not None:
+                return approved
+        if principal in self.historical_owner_ids:
+            _deny()
+        return principal,tenant
+
     def close(self)->None:
         if not self._closed:
             self._closed=True
-            self.files.close()
+            try:
+                self.files.close()
+            finally:
+                if self.owner_adoption is not None:
+                    self.owner_adoption.close()
 
     def __enter__(self):
         self.recheck_by_host()
@@ -375,6 +419,10 @@ def _bind_authenticated_multi_domain_tools(
     ):
         _deny()
     router=host.original_app.state.v10_core_files
+    # The original native FileStore tool must use the SAME signed legacy
+    # owner/project scope as Knowledge and Scheduler, not the raw JWT ID.
+    # This resolver is installed exclusively by the trusted Core assembler.
+    router._trusted_scope_resolver=host.effective_scope_by_host
 
     def require_signed(ctx:Context)->CoreRequestIdentity:
         host.recheck_thread_safe_by_host()
@@ -389,10 +437,10 @@ def _bind_authenticated_multi_domain_tools(
             # Never include an untrusted JWT or protected tenant in errors.
             _deny()
 
-    def _owned(item:dict,identity:CoreRequestIdentity)->None:
+    def _owned(item:dict,scope:tuple[str,str])->None:
         if (
-            item.get("owner_id")!=identity.caller.principal_id
-            or item.get("project_id")!=identity.caller.tenant_id
+            item.get("owner_id")!=scope[0]
+            or item.get("project_id")!=scope[1]
         ):
             _deny()
 
@@ -428,8 +476,7 @@ def _bind_authenticated_multi_domain_tools(
                      or not 1<=expected_revision<=1000000000))
         ):
             _deny()
-        owner=identity.caller.principal_id
-        project=identity.caller.tenant_id
+        owner,project=host.effective_scope_by_host(identity)
         knowledge=host.knowledge.knowledge
         with router._original_session_guard(identity),knowledge._lock:
             host.recheck_thread_safe_by_host()
@@ -461,12 +508,12 @@ def _bind_authenticated_multi_domain_tools(
                     kind=kind,owner_id=owner,project_id=project,
                     title=title,content=content,actor="signed-core-mcp",
                 )
-                _owned(created,identity)
+                _owned(created,(owner,project))
                 return {"item":created}
             if kind is not None or query is not None or not item_id:
                 _deny()
             current=knowledge.get_item(item_id)
-            _owned(current,identity)
+            _owned(current,(owner,project))
             if action=="inspect":
                 if any(x is not None for x in (title,content,expected_revision)):
                     _deny()
@@ -482,7 +529,7 @@ def _bind_authenticated_multi_domain_tools(
                 updated=knowledge.update_item(
                     item_id,title=title,content=content,actor="signed-core-mcp",
                 )
-                _owned(updated,identity)
+                _owned(updated,(owner,project))
                 return {"item":updated}
             if action=="delete":
                 if title is not None or content is not None:
@@ -506,8 +553,7 @@ def _bind_authenticated_multi_domain_tools(
         owner_id, project_id, provider identity or historical job mutation.
         """
         identity=require_signed(ctx)
-        owner=identity.caller.principal_id
-        project=identity.caller.tenant_id
+        owner,project=host.effective_scope_by_host(identity)
         if (
             type(action) is not str
             or len(owner)>64 or len(project)>64
@@ -525,7 +571,10 @@ def _bind_authenticated_multi_domain_tools(
             if action=="projects":
                 if any(x is not None for x in (name,title,when_utc)):
                     _deny()
-                return {"projects":scheduler.list_projects(owner)}
+                # An approved tenant owns exactly one project group, NOT
+                # every project belonging to the historical v9 owner.
+                return {"projects":[row for row in scheduler.list_projects(owner)
+                                    if row.get("id")==project]}
             if action=="jobs":
                 if any(x is not None for x in (name,title,when_utc)):
                     _deny()
@@ -576,6 +625,7 @@ def assemble_first_original_three_domain_signed_core(
     access_bridge:CoreAccessSessionBridge,
     original_signed_gateway_factory:Callable[[FileStore],CoreSignedWitAccessGateway],
     public_host:str,
+    approved_owner_adoption_by_host:OriginalV10ApprovedOwnerAdoption|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10ThreeDomainCore:
     """ONE original v9 DATA+CODE→3 writable services→signed MCP/ASGI boot."""
@@ -591,8 +641,32 @@ def assemble_first_original_three_domain_signed_core(
             or type(public_host) is not str or not 3<=len(public_host)<=250
             or source._owner_pid!=os.getpid()
             or not isinstance(source._mount,OriginalV10MountedEightSQLiteSource)
+            or (
+                approved_owner_adoption_by_host is not None and (
+                    not isinstance(approved_owner_adoption_by_host,
+                                   OriginalV10ApprovedOwnerAdoption)
+                    or approved_owner_adoption_by_host.source is not source
+                )
+            )
         ):
             _deny()
+        if approved_owner_adoption_by_host is not None:
+            approved_owner_adoption_by_host.assert_active()
+        source._mount.audit_by_core()
+        # Reserve ALL historical original v9 owners across FIRST-PARTY
+        # SQLite domains, including global FileStore/Knowledge records.
+        # A coincidentally identical Access JWT subject is NOT approval.
+        old_owners=set()
+        for domain,statement in (
+            ("files","SELECT DISTINCT owner_id FROM stored_files"),
+            ("knowledge","SELECT DISTINCT owner_id FROM knowledge_items"),
+            ("scheduler","SELECT id FROM owners"),
+            ("scheduler","SELECT DISTINCT owner_id FROM projects"),
+        ):
+            for row in source._mount._stores[domain].connection.execute(statement):
+                if type(row[0]) is not str or not row[0]:
+                    _deny()
+                old_owners.add(row[0])
         files=open_first_working_original_v10_file_service(
             source=source,
             blob_derivative_parameters=blob_derivative_parameters,
@@ -627,6 +701,8 @@ def assemble_first_original_three_domain_signed_core(
             files=files,knowledge=knowledge,projects=scheduler,
             signed_gateway=gateway,access_bridge=access_bridge,
             source=source,original_app=app,app=None,owner_pid=os.getpid(),
+            owner_adoption=approved_owner_adoption_by_host,
+            historical_owner_ids=frozenset(old_owners),
         )
         _bind_authenticated_multi_domain_tools(runtime)
         runtime.app=_PrivateSignedThreeDomainIngress(app,runtime)

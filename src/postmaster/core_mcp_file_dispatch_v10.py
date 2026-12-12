@@ -194,6 +194,29 @@ class CoreMcpFileStoreV10:
             # Do not distinguish foreign IDs from deleted/nonexistent IDs.
             raise CoreMcpFileDispatchDenied("Core private file unavailable")
 
+    def _effective_scope(self, ctx: CoreRequestIdentity) -> tuple[str, str]:
+        """Only the trusted Core host may install an original owner resolver.
+
+        Session revocation remains bound to the REAL signed identity; an
+        adoption NEVER forges a JWT or rewrites the host Core session.
+        """
+        resolver = getattr(self, "_trusted_scope_resolver", None)
+        scope = (
+            resolver(ctx) if resolver is not None
+            else (ctx.caller.principal_id, ctx.caller.tenant_id)
+        )
+        if (
+            not isinstance(scope, tuple) or len(scope) != 2
+            or any(type(v) is not str or not 1 <= len(v) <= 128 for v in scope)
+        ):
+            raise CoreMcpFileDispatchDenied("original signed Core scope unavailable")
+        return scope
+
+    @staticmethod
+    def _owned_scoped(info: dict[str, Any], scope: tuple[str, str]) -> None:
+        if (info.get("owner_id"), info.get("project_id")) != scope:
+            raise CoreMcpFileDispatchDenied("Core private file unavailable")
+
     def invoke(
         self, *, headers: Mapping[str, str], arguments: dict[str, Any],
     ) -> dict[str, Any]:
@@ -206,6 +229,7 @@ class CoreMcpFileStoreV10:
         if type(action) is not str or action not in _ACTIONS:
             raise CoreMcpFileDispatchDenied("unsupported Core file action")
         ctx = self._identity(headers)
+        scope = self._effective_scope(ctx)
         if action == "list":
             _check_exact_args(
                 arguments, {"action", "limit", "offset", "tag"}, {"action"},
@@ -223,8 +247,8 @@ class CoreMcpFileStoreV10:
                 raise CoreMcpFileDispatchDenied("invalid bounded file listing")
             with self._original_session_guard(ctx):
                 files = self._store.list_files(
-                    owner_id=ctx.caller.principal_id,
-                    project_id=ctx.caller.tenant_id,
+                    owner_id=scope[0],
+                    project_id=scope[1],
                     include_global=False, limit=limit, offset=offset, tag=tag,
                 )
             return {"ok": True, "files": files, "limit": limit, "offset": offset}
@@ -241,7 +265,7 @@ class CoreMcpFileStoreV10:
                     raise CoreMcpFileDispatchDenied(
                         "Core private file unavailable"
                     ) from exc
-                self._owned(info, ctx)
+                self._owned_scoped(info, scope)
             return {"ok": True, "file": info}
         if action == "delete":
             _check_exact_args(
@@ -265,6 +289,8 @@ class CoreMcpFileStoreV10:
                 )
             def authorized_delete_guard():
                 self._assert_same_current_identity(headers, ctx)
+                if self._effective_scope(ctx) != scope:
+                    raise CoreMcpFileDispatchDenied("Core adoption scope changed")
                 if self._approve_delete(ctx, fid, sha) is not True:
                     raise CoreMcpFileDispatchDenied(
                         "trusted Core file deletion approval unavailable"
@@ -277,7 +303,7 @@ class CoreMcpFileStoreV10:
                     raise CoreMcpFileDispatchDenied(
                         "Core private file unavailable"
                     ) from exc
-                self._owned(info, ctx)
+                self._owned_scoped(info, scope)
                 if info["sha256"] != sha:
                     raise CoreMcpFileDispatchDenied("stale private file digest")
             # After the preflight transaction closes, the store rechecks the
@@ -318,11 +344,13 @@ class CoreMcpFileStoreV10:
                 )
         def before_commit():
             self._assert_same_current_identity(headers, ctx)
+            if self._effective_scope(ctx) != scope:
+                raise CoreMcpFileDispatchDenied("Core adoption scope changed")
             return self._original_session_guard(ctx)
         return import_openai_file_v10(
             store=self._store, source=source,
-            owner_id=ctx.caller.principal_id,
-            project_id=ctx.caller.tenant_id,
+            owner_id=scope[0],
+            project_id=scope[1],
             reauthorize=before_commit,
             filename=filename, description=description,
         )
