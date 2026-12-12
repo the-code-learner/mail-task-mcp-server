@@ -1241,7 +1241,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 7 signed stage to sustained HTTPS/Runner cases
+      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 8 signed stage to sustained HTTPS/Runner cases
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1283,7 +1283,7 @@ jobs:
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-complete-offline-install.v1"
           assert row["real_original_complete_offline_install_cases"]==15
-          assert row["real_original_signed_stage_long_lived_core_cases"]==7
+          assert row["real_original_signed_stage_long_lived_core_cases"]==8
           assert row["original_signed_stage_and_full_v9_rollback_rechecked_during_https"] is True
           assert row["original_core_rust_automatically_reaped_on_signed_stage_drift"] is True
           assert row["runtime_datastores_mounted_from_staged_original"] is False

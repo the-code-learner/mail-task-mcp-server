@@ -198,5 +198,27 @@ class RealOriginalSignedOfflineStageLongLivedServiceTests(unittest.TestCase):
         asyncio.run(run())
 
 
+    def test_internal_stage_observer_crash_itself_fences_real_https_and_rust(self):
+        async def run():
+            guard,runtime=self.guard()
+            async def accidentally_dead_watch(service_task):
+                # Simulate the verifier thread supervisor itself raising,
+                # independently from any staged source or signed archive
+                # change. An unobserved background task MUST NOT leave
+                # authenticated HTTPS running forever.
+                while runtime.phase!="live" and not service_task.done():
+                    await asyncio.sleep(0.01)
+                raise RuntimeError("synthetic original stage observer failure")
+            guard._watch=accidentally_dead_watch
+            running=asyncio.create_task(guard.serve())
+            await asyncio.wait_for(runtime.wait_until_ready(),60)
+            with self.assertRaises(V10OriginalSignedStageRuntimeDenied):
+                await asyncio.wait_for(running,70)
+            self.assertTrue(guard.stage_failed_closed)
+            self.assertTrue(runtime._supervisor.failed_closed)
+            self.assert_no_send(runtime)
+        asyncio.run(run())
+
+
 if __name__=="__main__":
     unittest.main()

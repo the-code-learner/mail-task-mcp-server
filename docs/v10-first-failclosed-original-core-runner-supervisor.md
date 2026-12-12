@@ -202,3 +202,11 @@ the Core and reaps Rust; original staged scheduler SQLite bytes changed
 while serving revoke the Core; explicit opt-in and one-use/no-restart
 requirements are enforced. No external send, v9 live volume, network
 provider or release action can be performed.
+
+The stage watchdog is now **self-fencing** too: an unexpected validator
+exception, cancellation or early exit is not allowed to strand HTTPS
+with a terminated integrity observer. The Core supervisor closes its own
+request-admission gate and reaps Rust even when the evidence thread
+itself fails. An eighth genuine networkless OCI case deliberately crashes
+the observer while the original HTTPS/Wasmtime pair is live and demands
+complete fail-close without any mail transport.

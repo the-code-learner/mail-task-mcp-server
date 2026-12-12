@@ -167,6 +167,21 @@ class OriginalV10SignedStageCoreRuntimeGuard:
             self._phase="starting"
             service_task=asyncio.create_task(self._runtime.serve())
             watch_task=asyncio.create_task(self._watch(service_task))
+            # The watchdog is itself part of the trust boundary: if it
+            # unexpectedly exits, raises, or is cancelled while HTTPS is
+            # live, never await the Core indefinitely with an unguarded
+            # listener. Fence the original supervisor immediately.
+            completed,_=await asyncio.wait(
+                (service_task,watch_task),return_when=asyncio.FIRST_COMPLETED,
+            )
+            if watch_task in completed:
+                observer_failed=(
+                    watch_task.cancelled()
+                    or watch_task.exception() is not None
+                    or not service_task.done()
+                )
+                if observer_failed:
+                    self._fence_by_host()
             service_receipt=await service_task
             if self._stage_failed:
                 _deny()
@@ -191,8 +206,8 @@ class OriginalV10SignedStageCoreRuntimeGuard:
                 "original_smtp_core_wal_jobs_held":initial["original_smtp_core_wal_jobs_held"],
                 "verified_signed_oci_compose_volume_binding":True,
                 "original_https_mcp_and_rust_service_served_and_stopped":True,
-                "signed_stage_continuously_observed_while_live":True,
-                "signed_stage_unchanged_after_stop":True,
+                "signed_stage_periodically_reverified_while_live":True,
+                "signed_stage_reverified_after_stop":True,
                 "actual_core_datastores_mounted_from_staged_install":False,
                 "hostwide_original_v9_writers_fenced":False,
                 "portainer_stack_modified":False,

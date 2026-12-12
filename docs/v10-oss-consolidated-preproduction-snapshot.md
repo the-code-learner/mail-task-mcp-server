@@ -152,3 +152,37 @@ by #136/#130. The signed OCI/Compose preview and Docker normalization
 refuse adding an independent Runner service. This corrected a deployment
 architecture incompatibility; it did NOT activate user v9 or turn the
 preproduction candidate into a production image.
+
+## Signed DATA+CODE stage watched during one real Core+Runner lifetime
+
+On 2026-12-12, `scripts/v10_original_signed_stage_runtime_guard.py`
+introduced a runtime-stage coupling rather than another isolated
+`verified=true` receipt. First-party `verify_original_v10_complete_install_bound_to_signed_preview`
+runs on actual original nine-service/eight-SQLite DATA+CODE
+upgrade/rollback (or fresh no-legacy stage), an independently pinned
+Ed25519 release signature, real physical OCI archive bytes, exact
+disabled two-service Compose topology, original v9 Docker-volume
+identity metadata, original encrypted config/key inventory and
+original Core FULL-WAL all-held/no-replay evidence.
+
+The signed stage must be valid **before** the existing sustained Core
+HTTPS/MCP and kernel-child Rust/Wasmtime supervisor can open a socket.
+During service operation the original complete first-party staged
+install, backup, signed archive and SMTP-held WAL are fully reopened
+and checked periodically. Any denied source verification, signature
+drift, original staged scheduler mutation or unexpected watchdog
+failure revokes request admission and reaps Rust, instead of permitting
+restart or SMTP mail replay. An unchanged stage is reverified after
+graceful exit. The disposable original OCI tests exercise real live
+HTTPS/MCP while upgrading, fresh-installing and tampering with the
+source; the additional watchdog-death case ensures the verifier
+itself cannot fail silently.
+
+**Explicit remaining gate:** The continuously running original Core
+is still constructed from separate disposable read-only stores, not
+yet from the v10 staged DATAs mounted as an actual production volume.
+This *preproduction stage-to-lifetime trust guard* does not mean a
+complete v10 daemon, a signed production OCI registry release,
+operational plugin WASI filesystem sandbox, hostwide v9 writer/restart
+fence or authorized Portainer cutover. The original v9 and main
+are unmodified.
