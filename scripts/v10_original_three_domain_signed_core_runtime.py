@@ -89,7 +89,11 @@ class _PrivateSignedThreeDomainIngress:
             # Verify outside event loop, including 8 immutable source DB
             # hashes, original file blob evidence, and all 3 active private
             # writable DBs. A client cannot supply or skip this host proof.
-            await asyncio.to_thread(self._owner.recheck_by_host)
+            # Original frozen SQLite connections are strictly thread-owned.
+            # Keep source/readiness verification on the same owning Core
+            # event-loop thread; offloading audit_by_core to a worker would
+            # falsely fail sqlite3.check_same_thread (and might reopen WAL).
+            self._owner.recheck_by_host()
         except BaseException:
             if scope.get("type")=="http":
                 from postmaster.core_v10_asgi_assembly import _reject
