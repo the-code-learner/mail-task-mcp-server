@@ -8,6 +8,7 @@ No network, secrets, SQLite connections, plugin execution or filesystem writes.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -89,6 +90,20 @@ _STRICT_EIGHT_SOURCE = {
         "smtp_or_imap_network_started",
     ),
 }
+_MANDATORY_EIGHT_BINDING_CALLS=frozenset((
+    "bind_real_original_migrated_knowledge_to_core",
+    "bind_original_migrated_mailbox_and_analytics_to_core",
+    "bind_original_migrated_scheduler_to_core",
+    "bind_original_migrated_mail_account_metadata_to_core",
+    "bind_original_migrated_contacts_and_approvals_to_core",
+))
+_REQUIRED_AUTH_READINESS_KEYWORDS=frozenset((
+    "verified_knowledge_by_host",
+    "verified_mail_read_model_by_host",
+    "verified_scheduler_by_host",
+    "verified_mail_accounts_by_host",
+    "verified_contacts_approvals_by_host",
+))
 _ORIGINAL_EIGHT_NAMES=frozenset((
     "files","knowledge","mailbox_cache","analytics","scheduler",
     "mail_accounts","contacts","tracking_approvals",
@@ -172,11 +187,25 @@ def audit_checkout(root: Path, *, expected_blobs: dict[str, str] | None = None) 
             decoded=raw.decode("utf-8")
             if any(marker not in decoded for marker in markers):
                 _deny()
+            try:
+                tree=ast.parse(decoded)
+            except SyntaxError:
+                _deny()
+            classes={node.name for node in tree.body if isinstance(node,ast.ClassDef)}
+            functions={node.name for node in tree.body if isinstance(node,ast.FunctionDef)}
+            for marker in markers:
+                if marker.startswith("class "):
+                    name=re.match(r"^class ([A-Za-z][A-Za-z_0-9]*)",marker)
+                    if name is None or name.group(1) not in classes:
+                        _deny()
+                if marker.startswith("def "):
+                    name=re.match(r"^def ([A-Za-z][A-Za-z_0-9]*)",marker)
+                    if name is None or name.group(1) not in functions:
+                        _deny()
         assembly=_read_file(
             root,"scripts/v10_original_eight_service_strict_core_assembly.py"
         ).decode("utf-8")
         try:
-            import ast
             parsed=ast.parse(assembly)
             name_assignments=(
                 node.value for node in parsed.body
@@ -191,7 +220,26 @@ def audit_checkout(root: Path, *, expected_blobs: dict[str, str] | None = None) 
                 frozenset(ast.literal_eval(names[0].args[0]))!=_ORIGINAL_EIGHT_NAMES
             ):
                 _deny()
-        except (SyntaxError,ValueError,TypeError,AttributeError,RecursionError):
+            factory=next(
+                node for node in parsed.body
+                if isinstance(node,ast.FunctionDef)
+                and node.name=="assemble_original_eight_service_readonly_core"
+            )
+            calls=[
+                node for node in ast.walk(factory)
+                if isinstance(node,ast.Call) and isinstance(node.func,ast.Name)
+            ]
+            call_names={call.func.id for call in calls}
+            if not _MANDATORY_EIGHT_BINDING_CALLS.issubset(call_names):
+                _deny()
+            signed=[call for call in calls if (
+                call.func.id=="create_original_migrated_file_signed_core_app"
+            )]
+            if len(signed)!=1 or not _REQUIRED_AUTH_READINESS_KEYWORDS.issubset(
+                {kw.arg for kw in signed[0].keywords}
+            ):
+                _deny()
+        except (SyntaxError,ValueError,TypeError,AttributeError,RecursionError,StopIteration):
             _deny()
         src=root/"src"/"postmaster"
         if not src.is_dir():
