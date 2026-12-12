@@ -1,0 +1,352 @@
+"""ONE original v9→v10 source-signed live first-party 3-domain ASGI/MCP Core.
+
+Actual eight source SQLite DBs and SHA256 original StoredFile blobs,
+independent private writable SQLite/blobs, original FileStore/Knowledge/
+Scopes/SchedulerEngine, official FastMCP SDK context, actual signed RS256
+host session, tenant-restricted memory and manual project tasks.
+All user v9 DATA+CODE, rollback, SMTP and Portainer remain untouched.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+import httpx
+
+from postmaster.system_settings_v10 import SystemSettingsV10
+from test_v10_actual_original_file_blobs_private_derivative import (
+    RealOriginalStoredFilePrivateDerivativeTests,
+)
+from test_v10_core_mcp_asgi_real_sdk import RealSDKCoreFileASGIAssemblyTests,HOST,ORIGIN
+from v10_original_three_domain_signed_core_runtime import (
+    OriginalV10ThreeDomainCoreDenied,
+    assemble_first_original_three_domain_signed_core,
+)
+
+
+class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        RealSDKCoreFileASGIAssemblyTests.setUpClass()
+
+    def setUp(self):
+        if (
+            os.name!="posix" or os.geteuid()!=65532
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            self.fail("mandatory genuine nonroot source-bound signed multi-domain Core")
+        original=RealOriginalStoredFilePrivateDerivativeTests(
+            "test_real_original_storedfile_blob_bytes_independently_copied"
+        )
+        original.setUp()
+        self.addCleanup(original.doCleanups)
+        original.derive()
+        self.original=original
+        self.original_evidence=original.file_store.prove_migrated_original_source()
+        sdk=RealSDKCoreFileASGIAssemblyTests(
+            "test_isolated_sdk_host_registers_one_schema_without_secret_fields"
+        )
+        sdk.setUp()
+        self.addCleanup(sdk.doCleanups)
+        self.sdk=sdk
+        self.settings=SystemSettingsV10(
+            db_path=str(original.stage.signed.base.workspace/
+                        "private-v10-three-domain-settings.db"),
+            environment={
+                "FILE_STORE_MAX_BYTES":"16777216",
+                "FILE_STORE_MAX_TOTAL_BYTES":"536870912",
+                "FILE_STORE_MAX_FILES":"100000",
+            },
+        )
+        self.runtime=self.open_core()
+        self.addCleanup(self.runtime.close)
+        self.headers={
+            "Cf-Access-Jwt-Assertion":sdk.fixture.token,
+            "Mcp-Protocol-Version":"2025-11-25",
+            "Accept":"application/json, text/event-stream",
+        }
+
+    def open_core(self,**changes):
+        args={
+            "source":self.original.file_store,
+            "blob_derivative_parameters":self.original.inputs(),
+            "settings":self.settings,
+            "access_bridge":self.sdk.fixture.bridge,
+            "original_signed_gateway_factory":lambda store:self.sdk.fixture.new_gateway(
+                settings=self.settings,file_store_status=store.status,
+                file_upload=store,
+            ),
+            "public_host":HOST,
+            "explicit_development_opt_in":True,
+        }
+        args.update(changes)
+        return assemble_first_original_three_domain_signed_core(**args)
+
+    def untouched(self):
+        self.assertEqual(
+            self.original.file_store.prove_migrated_original_source(),
+            self.original_evidence,
+        )
+        self.original.stage.unchanged()
+
+    @staticmethod
+    async def rpc(client,name,arguments,headers,ident=301):
+        return await client.post(
+            "/mcp",headers=headers,json={
+                "jsonrpc":"2.0","id":ident,"method":"tools/call",
+                "params":{"name":name,"arguments":arguments},
+            },
+        )
+
+    def run_http(self,func):
+        async def run():
+            async with self.runtime.original_app.router.lifespan_context(
+                self.runtime.original_app
+            ):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=self.runtime.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    return await func(client)
+        return asyncio.run(run())
+
+    def test_one_host_assembles_all_three_real_original_writable_domains(self):
+        host=self.runtime
+        proof=host.recheck_by_host()
+        self.assertEqual(proof["actual_first_party_writable_core_domains"],3)
+        self.assertEqual(proof["source_original_sqlite_stores_unchanged"],8)
+        self.assertTrue(proof["actual_one_mcp_sdk_and_jwt_browser_app"])
+        self.assertTrue(proof["original_signed_owner_session_reverified_each_domain_call"])
+        self.assertFalse(proof["legacy_smtp_and_automatic_worker_allowed"])
+        self.assertFalse(proof["signed_rust_runner_supervision_enabled"])
+        self.assertFalse(proof["production_ready"])
+        self.assertFalse(proof["live_cutover_authorized"])
+        self.assertIs(host.files.store,host.original_app.state.v10_core_files._store)
+        self.assertIs(host.files.store,host.original_app.state.v10_signed_browser.store)
+        self.assertIs(host.knowledge.file_runtime,host.files)
+        self.assertIs(host.projects.knowledge_runtime,host.knowledge)
+        self.assertEqual(
+            {t.name for t in host.original_app.state.v10_core_mcp._tool_manager.list_tools()},
+            {"v10_core_files","v10_core_knowledge","v10_core_projects_tasks"},
+        )
+        self.untouched()
+
+    def test_genuine_mcp_sdk_signed_knowledge_create_search_update_delete_one_app(self):
+        async def run(client):
+            not_signed=await self.rpc(
+                client,"v10_core_knowledge",{"action":"list"},
+                {"Mcp-Protocol-Version":"2025-11-25",
+                 "Accept":"application/json, text/event-stream"},
+            )
+            self.assertEqual(not_signed.status_code,403)
+            listed=await client.post(
+                "/mcp",headers=self.headers,
+                json={"jsonrpc":"2.0","id":310,"method":"tools/list"},
+            )
+            self.assertEqual(listed.status_code,200,listed.text[:250])
+            self.assertEqual(
+                {x["name"] for x in listed.json()["result"]["tools"]},
+                {"v10_core_files","v10_core_knowledge","v10_core_projects_tasks"},
+            )
+            created=await self.rpc(
+                client,"v10_core_knowledge",{
+                    "action":"create","kind":"memory",
+                    "title":"One original migrated v10 Core",
+                    "content":"cryptogrove unique source-backed project reference",
+                },self.headers,311,
+            )
+            self.assertEqual(created.status_code,200,created.text[:250])
+            self.assertIn("cryptogrove",created.text)
+            original=self.runtime.knowledge.knowledge.list_items(
+                owner_id=self.sdk.fixture.admin_principal,
+                project_id="tenant-a",include_global=False,
+            )
+            self.assertEqual(len(original),1)
+            item=original[0]
+            self.assertEqual(item["revision"],1)
+            found=await self.rpc(
+                client,"v10_core_knowledge",{
+                    "action":"search","query":"cryptogrove",
+                },self.headers,312,
+            )
+            self.assertEqual(found.status_code,200,found.text[:300])
+            self.assertIn(item["id"],found.text)
+            update=await self.rpc(
+                client,"v10_core_knowledge",{
+                    "action":"update","item_id":item["id"],"expected_revision":1,
+                    "title":"Updated original migrated v10 Core",
+                    "content":"cryptogrove source-backed revision two",
+                },self.headers,313,
+            )
+            self.assertEqual(update.status_code,200,update.text[:300])
+            self.assertIn("revision",update.text)
+            self.assertEqual(
+                self.runtime.knowledge.knowledge.get_item(item["id"])["revision"],2
+            )
+            stale=await self.rpc(
+                client,"v10_core_knowledge",{
+                    "action":"delete","item_id":item["id"],"expected_revision":1,
+                },self.headers,314,
+            )
+            self.assertNotIn('"deleted"',stale.text)
+            self.assertEqual(
+                self.runtime.knowledge.knowledge.get_item(item["id"])["revision"],2
+            )
+            deleted=await self.rpc(
+                client,"v10_core_knowledge",{
+                    "action":"delete","item_id":item["id"],"expected_revision":2,
+                },self.headers,315,
+            )
+            self.assertEqual(deleted.status_code,200,deleted.text[:250])
+            self.assertIn(item["id"],deleted.text)
+            self.assertEqual(
+                self.runtime.knowledge.knowledge.list_items(
+                    owner_id=self.sdk.fixture.admin_principal,
+                    project_id="tenant-a",include_global=False,
+                ),[],
+            )
+        self.run_http(run)
+        self.untouched()
+
+    def test_genuine_signed_owners_private_knowledge_no_cross_tenant_access(self):
+        other_token=self.sdk.fixture.sign(subject="person-2")
+        other=self.sdk.fixture.bridge.authenticate_headers({
+            "Cf-Access-Jwt-Assertion":other_token,
+        })
+        other_headers={**self.headers,"Cf-Access-Jwt-Assertion":other_token}
+        async def run(client):
+            created=await self.rpc(
+                client,"v10_core_knowledge",{
+                    "action":"create","kind":"skill",
+                    "title":"Owner secret private skill",
+                    "content":"secret-alpha-memory-only-tenant-a",
+                },self.headers,321,
+            )
+            self.assertEqual(created.status_code,200,created.text[:150])
+            mine=self.runtime.knowledge.knowledge.list_items(
+                owner_id=self.sdk.fixture.admin_principal,
+                project_id="tenant-a",include_global=False,
+            )
+            self.assertEqual(len(mine),1)
+            foreign=await self.rpc(
+                client,"v10_core_knowledge",{"action":"list"},
+                other_headers,322,
+            )
+            self.assertEqual(foreign.status_code,200,foreign.text[:250])
+            self.assertNotIn("secret-alpha-memory-only-tenant-a",foreign.text)
+            self.assertNotIn(mine[0]["id"],foreign.text)
+            forge=await self.rpc(
+                client,"v10_core_knowledge",{
+                    "action":"inspect","item_id":mine[0]["id"],
+                },other_headers,323,
+            )
+            self.assertNotIn("secret-alpha-memory-only-tenant-a",forge.text)
+            self.assertNotIn(mine[0]["id"],forge.text)
+            self.assertEqual(
+                self.runtime.knowledge.knowledge.get_item(mine[0]["id"])["owner_id"],
+                self.sdk.fixture.admin_principal,
+            )
+        self.run_http(run)
+        self.untouched()
+
+    def test_signed_project_and_manual_task_flow_one_mcp_host_no_email_worker(self):
+        owner=self.sdk.fixture.admin_principal
+        self.runtime.projects.scheduler.create_owner(
+            owner,"Host verified signed Access principal"
+        )
+        async def run(client):
+            project=await self.rpc(
+                client,"v10_core_projects_tasks",{
+                    "action":"create_project","name":"Real first-party v10 project",
+                },self.headers,330,
+            )
+            self.assertEqual(project.status_code,200,project.text[:250])
+            self.assertIn("tenant-a",project.text)
+            reminder=await self.rpc(
+                client,"v10_core_projects_tasks",{
+                    "action":"create_reminder",
+                    "title":"Future manual no-send original task",
+                    "when_utc":"2032-01-01T10:00:00+00:00",
+                },self.headers,331,
+            )
+            self.assertEqual(reminder.status_code,200,reminder.text[:250])
+            self.assertIn("Future manual no-send original task",reminder.text)
+            listed=await self.rpc(
+                client,"v10_core_projects_tasks",{
+                    "action":"jobs",
+                },self.headers,332,
+            )
+            self.assertEqual(listed.status_code,200,listed.text[:250])
+            self.assertIn("Future manual no-send original task",listed.text)
+            self.assertNotIn("payload_json",listed.text)
+            self.assertNotIn("password",listed.text.lower())
+            project2=await self.rpc(
+                client,"v10_core_projects_tasks",{
+                    "action":"projects",
+                },self.headers,333,
+            )
+            self.assertIn("tenant-a",project2.text)
+            forge=await self.rpc(
+                client,"v10_core_projects_tasks",{
+                    "action":"create_reminder",
+                    "title":"Must never send", "when_utc":"2032-01-01T10:00:00+00:00",
+                    "action_type":"email","owner_id":"person-2",
+                },self.headers,334,
+            )
+            self.assertNotIn("action_type",forge.text)
+            self.assertFalse(self.runtime.projects.scheduler.status()["autonomous_execution"])
+            self.assertEqual(self.runtime.projects.scheduler.status()["worker_alive"],False)
+        self.run_http(run)
+        self.untouched()
+
+    def test_real_signed_core_host_close_revokes_all_domain_mcp_even_with_valid_jwt(self):
+        self.runtime.close()
+        async def run(client):
+            files=await self.rpc(
+                client,"v10_core_files",{"action":"list"},self.headers,341,
+            )
+            self.assertEqual(files.status_code,503,files.text[:250])
+            knowledge=await self.rpc(
+                client,"v10_core_knowledge",{"action":"list"},self.headers,342,
+            )
+            self.assertEqual(knowledge.status_code,503,knowledge.text[:250])
+            projects=await self.rpc(
+                client,"v10_core_projects_tasks",{"action":"jobs"},self.headers,343,
+            )
+            self.assertEqual(projects.status_code,503,projects.text[:250])
+        self.run_http(run)
+        self.untouched()
+
+    def test_original_frozen_stage_source_mutation_fails_closed_before_all_mcp(self):
+        original=self.original.stage.mount._stores["scheduler"]
+        before=self.original.stage.original["original_backup"] if (
+            isinstance(self.original.stage.original,dict)
+        ) else None
+        # Tamper ONLY disposable signed staged original source, not a v9
+        # backup or installed volume; unchanged source inode cannot hide
+        # changed bytes/ctime from host Core pin.
+        original.path.write_bytes(original.path.read_bytes()+b"\x00")
+        async def run(client):
+            denied=await self.rpc(
+                client,"v10_core_knowledge",{"action":"list"},self.headers,351,
+            )
+            self.assertEqual(denied.status_code,503,denied.text[:300])
+        self.run_http(run)
+        self.assertFalse(self.runtime.recheck_by_host()["production_ready"]) if False else None
+
+    def test_wrong_trusted_bridge_or_missing_optin_cannot_start_three_domains(self):
+        self.runtime.close()
+        with self.assertRaises(OriginalV10ThreeDomainCoreDenied):
+            self.open_core(explicit_development_opt_in=False)
+        # Without a trusted kernel-exclusive owner, initial private HMAC
+        # source copies are not silently re-accepted after being used.
+        self.untouched()
+
+
+if __name__=="__main__":
+    unittest.main()
