@@ -26,7 +26,12 @@ import os
 from pathlib import Path
 import re
 import stat
+import sqlite3
+import threading
 from typing import Mapping
+from urllib.parse import quote
+
+from postmaster.sqlite_owned_connection_v10 import OwnedSQLiteConnection
 
 from postmaster.scheduler_engine import SchedulerEngine,VALID_JOB_STATUSES
 from postmaster.core_v10_smtp_handoff_journal import DurableSMTPHandoffJournalV10
@@ -123,6 +128,47 @@ def _frozen_v3_source_file(p:Path)->None:
         _deny()
 
 
+class OriginalReadOnlyWorkingSchedulerV10:
+    """Open ONLY existing canonical working scheduler WAL for post-crash review.
+
+    The genuine SchedulerEngine constructor would call _init_db() and
+    _seed_defaults() on a potentially half-claimed DB. After SIGKILL no
+    such writer construction is permissible. This exact wrapper has NO
+    start, claim, create, delete, pause or scheduler service methods.
+    """
+    def __init__(self,path:Path)->None:
+        if not isinstance(path,Path) or not path.is_absolute():
+            _deny()
+        _private_file(path)
+        self.path=path
+        self._lock=threading.RLock()
+
+    def _connect(self,*,read_only:bool=False)->sqlite3.Connection:
+        if read_only is not True:
+            _deny()
+        _private_file(self.path)
+        db=None
+        try:
+            db=sqlite3.connect(
+                "file:"+quote(str(self.path),safe="/")+"?mode=ro",
+                uri=True,timeout=10,factory=OwnedSQLiteConnection,
+            )
+            db.row_factory=sqlite3.Row
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA busy_timeout=10000")
+            if (
+                db.execute("PRAGMA query_only").fetchone()[0]!=1
+                or db.execute("PRAGMA journal_mode").fetchone()[0].lower()!="wal"
+            ):
+                _deny()
+            return db
+        except BaseException:
+            if db is not None:
+                db.close()
+            _deny()
+
+
 def _status(original_state:str,mail_state:str)->str:
     if original_state not in VALID_JOB_STATUSES or mail_state not in (
         "held","in_doubt","accepted","operator_review",
@@ -151,7 +197,7 @@ def _status(original_state:str,mail_state:str)->str:
 
 
 def review_original_scheduled_mail_cross_wal_by_host(
-    *,scheduler:SchedulerEngine,
+    *,scheduler:SchedulerEngine|OriginalReadOnlyWorkingSchedulerV10,
     journal:DurableSMTPHandoffJournalV10,
     original_scheduler_snapshot:Path,
     expected_original_scheduler_sha256:str,
@@ -168,12 +214,15 @@ def review_original_scheduled_mail_cross_wal_by_host(
         or os.name!="posix" or os.geteuid()!=65532
         or os.getenv("POSTMASTER_V10_DEV_ONLY")!="1"
         or os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
-        or not isinstance(scheduler,SchedulerEngine)
+        or type(scheduler) not in (
+            SchedulerEngine,OriginalReadOnlyWorkingSchedulerV10,
+        )
         or not isinstance(journal,DurableSMTPHandoffJournalV10)
-        or scheduler.mail_client is not None
         or (
-            scheduler._thread is not None
-            and scheduler._thread.is_alive()
+            type(scheduler) is SchedulerEngine
+            and (scheduler.mail_client is not None
+                or (scheduler._thread is not None
+                    and scheduler._thread.is_alive()))
         )
         or not isinstance(original_scheduler_snapshot,Path)
         or not isinstance(verified_original_grants,dict)
@@ -190,7 +239,8 @@ def review_original_scheduled_mail_cross_wal_by_host(
     ):
         _deny()
     try:
-        work=Path(scheduler.settings.db_path)
+        work=(Path(scheduler.settings.db_path)
+              if type(scheduler) is SchedulerEngine else scheduler.path)
         _private_file(work)
         _frozen_v3_source_file(original_scheduler_snapshot)
         if work==original_scheduler_snapshot or work.samefile(original_scheduler_snapshot):
@@ -365,5 +415,6 @@ def review_original_scheduled_mail_cross_wal_by_host(
 __all__=(
     "OriginalV10CrossWalMailReviewDenied",
     "OriginalCrossWalMailReview",
+    "OriginalReadOnlyWorkingSchedulerV10",
     "review_original_scheduled_mail_cross_wal_by_host",
 )
