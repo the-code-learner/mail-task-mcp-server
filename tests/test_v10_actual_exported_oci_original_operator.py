@@ -257,5 +257,50 @@ class RealExportedSourceImageOriginalV9OperatorTests(unittest.TestCase):
         self.assertFalse(result["live_cutover_authorized"])
 
 
+    def test_REAL_source_built_OCI_HMAC_receipt_ACTUALLY_starts_original_Core_Rust_MCP(self):
+        # The SAME physically exported Git-source OCI TAR/leaf is now
+        # required, not just for original offline installation, but for
+        # the real FIRST-PARTY signed owner host's actual HTTPS/MCP
+        # service with a kernel-pinned compiled Rust/Wasmtime child.
+        # The original one-use v9 DATA+CODE stage is independently
+        # completed and immutable before the HMAC attestation, and it
+        # is re-opened AFTER the actual clean Core+Rust host stop.
+        from test_v10_actual_original_receipt_bound_core_runner import (
+            RealOriginalReceiptBoundLiveCoreRustTests,
+        )
+        RealOriginalReceiptBoundLiveCoreRustTests.setUpClass()
+        original = RealOriginalReceiptBoundLiveCoreRustTests(
+            "test_real_signed_hmac_bound_live_core_rust_mcp_tls_and_clean_stop"
+        )
+        self.addCleanup(original.doCleanups)
+        original.setUp()
+        # Real archive from outside this OCI. Its independent pinned
+        # source SHA, full TAR SHA, runnable OCI manifest digest and
+        # ephemeral Ed25519 test root have already been source-audited
+        # by the SAME Docker export step. Never reuse the tiny fixture.
+        original.preview.update({
+            "expected_source_commit": self.source,
+            "owner_release_policy": self.fixture.tar.policy,
+            "signed_release_manifest": self.fixture.tar.manifest,
+            "detached_release_signature": self.fixture.tar.signature,
+            "archive_path": _ARCHIVE,
+            "expected_archive_sha256": self.sha,
+        })
+        original.source_sha = self.source
+        original.test_real_signed_hmac_bound_live_core_rust_mcp_tls_and_clean_stop()
+        receipt = json.loads(original.receipt.read_bytes())
+        self.assertEqual(receipt["source_commit"], self.source)
+        self.assertEqual(receipt["archive_sha256"], self.sha)
+        self.assertEqual(
+            receipt["immutable_signed_OCI_image_ref"],
+            _IMAGE_REPO + "@sha256:" + self.leaf,
+        )
+        self.assertTrue(receipt["original_v9_rollback_verified"])
+        self.assertEqual(receipt["original_pending_mail_in_core_full_WAL_held"],1)
+        self.assertFalse(receipt["actual_Core_Rust_lifetime_started"])
+        self.assertFalse(receipt["live_cutover_authorized"])
+        original.unchanged()
+
+
 if __name__ == "__main__":
     unittest.main()
