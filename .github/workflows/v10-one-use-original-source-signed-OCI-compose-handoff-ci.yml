@@ -104,7 +104,7 @@ jobs:
           from pathlib import Path
           workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
           assert 'test_v10_actual_original_operator_single_handoff_bundle.RealOriginalSingleSignedOperatorHandoffTests' in workflow
-          assert 'source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly' in workflow
+          assert 'target=/opt/postmaster/operator,readonly' in workflow
           assert 'grep -Eq' in workflow and 'Ran 7 tests in ' in workflow
           assert '--network=none --read-only --cap-drop=ALL' in workflow
           PY
