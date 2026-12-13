@@ -161,6 +161,9 @@ class OriginalV10OwnerReviewOnlyASGI:
             allowed_origin="https://"+original_public_host,
             csrf_host_key=csrf_host_key,
             review_only_mode=True,
+            trusted_signed_cross_wal_recovery=(
+                review.signed_original_cross_wal_recovery_counts
+            ),
             explicit_development_opt_in=True,
         )
 
