@@ -41,6 +41,15 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
         self.patcher=patch.object(role,"_ROOT",self.root)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
+        # In a source-only Linux UID65532 CI stage, the exact reviewed
+        # original probe is copied alongside this test. Inside the
+        # source-built OCI its pinned absolute /opt path remains in force.
+        if not role._CI_PROBE.is_file():
+            source=Path(__file__).resolve().parents[1]/"ci"/"v10_container_boot_probe.py"
+            self.assertTrue(source.is_file())
+            patcher=patch.object(role,"_CI_PROBE",source)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _key(self,name,value):
         f=self.keys/name
@@ -227,7 +236,7 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
             execv.assert_called_once_with(
                 "/opt/venv/bin/python",
                 ["/opt/venv/bin/python",
-                 "/opt/postmaster/ci/v10_container_boot_probe.py",
+                 str(role._CI_PROBE),
                  "--ci-synthetic-smoke"],
             )
 
