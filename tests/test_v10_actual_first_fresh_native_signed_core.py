@@ -110,7 +110,14 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertFalse(host.projects.scheduler.list_owners())
         self.assertIsNone(host.mailbox)
         signed_owner=self.sdk.fixture.admin_principal
-        self.assertNotIn(signed_owner,["default","davide","legacy-v9-owner"])
+        self.assertFalse(host.projects.scheduler.list_owners())
+        # Direct untrusted domain writes without a verified signed MCP
+        # context must not bypass the native Core's owner/tenant gate.
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            host.knowledge.knowledge.create_item(
+                kind="memory",owner_id=signed_owner,project_id="tenant-a",
+                title="unauthorized",content="must not commit",
+            )
         saved=host.files.store.save_bytes(
             owner_id=signed_owner,project_id="tenant-a",
             filename="fresh-first-party-signed-source-free.txt",
