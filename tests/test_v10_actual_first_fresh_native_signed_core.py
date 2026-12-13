@@ -20,7 +20,9 @@ import httpx
 from postmaster.system_settings_v10 import SystemSettingsV10
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from v10_container_real_loopback_tls_core import _make_ephemeral_tls
-from v10_fresh_core_rust_lifetime import FreshNativeCoreRustLifetime
+from v10_both_modes_original_host_boot import (
+    assemble_original_v10_both_modes_core_runner_by_host,
+)
 from test_v10_actual_original_signed_install_bridge import (
     ActualOriginalOfflineInstallSignedSourceBridgeTests,
 )
@@ -78,7 +80,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             self.original_snapshot,signed.base.original_data,
         )
 
-    def build(self,**changes):
+    def fresh_core_parameters(self,**changes):
         args={
             "preview_parameters":self.preview,
             "offline_install_parameters":self.install,
@@ -94,7 +96,12 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             "explicit_development_opt_in":True,
         }
         args.update(changes)
-        return assemble_original_v10_first_fresh_signed_core_by_host(**args)
+        return args
+
+    def build(self,**changes):
+        return assemble_original_v10_first_fresh_signed_core_by_host(
+            **self.fresh_core_parameters(**changes)
+        )
 
     @staticmethod
     async def rpc(client,name,args,headers,ident):
@@ -208,8 +215,6 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         host.close()
 
     def test_real_native_fresh_signed_mcp_TLS_and_exact_compiled_rust_child(self):
-        host=self.build()
-        self.addCleanup(host.close)
         binary=Path("/opt/postmaster/bin/postmaster-plugin-runner")
         self.assertTrue(binary.is_file() and not binary.is_symlink())
         sha=hashlib.sha256(binary.read_bytes()).hexdigest()
@@ -226,24 +231,41 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             "com.postmaster.smoke","inst_smoke123",
             hashlib.sha256(b"\0asm\r\0\x01\0").hexdigest(),
         )
-        runtime=FreshNativeCoreRustLifetime(
-            core=host,runner_binary=binary,
-            expected_original_runner_sha256=sha,
-            runner_private_directory=Path(ipc.name),
-            startup_signed_wit_identity=identity,
-            tls_cert_file=cert,tls_key_file=key,
+        fresh_parameters=self.fresh_core_parameters()
+        del fresh_parameters["preview_parameters"]
+        del fresh_parameters["offline_install_parameters"]
+        del fresh_parameters["expected_source_commit"]
+        runtime=assemble_original_v10_both_modes_core_runner_by_host(
+            mode="fresh",
             preview_parameters=self.preview,
             offline_install_parameters=self.install,
             expected_source_commit="a"*40,
+            fresh_core_parameters=fresh_parameters,
+            fresh_runner_parameters={
+                "runner_binary":binary,
+                "expected_original_runner_sha256":sha,
+                "runner_private_directory":Path(ipc.name),
+                "startup_signed_wit_identity":identity,
+                "tls_cert_file":cert,
+                "tls_key_file":key,
+                "explicit_development_opt_in":True,
+            },
             explicit_development_opt_in=True,
         )
+        self.assertEqual(runtime.mode,"fresh")
+        self.assertIsNone(runtime.host)
+        host=runtime.core
+        self.addCleanup(host.close)
+        self.assertTrue(runtime.preflight_by_host()[
+            "fresh_has_zero_original_v9_DATA"
+        ])
         headers={**self.sdk.headers,"Host":HOST}
 
         async def live():
             task=asyncio.create_task(runtime.serve())
             port=await asyncio.wait_for(runtime.wait_until_ready(),timeout=30)
             self.assertIsNotNone(runtime.runner_pid)
-            self.assertTrue(runtime._runner.healthy_by_host())
+            self.assertTrue(runtime.runtime._runner.healthy_by_host())
             verify=ssl.create_default_context(cafile=str(ca))
             async with httpx.AsyncClient(
                 verify=verify,trust_env=False,
