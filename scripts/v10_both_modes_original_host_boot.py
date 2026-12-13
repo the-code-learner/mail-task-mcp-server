@@ -277,9 +277,13 @@ def assemble_original_v10_both_modes_core_runner_by_host(
                     ) if key is not None)
                 ):
                     _deny()
-                private_stage=(
-                    _verify_workspace(offline_install_parameters["workspace"])
-                    /offline_install_parameters["job_id"]
+                # The actual original private SQL/blob generation roots
+                # live at the trusted workspace level, *not* at the
+                # transaction's separately staged candidate-v10 subdir.
+                # All host factories/TLS and the outside HMAC source pin
+                # must refer to the SAME canonical private Core root.
+                private_stage=_verify_workspace(
+                    offline_install_parameters["workspace"]
                 )
                 outside_anchor=OriginalOutsideHostHead(
                     anchor_root=outside_root,
