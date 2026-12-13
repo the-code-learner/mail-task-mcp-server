@@ -14,6 +14,7 @@ import ssl
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import httpx
 
@@ -26,6 +27,7 @@ from v10_both_modes_original_host_boot import (
 from v10_fresh_generation_witness import (
     seal_fresh_clean_host_head_under_core_lock_by_host,
 )
+from v10_fresh_native_atomic_event_journal import V10FreshAtomicEventDenied
 from test_v10_actual_original_signed_install_bridge import (
     ActualOriginalOfflineInstallSignedSourceBridgeTests,
 )
@@ -424,6 +426,112 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             verify_original_v10_complete_offline_install(**self.install)[
                 "original_pending_mail_in_core_full_wal_held"
             ],0,
+        )
+        self.signed.base.assert_original_untouched()
+
+    def test_original_first_party_knowledge_and_reminder_rollback_on_event_failure(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        identity=self.sdk.fixture.bridge.authenticate_headers(self.sdk.headers)
+        scope=(identity.caller.principal_id,identity.caller.tenant_id)
+        knowledge=host.knowledge.knowledge
+        scheduler=host.projects.scheduler
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],0,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],0,
+        )
+        # REAL original KnowledgeStore._audit is invoked after native
+        # FTS5/chunks/revision writes but BEFORE their same WAL COMMIT.
+        with patch.object(
+            host.knowledge.event_journal,
+            "append_under_first_party_sql_transaction",
+            side_effect=V10FreshAtomicEventDenied("injected WAL failure"),
+        ):
+            with knowledge._v10_signed_event_guard(identity,scope):
+                with self.assertRaises(V10FreshAtomicEventDenied):
+                    knowledge.create_item(
+                        kind="memory",owner_id=scope[0],project_id=scope[1],
+                        title="MUST-NOT-COMMIT-KNOWLEDGE",
+                        content="original FTS5 revision rollback",
+                        actor="signed-core-mcp",
+                    )
+        with knowledge._conn(read_only=True) as db:
+            for table in (
+                "knowledge_items","knowledge_audit","knowledge_revisions",
+                "knowledge_chunks","knowledge_fts",
+            ):
+                self.assertEqual(
+                    db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],0,
+                    table,
+                )
+        with scheduler._v10_signed_event_guard(identity,scope):
+            scheduler.create_project(
+                owner_id=scope[0],project_id=scope[1],
+                name="Signed first-party atomic event project",
+            )
+        # REAL original SchedulerEngine._record is invoked after native
+        # job INSERT but BEFORE COMMIT, without a mail worker/provider.
+        with patch.object(
+            host.projects.event_journal,
+            "append_under_first_party_sql_transaction",
+            side_effect=V10FreshAtomicEventDenied("injected WAL failure"),
+        ):
+            with scheduler._v10_signed_event_guard(identity,scope):
+                with self.assertRaises(V10FreshAtomicEventDenied):
+                    scheduler.create_job(
+                        owner_id=scope[0],project_id=scope[1],
+                        title="MUST-NOT-COMMIT-SCHEDULER",description="",
+                        action_type="reminder",execution_profile_id=None,
+                        payload={},schedule_type="once",
+                        schedule_value="2035-02-01T10:00:00+00:00",
+                        timezone="UTC",approval_mode="manual_only",
+                    )
+        with scheduler._connect(read_only=True) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],0)
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM job_history").fetchone()[0],0,
+            )
+        self.assertFalse(scheduler.status()["autonomous_execution"])
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],0,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],0,
+        )
+        with knowledge._v10_signed_event_guard(identity,scope):
+            knowledge.create_item(
+                kind="memory",owner_id=scope[0],project_id=scope[1],
+                title="ATOMIC-NATIVE-KNOWLEDGE",
+                content="HMAC event after original FTS5 in same WAL",
+                actor="signed-core-mcp",
+            )
+        with scheduler._v10_signed_event_guard(identity,scope):
+            scheduler.create_job(
+                owner_id=scope[0],project_id=scope[1],
+                title="ATOMIC-NATIVE-REMINDER",description="",
+                action_type="reminder",execution_profile_id=None,payload={},
+                schedule_type="once",schedule_value="2035-02-02T10:00:00+00:00",
+                timezone="UTC",approval_mode="manual_only",
+            )
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],1,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],1,
         )
         self.signed.base.assert_original_untouched()
 
