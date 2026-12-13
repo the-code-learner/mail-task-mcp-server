@@ -1,67 +1,144 @@
 # Compute MCP — multi-repository Kaggle & Modal orchestration
 
-> **Operational guide; evidence checked 2026-12-07 14:07 UTC.** The previous URL pinned to commit `a488ff5128856958907653a410ffbe08938c6f23` is **immutable** and continues to show an older architecture. Use this document on the default branch or the active compute feature branch for current instructions. Recheck Cloudflare D1 before treating this snapshot as live state.
+> **CURRENT OPERATING GUIDE — verified against live Cloudflare API/D1 on 2026-12-08.** Last observed Worker deployment: 2026-12-08 **19:05:58 UTC**, version `206ed90b-7ddb-4fb7-b0ff-4efe78d06ad0` (100%). All SHA, budget and provider facts below are **dated observations**, not permanent availability promises. **Read the live ledgers before every submission.** The previous 2026-12-07 guide, including historical CPU-only statements and Action deployment links, is preserved at [MCP_MULTI_REPO_HISTORY_20261207.md](MCP_MULTI_REPO_HISTORY_20261207.md).
 
-## Authentication contract
+## 1. Which compute path should an authorized agent use?
 
-**Account-authenticated Cloudflare API/MCP ONLY.** Other AI agents must connect this authorized Cloudflare account with the `cloudflareAPI` MCP connector. No public job submit, status, admin or secret endpoint is exposed; Worker HTTP returns 404 and the `workers.dev` route is disabled. Being able to guess a Worker URL or D1 UUID grants no access. This is Cloudflare account-level authorization, **not** per-project RBAC.
+| Path | Current capability | Source and approval boundary | How to prove completion |
+| --- | --- | --- | --- |
+| **Kaggle CPU** | Execute an approved, immutable **single Python file**; CPU does not reserve the 30-hour GPU ledger | For private CORTEX sources, allowlisted GitHub App, exact project SHA and Git blob, `.py` ≤128 KiB; a complete private repository checkout is **not** provided | Check Kaggle notebook output and source-bound pytest/receipt, **not** only `compute_jobs.COMPLETE` |
+| **Kaggle T4** | Reserved, quota-protected T4 GPU jobs; earlier separate physical **2×T4 EP2/NCCL** proof verified | Same exact source/adapter boundary; approved GPU allowance and quote before launch | Provider results and, when supported, `compute_external_kaggle_proofs.GPU_PROOF_VERIFIED` or a verified job-specific CUDA proof |
+| **Modal Workbench** | **Operational general source-pinned** `python`, `pytest`, `torchrun` on CPU or selected GPU(s); persistent artifacts/dataset volumes | A **whole reviewed CORTEX source tree is baked into the Modal image** at the Workbench's own immutable SHA. Existing safe Python entrypoints and bounded args only; no uploaded arbitrary Python and no automatic new-main checkout | `compute_modal_workbench_jobs` `COMPLETE` **plus non-null validated evidence hash** and the exact source SHA/entrypoint/provider receipt |
+| **Modal dynamic GPU canary** | Fixed source-pinned CUDA driver/hardware probes, physically verified | Separate `compute_modal_gpu_apps` image and `compute_modal_gpu_jobs` contract. **Not a general neural trainer** | Source/device-bound hardware proof and checked receipt |
+| **Modal neural recipes** | Separate approved, predefined neural experiments; specialized lane | `compute_modal_neural_apps` and `compute_modal_neural_jobs`, each with its own image SHA and recipe restrictions | Check recipe-specific provider output and evidence; queue state alone is not a training pass |
+| **Legacy Modal CPU canary** | Historical single private-source CPU smoke | `compute_jobs` provider `modal` / profile `remote` and fixed canary operation; different from Workbench | Receipt plus checked CPU proof |
 
-The GitHub App adapter permits private-source reads **only** from `the-code-learner/CORTEX` at an approved immutable 40-hex commit, with `contents:read`. It uses a short-lived installation token and checks the Git blob SHA-1 for the retrieved Python source (maximum 128 KiB). GitHub App credentials and installation tokens never enter D1, Kaggle, Modal or notebook logs. **There is no public raw-GitHub fallback for CORTEX.**
+**Important:** earlier sections saying *“Modal GPU NOT IMPLEMENTED”*, *“Modal supports only CPU canary”* or *“only fixed cuda_driver_canary jobs exist”* are **no longer correct as blanket statements**. The fixed driver canary still exists **in its separate lane**; the general source-pinned Workbench is operational alongside it.
 
-Modal SDK credentials are not Modal HTTP Proxy Auth credentials. The SDK token pairs are only for deployment; the Worker uses encrypted `wk-` / `ws-` Proxy Tokens to call protected Modal endpoints. Never copy secrets to chat, GitHub source, notebooks or D1.
+**Project policy for CORTEX:** do not run, dispatch or use **GitHub Actions** for development, CI or deployment. Use the existing authenticated Cloudflare control plane, Kaggle notebooks or manually authorized Modal Python SDK/deployment path instead. Historical Action URLs in the archived guide document past events; they are **not current instructions**. Never launch jobs simply because a worker has an available GPU.
 
-## Cloudflare resources
+## 2. Authentication, isolation and source handling
 
-| Resource | Identifier / binding |
+**Use the account-authenticated `cloudflareAPI` MCP connector.** No public job submit, queue administration, status, secrets or source-loading endpoint is authorized: the Worker does not expose a public orchestration interface and `workers.dev` is disabled. Authentication is Cloudflare **account-level**, **not per-project RBAC**; an authorized agent must still validate `project_id`, registered `owner/repo`, immutable SHA, source path, billing and quota policy.
+
+The GitHub App adapter reads **private** Python sources from `the-code-learner/CORTEX` only at the registered and approved immutable 40-hex source SHA. It verifies source Git blob SHA-1, caps input to 128 KiB, and uses short-lived installation credentials. There is **no public raw-GitHub fallback** for private CORTEX. Other private repositories require their **own explicit credential allowlist**; registering a new project in D1 does not grant GitHub App access.
+
+The general Workbench is different: its Docker/Modal image already contains a **reviewed full directory tree** from an approved SHA (paths include `ci/modal`, `cortex`, `training`, `tests`, `scripts`). A new source commit is **not** available there merely because `compute_projects.approved_sha` changes. Redeploy a reviewed image via the authorized Modal SDK path and verify the resulting deployment SHA before claiming source-exact CI.
+
+Modal SDK deployment tokens and Modal Proxy Auth `wk-` / `ws-` tokens are **different credentials**. The latter protect the HTTPS bridge. Never put either tokens, GitHub App private credentials, passwords or installation tokens in notebooks, SQL rows, source files, screenshots or chat.
+
+## 3. Live Cloudflare resources and source pins
+
+| Resource | Current identity / ledger |
 | --- | --- |
 | Worker | `postmaster-v10-kaggle-autolaunch` |
-| Last checked deployed Worker version | `7f4b1b71-d8d5-4530-91b6-bd4c83b0e1c0` (100%) |
-| Compute queue D1 | `postmaster-compute-mcp` / `JOBS_DB` / `b364098a-920c-4349-ab1d-8f47f9472a86` |
-| Shared Postmaster quota D1 | `postmaster-v10-kaggle-launches` / `RUN_DB` / `e5601388-b983-4cfa-8ff3-6b41ceb53fb8` |
-| Scheduler | Existing SQLite `KaggleAlarmClock` Durable Object; about five-minute alarm polling, no public submission route |
-| CORTEX project | `cortex-24b` → private `the-code-learner/CORTEX` |
-| Approved pinned Modal source SHA | `9cc657ff52fe379447774bd824bed6c59b43ec93` |
-| Private CPU canary in Modal image | `ci/modal/private_cpu_canary.py` |
-| Generic source transfer | One `.py` script, <=128 KiB; **not** a multi-file 24B training checkout |
+| Live deployed version | `206ed90b-7ddb-4fb7-b0ff-4efe78d06ad0`, 100%, deployment `7ce74f10-1b23-4858-8edd-1aafb3d152ae` |
+| Compute queue D1 | `postmaster-compute-mcp` / binding `JOBS_DB` / `b364098a-920c-4349-ab1d-8f47f9472a86` |
+| Shared Postmaster launch D1 | `postmaster-v10-kaggle-launches` / `RUN_DB` / `e5601388-b983-4cfa-8ff3-6b41ceb53fb8` |
+| Scheduler | Existing `KaggleAlarmClock` Durable Object; normally polls around every five minutes, with special shorter checks for active GPU jobs |
+| Main compute project | `cortex-24b` → private `the-code-learner/CORTEX`; currently `enabled=1` and Kaggle source `approved_sha=126cb20122df832ea97f89d6bebb1db2b9c31b59` |
+| **Modal Workbench secondary** | `modal-secondary`: `enabled=1`, `verified=1`, **baked/approved SHA `ae15b1a6d985ec81e06bfc68bf72d5d8b978e113`**, configured `max_parallel_jobs=4` |
+| **Modal Workbench primary** | `modal-primary`: `enabled=0`, `verified=0`, eligible no earlier than `2027-01`; **not available** |
+| Modal GPU canary secondary image | Separate approved SHA `1e4e0a8de57fc6886cf56c056a05aa67b01d4356` |
+| Modal neural recipe secondary image | Separate approved SHA `0ddc9707c615d18f8155e567e3dd319facec40b0` |
+| CORTEX `main` at this inspection | `7e33cefb1ac083bd453c0ab47ebd43b6526be52f` |
 
-The compute project is enabled and currently has `allow_modal=1` and `max_modal_jobs=1`; the global budget likewise has `max_modal_jobs=1`. `COMPUTE_MODAL_ENABLED=1` enables strict account/source/billing checks. **Neither flag allows arbitrary Python, GPUs or 24B training.**
+**These source SHAs are deliberately different.** The registered Kaggle single-file project SHA (now intentionally **behind newest main** while a source-pinned T4×2 test is in flight), each older Workbench baked tree, GPU canary/recipe source and historical compute job source are **not interchangeable**. Historical validation of `ae15b1a6...` cannot be cited as CI on newer `7e33cef...` or any other untested model commit. Likewise, an 8/12-hour-old Workbench image cannot run newly introduced mHC/CSA2 files until the image is rebuilt and reverified.
 
-## Actual status at the evidence snapshot
+Current project `cortex-24b` has `allow_modal=1`, legacy `max_modal_jobs=1` and `max_kaggle_gpu_seconds=3600` (project reservation cap raised within unchanged 108000-second global maximum for a source-bound T4×2 test). The **global** Kaggle limit is `108000` GPU seconds (30 hours) and legacy `compute_global_budget.max_modal_jobs=1`. The Workbench's configured `max_parallel_jobs=4` is an **app ceiling, not a guarantee of four simultaneous admissions**; separate workspace cost, approved-source and dispatcher constraints still apply. Do not equate any configured maximum with remaining provider quota.
 
-| Check | Evidence and limitations |
-| --- | --- |
-| GitHub App private → Kaggle CPU | `cortex-private-app-cpu-20261207a` marked `COMPLETE` by the queue; check the underlying Kaggle output before claiming script-level assertions passed |
-| Modal secondary Python SDK app | Deployed as `cortex-24b-modal-secondary`; the [GitHub Actions deployment](https://github.com/the-code-learner/CORTEX/actions/runs/47833733272) tested its private-source CPU canary |
-| Modal secondary HTTPS Proxy Auth | `modal-secondary`: `bridge_verified=1`, `enabled=1` after granting the token access to Modal environment `main` |
-| Secondary account billing | December 2026: `metered_cost_cents=1`, `billed_cost_cents=0`, `verified_available_credit_cents=2999` (calculated allowance estimate, **not a guaranteed billing cap**) |
-| Modal primary | `modal-primary`: `enabled=0` and `bridge_verified=0`, ineligible until `2027-01`; December SDK deployment was rejected by the workspace spending limit |
-| End-to-end Cloudflare → Modal CPU | `cortex-modal-cpu-20261207a` still `QUEUED`, no provider receipt, no confirmed execution at 14:07 UTC — **NOT a passing end-to-end job yet** |
-| Modal GPU | **NOT IMPLEMENTED / NOT ENABLED** in either Python endpoint |
-| Kaggle T4 | Existing independent quota-protected path; provider `COMPLETE` does not prove a specific CUDA assertion passed |
+For the secondary Modal workspace, last observed December 2026 billing was `metered_cost_cents=25`, `billed_cost_cents=0` and `verified_available_credit_cents=2975`. These are **ledger estimates**, not guaranteed credits, fresh provider balances or spend-limit substitutes. The Workbench account's configured cycle reservation cap is `2300` cents; individual jobs also require their conservative reservation quote, billing checks and provider-side cost protection.
 
-**Important code/deployment distinction:** The live Worker can lag behind feature-branch fixes. A 2026-12-07 change to avoid downloading private GitHub Python again for the already packaged Modal canary was committed to the compute branch, but this exact fix was **not verified deployed** when this snapshot was written. Consult the active Cloudflare version before declaring it live.
+## 4. Current independently evidenced jobs
 
-## Instructions for a second authorized AI agent
+- **Modal Workbench:** 7 ledger jobs `COMPLETE` with non-null evidence SHA-256. Examples at pinned source `ae15b1a6...`: `cortex-run-four-real-t4-nccl-dec07a` (**4 real T4**, torchrun/NCCL); `cortex-run-hybrid-fsdp2-t4x2-20261207a` (**2 T4**, Hybrid FSDP2 test); `cortex-run-kda-fp16-amp-t4x2-20261207a` (**2 T4**, FP16 AMP/KDA resume); `cortex-run-kda-fsdp2-t4x2-20261207b` (**2 T4**, NCCL KDA sharding/resume). These prove the recorded checks **on that image source only**, not that 24B training has finished.
+- **Modal dynamic GPU:** prior source-/device-bound physical CUDA driver canaries include a real Tesla T4 memory transfer. The fixed `cuda_driver_canary` remains a hardware check, **not** general MTP/KDA training.
+- **Kaggle original EP2:** `compute_external_kaggle_proofs` records `original-ep2-cpu-offload-47692803180-1` at **`GPU_PROOF_VERIFIED`**, provider `COMPLETE`, evidence SHA-256 `5c4f6474bdbd68d8f8d4a6f950d6932da552774c97abaa96972c4316f31f7c00`. This was the original research Tiny **two physical T4, NCCL, EP2 CPU AdamW offload** test; it is **not** a final trained 24.03B model.
+- **Kaggle CORTEX new source-bundle examples:** `cortex-kda-mtp-blobci-cpu-dec08a` (earlier KDA-MTP) and `cortex-mhc-bank-source-ci-dec08a` (new shared mHC/KDA/MTP), both provider `COMPLETE` on CPU, with `planned_gpu_seconds=0`, `reserved_gpu_seconds=0` and **independent proof `WAITING_OUTPUT`**. The mHC runner's submitted source SHA was `94a615c4b8e15f108961852805f144217afa1d73`, with 24 verified source/test Git blob entries from `d504c2c14e38635bd4ca9db19e1fd27accc3d5cb`; the project source approval subsequently advanced to merged CORTEX main `66eb578...`. **Neither queue receipt alone is pytest CI PASS.** The new reviewed and deployed read-only collector now admits this exact job/schema (as well as four other immutable source-bundle jobs), but no successful independent receipt is assumed before its D1 evidence row has been populated by actual Kaggle output.
+- **Other Kaggle CPU CI:** some older source-bound jobs have `CPU_PROOF_VERIFIED`; others have `PROVIDER_FAILED`. Read the exact job-specific source and evidence row rather than inferring a global CI status.
 
-1. Connect the authorized `cloudflareAPI` MCP app. Use its account-authenticated D1 REST query action, **not Worker public HTTP**.
-2. Select a registered or expressly authorized `project_id` matching `[a-z][a-z0-9-]{2,43}`, exact `owner/repo`, approved lowercase 40-hex commit and safe relative Python `.py` path. For **private** repositories, an explicit allowlisted credential integration is required; the existing CORTEX GitHub App cannot read arbitrary private repositories.
-3. For a **new public** project, start with `enabled=1`, `allow_internet=0`, `max_kaggle_gpu_seconds=0`, `allow_modal=0` and `max_modal_jobs=0`. Do not alter global budgets to onboard a project.
-4. Insert an idempotently named job (`job_id` matches the project ID pattern). For Kaggle CPU use `provider=kaggle`, `profile=cpu` and `planned_gpu_seconds=0`. `created_ms` and `not_before_ms` are Unix **milliseconds** (use `Date.now()`).
-5. Read the D1 job state, then independently inspect provider output or a cryptographically checked canary result. **Never blindly retry an UNCERTAIN request.**
+Provider `COMPLETE` means the provider reported a terminal job, **not that Python tests passed**. An `evidence_sha256` only supports the **specific validated schema/source/job/test** in its ledger; it never upgrades another source SHA. Do not retry `UNCERTAIN` submissions or duplicate notebooks.
 
-Example within an authorized `cloudflareAPI.execute` action:
+### Further Cortex development — 2026-12-08 (after shared-bank GPU harness)
 
-```javascript
-const db = 'b364098a-920c-4349-ab1d-8f47f9472a86';
-const r = await cloudflare.request({
-  method: 'POST',
-  path: '/accounts/' + accountId + '/d1/database/' + db + '/query',
-  body: { sql: 'SELECT project_id, github_repo, approved_sha, enabled, allow_modal, max_modal_jobs FROM compute_projects ORDER BY project_id' },
-});
-return {success:r.success, rows:r.result?.[0]?.results ?? []};
+- **Latest CORTEX main:** `7e33cefb1ac083bd453c0ab47ebd43b6526be52f` (merged PR #313). Tiny mHC3/KDA shared compressed KV now additionally supports optional bounded-memory TopK score scanning. This is O(T×S) compute, **not** optimized CSA2 or a full 24B trained checkpoint.
+- **Main compute project `cortex-24b` source pin:** `126cb20122df832ea97f89d6bebb1db2b9c31b59` (PR #312 FP16/BF16 projected-KV cache ABI fix). It intentionally remains pinned while the already submitted exact-source physical T4×2 job runs. Its project GPU reservation cap is now **3600 seconds**; global 30h maximum stays **108000 seconds**. The first proposed CUDA job `cortex-mhc-bank-t4x2-amp-dec08a` was marked `BLOCKED` while still `QUEUED`, with 0 GPU reservation and no provider receipt, after source preflight found the half-precision cache contract problem. **Do not retry or repurpose that job ID.**
+- **Corrected source-bound Kaggle BF16 CPU:** `cortex-mhc-bank-amp-bf16-cpu-dec08a`: provider `COMPLETE`, zero GPU reservation; no independently verified pytest receipt yet. Its notebook is [here](https://www.kaggle.com/code/itsameeee/mcp-cortex-mhc-bank-amp-bf16-cpu-dec08a).
+- **Corrected real 2×T4 NCCL/FP16 neural workload:** `cortex-mhc-bank-t4x2-ampfix-dec08b`: at the last authenticated query `SUBMITTED`, 1200 GPU-seconds reserved, [Kaggle notebook](https://www.kaggle.com/code/itsameeee/mcp-cortex-mhc-bank-t4x2-ampfix-dec08b). **No independent CUDA proof or neural pytest PASS has been established**; even a future provider `COMPLETE` would not change that without checking the actual two-rank source-bound report.
+- **Separate CPU-only source project:** `cortex-csa-topk-cpu-dec08`, source pin `7e33cefb1ac083bd453c0ab47ebd43b6526be52f`, project GPU allowance 0, to avoid editing the live GPU job's source admission. Its new `cortex-csa-topk-blobci-cpu-dec08a` uses the 25-blob source-exact streaming TopK+BF16 test bundle and currently was `QUEUED`, planned/reserved GPU seconds 0. No result or PASS was implied.
+- **Independent proof gate deployed at 19:05:58 UTC:** Cloudflare Worker `206ed90b-7ddb-4fb7-b0ff-4efe78d06ad0` preserves all 10 prior modules and adds [the reviewed source-bundle receipt collector](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-source-bundle-proof-ledger-20261208/ci/cloudflare/kaggle-autolaunch/kaggle-source-bundle-proof.mjs). It uses the Worker-held Kaggle API credentials only to read **version `v1` notebook stdout**, matches exact job IDs, registered CORTEX source SHA, 25/26 Git-blob closure SHA-256, test list and true return code; GPU additionally requires two physical T4, FP16, FP32 KDA state, synchronized NCCL optimizer hashes and all gradient/cached-greedy assertions. It stores a **sanitized**, SHA-256-bound receipt without raw stdout or secrets. Its [11 executable mock tests](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-source-bundle-proof-ledger-20261208/ci/cloudflare/kaggle-autolaunch/kaggle-source-bundle-proof.test.mjs) passed **75 assertions** in Cloudflare's JS runtime. The poller rotates by `last_checked_ms` and **never resubmits a job**. It is now deployed but **no `CPU_PROOF_VERIFIED`/`GPU_PROOF_VERIFIED` is claimed until real provider output is retrieved and an evidence row exists**. The CORTEX offline [two-rank proof verifier](https://github.com/the-code-learner/CORTEX/blob/main/ci/kaggle/verify_mhc_t4x2_receipt.py) separately checks content but not provider identity.
+
+These are time-stamped ledger observations; requery D1 and active Worker deployments before using them. **No GitHub Actions** are part of these runs.
+
+### Evidence collector release — verified 2026-12-08 19:05 UTC
+
+**Production deployment:** `7ce74f10-1b23-4858-8edd-1aafb3d152ae` at 100%, version `206ed90b-7ddb-4fb7-b0ff-4efe78d06ad0`. Live checks confirmed 11 modules, all **22 inherited bindings** (14 `secret_text`, five `plain_text`, two D1, one SQLite Durable Object); older Worker version `433b201e-e68b-43fc-b7d8-2b68c82d5412` remains available for rollback. The first upload explicitly lacked the required SQLite DO `exports` declaration and was **not deployed**; the corrected version retained `KaggleAlarmClock` as a live SQLite export.
+
+The new collector is **source- and job-specific**. It supports the existing CPU source-bundle job IDs `cortex-kda-mtp-blobci-cpu-dec08a`, `cortex-mhc-bank-source-ci-dec08a`, `cortex-mhc-bank-amp-bf16-cpu-dec08a`, `cortex-csa-topk-blobci-cpu-dec08a` plus physical 2×T4 `cortex-mhc-bank-t4x2-ampfix-dec08b`. Its Git-blob manifest hashes and embedded source SHAs were independently reconstructed from the reviewed private GitHub source. Provider `COMPLETE` remains insufficient; only the distinct D1 proof row can certify tests. For a live source-bound PASS, inspect:
+
+```sql
+SELECT job_id,state,attempt_count,evidence_sha256,error_code,last_checked_ms
+FROM compute_kaggle_ci_proofs
+WHERE job_id IN (
+ 'cortex-kda-mtp-blobci-cpu-dec08a',
+ 'cortex-mhc-bank-source-ci-dec08a',
+ 'cortex-mhc-bank-amp-bf16-cpu-dec08a',
+ 'cortex-csa-topk-blobci-cpu-dec08a',
+ 'cortex-mhc-bank-t4x2-ampfix-dec08b'
+);
 ```
 
-Parameter-bind values; **never interpolate untrusted strings into SQL**. Register a **new public** project:
+If `state` is `WAITING_OUTPUT`, `TESTS_FAILED`, `PROOF_UNVERIFIED`, `PROVIDER_FAILED`, or no row exists, **do not claim a verified PASS**. A `GPU_PROOF_VERIFIED` for one source is not transferable to a later `main` or to another CUDA path. The collector performs **no GPU launch, no retries and no GitHub Actions**.
+
+## 5. Safe read-only inspection (authorized Cloudflare account)
+
+Use `cloudflareAPI.execute`, not unauthenticated Worker HTTP:
+
+```javascript
+const db = "b364098a-920c-4349-ab1d-8f47f9472a86";
+const statements = [
+  "SELECT project_id,github_repo,approved_sha,enabled,max_kaggle_gpu_seconds,allow_modal,max_modal_jobs FROM compute_projects ORDER BY project_id",
+  "SELECT alias,enabled,bridge_verified,eligible_from_cycle,usage_cycle,metered_cost_cents,billed_cost_cents,verified_available_credit_cents FROM compute_modal_workspaces ORDER BY priority DESC",
+  "SELECT alias,approved_sha,enabled,verified,max_parallel_jobs,cycle_budget_cents FROM compute_modal_workbench_apps ORDER BY alias",
+  "SELECT job_id,state,source_sha,workspace_alias,receipt_url,evidence_sha256,error_code FROM compute_modal_workbench_jobs ORDER BY created_ms DESC LIMIT 10",
+  "SELECT id,max_kaggle_gpu_seconds,max_modal_jobs FROM compute_global_budget WHERE id=1",
+  "SELECT job_id,project_id,provider,profile,state,reserved_gpu_seconds,receipt_url,error_code FROM compute_jobs ORDER BY created_ms DESC LIMIT 10"
+];
+const result = [];
+for (const sql of statements) {
+  const r = await cloudflare.request({
+    method: "POST",
+    path: "/accounts/" + accountId + "/d1/database/" + db + "/query",
+    body: { sql }
+  });
+  if (!r.success) throw new Error("D1 read failed");
+  result.push(r.result?.[0]?.results ?? []);
+}
+return result;
+```
+
+To check **independent Kaggle proof state** rather than provider state:
+
+```sql
+SELECT job_id,state,approved_sha,source_path,profile,attempt_count,
+       evidence_sha256,error_code,last_checked_ms
+FROM compute_kaggle_ci_proofs
+WHERE job_id = ?;
+
+SELECT proof_id,state,provider_phase,evidence_sha256,error_code
+FROM compute_external_kaggle_proofs
+WHERE proof_id = ?;
+
+SELECT job_id,state,receipt_url,evidence_sha256,error_code
+FROM compute_modal_workbench_jobs
+WHERE job_id = ?;
+```
+
+Bind job IDs; never concatenate untrusted input into SQL. To inspect currently deployed Worker source, query the **Cloudflare Workers Deployments API** for `postmaster-v10-kaggle-autolaunch` and check the active 100% version. Repo `main` may not contain the deployed compute modules: some are sourced from the compute feature branch.
+
+## 6. Kaggle: register an approved source and queue once
+
+For any **new public** repository, register a unique `project_id` (regex `[a-z][a-z0-9-]{2,43}`), exact `owner/repo`, reviewed immutable SHA and safe Python source path. Start with **`allow_internet=0`**, **`max_kaggle_gpu_seconds=0`**, **`allow_modal=0`**, **`max_modal_jobs=0`**; do not expand global quotas as a side effect of onboarding. Private repositories need separately approved credentials; CORTEX's GitHub App is **not generic private-repo access**.
 
 ```sql
 INSERT INTO compute_projects
@@ -70,127 +147,93 @@ INSERT INTO compute_projects
 VALUES (?, ?, ?, 1, 0, 0, 0, 0, ?);
 ```
 
-Bind `[projectId, githubRepo, exact40HexSha, Date.now()]`. Then queue a public pinned CPU Kaggle script:
+Bind `[projectId, "owner/repo", reviewed40HexSha, Date.now()]`. Then, only after preflights and uniqueness checks, submit one CPU job:
 
 ```sql
 INSERT INTO compute_jobs
 (job_id, project_id, approved_sha, source_path, provider, profile,
  timeout_seconds, planned_gpu_seconds, created_ms, not_before_ms)
-VALUES (?, ?, ?, ?, 'kaggle', 'cpu', 3600, 0, ?, ?);
+SELECT ?, ?, ?, ?, 'kaggle', 'cpu', 1800, 0, ?, ?
+WHERE NOT EXISTS (SELECT 1 FROM compute_jobs WHERE job_id = ?)
+  AND EXISTS (
+    SELECT 1 FROM compute_projects
+    WHERE project_id = ? AND github_repo = ?
+      AND approved_sha = ? AND enabled = 1
+  );
 ```
 
-Bind `[jobId, projectId, exact40HexSha, approvedPythonPath, Date.now(), Date.now()]`. Do not enqueue duplicate jobs or reuse a job ID.
+Parameter order: `[jobId, projectId, sourceSha, relativePythonPath, nowMs, nowMs, jobId, projectId, repo, sourceSha]`. Both timestamps are Unix **milliseconds**. Check **one affected row** (otherwise **do not** assume submission), then inspect the queue. CPU Kaggle workloads do **not** consume the 30-hour **GPU** quota; CPU provider runtimes, rate limits and admission checks still apply.
 
-Read-only operational queries:
+For `profile=t4`, explicitly approve GPU allowance; `planned_gpu_seconds == timeout_seconds`, maximum 21,600 seconds/job. The dispatcher reserves GPU time in both the project/job ledger and the shared Postmaster quota D1. Never create an arbitrary future reserve when no job is scheduled. Do not automatically retry `UNCERTAIN` or quote a provider `COMPLETE` as CUDA success.
+
+A private source-bundle can fit the 128 KiB file limit, but **embedded modules and tests must themselves be source-hashed and checked before execution**. See [CORTEX immutable-source Kaggle CPU example](https://github.com/the-code-learner/CORTEX/blob/main/docs/KAGGLE_PRIVATE_SOURCE_BUNDLE_20261208.md). A source-bundle **does not** turn Kaggle into a direct multi-file private checkout.
+
+## 7. Modal Workbench: CPU, pytest and real multiple-GPU runs
+
+The **secondary** Workbench is currently `enabled=1` and `verified=1`. It supports the existing packaged source snapshot using `python`, `pytest` and `torchrun` modes, not just fixed canaries.
+
+The job spec follows [the exact CORTEX Workbench contract](https://github.com/the-code-learner/CORTEX/blob/main/ci/modal/cortex_workbench_contract.py):
+
+```json
+{
+  "job_id": "cortex-run-example-cpu-20261208a",
+  "source_sha": "ae15b1a6d985ec81e06bfc68bf72d5d8b978e113",
+  "entrypoint": "ci/modal/workbench_smoke.py",
+  "mode": "python",
+  "argv": ["--steps", "2"],
+  "env": {"OMP_NUM_THREADS": "1"},
+  "gpu": null,
+  "gpu_count": 0,
+  "cpu_millicores": 1000,
+  "memory_mb": 2048,
+  "timeout_seconds": 300,
+  "dataset_subdir": ""
+}
+```
+
+This is a **shape example only, not a dispatched job**. It must match the verified baked Workbench source SHA and pass the worker/app quote, source, spending and concurrent admission checks **before** an authorized D1 insertion into `compute_modal_workbench_jobs`. A GPU job uses an approved `gpu` family, count and `mode`, e.g. `gpu="T4"`, `gpu_count=2`, `mode="torchrun"`, and an existing distributed source entrypoint. GPU type and count are selected per job through the deployed Modal SDK, **subject to available hardware**.
+
+The packaged snapshot's currently declared GPU catalog includes `T4`, `L4`, `A10`, `L40S`, `A100-80GB`, `H100`, `H200`, `B200` and `B300`; counts 1/2/4/8 are bounded by contract and quote, **not guaranteed availability**. The command mode/argv, CPU, memory, timeout and source path are validated. Entrypoints must be existing safe relative `.py` files under `ci/modal/`, `cortex/`, `training/`, `tests/` or `scripts/`. Environment variable names and arguments are restricted, and secrets are rejected. The spec must fit the 16 KiB bound. Persistent dataset/artifact Modal Volumes support the approved path; **do not** interpret them as a live clone of the latest GitHub repository.
+
+Representative submission storage schema (perform admission/preflight first; parameter-bind everything):
 
 ```sql
-SELECT job_id, project_id, provider, profile, state, reserved_gpu_seconds,
-       receipt_url, receipt_version, error_code, attempt_ms, finished_ms
-FROM compute_jobs ORDER BY created_ms DESC LIMIT 20;
-
-SELECT alias, enabled, bridge_verified, eligible_from_cycle,
-       usage_cycle, usage_checked_ms, metered_cost_cents,
-       billed_cost_cents, verified_available_credit_cents, last_probe_error
-FROM compute_modal_workspaces ORDER BY priority DESC;
-
-SELECT id, max_kaggle_gpu_seconds, max_modal_jobs
-FROM compute_global_budget WHERE id=1;
+INSERT INTO compute_modal_workbench_jobs
+(job_id, project_id, source_sha, spec_json, created_ms)
+VALUES (?, ?, ?, ?, ?);
 ```
 
-## Shared quotas and provider admission
+Bind the approved `cortex-run-...` ID, project, **WorkBench image** SHA, canonical validated JSON job spec and current Unix ms. The D1 entry still requires the live dispatcher to reserve credit, authenticate the Proxy Token, submit exactly once and verify a source-bound receipt. A generated job spec or SQL row **is not execution**. Modal **CPU also consumes Modal compute credit**; “CPU doesn't count toward 30 Kaggle GPU hours” does not mean “Modal CPU is free.” The Workbench's max simultaneous job setting, rate quotes, budget and provider spending limits all matter.
 
-### Kaggle
+**Source refresh:** to run new CORTEX main code, redeploy the reviewed source snapshot via an authorized Modal SDK deployment **without GitHub Actions**, then verify `DEPLOY_SHA` in both Cloudflare registry and Modal app. Changing only `compute_projects.approved_sha` or a Workbench SQL column **does not install new code**.
 
-For `profile=t4`, approved `planned_gpu_seconds` must equal `timeout_seconds` (maximum 21600 seconds per job), and the project needs an explicit GPU allowance. The dispatcher reserves GPU time in both the project/job D1 ledger and Postmaster `RUN_DB.kaggle_launches`. All repositories share the same **30-hour** Kaggle budget. Uncertain provider submissions retain their reservations and are not automatically retried.
+## 8. Separate Modal canary/neural lanes and spending safeguards
 
-### Modal (CPU-only, two independent workspaces)
+Do not confuse four different tables/identities: legacy `compute_jobs` Modal CPU canary, `compute_modal_gpu_jobs` fixed hardware canary, `compute_modal_neural_jobs` approved neural recipe, and `compute_modal_workbench_jobs` general **baked-source** Python/pytest/torchrun. They have **different** schemas, source pins, acceptance proofs and reservation rules. Never copy a receipt from one lane to another.
 
-The only approved Modal job presently uses `provider='modal'`, `profile='remote'`, `planned_gpu_seconds=0`, exact source SHA `9cc657ff52fe379447774bd824bed6c59b43ec93` and source path `ci/modal/private_cpu_canary.py`. Its serialized payload must exactly match `{"op":"submit_cpu_canary"}` and its endpoint must match a pinned workspace route. **No arbitrary source upload, GPU or generic workload is supported.**
+The dual Modal workspace router keeps primary and secondary **billing and credits separate**. Secondary workspace `andanotheroneandanotherone` is enabled; primary `the-code-learner` remains disabled through December 2026 and can only be enabled after independently verified January 2027 billing, deployment and auth. Historical GitHub Actions deployments in the archived guide are **not** required or permitted in the current CORTEX workflow.
 
-| Registry alias | Workspace | HTTPS proxy token bindings | Earliest eligible cycle |
-| --- | --- | --- | --- |
-| `modal-secondary` | `andanotheroneandanotherone` | `MODAL_PROXY_TOKEN_ID_2` / `MODAL_PROXY_TOKEN_SECRET_2` | `2026-12` |
-| `modal-primary` | `the-code-learner` | `MODAL_PROXY_TOKEN_ID` / `MODAL_PROXY_TOKEN_SECRET` | `2027-01` |
+Do not bypass:
+- Fresh workspace billing and verified provider-side spending limits; **no** combined primary/secondary credits.
+- A conservative job cost estimate, safety factor and buffer before reservation; do not mistake the configured `2300`-cent Workbench cycle cap for remaining actual credit.
+- Immutable source/version/entrypoint limits; secrets are never forwarded in job environment variables.
+- No retry on `UNCERTAIN`; `fc-...` proves an issued Modal call, not model quality or completed training.
+- Independent provider evidence hashes and **actual pytest/physical CUDA assertions** before promoting a status to PASS.
 
-The Modal Python SDK credentials `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` (primary) and `MODAL_TOKEN_ID_2` / `MODAL_TOKEN_SECRET_2` (secondary) belong to the separate **deployment** path. Proxy Tokens must be authorized for each workspace's existing `main` environment.
+## 9. Implementations and additional runbooks
 
-The dual router prefers the **primary** only after its app is actually deployed, authenticated, and separately checked for the **new** monthly billing cycle; otherwise it may use the eligible **secondary** workspace. Credits and quota counters are never combined or transferred. Fail-closed checks cover stale/missing billing, unauthorized Proxy Token, wrong deployment SHA, positive billed cost and conservative metered-cost allowance below $25 of the reported $30/month with a $5 buffer. These software gates are **not a substitute for provider-side spending limits**.
-
-The primary app's GitHub Actions workflow is scheduled monthly for **03:17 UTC on day 1**, starting with the January 2027 eligible cycle. Actions are used for **deployment only**, not recurring job execution. The primary Modal endpoint in D1 is currently an intended deployment target, **not** proof that the primary app exists. Its December deployment failed because the primary workspace hit its spend limit.
-
-### Job state and result semantics
-
-`QUEUED` → `RESERVED` → `SUBMITTED` / `RUNNING` → `COMPLETE` or `FAILED`. Other states are `BLOCKED` and `UNCERTAIN`. An `UNCERTAIN` submission might have been accepted by the provider but lack a durable receipt: **never automatically retry**.
-
-A Modal `fc-...` call receipt means submitted, not completed. The polling route checks the exact workspace and call ID, immutable deployed SHA, CPU-only proof fields, and a Python-generated SHA-256 proof before accepting `COMPLETE`. The private CPU canary proves only CPU execution of pinned private code — **not a CUDA run or completed CORTEX-24B training**. A training-capable GPU bridge, multi-file inputs, checkpoints, persistent artifacts and verified usage reservations are still missing.
-
-## Implementation and runbooks
-
-**The live compute modules have been deployed from a feature branch; the default branch may not yet include their implementation.** Inspect the active Cloudflare Worker version as well as:
+**The live compute modules have historically been deployed from a feature branch; repository default `main` may not yet include their latest implementation.** Inspect the active Cloudflare deployed Worker before editing orchestration logic.
 
 - [Worker Durable Object entrypoint](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/worker.mjs)
-- [Multi-repository compute dispatcher](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/compute-mcp.mjs)
-- [CORTEX private GitHub App adapter](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/github-app-source.mjs)
-- [Dual Modal CPU router and billing checks](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/modal-dual-bridge.mjs)
-- [GitHub App setup guide](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/PRIVATE_GITHUB_APP_SETUP.md)
-- [Modal second workspace runbook](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/MODAL_SECOND_WORKSPACE.md)
-- [Private CORTEX Modal Python endpoint](https://github.com/the-code-learner/CORTEX/blob/main/ci/modal/cortex_modal_bridge.py)
-- [CORTEX deployment runbook](https://github.com/the-code-learner/CORTEX/blob/main/ci/modal/README.md)
+- [General multi-repository dispatcher](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/compute-mcp.mjs)
+- [Private CORTEX GitHub App adapter](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/github-app-source.mjs)
+- [Modal dual-workspace router](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/modal-dual-bridge.mjs)
+- [Private GitHub App setup](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/PRIVATE_GITHUB_APP_SETUP.md)
+- [Modal dynamic GPU runbook](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/MODAL_GPU_DYNAMIC_RUNBOOK.md)
+- [CORTEX Modal Workbench and source-pinned deployment](https://github.com/the-code-learner/CORTEX/blob/main/ci/modal/cortex_modal_workbench.py)
+- [CORTEX Workbench config/quotation contract](https://github.com/the-code-learner/CORTEX/blob/main/ci/modal/cortex_workbench_contract.py)
+- [CORTEX exact-source remote CI gap](https://github.com/the-code-learner/CORTEX/blob/main/docs/LIVE_COMPUTE_SOURCE_GATE_20261208.md) — **dated historical snapshot**, requery source pins because `main` has since advanced
+- [Original two-T4 Kaggle EP2 verified CPU-AdamW proof](https://github.com/the-code-learner/CORTEX/blob/research/av-exact-sync-audio-video-cpu-20261206/research_results/core_original_EP2_KAGGLE_two_physical_T4_CPU_AdamW_offload_verified_20261207.json)
+- [Previous full 7 December historical guide](MCP_MULTI_REPO_HISTORY_20261207.md)
 
-Historical SHA-pinned documents remain valid historical snapshots, **not the source of truth for live availability**.
-
-## Live compute continuation — 2026-12-07 14:25 UTC
-
-This section supersedes earlier `2026-12-07 14:07 UTC` snapshot rows where a Modal CPU job was still QUEUED.
-
-- **Actual Modal CPU end-to-end: PASS.** `cortex-modal-cpu-20261207a` reached `COMPLETE` in authenticated Cloudflare D1 with exact private CORTEX SHA, trusted provider receipt `modal:call:modal-secondary:fc-01M98DTKMEZ1M9QDGARYXHZN73` and independently checked SHA-256 CPU proof. **No CUDA/GPU or 24B training** was performed.
-- **Worker v37**, ID `8b0a880f-7a7e-4a92-b896-e2652b7f5880`, deployed 100%, includes the Modal prepackaged-source fix, all previous private GitHub/Kaggle/Modal quota bindings, and the original **Kaggle 2×T4 EP2 CPU-offload proof read-only collector**. The collector does not submit/restart a notebook, request GPU or trigger GitHub Actions.
-- Kaggle existing notebook identity `itsameeee/cortex-ep2-t4x2-cpu-offload-47692803180-1`, original CORTEX SHA `3d499885ace4243f7b6d1188998c52cbadbb22de`. Account-authenticated D1 proof ledger `compute_external_kaggle_proofs` stores exact source/provider identity, status and (only after strict validation) a signed JSON report digest. See [EP2 monitor operator runbook](ORIGINAL_EP2_KAGGLE_READONLY.md), [idempotent D1 schema](compute_external_kaggle_proofs.sql) and [9/9 offline admission tests](kaggle-original-ep2-readonly.test.mjs).
-- **At initial monitor registration:** `state=WAITING` indicates *not yet polled*, **not** Kaggle's phase and **not** physical CUDA PASS. A provider `COMPLETE` without the complete two-real-T4/NCCL/original mHC3/KDA/TopK/AdamW offload source proof is `PROVIDER_COMPLETE_UNVERIFIED`. Never duplicate the already-submitted notebook.
-- The advanced original CORTEX research source and evidence are on stacked private research branches (not necessarily main): [research handoff](https://github.com/the-code-learner/CORTEX/blob/research/av-exact-sync-audio-video-cpu-20261206/docs/CORE_CLOUDFLARE_MODAL_KAGGLE_ORIGINAL_EP2_HANDOFF_20261207.md). Full 24.03B original 8-H200 partial training/checkpoint evidence is separate from the pending Tiny EP2 2-T4 job.
-
-Use the read-only evidence query below. GPU evidence is **only** accepted in state `GPU_PROOF_VERIFIED`:
-
-```sql
-SELECT proof_id,state,provider_phase,last_checked_ms,error_code,
-       evidence_sha256,
-       CASE WHEN evidence_json IS NULL THEN 0
-            ELSE length(evidence_json) END evidence_bytes
-FROM compute_external_kaggle_proofs
-WHERE proof_id='original-ep2-cpu-offload-47692803180-1';
-```
-
-**No change** to Kaggle 30h shared quota semantics, Modal CPU-only admission, or provider spending limits.
-
-## Physical CUDA original Tiny EP2 Kaggle proof — 2026-12-07 14:37 UTC (LATEST)
-
-**GPU_PROOF_VERIFIED: PASS.** The **existing** private Kaggle notebook `itsameeee/cortex-ep2-t4x2-cpu-offload-47692803180-1`, submitted exactly once on 2026-12-06, reached provider `COMPLETE` and the independently source-bound Cloudflare evidence validator accepted its actual result. **No second notebook was pushed** and the read-only collector reserved zero new GPU seconds.
-
-- Exact original CORTEX source SHA `3d499885ace4243f7b6d1188998c52cbadbb22de`; real two `Tesla T4` devices, CUDA/NCCL, PyTorch `2.11.0+cu130`, `pytest_returncode=0`. Original Tiny **mHC3 + KDA + compressed TopK + EP2**, 32 global experts, 16 disjoint owners on each rank.
-- Per-rank physical CPU AdamW master/moment offload: `147456` CPU master weight bytes, `295168` moment bytes, `147456` gradient-to-CPU and `147456` CPU-weight-to-GPU logical transfer bytes, one optimizer step per rank. Mean-gradient, dense AdamW and recurrent cache parity all passed their source-bound checks.
-- Heldout loss for **this Tiny test only** `5.562228202819824`; this is **not** a trained 24.03B model, 4-GPU FSDP2, full model convergence or a 24B checkpoint.
-- Cloudflare `JOBS_DB.compute_external_kaggle_proofs` row `original-ep2-cpu-offload-47692803180-1` contains `state=GPU_PROOF_VERIFIED`, `provider_phase=COMPLETE`, 8,705 exact report JSON bytes and SHA-256 `5c4f6474bdbd68d8f8d4a6f950d6932da552774c97abaa96972c4316f31f7c00`.
-- [Complete original validated Kaggle report, private CORTEX research branch](https://github.com/the-code-learner/CORTEX/blob/research/av-exact-sync-audio-video-cpu-20261206/research_results/core_original_EP2_KAGGLE_two_physical_T4_CPU_AdamW_offload_verified_20261207.json). Its GitHub file content was separately rehashed and matched the D1 evidence SHA-256.
-- Worker **v39** `0d32dc3c-1b0b-4d47-aa28-25deef665f44`, 100% deployed, allowlists only Kaggle's exact HTTPS `www.kaggleusercontent.com` notebook-output origin; no bearer is forwarded to downloaded files, no redirects allowed. The collector's security/proof suite passes **11/11 offline cases**.
-- The previous `WAITING`, `UNKNOWN` (host diagnosis), provider-only `COMPLETE` and Pending snapshots remain correct **historical** observations, but the newer actual full report supersedes them. **Next** original CUDA test: source-exact shared FSDP2/Tiny neural checkpoint/restart with EP2 CPU AdamW on two physical ranks, distinct from the present one-step EP2 proof.
-
-See [read-only monitor runbook](ORIGINAL_EP2_KAGGLE_READONLY.md), [idempotent D1 schema](compute_external_kaggle_proofs.sql) and [CORTEX private full handoff](https://github.com/the-code-learner/CORTEX/blob/research/av-exact-sync-audio-video-cpu-20261206/docs/CORE_CLOUDFLARE_MODAL_KAGGLE_ORIGINAL_EP2_HANDOFF_20261207.md).
-
-
-## Autonomous Modal GPU hardware acceptance — 2026-12-07 15:09 UTC
-
-**Update to the older CPU-only and GPU-pending snapshots above.** A separate private CORTEX **dynamic Modal GPU** application is now deployed in secondary workspace `andanotheroneandanotherone` as `cortex24b-gpu2`, with user-accepted Modal Proxy Auth on existing `main` environment, immutable CORTEX source `1e4e0a8de57fc6886cf56c056a05aa67b01d4356`, and a private CUDA-driver-memory check. The secondary app was deployed by [GitHub Action 47847288823](https://github.com/the-code-learner/CORTEX/actions/runs/47847288823) (deployment only, **zero GPU started from GitHub Actions**). The future primary counterpart `cortex24b-gpu1` is gated until independently verified 2027-01 billing and deployment.
-
-**Real first physical Modal T4 PASS:** `cortex-gpu-modal-t4-20261207a`, requested `T4×1`, max 60s, **13-cent USD budget reservation**, finished `2026-12-07T15:07:21.741Z`. D1 `compute_modal_gpu_jobs.state=COMPLETE` and receipt `modal:gpu:modal-secondary:fc-01M98GDSGK6WKBVRNADG5B06NY` were validated. The CUDA driver really initialized NVIDIA Tesla T4 (15,651,373,056 bytes reported VRAM; CUDA driver version 13050), created a device context, allocated memory and verified a deterministic **4096-byte host→GPU→host transfer**. Independent checks of the D1 report SHA-256, source-/device-bound proof digest and memory data all passed. Exact full report: [private CORTEX original GPU evidence](https://github.com/the-code-learner/CORTEX/blob/main/research_results/core_MODAL_secondary_physical_T4_cuda_driver_20261207.json), separately rehashed from GitHub; report SHA-256 `610fbc20c7057e1fd8b2b920c9088a1cc4bd00c95c4220c68ce58d8e036fd74b`. **This proves Modal GPU hardware transport, NOT any original neural architecture training.**
-
-The real first GPU status poll exposed a transient `FunctionCall.get(timeout=0)` failure: initial `FAILED` was provisional, because SDK read-only examination of the **same receipt** returned a completed structured CUDA result. No second GPU call, no second reservation, and no retry; D1 records a manual reclassification event. Worker **v42** fixed the early-terminal classification, and v43 `62e5ec24-99e7-44b1-bd6c-04d8b5bb8f57` added faster **60s polling only when GPU jobs remain active** (otherwise original 5-minute alarm). Both retain existing Postmaster/Kaggle/Modal CPU functionality.
-
-**Available GPU profile-selection catalog (subject to Modal availability, not a promise):** T4, L4, A10, L40S, A100-80GB, H100 and H200; 1, 2, 4 or 8 cards (eight only H200). Python SDK `Function.with_options(gpu=spec)` selects these per job. Current job type remains **fixed source-pinned `cuda_driver_canary` ONLY**, no raw Python or 24B training. A planned GPU estimate is reserved with 150% safety factor plus buffer, ≤$2/job, one global in-flight GPU job and cumulative metered + software reservations ≤$23 of reported $30/month; first actual credit must be confirmed from fresh Modal billing and provider-side spend limits. `UNCERTAIN` jobs are not retried. Two independent later test jobs were queued after first PASS: `cortex-gpu-modal-t4x2-20261207b` (2×T4, multi-device allocation) and `cortex-gpu-modal-l4-20261207c` (L4 substitution), **not yet verified at this snapshot**.
-
-Implementation deployed from compute feature branch (not merged into Postmaster main):
-[dynamic GPU orchestrator](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/modal-gpu-compute.mjs),
-[GPU runbook](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/MODAL_GPU_DYNAMIC_RUNBOOK.md),
-[USD schema](https://github.com/the-code-learner/mail-task-mcp-server/blob/ci/cortex-private-github-app-source-20261207/ci/cloudflare/kaggle-autolaunch/compute_modal_gpu_schema.sql).
-The Cloudflare GPU dispatcher passed **14/14 offline security/receipt/billing tests**. CORTEX's own GPU Python bridge and hardware probe are included in [merged CORTEX PR #283](https://github.com/the-code-learner/CORTEX/pull/283).
-
-**Operations: never mistake deployed or queued hardware tests for physical CUDA PASS, and never conflate the new GPU canary with full CORTEX-24B model training or the distinct Kaggle native Tiny EP2 neural evidence.**
+**Operational bottom line:** Kaggle and Modal can run **source-approved** CORTEX CPU/GPU checks today without GitHub Actions; the general Workbench can execute existing source-pinned `python`/`pytest`/`torchrun` entrypoints, including physical T4×2/T4×4 jobs. **Do not** equate these capabilities with arbitrary code execution, an automatically refreshed `main`, accepted new-source CI, proven token/s speedup, or a trained CORTEX-24B checkpoint.
