@@ -311,6 +311,8 @@ class OriginalV10ThreeDomainCore:
             "original_live_IMAP_or_mail_send_enabled":False,
             "writable_original_file_store_sqlite_and_blobs":True,
             "writable_original_knowledge_and_scopes_fts5":True,
+            "original_knowledge_same_SQLite_signed_after_commit_events":
+                self.knowledge.event_journal is not None,
             "writable_original_scheduler_owner_project_registry":True,
             "actual_one_mcp_sdk_and_jwt_browser_app":True,
             "original_signed_owner_session_reverified_each_domain_call":True,
@@ -519,7 +521,11 @@ def _bind_authenticated_multi_domain_tools(
             _deny()
         owner,project=host.effective_scope_by_host(identity)
         knowledge=host.knowledge.knowledge
-        with router._original_session_guard(identity),knowledge._lock:
+        with (
+            router._original_session_guard(identity),
+            knowledge._lock,
+            knowledge._v10_signed_event_guard(identity,(owner,project)),
+        ):
             host.recheck_thread_safe_by_host()
             if action=="list":
                 if any(x is not None for x in (item_id,query,title,content,expected_revision)):
@@ -769,6 +775,7 @@ def assemble_first_original_three_domain_signed_core(
     public_host:str,
     approved_owner_adoption_by_host:OriginalV10ApprovedOwnerAdoption|None=None,
     approved_mailbox_accounts_by_host:OriginalV10ApprovedMailboxAccounts|None=None,
+    approved_original_knowledge_event_host_key:bytes|None=None,
     recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10ThreeDomainCore:
@@ -782,6 +789,9 @@ def assemble_first_original_three_domain_signed_core(
             or not isinstance(settings,SystemSettingsV10)
             or not isinstance(access_bridge,CoreAccessSessionBridge)
             or not callable(original_signed_gateway_factory)
+            or (approved_original_knowledge_event_host_key is not None
+                and (type(approved_original_knowledge_event_host_key) is not bytes
+                     or not 32<=len(approved_original_knowledge_event_host_key)<=64))
             or type(public_host) is not str or not 3<=len(public_host)<=250
             or source._owner_pid!=os.getpid()
             or not isinstance(source._mount,OriginalV10MountedEightSQLiteSource)
@@ -836,7 +846,10 @@ def assemble_first_original_three_domain_signed_core(
             explicit_development_opt_in=True,
         )
         knowledge=attach_original_v10_private_working_knowledge(
-            file_runtime=files,explicit_development_opt_in=True,
+            file_runtime=files,
+            approved_original_knowledge_event_host_key=
+                approved_original_knowledge_event_host_key,
+            explicit_development_opt_in=True,
         )
         scheduler=attach_original_v10_private_scheduler_registry(
             knowledge_runtime=knowledge,explicit_development_opt_in=True,
