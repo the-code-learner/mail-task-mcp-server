@@ -214,7 +214,8 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
             text=True,timeout=12,check=False,
         )
         self.assertEqual(done.returncode,0,
-                         "exact signed fresh YAML rejected by Docker Compose")
+                         "exact signed fresh YAML rejected by Docker Compose: "+
+                         repr(done.stderr[:512]))
         normalized=json.loads(done.stdout)
         self.assertEqual(set(normalized["services"]),{"core"})
         self.assertEqual(normalized["services"]["core"]["network_mode"],"none")
@@ -237,7 +238,8 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
             text=True,timeout=12,check=False,
         )
         self.assertEqual(done.returncode,0,
-                         "exact signed upgrade YAML rejected by Docker Compose")
+                         "exact signed upgrade YAML rejected by Docker Compose: "+
+                         repr(done.stderr[:512]))
         normalized=json.loads(done.stdout)
         self.assertEqual(
             set(normalized["services"]),{"core","offline-migration"},
