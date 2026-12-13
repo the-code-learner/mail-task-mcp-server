@@ -103,11 +103,15 @@ class LegacyV9ReleaseFeedIsolationTests(unittest.TestCase):
         self.assertIn("gh release create",beta)
         self.assertIn("gh release create",stable)
         self.assertIn("gh workflow run beta-release.yml",trunk)
-        # v10 must not use this mutable legacy Releases feed: a
-        # separately pinned Ed25519 OCI feed already exists in v10.
-        independent=(ROOT/"src"/"postmaster"/"core_v10_signed_release_feed.py")
+        # This v9 safety PR is intentionally based on *main*: the v10
+        # independent OCI signing verifier exists only on the separate
+        # preproduction integration branches, not in shipping v9.
+        # Assert the cross-major distribution policy, not source modules
+        # from a future, unmerged v10 release.
+        independent=(ROOT/"docs"/"v9-v10-release-feed-publisher-isolation.md")
         self.assertTrue(independent.is_file())
-        self.assertIn("postmaster-v10-oss-independent",
+        self.assertIn("Ed25519",independent.read_text(encoding="utf-8"))
+        self.assertIn("physically distinct",
                       independent.read_text(encoding="utf-8"))
 
 
