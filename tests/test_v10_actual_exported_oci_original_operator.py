@@ -183,5 +183,42 @@ class RealExportedSourceImageOriginalV9OperatorTests(unittest.TestCase):
         self.fixture.base.assert_original_untouched()
 
 
+    def test_real_built_source_image_enters_owner_private_cli_to_upgrade(self):
+        # The SAME physical exported OCI TAR, original pinned Git source,
+        # nine-service DATA+CODE backup and live generated signing fixture
+        # must also work through a separate executable operator PROCESS.
+        # This is not a second installer, mock archive or a shell Docker
+        # command; the CLI itself never has the Docker socket.
+        from test_v10_actual_operator_intent_cli import (
+            RealOwnerPrivateOriginalInstallCLITests,
+        )
+
+        cli = RealOwnerPrivateOriginalInstallCLITests(
+            "test_complete_real_original_nine_service_upgrade_via_external_cli"
+        )
+        cli.fixture = self.fixture
+        cli.root = self.fixture.root / "real-exported-oci-private-cli"
+        cli.root.mkdir(mode=0o700)
+        cli.intent = cli.root / "source-built-image-operator-intent.json"
+        intent = cli.construct("upgrade")
+        intent["source"]["commit"] = self.source
+        cli.write_intent(intent)
+        cli.assert_ok("assemble", "upgrade")
+        cli.assert_ok("verify", "upgrade")
+        record = json.loads(self.fixture.receipt.read_bytes())
+        self.assertEqual(record["archive_sha256"], self.sha)
+        self.assertEqual(record["source_commit"], self.source)
+        self.assertEqual(
+            record["immutable_signed_OCI_image_ref"],
+            _IMAGE_REPO + "@sha256:" + self.leaf,
+        )
+        self.assertEqual(record["original_pending_mail_in_core_full_WAL_held"], 1)
+        self.assertTrue(record["original_v9_rollback_verified"])
+        self.assertFalse(record["actual_Core_Rust_lifetime_started"])
+        self.assertFalse(record["production_ready"])
+        self.assertFalse(record["live_cutover_authorized"])
+        self.fixture.base.assert_original_untouched()
+
+
 if __name__ == "__main__":
     unittest.main()
