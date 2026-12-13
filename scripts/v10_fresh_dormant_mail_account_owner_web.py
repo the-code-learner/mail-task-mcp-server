@@ -245,8 +245,13 @@ def install_fresh_original_owner_account_web_by_host(
             except BaseException:
                 return _respond("Unavailable",503)
 
-        host.original_app.router.routes.append(
-            Route(_PATH,endpoint=route,methods=["GET","POST"]),
+        # The original signed Core factory mounts the MCP guarded SDK
+        # at "/" as a CATCH-ALL first route. Append would silently send
+        # this new page into the unrelated SDK, never to the signed
+        # owner handler. Insert the exact narrowly scoped owner route
+        # BEFORE that mount, still inside the outer physical ASGI fence.
+        host.original_app.router.routes.insert(
+            0,Route(_PATH,endpoint=route,methods=["GET","POST"]),
         )
     except BaseException:
         _deny()
