@@ -677,10 +677,10 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(host)
+        host.app=_PrivateSignedThreeDomainIngress(app,host)
         install_fresh_original_owner_account_web_by_host(
             host=host,public_host=public_host,
         )
-        host.app=_PrivateSignedThreeDomainIngress(app,host)
         host.recheck_by_host()
         # Validate signed fresh receipt again AFTER first-party SQLite
         # initialization. The fresh stage remains separate and pristine.
