@@ -29,7 +29,12 @@ from postmaster.plugin_access_jwt_v10 import (
 from postmaster.plugin_core_original_wit_event_bridge_v10 import (
     OriginalCorePureWitEventBridgeV10,OriginalPureWitEventReceiptV10,
 )
-from postmaster.plugin_extension_surfaces_v10 import ActiveContribution
+from postmaster.plugin_extension_surfaces_v10 import ActiveContribution,SurfaceRegistry
+from postmaster.plugin_wit_extension_dispatch_v10 import CoreWitExtensionDispatcher
+from v10_original_core_native_event_persistent_reattach import (
+    OriginalNativeEventPersistentCore,
+    attach_original_native_event_persistent_core_by_host,
+)
 from postmaster.plugin_tool_catalog_v10 import TrustedCaller
 from postmaster.plugin_runner_ipc_v10 import RunnerProbeClient
 
@@ -101,6 +106,7 @@ class OriginalV10MutableCoreRunnerSupervisor:
             explicit_development_opt_in=True,
         )
         self._phase="unstarted"
+        self._native_event_state:OriginalNativeEventPersistentCore|None=None
         self._admission=False
         self._failed=False
         self._watch:asyncio.Task|None=None
@@ -115,6 +121,66 @@ class OriginalV10MutableCoreRunnerSupervisor:
             additional_host_only_admission=self._runner_ready_by_host,
             explicit_development_opt_in=True,
         )
+
+    def attach_original_native_events_by_host(
+        self,*,dispatcher:CoreWitExtensionDispatcher,
+        surfaces:SurfaceRegistry,
+        trusted_host_keys:tuple[bytes,bytes,bytes,bytes],
+        initialize_new_private_state:bool=False,
+        explicit_development_opt_in:bool=False,
+    )->OriginalNativeEventPersistentCore:
+        """Attach 4 durable event ledgers to THIS live Core+kernel Rust host.
+
+        Host-only, never an MCP tool or guest-accessible SDK. Exact live
+        Runner kernel PID/UID, active original first-party Core authority
+        and existing surface policy are required before creating or reopening
+        any private extension SQL. One attachment per host OS lifetime;
+        never auto-recreate a missing WAL or reissue an in_doubt claim.
+        """
+        try:
+            if (
+                explicit_development_opt_in is not True
+                or self._phase!="live" or not self._runner_ready_by_host()
+                or self._owner_pid!=os.getpid()
+                or self._native_event_state is not None
+                or not isinstance(dispatcher,CoreWitExtensionDispatcher)
+                or not isinstance(surfaces,SurfaceRegistry)
+                or dispatcher._surfaces is not surfaces
+                or dispatcher._authority is not self.core.access_bridge._authority
+                or dispatcher._scoped._broker is not
+                   self.core.access_bridge._authority._broker
+                or dispatcher._runner.path!=self._runner._socket
+                or dispatcher._runner.expected_runner_uid!=os.geteuid()
+                or dispatcher._runner.expected_runner_pid
+                    !=self._runner.pinned_child_pid
+                or dispatcher._generation!=3
+                or not self.core.files.lease.active
+            ):
+                _deny()
+            self.core.recheck_by_host()
+            state=attach_original_native_event_persistent_core_by_host(
+                host=self.core,dispatcher=dispatcher,surfaces=surfaces,
+                trusted_host_keys=trusted_host_keys,
+                initialize_new_private_state=initialize_new_private_state,
+                explicit_development_opt_in=True,
+            )
+            state.audit_by_host()
+            self._native_event_state=state
+            return state
+        except BaseException:
+            _deny()
+
+    def audit_attached_original_native_events_by_host(self)->dict[str,Any]:
+        """No recovery mutation or WIT callback on inventory/recheck."""
+        try:
+            if (
+                self._phase!="live" or not self._runner_ready_by_host()
+                or self._native_event_state is None
+            ):
+                _deny()
+            return self._native_event_state.audit_by_host()
+        except BaseException:
+            _deny()
 
     def _runner_ready_by_host(self)->bool:
         return bool(
@@ -229,6 +295,16 @@ class OriginalV10MutableCoreRunnerSupervisor:
             and not self._tls._revoked and self._runner_ready_by_host()
             and self._tls._task is not None and not self._tls._task.done()
         )
+        # A corrupt private native event/outbox/consent/in_doubt WAL can
+        # NEVER be treated as an independently clean signed Core stop.
+        # This does not claim that the original eight-DB HEAD has attested
+        # the separate event sidecar; external HEAD is still required.
+        if self._native_event_state is not None:
+            try:
+                self._native_event_state.audit_by_host()
+            except BaseException:
+                healthy=False
+                self._fence()
         self._phase="stopping"
         current=asyncio.current_task()
         for task in (self._watch,self._auto_stop):
@@ -254,6 +330,7 @@ class OriginalV10MutableCoreRunnerSupervisor:
         except BaseException:
             failed=True
             self._fence()
+        self._native_event_state=None
         self._phase="stopped"
         self._stopped.set()
         if failed:
