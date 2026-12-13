@@ -797,6 +797,32 @@ def main():
         _require(composite_boot_run.wasSuccessful() and composite_boot_run.testsRun==2
                  and not composite_boot_run.skipped and not composite_boot_run.expectedFailures,
                  "two true original one-host source factory to signed Core+Rust TLS persistent HEAD second boot and provider/key fail-closed cases unproven")
+        whole_system_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_whole_system_host_boot."
+            "RealOriginalWholeSystemOneHostAcceptanceTests"
+        )
+        whole_system_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(whole_system_suite)
+        if not whole_system_run.wasSuccessful() or whole_system_run.testsRun!=1:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in whole_system_run.failures+whole_system_run.errors})
+            print("original one-host WHOLE SYSTEM integration denied: "+
+                  ",".join(failed[:2]),file=sys.stderr,flush=True)
+            for _,trace in whole_system_run.failures+whole_system_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original whole-system refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(whole_system_run.wasSuccessful() and whole_system_run.testsRun==1
+                 and not whole_system_run.skipped and not whole_system_run.expectedFailures,
+                 "one real original source Core/Rust signed MCP native event WAL catalog restart not proven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -820,6 +846,7 @@ def main():
             "real_original_scheduler_signed_same_sqlite_manual_job_event_cases":scheduler_event_run.testsRun,
             "real_original_signed_progressive_plugin_catalog_cases":catalog_source_run.testsRun,
             "real_original_single_host_composite_core_runner_boot_cases":composite_boot_run.testsRun,
+            "real_original_whole_system_one_host_integrated_case":whole_system_run.testsRun,
             "original_full_nine_service_source_to_signed_Core_Rust_lifetime_ONE_factory":True,
             "original_host_factory_first_TLS_JWT_WIT_and_two_independent_HMAC_HEADs":True,
             "original_host_factory_exact_external_SHA_witness_before_recovery":True,
