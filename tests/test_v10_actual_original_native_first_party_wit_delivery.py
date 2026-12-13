@@ -136,26 +136,7 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             self.artifact,tenant_id="tenant-a",generation=3,
             authorized_actor=owner,user_confirmed=True,
         )
-        self.registry=SurfaceRegistry(
-            [Surface(
-                self.native_event_name,"event",1,"after_commit",
-                "a"*64,self.native_capability,
-            )],
-            can_publish=lambda art,point:art==self.artifact,
-            can_publish_tenant=lambda tenant,art,point:
-                tenant=="tenant-a" and art==self.artifact,
-            can_view=lambda caller,point:caller==self.caller,
-            installation_active=lambda entry:
-                self.authority.is_active_installation(
-                    entry.identity,tenant_id=entry.tenant_id,generation=3,
-                ),
-            multi_tenant=True,
-        )
-        self.registry.install(
-            self.artifact,
-            [Contribution("on_event",self.native_event_name,1)],
-            tenant_id="tenant-a",
-        )
+        self.registry=self.make_registry(self.authority)
         self.contribution=self.registry.discover(
             self.caller,self.native_event_name,
         )[0]
@@ -181,6 +162,30 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         )
         self.subscriptions=None
         self.headers={**self.original.headers,"Host":HOST}
+
+    def make_registry(self,authority:CoreAuthorityLedger)->SurfaceRegistry:
+        """Rehydrate registry with the CURRENT Core generation authority."""
+        registry=SurfaceRegistry(
+            [Surface(
+                self.native_event_name,"event",1,"after_commit",
+                "a"*64,self.native_capability,
+            )],
+            can_publish=lambda art,point:art==self.artifact,
+            can_publish_tenant=lambda tenant,art,point:
+                tenant=="tenant-a" and art==self.artifact,
+            can_view=lambda caller,point:caller==self.caller,
+            installation_active=lambda entry:
+                authority.is_active_installation(
+                    entry.identity,tenant_id=entry.tenant_id,generation=3,
+                ),
+            multi_tenant=True,
+        )
+        registry.install(
+            self.artifact,
+            [Contribution("on_event",self.native_event_name,1)],
+            tenant_id="tenant-a",
+        )
+        return registry
 
     def grant(self,handle:str)->None:
         actor=self.caller.principal_id
@@ -1010,12 +1015,18 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             second_identity=second.core.access_bridge.authenticate_headers(
                 self.headers,
             )
+            second_registry=self.make_registry(second_authority)
+            self.assertIsNot(second_registry,self.registry)
+            second_contribution=second_registry.discover(
+                second_identity.caller,"knowledge.create",
+            )[0]
+            self.assertEqual(second_contribution,self.contribution)
             dispatch=CoreWitExtensionDispatcher(
                 runner=RunnerProbeClient(
                     runner._socket,expected_runner_uid=os.geteuid(),
                     expected_runner_pid=runner.pinned_child_pid,
                 ),
-                surfaces=self.registry,authority=second_authority,
+                surfaces=second_registry,authority=second_authority,
                 scoped=second_scoped,runner_generation=3,
                 host_session_for=lambda caller:second_identity.host_session_id,
                 actor_may_consume=lambda caller,entry,point,resource:
@@ -1025,7 +1036,7 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             )
             try:
                 state=second.supervisor.attach_original_native_events_by_host(
-                    dispatcher=dispatch,surfaces=self.registry,
+                    dispatcher=dispatch,surfaces=second_registry,
                     trusted_host_keys=keys,
                     initialize_new_private_state=False,
                     explicit_development_opt_in=True,
@@ -1059,13 +1070,13 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                 )
                 with self.assertRaises(CoreV10EventHandoffDenied):
                     state.handoff.prepare_once_by_host(
-                        caller=self.caller,contribution=self.contribution,
+                        caller=self.caller,contribution=second_contribution,
                         generation=3,event_id=captured["event"],
                         explicit_owner_approval=True,
                     )
                 with self.assertRaises(CoreV10EventHandoffDenied):
                     state.handoff.arm_before_any_guest_ipc_by_host(
-                        caller=self.caller,contribution=self.contribution,
+                        caller=self.caller,contribution=second_contribution,
                         generation=3,event_id=captured["event"],
                         claim_hash=captured["claim"],
                         explicit_core_dispatch=True,
