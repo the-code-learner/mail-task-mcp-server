@@ -27,6 +27,9 @@ from v10_fresh_first_party_signed_core import (
     assemble_original_v10_first_fresh_signed_core_by_host,
 )
 from v10_fresh_core_rust_lifetime import FreshNativeCoreRustLifetime
+from v10_fresh_external_head_anchor import FreshOutsideHostHead
+from v10_offline_transactional_candidate_controller import _verify_workspace
+from pathlib import Path
 
 
 class V10BothModesOriginalHostDenied(PermissionError):
@@ -122,8 +125,11 @@ class V10BothModesOriginalHost:
             "install_mode":self.mode,
             "real_original_first_party_signed_Core_Rust_TLS_same_lifetime":True,
             "fresh_clean_signed_generation_HEAD_still_required":False,
-            "fresh_independent_EXTERNAL_head_anchor_publication_required":
-                self.mode=="fresh",
+            "fresh_independent_EXTERNAL_head_anchor_publication_required":(
+                self.mode=="fresh"
+                and receipt.get("fresh_host_outside_durable_head_published")
+                    is not True
+            ),
             "operator_host_cutover_authorized":False,
             "production_ready":False,
             "live_cutover_authorized":False,
@@ -167,6 +173,7 @@ def assemble_original_v10_both_modes_core_runner_by_host(
     """
     fresh_core=None
     upgrade=None
+    outside_anchor=None
     try:
         if (
             explicit_development_opt_in is not True
@@ -234,17 +241,64 @@ def assemble_original_v10_both_modes_core_runner_by_host(
             )
             result=V10BothModesOriginalHost(mode=mode,runtime=upgrade)
         else:
+            core_args=dict(fresh_core_parameters)
+            runner_args=dict(fresh_runner_parameters)
+            # Optional trusted HOST-owned independent durable HEAD journal.
+            # Derive the prior generation/HEAD ONLY from its HMAC chain,
+            # before any FileStore/Knowledge/Scheduler opens SQLite.
+            # Guest-provided pin overrides are never trusted.
+            outside_root=runner_args.pop("external_anchor_root",None)
+            outside_key=runner_args.pop("external_anchor_host_key",None)
+            if (outside_root is None)!=(outside_key is None):
+                _deny()
+            if outside_root is not None:
+                if type(outside_key) is not bytes or outside_key in (
+                    core_args.get("fresh_witness_host_key"),
+                    core_args.get("fresh_knowledge_event_host_key"),
+                    core_args.get("fresh_scheduler_event_host_key"),
+                ):
+                    _deny()
+                private_root=(
+                    _verify_workspace(offline_install_parameters["workspace"])
+                    /("fresh-first-party-native-core-"
+                      +offline_install_parameters["job_id"])
+                )
+                outside_anchor=FreshOutsideHostHead(
+                    anchor_root=outside_root,
+                    private_core_root=private_root,
+                    expected_source_commit=expected_source_commit,
+                    expected_archive_sha256=signed["signed_archive_sha256"],
+                    host_key=outside_key,
+                )
+                prior=outside_anchor.prior()
+                if prior is not None:
+                    if (
+                        core_args.get("externally_pinned_fresh_head_sha256")
+                            not in (None,prior[1])
+                        or core_args.get("expected_prior_clean_fresh_generation")
+                            not in (None,prior[0])
+                    ):
+                        _deny()
+                    core_args["externally_pinned_fresh_head_sha256"]=prior[1]
+                    core_args["expected_prior_clean_fresh_generation"]=prior[0]
+                elif (
+                    core_args.get("externally_pinned_fresh_head_sha256") is not None
+                    or core_args.get("expected_prior_clean_fresh_generation")
+                        is not None
+                ):
+                    _deny()
             fresh_core=assemble_original_v10_first_fresh_signed_core_by_host(
                 preview_parameters=preview_parameters,
                 offline_install_parameters=offline_install_parameters,
                 expected_source_commit=expected_source_commit,
-                **fresh_core_parameters,
+                **core_args,
             )
             lifetime=FreshNativeCoreRustLifetime(
                 core=fresh_core,preview_parameters=preview_parameters,
                 offline_install_parameters=offline_install_parameters,
                 expected_source_commit=expected_source_commit,
-                **fresh_runner_parameters,
+                external_anchor_by_host=outside_anchor,
+                **runner_args,
             )
             result=V10BothModesOriginalHost(mode=mode,runtime=lifetime)
         result.preflight_by_host()
@@ -262,6 +316,11 @@ def assemble_original_v10_both_modes_core_runner_by_host(
         if fresh_core is not None:
             try:
                 fresh_core.close()
+            except BaseException:
+                pass
+        if outside_anchor is not None:
+            try:
+                outside_anchor.close()
             except BaseException:
                 pass
         _deny()
