@@ -733,9 +733,13 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                 host=self.core,dispatcher=dispatch,surfaces=self.registry,
                 trusted_host_keys=keys,explicit_development_opt_in=True,
             )
-            state=attach_original_native_event_persistent_core_by_host(
-                **open_args,initialize_new_private_state=True,
+            state=self.supervisor.attach_original_native_events_by_host(
+                dispatcher=dispatch,surfaces=self.registry,
+                trusted_host_keys=keys,
+                initialize_new_private_state=True,
+                explicit_development_opt_in=True,
             )
+            self.assertIs(self.supervisor._native_event_state,state)
             self.assertFalse(state.root.is_relative_to(
                 self.core.source._mount._stage,
             ))
@@ -779,7 +783,8 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                 explicit_core_dispatch=True,
             )
             self.assertEqual(burned.status,"in_doubt")
-            before=state.audit_by_host()
+            before=self.supervisor.audit_attached_original_native_events_by_host()
+            self.assertEqual(before,state.audit_by_host())
             self.assertEqual(before["generic_sqlite_FULL_WAL_event_count"],1)
             self.assertEqual(before["attempt_in_doubt_no_auto_replay_count"],1)
             self.assertFalse(before["guest_started_by_recovery"])
@@ -825,6 +830,10 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                     initialize_new_private_state=False,
                 )
             self.assertEqual(reopened.audit_by_host(),before)
+            self.assertEqual(
+                self.supervisor.audit_attached_original_native_events_by_host(),
+                before,
+            )
             self.assertTrue(self.supervisor._runner.healthy_by_host())
             self.original.untouched()
         asyncio.run(self.live(run))
