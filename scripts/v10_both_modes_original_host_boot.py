@@ -124,6 +124,15 @@ class V10BothModesOriginalHost:
             "live_cutover_authorized":False,
         }
 
+    @property
+    def runner_pid(self)->int|None:
+        if os.getpid()!=self._owner_pid:
+            _deny()
+        return (
+            self.runtime.host.supervisor.runner_pid
+            if self.mode=="upgrade" else self.runtime.runner_pid
+        )
+
     async def wait_until_ready(self)->int:
         if os.getpid()!=self._owner_pid:
             _deny()
