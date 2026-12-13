@@ -673,7 +673,25 @@ jobs:
           test "$(sudo stat -c '%u:%a:%h' "$REAL_OCI_PRIVATE/image.oci.tar")" = '65532:600:1'
           LOG="/tmp/v10-real-original-oci-handoff-$GITHUB_RUN_ID.log"
           set +e
-          timeout --signal=TERM --kill-after=10s 600s             docker run --rm --init               --network=none --read-only --cap-drop=ALL               --security-opt=no-new-privileges:true               --pids-limit=256 --memory=3g --cpus=2               --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777               --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly"               --mount "type=bind,source=$REAL_OCI_PRIVATE,target=/mnt/v10-real-source-oci,readonly"               --env POSTMASTER_V10_DEV_ONLY=1               --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1               --env POSTMASTER_V10_REAL_IMAGE_ARCHIVE=/mnt/v10-real-source-oci/image.oci.tar               --env POSTMASTER_V10_REAL_IMAGE_SOURCE="$SOURCE"               --env POSTMASTER_V10_REAL_IMAGE_SHA256="$DIGEST"               --env POSTMASTER_V10_REAL_IMAGE_LEAF="$oci_leaf"               --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci               --entrypoint /opt/venv/bin/python               "$IMAGE" -m unittest -q                 test_v10_actual_exported_oci_original_operator.RealExportedSourceImageOriginalV9OperatorTests             > "$LOG" 2>&1
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --mount "type=bind,source=$REAL_OCI_PRIVATE,target=/mnt/v10-real-source-oci,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env POSTMASTER_V10_REAL_IMAGE_ARCHIVE=/mnt/v10-real-source-oci/image.oci.tar \
+              --env POSTMASTER_V10_REAL_IMAGE_SOURCE="$SOURCE" \
+              --env POSTMASTER_V10_REAL_IMAGE_SHA256="$DIGEST" \
+              --env POSTMASTER_V10_REAL_IMAGE_LEAF="$oci_leaf" \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_exported_oci_original_operator.RealExportedSourceImageOriginalV9OperatorTests \
+            > "$LOG" 2>&1
           REAL_TEST_STATUS=$?
           set -e
           if test "$REAL_TEST_STATUS" -ne 0; then
