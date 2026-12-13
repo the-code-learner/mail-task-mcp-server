@@ -2163,6 +2163,26 @@ def main():
             ))
         sink=StringIO()
         run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+        if not run.wasSuccessful() or run.testsRun!=30:
+            # Never stream fixture emails, recipient, job/source identities,
+            # credential-bearing exception strings or full traceback.
+            failed=sorted({case.id().rsplit(".",1)[-1]
+                for case,_ in run.failures+run.errors})
+            print("original cross-WAL SMTP triage failure cases "+
+                  ",".join(failed[:10]),file=sys.stderr,flush=True)
+            print("original cross-WAL SMTP CI test count "+
+                  str(run.testsRun),file=sys.stderr,flush=True)
+            for _,trace in run.failures+run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_scheduled_mail_journal_dispatch.py|scripts/v10_original_smtp_cross_wal_startup_review.py|src/postmaster/core_v10_smtp_handoff_journal.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original cross-WAL failure source "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+
+                              matched.group(3),file=sys.stderr,flush=True)
         _require(run.wasSuccessful() and run.testsRun==30
                  and not run.skipped and not run.expectedFailures,
                  "original original-source SMTP worker plus six cross-WAL startup triage tests refused")
