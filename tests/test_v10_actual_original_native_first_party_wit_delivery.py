@@ -144,19 +144,7 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             independent_host_hmac_key=b"B"*32,
             explicit_development_opt_in=True,initialize_mode=True,
         )
-        self.handoff=CoreGenericEventHandoffV10(
-            source=self.source,host_hmac_key=b"C"*32,
-            original_installation_active=lambda caller,entry,generation:
-                self.authority.is_active_installation(
-                    entry.identity,tenant_id=caller.tenant_id,
-                    generation=generation,
-                ),
-            owner_scoped_event_access=lambda caller,entry,point:
-                caller==self.caller
-                and entry.identity==self.artifact
-                and point.name=="knowledge.create",
-            explicit_development_opt_in=True,initialize_mode=True,
-        )
+        self.handoff=None
         self.core.projects.scheduler.create_owner(
             owner,"Original native event WIT owner",
         )
@@ -198,6 +186,22 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         self.subscriptions=OriginalOwnerNativeEventSubscriptionLedger(
             materializer=self.materializer,dispatcher=dispatcher,
             independent_host_hmac_key=b"D"*32,
+            explicit_development_opt_in=True,initialize_mode=True,
+        )
+        self.handoff=CoreGenericEventHandoffV10(
+            source=self.source,host_hmac_key=b"C"*32,
+            original_installation_active=lambda caller,entry,generation:
+                self.authority.is_active_installation(
+                    entry.identity,tenant_id=caller.tenant_id,
+                    generation=generation,
+                ),
+            owner_scoped_event_access=lambda caller,entry,point:
+                caller==self.caller
+                and entry.identity==self.artifact
+                and point.name=="knowledge.create",
+            owner_subscription_arm_guard=(
+                self.subscriptions.assert_live_under_generic_arm_transaction_by_host
+            ),
             explicit_development_opt_in=True,initialize_mode=True,
         )
         return dispatcher
