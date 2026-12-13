@@ -62,6 +62,9 @@ from v10_original_signed_mailbox_read_core import (
     OriginalV10ApprovedMailboxAccounts,
     attach_original_v10_readonly_mailbox_core,
 )
+from v10_original_signed_native_event_inventory import (
+    read_native_signed_core_events_by_host,NativeSignedEventInventoryDenied,
+)
 from v10_original_signed_project_owner_adoption import (
     OriginalV10ApprovedOwnerAdoption,
 )
@@ -79,6 +82,7 @@ _ORIGINAL_MAILBOX_TOOL="v10_core_mailbox"
 _ORIGINAL_PLUGIN_SEARCH_TOOL="v10_core_plugins_search"
 _ORIGINAL_PLUGIN_DESCRIBE_TOOL="v10_core_plugins_describe"
 _FRESH_MAIL_ACCOUNT_TOOL="v10_core_mail_accounts"
+_ORIGINAL_NATIVE_EVENTS_TOOL="v10_core_events"
 _ID=re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _MAX_CONTENT=16384
 
@@ -101,6 +105,7 @@ _STRICT_PLUGIN_SEARCH_FIELDS=frozenset({
 })
 _STRICT_PLUGIN_DESCRIBE_FIELDS=frozenset({"tool_id"})
 _STRICT_FRESH_MAIL_ACCOUNT_FIELDS=frozenset({"action","account_id"})
+_STRICT_NATIVE_EVENTS_FIELDS=frozenset({"domain","cursor","limit"})
 _STRICT_MAILBOX_FIELDS=frozenset({
     "action","mailbox","uid","subject","text","page","unread_only",
 })
@@ -125,6 +130,7 @@ def _unique_pairs(pairs:list[tuple[str,Any]])->dict:
 def _check_exact_original_mcp_jsonrpc(
     raw:bytes,*,catalog_enabled:bool=False,
     fresh_mail_account_enabled:bool=False,
+    native_event_enabled:bool=False,
 )->None:
     """Deny unrecognized agent JSON arguments BEFORE official SDK drops them."""
     try:
@@ -158,6 +164,7 @@ def _check_exact_original_mcp_jsonrpc(
             _ORIGINAL_PLUGIN_SEARCH_TOOL:_STRICT_PLUGIN_SEARCH_FIELDS,
             _ORIGINAL_PLUGIN_DESCRIBE_TOOL:_STRICT_PLUGIN_DESCRIBE_FIELDS,
             _FRESH_MAIL_ACCOUNT_TOOL:_STRICT_FRESH_MAIL_ACCOUNT_FIELDS,
+            _ORIGINAL_NATIVE_EVENTS_TOOL:_STRICT_NATIVE_EVENTS_FIELDS,
         }.get(name)
         if (
             allowed is None
@@ -167,8 +174,29 @@ def _check_exact_original_mcp_jsonrpc(
             } and not catalog_enabled
             or name==_FRESH_MAIL_ACCOUNT_TOOL
                and not fresh_mail_account_enabled
+            or name==_ORIGINAL_NATIVE_EVENTS_TOOL
+               and not native_event_enabled
         ):
             _deny()
+        if name==_ORIGINAL_NATIVE_EVENTS_TOOL:
+            fields=rpc["params"]["arguments"]
+            if (
+                type(fields.get("domain")) is not str
+                or fields["domain"] not in ("knowledge","scheduler")
+                or ("cursor" in fields and fields["cursor"] is not None
+                    and (
+                        type(fields["cursor"]) is not str
+                        or re.fullmatch(
+                            r"v1\\.[1-9][0-9]{0,5}\\.[a-f0-9]{64}",
+                            fields["cursor"],
+                        ) is None
+                    ))
+                or ("limit" in fields and (
+                    type(fields["limit"]) is not int
+                    or not 1<=fields["limit"]<=30
+                ))
+            ):
+                _deny()
         if name==_FRESH_MAIL_ACCOUNT_TOOL:
             fields=rpc["params"]["arguments"]
             action=fields.get("action")
@@ -192,7 +220,9 @@ def _check_exact_original_mcp_jsonrpc(
                 and "tool_id" not in rpc["params"]["arguments"]
             ):
                 _deny()
-        elif "action" not in rpc["params"]["arguments"]:
+        elif name!=_ORIGINAL_NATIVE_EVENTS_TOOL and (
+            "action" not in rpc["params"]["arguments"]
+        ):
             _deny()
     except Exception:
         _deny()
@@ -204,10 +234,12 @@ class _PrivateSignedThreeDomainIngress:
     def __init__(
         self,original:Starlette,owner:"OriginalV10ThreeDomainCore",
         *,fresh_mail_account_enabled:bool=False,
+        native_event_enabled:bool=False,
     ):
         self._app=original
         self._owner=owner
         self._fresh_mail_account_enabled=fresh_mail_account_enabled
+        self._native_event_enabled=native_event_enabled
         self.router=original.router
 
     async def __call__(self,scope,receive,send):
@@ -267,6 +299,7 @@ class _PrivateSignedThreeDomainIngress:
                 _check_exact_original_mcp_jsonrpc(
                     wire,catalog_enabled=self._owner.catalog is not None,
                     fresh_mail_account_enabled=self._fresh_mail_account_enabled,
+                    native_event_enabled=self._native_event_enabled,
                 )
             except BaseException:
                 from postmaster.core_v10_asgi_assembly import _reject
@@ -856,6 +889,34 @@ def _bind_authenticated_multi_domain_tools(
     mcp.add_tool(v10_core_knowledge,name=_ORIGINAL_KNOWLEDGE_TOOL)
     mcp.add_tool(v10_core_projects_tasks,name=_ORIGINAL_SCHEDULER_TOOL)
     expected={CORE_FILE_TOOL_NAME,_ORIGINAL_KNOWLEDGE_TOOL,_ORIGINAL_SCHEDULER_TOOL}
+    if (
+        host.knowledge.event_journal is not None
+        and host.projects.event_journal is not None
+    ):
+        def v10_core_events(
+            domain:Literal["knowledge","scheduler"],ctx:Context,
+            cursor:str|None=None,limit:int=20,
+        )->dict[str,Any]:
+            """Read only YOUR source-HMAC first-party events, never dispatch.
+
+            Knowledge and manual Scheduler events originate from actual
+            same-WAL first-party transactions. The Core's signed JWT and
+            legacy owner adoption, not model inputs, select owner/scope.
+            """
+            identity=require_signed(ctx)
+            try:
+                with router._original_session_guard(identity):
+                    result=read_native_signed_core_events_by_host(
+                        host=host,identity=identity,
+                        domain=domain,cursor=cursor,limit=limit,
+                    )
+                host.recheck_thread_safe_by_host()
+                return result
+            except NativeSignedEventInventoryDenied:
+                _deny()
+
+        mcp.add_tool(v10_core_events,name=_ORIGINAL_NATIVE_EVENTS_TOOL)
+        expected.add(_ORIGINAL_NATIVE_EVENTS_TOOL)
     if host.catalog is not None:
         # Fixed small progressive metadata interface. The ORIGINAL
         # Core JWT and persisted session are required for EVERY lookup.
@@ -1052,7 +1113,12 @@ def assemble_first_original_three_domain_signed_core(
             catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(runtime)
-        runtime.app=_PrivateSignedThreeDomainIngress(app,runtime)
+        runtime.app=_PrivateSignedThreeDomainIngress(
+            app,runtime,native_event_enabled=(
+                runtime.knowledge.event_journal is not None
+                and runtime.projects.event_journal is not None
+            ),
+        )
         runtime.recheck_by_host()
         return runtime
     except BaseException:
