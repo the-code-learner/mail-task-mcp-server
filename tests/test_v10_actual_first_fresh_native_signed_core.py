@@ -1649,6 +1649,76 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
         self.signed.base.assert_original_untouched()
 
+
+    def test_native_to_generic_materialization_rollback_revoke_and_HMAC_tamper(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        headers={**self.sdk.headers,"Host":HOST}
+
+        async def original_native_mutation():
+            async with host.original_app.router.lifespan_context(host.original_app):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    result=await self.rpc(client,"v10_core_knowledge",{
+                        "action":"create","kind":"memory",
+                        "title":"One original first-party audited source",
+                        "content":"Original SQL mutation survives generic rollback",
+                    },headers,8890)
+                    self.assertEqual(result.status_code,200)
+        asyncio.run(original_native_mutation())
+        identity,outbox,bridge=self.native_event_materializer(host)
+        with self.assertRaises(NativeCoreOutboxMaterializationDenied):
+            bridge.forward_page_by_host(
+                identity=identity,domain="knowledge",
+                explicit_owner_approval=False,
+            )
+        with patch.object(
+            outbox,"append_under_domain_transaction",
+            side_effect=RuntimeError("CI fault inside generic WAL"),
+        ):
+            with self.assertRaises(NativeCoreOutboxMaterializationDenied):
+                bridge.forward_page_by_host(
+                    identity=identity,domain="knowledge",
+                    explicit_owner_approval=True,
+                )
+        self.assertEqual(outbox.audit_all()["event_count"],0)
+        self.assertEqual(
+            bridge.audit_by_host()["signed_original_source_link_count"],0,
+        )
+        self.assertEqual(host.knowledge.event_journal.audit_all()[
+            "fresh_native_atomic_signed_event_count"
+        ],1)
+        retried=bridge.forward_page_by_host(
+            identity=identity,domain="knowledge",
+            explicit_owner_approval=True,
+        )
+        self.assertEqual(len(retried.forwarded),1)
+        self.assertEqual(outbox.audit_all()["event_count"],1)
+        authority=self.sdk.fixture.bridge._authority
+        authority.revoke_session_by_host(
+            identity.host_session_id,
+            authorized_actor=identity.caller.principal_id,
+            user_confirmed=True,
+        )
+        with self.assertRaises(NativeCoreOutboxMaterializationDenied):
+            bridge.forward_page_by_host(
+                identity=identity,domain="knowledge",
+                explicit_owner_approval=True,
+            )
+        self.assertEqual(outbox.audit_all()["event_count"],1)
+        with outbox._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE v10_native_source_links SET payload_sha256=? "
+                "WHERE seq=1",("0"*64,),
+            )
+        with self.assertRaises(NativeCoreOutboxMaterializationDenied):
+            bridge.audit_by_host()
+        self.signed.base.assert_original_untouched()
+
     def test_native_signed_MCP_events_are_real_first_party_WAL_and_scoped(self):
         host=self.build()
         self.addCleanup(host.close)
