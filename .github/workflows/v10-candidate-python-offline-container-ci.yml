@@ -732,6 +732,52 @@ jobs:
           grep -qx 'OK' "$LOG"
           echo 'Four ACTUAL original nine-service v9→v10 source DATA+CODE rollback and fresh first-install one-use CLI acceptance tests passed; not a deployable service'
 
+      - name: ONE ORIGINAL offline one-use nine-service install plus signed Ed25519 actual OCI TAR leaf plus single YAML operator HMAC handoff, seven REAL nonmocked OCI tests
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          python -m py_compile \
+            operator/v10_single_offline_handoff_bundle.py \
+            tests/test_v10_actual_original_operator_single_handoff_bundle.py
+          LOG="/tmp/v10-one-original-source-operator-signed-bundle-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_original_operator_single_handoff_bundle.RealOriginalSingleSignedOperatorHandoffTests \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # Synthetic data only. Log ONLY test names and exception
+            # categories; no v9 paths, original mail bodies or host keys.
+            python - "$LOG" <<'PY'
+          import re,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          print("REAL signed original one-use operator bundle denied:")
+          for line in lines[-350:]:
+              if line.startswith(("ERROR:","FAIL:","Ran ","FAILED ","Traceback","ImportError:","AssertionError:")):
+                  print(re.sub(r"\\([^\\s]*\\)",r"<redacted>",line[:180]))
+              elif re.match(r"^\\w+(?:Error|Denied|Exception):",line):
+                  print(line.partition(":")[0]+": <synthetic-only details redacted>")
+          PY
+            exit "$code"
+          fi
+          grep -Eq '^Ran 7 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Seven real original nine-service first-install/upgrade + HMAC signed image/Compose handoff source OCI cases completed (no real deployment)'
+
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
           set -euo pipefail
