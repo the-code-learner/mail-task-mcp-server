@@ -71,6 +71,21 @@ class NativeCoreOutboxForwardReceipt:
     production_ready:bool=False
 
 
+@dataclass(frozen=True)
+class NativeCoreOutboxVerifiedSource:
+    """Only trusted host may receive a source-attested pure-WIT handle."""
+
+    original_native_event_id:str
+    queued_event_id:str
+    event_name:str
+    resource_handle:str
+    deterministic_source_scalar:int
+    source_full_HMAC_chain_verified:bool=True
+    generic_link_full_HMAC_chain_verified:bool=True
+    external_effects_authorized:bool=False
+    auto_replay_allowed:bool=False
+
+
 class NativeCoreSourceEventMaterializer:
     """One trusted host-owned source-to-outbox typed metadata bridge.
 
@@ -428,6 +443,110 @@ class NativeCoreSourceEventMaterializer:
             _deny()
 
 
+    def prove_native_event_and_generic_link_by_host(
+        self,*,identity:CoreRequestIdentity,domain:str,
+        original_native_event_id:str,generic_queued_event_id:str,
+        cursor:str|None=None,
+    )->NativeCoreOutboxVerifiedSource:
+        """Immutable source receipt checked BEFORE any eventual WIT attempt.
+
+        The original signed authority session is live (not merely a JWT
+        string), the original Knowledge/Scheduler source row and COMPLETE
+        HMAC predecessor chain are intact, and the matching generic WAL
+        event/link has its own separately keyed complete HMAC chain. No
+        model, guest or provider can pick a source payload or resource
+        scope. Returns only opaque handles and a 0..7 numeric smoke input.
+        """
+        try:
+            if (
+                not isinstance(identity,CoreRequestIdentity)
+                or not identity.host_session_id
+                or identity.caller.principal_id.startswith("plugin:")
+                or domain not in ("knowledge","scheduler")
+                or type(original_native_event_id) is not str
+                or _EVT.fullmatch(original_native_event_id) is None
+                or type(generic_queued_event_id) is not str
+                or _EVT.fullmatch(generic_queued_event_id) is None
+                or self._owner_pid!=os.getpid()
+            ):
+                _deny()
+            router=self.host.original_app.state.v10_core_files
+            with router._original_session_guard(identity):
+                self.host.recheck_thread_safe_by_host()
+                source=read_native_signed_core_events_by_host(
+                    host=self.host,identity=identity,
+                    domain=domain,cursor=cursor,limit=30,
+                )
+                matching=[
+                    event for event in source["events"]
+                    if event["event_id"]==original_native_event_id
+                ]
+                if len(matching)!=1:
+                    _deny()
+                event=matching[0]
+                scope=self.host.effective_scope_by_host(identity)
+                if (
+                    type(scope) is not tuple or len(scope)!=2
+                    or not all(type(v) is str and v for v in scope)
+                ):
+                    _deny()
+                handle="res_"+hashlib.sha256(_json([
+                    domain,scope[0],scope[1],event["resource_id"],
+                ])).hexdigest()[:32]
+                digest=hashlib.sha256(_json([
+                    _SCHEMA,domain,original_native_event_id,
+                    event["event_name"],handle,event["occurred_utc"],
+                    identity.caller.tenant_id,
+                    identity.caller.principal_id,
+                ])).hexdigest()
+                self.audit_by_host()
+                with self.outbox._connect(readonly=True) as db:
+                    if (
+                        db.execute("PRAGMA query_only").fetchone()[0]!=1
+                        or db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok"
+                    ):
+                        _deny()
+                    _,links=self._audit_locked(db)
+                    link=links.get(original_native_event_id)
+                    if (
+                        link is None
+                        or link["queued_event_id"]!=generic_queued_event_id
+                        or link["source_domain"]!=domain
+                        or link["tenant_id"]!=identity.caller.tenant_id
+                        or link["event_name"]!=event["event_name"]
+                        or not hmac.compare_digest(
+                            link["principal_hash"],self.outbox._seal(
+                                "principal",identity.caller.tenant_id,
+                                identity.caller.principal_id,
+                            ),
+                        )
+                        or not hmac.compare_digest(
+                            link["resource_hash"],self.outbox._seal(
+                                "resource",identity.caller.tenant_id,handle,
+                            ),
+                        )
+                        or not hmac.compare_digest(
+                            link["payload_sha256"],digest,
+                        )
+                    ):
+                        _deny()
+                self.host.recheck_thread_safe_by_host()
+            # A pure fixture consumes ONLY a bounded source-derived
+            # numeric discriminator. NEVER a raw Knowledge/job value.
+            return NativeCoreOutboxVerifiedSource(
+                original_native_event_id=original_native_event_id,
+                queued_event_id=generic_queued_event_id,
+                event_name=event["event_name"],
+                resource_handle=handle,
+                deterministic_source_scalar=int(
+                    original_native_event_id[4:6],16,
+                ) & 7,
+            )
+        except BaseException:
+            _deny()
+
+
 __all__=("NativeCoreOutboxMaterializationDenied",
          "NativeCoreOutboxForwardReceipt",
+         "NativeCoreOutboxVerifiedSource",
          "NativeCoreSourceEventMaterializer")

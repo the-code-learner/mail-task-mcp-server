@@ -1,0 +1,348 @@
+"""ACTUAL first-party source-migrated Knowledge event -> real Rust WIT.
+
+One signed original v9 DATA+CODE upgraded Core owns original KnowledgeStore,
+the Core authority broker, source-HMAC first-party event, generic outbox and
+one SOURCE-COMPILED Wasmtime kernel-pinned Runner during ONE live TLS/MCP
+session. Unlike synthetic CRM event tests, the native event is emitted by
+the actual original KnowledgeStore._audit inside the original knowledge.db.
+No operator DATA, sender, provider, plugin ZIP or real guest Core SQL.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tempfile
+import unittest
+
+import httpx
+
+from postmaster.plugin_authority_ledger_v10 import CoreAuthorityLedger
+from postmaster.plugin_core_transactional_event_outbox_v10 import (
+    CoreGenericTransactionalEventOutboxV10,
+)
+from postmaster.plugin_core_event_handoff_v10 import (
+    CoreGenericEventHandoffV10,
+)
+from postmaster.plugin_extension_surfaces_v10 import (
+    Surface,SurfaceRegistry,Contribution,
+)
+from postmaster.plugin_permissions_v10 import PermissionRequest
+from postmaster.plugin_scoped_permissions_v10 import (
+    ScopedPermissionBroker,ScopedInstallation,
+)
+from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+from postmaster.plugin_runner_ipc_v10 import RunnerProbeClient
+from postmaster.plugin_wit_extension_dispatch_v10 import CoreWitExtensionDispatcher
+from v10_original_native_event_outbox_materializer import (
+    NativeCoreSourceEventMaterializer,
+)
+from v10_original_native_first_party_wit_delivery import (
+    OriginalNativeFirstPartyWitDenied,
+    dispatch_original_native_first_party_wit_once_by_host,
+)
+from test_v10_actual_original_whole_system_host_boot import (
+    RealOriginalWholeSystemOneHostAcceptanceTests,
+)
+from test_v10_core_mcp_asgi_real_sdk import HOST
+
+
+class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        RealOriginalWholeSystemOneHostAcceptanceTests.setUpClass()
+
+    def setUp(self):
+        if (
+            os.name!="posix" or os.geteuid()!=65532
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            self.fail("real nonroot original v9 archive+Core+native WIT required")
+        outer=RealOriginalWholeSystemOneHostAcceptanceTests(
+            "test_one_source_full_host_live_mcp_events_catalog_clean_head_and_real_restart"
+        )
+        self.addCleanup(outer.doCleanups)
+        outer.setUp()
+        self.outer=outer
+        self.core=outer.first.core
+        self.supervisor=outer.first.supervisor
+        self.original=outer.f
+        self.authority=self.core.access_bridge._authority
+        self.assertIsInstance(self.authority,CoreAuthorityLedger)
+        self.identity=self.core.access_bridge.authenticate_headers(
+            outer.f.headers,
+        )
+        self.caller=self.identity.caller
+        self.assertEqual(self.caller.tenant_id,"tenant-a")
+        self.scoped=ScopedPermissionBroker(self.authority._broker)
+        raw=subprocess.run(
+            [str(outer.base.bin),"--extension-fixture-info"],
+            capture_output=True,text=True,timeout=8,check=True,
+            env={
+                "POSTMASTER_V10_DEV_ONLY":"1",
+                "HOME":"/tmp","PATH":"/usr/bin:/bin",
+            },
+        )
+        actual=json.loads(raw.stdout)
+        self.assertEqual(actual["plugin_id"],"com.postmaster.extensions")
+        self.assertEqual(actual["installation_id"],"inst_extensions123")
+        self.assertEqual(actual["generation"],3)
+        self.artifact=VerifiedArtifact(
+            actual["plugin_id"],actual["installation_id"],
+            actual["artifact_sha256"],
+        )
+        owner=self.caller.principal_id
+        self.authority.activate_installation_by_host(
+            self.artifact,tenant_id="tenant-a",generation=3,
+            authorized_actor=owner,user_confirmed=True,
+        )
+        self.registry=SurfaceRegistry(
+            [Surface(
+                "knowledge.create","event",1,"after_commit",
+                "a"*64,"knowledge.memories.read",
+            )],
+            can_publish=lambda art,point:art==self.artifact,
+            can_publish_tenant=lambda tenant,art,point:
+                tenant=="tenant-a" and art==self.artifact,
+            can_view=lambda caller,point:caller==self.caller,
+            installation_active=lambda entry:
+                self.authority.is_active_installation(
+                    entry.identity,tenant_id=entry.tenant_id,generation=3,
+                ),
+            multi_tenant=True,
+        )
+        self.registry.install(
+            self.artifact,
+            [Contribution("on_event","knowledge.create",1)],
+            tenant_id="tenant-a",
+        )
+        self.contribution=self.registry.discover(
+            self.caller,"knowledge.create",
+        )[0]
+        tmp=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-real-native-first-party-to-wit-",
+        )
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        os.chmod(self.root,0o700)
+        self.source=CoreGenericTransactionalEventOutboxV10(
+            root=self.root,host_hmac_key=b"A"*32,
+            surfaces=self.registry,explicit_development_opt_in=True,
+            initialize_new_database=True,
+        )
+        self.materializer=NativeCoreSourceEventMaterializer(
+            host=self.core,outbox=self.source,
+            independent_host_hmac_key=b"B"*32,
+            explicit_development_opt_in=True,initialize_mode=True,
+        )
+        self.handoff=CoreGenericEventHandoffV10(
+            source=self.source,host_hmac_key=b"C"*32,
+            original_installation_active=lambda caller,entry,generation:
+                self.authority.is_active_installation(
+                    entry.identity,tenant_id=caller.tenant_id,
+                    generation=generation,
+                ),
+            owner_scoped_event_access=lambda caller,entry,point:
+                caller==self.caller
+                and entry.identity==self.artifact
+                and point.name=="knowledge.create",
+            explicit_development_opt_in=True,initialize_mode=True,
+        )
+        self.core.projects.scheduler.create_owner(
+            owner,"Original native event WIT owner",
+        )
+        self.headers={**self.original.headers,"Host":HOST}
+
+    def grant(self,handle:str)->None:
+        actor=self.caller.principal_id
+        self.authority.set_actor_access_by_host(
+            self.caller,resource_id=handle,
+            capability="knowledge.memories.read",allowed=True,
+            authorized_actor=actor,user_confirmed=True,
+        )
+        self.scoped.grant_by_host(
+            ScopedInstallation.from_host("tenant-a",self.artifact,3),
+            PermissionRequest("knowledge.memories","read"),
+            scope="selected",allowed_resources=(handle,),
+            authorized_actor=actor,user_confirmed=True,approver=self.caller,
+        )
+
+    def dispatcher(self,handle:str)->CoreWitExtensionDispatcher:
+        self.assertTrue(self.supervisor._runner_ready_by_host())
+        runner=self.supervisor._runner
+        client=RunnerProbeClient(
+            runner._socket,expected_runner_uid=os.geteuid(),
+            expected_runner_pid=runner.pinned_child_pid,
+        )
+        return CoreWitExtensionDispatcher(
+            runner=client,surfaces=self.registry,
+            authority=self.authority,scoped=self.scoped,
+            runner_generation=3,
+            host_session_for=lambda caller:self.identity.host_session_id,
+            actor_may_consume=lambda caller,entry,point,resource:
+                caller==self.caller
+                and entry.identity==self.artifact
+                and point.name=="knowledge.create"
+                and resource==handle,
+        )
+
+    async def create_real_signed_first_party_source(self,client):
+        result=await self.outer.base.rpc(
+            client,"v10_core_projects_tasks",{
+                "action":"create_project",
+                "name":"REAL upgraded source HMAC and WIT",
+            },self.headers,9100,
+        )
+        self.assertEqual(result.status_code,200,result.text[:180])
+        created=await self.outer.base.rpc(
+            client,"v10_core_knowledge",{
+                "action":"create","kind":"memory",
+                "title":"PRIVATE-ORIGINAL-NATIVE-WIT-TITLE",
+                "content":"MUST-NOT-BE-SENT-TO-RUST",
+            },self.headers,9101,
+        )
+        self.assertEqual(created.status_code,200,created.text[:180])
+        source=await self.outer.base.rpc(
+            client,"v10_core_events",{"domain":"knowledge"},
+            self.headers,9102,
+        )
+        self.assertEqual(source.status_code,200,source.text[:200])
+        self.assertIn("knowledge.create",source.text)
+        self.assertNotIn("MUST-NOT-BE-SENT-TO-RUST",source.text)
+
+    async def live(self,callback):
+        service=asyncio.create_task(self.outer.gated_first.serve())
+        port=await asyncio.wait_for(
+            self.outer.gated_first.wait_until_ready(),timeout=30,
+        )
+        tls=ssl.create_default_context(cafile=str(self.outer.base.ca))
+        try:
+            async with httpx.AsyncClient(
+                verify=tls,trust_env=False,
+                base_url=f"https://127.0.0.1:{port}",
+                timeout=httpx.Timeout(30.0),http2=False,
+            ) as client:
+                await callback(client)
+        finally:
+            self.outer.gated_first.request_shutdown_by_host("operator")
+            receipt=await asyncio.wait_for(service,timeout=30)
+            self.assertTrue(receipt[
+                "original_full_host_composite_boot_and_clean_stop"
+            ])
+            self.original.untouched()
+
+    def test_native_upgraded_source_HMAC_then_real_rust_WIT_one_use_no_replay(self):
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            forwarded=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            )
+            self.assertEqual(len(forwarded.forwarded),1)
+            item=forwarded.forwarded[0]
+            native_id=item["original_native_event_id"]
+            queued_id=item["generic_queued_event_id"]
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,domain="knowledge",
+                original_native_event_id=native_id,
+                generic_queued_event_id=queued_id,
+            )
+            self.assertEqual(proof.event_name,"knowledge.create")
+            self.assertFalse(proof.external_effects_authorized)
+            self.grant(proof.resource_handle)
+            dispatch=self.dispatcher(proof.resource_handle)
+            accepted=await dispatch_original_native_first_party_wit_once_by_host(
+                supervisor=self.supervisor,
+                materializer=self.materializer,
+                handoff=self.handoff,dispatcher=dispatch,
+                signed_access_headers=self.headers,
+                contribution=self.contribution,
+                domain="knowledge",original_native_event_id=native_id,
+                generic_queued_event_id=queued_id,
+                explicit_owner_approval=True,
+            )
+            self.assertEqual(accepted.status,"accepted")
+            self.assertEqual(accepted.source_event_id,queued_id)
+            self.assertFalse(accepted.external_effects_authorized)
+            self.assertFalse(accepted.auto_replay_allowed)
+            self.assertEqual(self.handoff.audit_all()["accepted"],1)
+            self.assertEqual(self.handoff.audit_all()["in_doubt"],0)
+            with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                await dispatch_original_native_first_party_wit_once_by_host(
+                    supervisor=self.supervisor,
+                    materializer=self.materializer,
+                    handoff=self.handoff,dispatcher=dispatch,
+                    signed_access_headers=self.headers,
+                    contribution=self.contribution,
+                    domain="knowledge",original_native_event_id=native_id,
+                    generic_queued_event_id=queued_id,
+                    explicit_owner_approval=True,
+                )
+            self.assertEqual(self.source.audit_all()["event_count"],1)
+            self.assertEqual(self.handoff.audit_all()["accepted"],1)
+            self.assertEqual(self.core.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],1)
+        asyncio.run(self.live(run))
+
+    def test_native_upgraded_source_permission_denial_never_arms_WIT(self):
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            forwarded=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            )
+            row=forwarded.forwarded[0]
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,domain="knowledge",
+                original_native_event_id=row["original_native_event_id"],
+                generic_queued_event_id=row["generic_queued_event_id"],
+            )
+            dispatch=self.dispatcher(proof.resource_handle)
+            with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                await dispatch_original_native_first_party_wit_once_by_host(
+                    supervisor=self.supervisor,
+                    materializer=self.materializer,
+                    handoff=self.handoff,dispatcher=dispatch,
+                    signed_access_headers=self.headers,
+                    contribution=self.contribution,
+                    domain="knowledge",
+                    original_native_event_id=row["original_native_event_id"],
+                    generic_queued_event_id=row["generic_queued_event_id"],
+                    explicit_owner_approval=True,
+                )
+            self.assertEqual(self.handoff.audit_all()[
+                "distinct_target_count"
+            ],0)
+            self.grant(proof.resource_handle)
+            self.authority.revoke_session_by_host(
+                self.identity.host_session_id,
+                authorized_actor=self.caller.principal_id,
+                user_confirmed=True,
+            )
+            with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                await dispatch_original_native_first_party_wit_once_by_host(
+                    supervisor=self.supervisor,
+                    materializer=self.materializer,
+                    handoff=self.handoff,dispatcher=dispatch,
+                    signed_access_headers=self.headers,
+                    contribution=self.contribution,
+                    domain="knowledge",
+                    original_native_event_id=row["original_native_event_id"],
+                    generic_queued_event_id=row["generic_queued_event_id"],
+                    explicit_owner_approval=True,
+                )
+            self.assertEqual(self.handoff.audit_all()[
+                "distinct_target_count"
+            ],0)
+            self.assertEqual(self.source.audit_all()["event_count"],1)
+        asyncio.run(self.live(run))
+
+
+if __name__=="__main__":
+    unittest.main()
