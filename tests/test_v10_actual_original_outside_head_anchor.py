@@ -51,6 +51,13 @@ class RealOriginalExternalHeadOneHostTests(unittest.TestCase):
             "external_anchor_root":self.root,
             "external_anchor_host_key":self.key,
         }
+        remote_fixture=getattr(self,"_remote_fixture",None)
+        if remote_fixture is not None:
+            outer.external_remote_factory_for_original=(
+                lambda private_root:remote_fixture.client(
+                    mode="upgrade",root=private_root,
+                )
+            )
         outer.setUp()
         self.outer=outer
         self.first=outer.gated_first

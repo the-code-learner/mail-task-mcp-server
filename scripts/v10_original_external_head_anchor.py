@@ -19,7 +19,9 @@ import os
 from pathlib import Path
 import re
 import stat
-from typing import Any
+from typing import Any,TYPE_CHECKING
+if TYPE_CHECKING:
+    from v10_remote_monotonic_head_client import V10TrustedRemoteHeadClient
 
 _DOMAIN=b"postmaster.v10.original.host-outside-head.v1\0"
 _SCHEMA="postmaster.v10.preproduction.host-outside-original-head.v1"
@@ -27,6 +29,16 @@ _SHA=re.compile(r"[0-9a-f]{64}\Z")
 _COMMIT=re.compile(r"[0-9a-f]{40}\Z")
 _ENTRY=re.compile(r"host-head-([0-9]{8})\.json\Z")
 _LIMIT=128
+
+
+def _trusted_remote_type_by_host(remote:Any)->bool:
+    """Optional dependency is imported only for external trust use.
+
+    The established self-contained ORIGINAL Linux HMAC journal CI and
+    fresh-install file admission must remain fully offline/stdlib-only.
+    """
+    from v10_remote_monotonic_head_client import V10TrustedRemoteHeadClient
+    return isinstance(remote,V10TrustedRemoteHeadClient)
 
 
 class V10OutsideOriginalHeadDenied(PermissionError):
@@ -74,6 +86,7 @@ class OriginalOutsideHostHead:
         self,*,anchor_root:Path,private_core_root:Path,
         expected_source_commit:str,expected_archive_sha256:str,
         host_key:bytes,
+        remote_monotonic_client_by_host:V10TrustedRemoteHeadClient|None=None,
     )->None:
         self._fd=-1
         self._closed=False
@@ -83,6 +96,7 @@ class OriginalOutsideHostHead:
         self.source_commit=expected_source_commit
         self.archive_sha256=expected_archive_sha256
         self._key=host_key
+        self._remote=remote_monotonic_client_by_host
         try:
             if (
                 os.name!="posix" or os.geteuid()!=65532
@@ -95,6 +109,12 @@ class OriginalOutsideHostHead:
                 or not private_core_root.is_absolute()
                 or type(host_key) is not bytes
                 or not 32<=len(host_key)<=128
+                or (
+                    remote_monotonic_client_by_host is not None
+                    and not _trusted_remote_type_by_host(
+                        remote_monotonic_client_by_host
+                    )
+                )
                 or type(expected_source_commit) is not str
                 or _COMMIT.fullmatch(expected_source_commit) is None
                 or type(expected_archive_sha256) is not str
@@ -130,7 +150,12 @@ class OriginalOutsideHostHead:
             fcntl.flock(self._fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
             self._identity=(st.st_dev,st.st_ino)
             self._active()
-            self.prior()
+            local_prior=self.prior()
+            if self._remote is not None:
+                # A replay of both local signed HEAD and local HMAC key
+                # is no longer sufficient: the independent separately
+                # signed remote CAS generation must agree BEFORE Core boot.
+                self._remote.assert_prior(local_prior)
         except BaseException:
             self.close()
             _deny()
@@ -320,7 +345,30 @@ class OriginalOutsideHostHead:
             os.fsync(self._fd)
             if self.prior()!=(generation,head_sha256):
                 _deny()
+            remote_committed=False
+            if self._remote is not None:
+                # Deliberately AFTER the local fsync and while the source
+                # Core still owns both native writer kernel locks. A
+                # dropped remote reply leaves this host quarantined:
+                # never retry an uncertain CAS or report clean stop.
+                remote=self._remote.publish(
+                    generation=generation,head_sha256=head_sha256,
+                    expected_previous_head_sha256=(
+                        expected_previous_head_sha256
+                    ),
+                )
+                if (
+                    remote.get(
+                        "independent_signed_remote_monotonic_HEAD_committed"
+                    ) is not True
+                    or remote.get("trusted_external_generation")!=generation
+                    or remote.get("trusted_external_head_sha256")
+                        !=head_sha256
+                ):
+                    _deny()
+                remote_committed=True
             return {
+                "independent_signed_remote_monotonic_HEAD_committed":remote_committed,
                 "external_host_append_only_head_published":True,
                 "trusted_host_anchor_generation":generation,
                 "trusted_host_anchor_head_sha256":head_sha256,

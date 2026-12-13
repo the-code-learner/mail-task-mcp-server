@@ -29,6 +29,9 @@ from v10_fresh_first_party_signed_core import (
 from v10_fresh_core_rust_lifetime import FreshNativeCoreRustLifetime
 from v10_fresh_external_head_anchor import FreshOutsideHostHead
 from v10_original_external_head_anchor import OriginalOutsideHostHead
+from v10_remote_monotonic_head_client import (
+    V10TrustedRemoteHeadClient,expected_remote_head_stream_for_host,
+)
 from v10_offline_transactional_candidate_controller import _verify_workspace
 from pathlib import Path
 
@@ -258,7 +261,16 @@ def assemble_original_v10_both_modes_core_runner_by_host(
             upgrade_args=dict(upgrade_host_parameters)
             outside_root=upgrade_args.pop("external_anchor_root",None)
             outside_key=upgrade_args.pop("external_anchor_host_key",None)
-            if (outside_root is None)!=(outside_key is None):
+            remote=upgrade_args.pop(
+                "remote_monotonic_head_client_by_host",None,
+            )
+            if (
+                (outside_root is None)!=(outside_key is None)
+                or (remote is not None and outside_root is None)
+                or (remote is not None and not isinstance(
+                    remote,V10TrustedRemoteHeadClient
+                ))
+            ):
                 _deny()
             if outside_root is not None:
                 native=upgrade_args["generation_seal_host_parameters"]
@@ -285,12 +297,19 @@ def assemble_original_v10_both_modes_core_runner_by_host(
                 private_stage=_verify_workspace(
                     offline_install_parameters["workspace"]
                 )
+                if remote is not None and remote._stream!=(
+                    expected_remote_head_stream_for_host(
+                        mode="upgrade",private_core_root=private_stage,
+                    )
+                ):
+                    _deny()
                 outside_anchor=OriginalOutsideHostHead(
                     anchor_root=outside_root,
                     private_core_root=private_stage,
                     expected_source_commit=expected_source_commit,
                     expected_archive_sha256=signed["signed_archive_sha256"],
                     host_key=outside_key,
+                    remote_monotonic_client_by_host=remote,
                 )
                 prior=outside_anchor.prior()
                 recovered=upgrade_args.get(
@@ -331,7 +350,16 @@ def assemble_original_v10_both_modes_core_runner_by_host(
             # Guest-provided pin overrides are never trusted.
             outside_root=runner_args.pop("external_anchor_root",None)
             outside_key=runner_args.pop("external_anchor_host_key",None)
-            if (outside_root is None)!=(outside_key is None):
+            remote=runner_args.pop(
+                "remote_monotonic_head_client_by_host",None,
+            )
+            if (
+                (outside_root is None)!=(outside_key is None)
+                or (remote is not None and outside_root is None)
+                or (remote is not None and not isinstance(
+                    remote,V10TrustedRemoteHeadClient
+                ))
+            ):
                 _deny()
             if outside_root is not None:
                 if type(outside_key) is not bytes or outside_key in (
@@ -345,12 +373,19 @@ def assemble_original_v10_both_modes_core_runner_by_host(
                     /("fresh-first-party-native-core-"
                       +offline_install_parameters["job_id"])
                 )
+                if remote is not None and remote._stream!=(
+                    expected_remote_head_stream_for_host(
+                        mode="fresh",private_core_root=private_root,
+                    )
+                ):
+                    _deny()
                 outside_anchor=FreshOutsideHostHead(
                     anchor_root=outside_root,
                     private_core_root=private_root,
                     expected_source_commit=expected_source_commit,
                     expected_archive_sha256=signed["signed_archive_sha256"],
                     host_key=outside_key,
+                    remote_monotonic_client_by_host=remote,
                 )
                 prior=outside_anchor.prior()
                 if prior is not None:

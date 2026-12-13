@@ -1,0 +1,101 @@
+name: v10 independent remote signed HEAD TLS CAS two-process nonroot (preproduction)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-remote-monotonic-head-cas-ci.yml'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'scripts/v10_remote_monotonic_head_authority.py'
+      - 'scripts/v10_remote_monotonic_head_client.py'
+      - 'scripts/v10_original_external_head_anchor.py'
+      - 'scripts/v10_fresh_external_head_anchor.py'
+      - 'scripts/v10_both_modes_original_host_boot.py'
+      - 'tests/test_v10_ci_remote_monotonic_head_authority.py'
+      - 'ci/v10_container_boot_probe.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-remote-head-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-independent-tls-full-wal-cas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned original Linux CPython 3.12 Ed25519 dependency bytes
+        run: |
+          set -euo pipefail
+          grep -E '^(cryptography|cffi|pycparser)==' ci/v10-python-linux-cp312.lock \
+            > /tmp/v10-remote-head-crypto.lock
+          test "$(wc -l < /tmp/v10-remote-head-crypto.lock)" -eq 3
+          python -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -d /tmp -r /tmp/v10-remote-head-crypto.lock
+          python -m pip install --no-index --no-deps --require-hashes \
+            --find-links=/tmp -r /tmp/v10-remote-head-crypto.lock
+      - name: Source syntax verify and stage only independent audited files
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            scripts/v10_remote_monotonic_head_authority.py \
+            scripts/v10_remote_monotonic_head_client.py \
+            scripts/v10_original_external_head_anchor.py \
+            scripts/v10_fresh_external_head_anchor.py \
+            scripts/v10_both_modes_original_host_boot.py \
+            tests/test_v10_ci_remote_monotonic_head_authority.py
+          stage="$(mktemp -d /tmp/v10-remote-head-tests.XXXXXX)"
+          sudo --non-interactive chown 65532:65532 "$stage"
+          sudo --non-interactive install -d -o 65532 -g 65532 -m 0700 \
+            "$stage/scripts" "$stage/tests"
+          for name in \
+            v10_remote_monotonic_head_authority.py \
+            v10_remote_monotonic_head_client.py \
+            v10_original_external_head_anchor.py \
+            v10_fresh_external_head_anchor.py; do
+            sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+              "scripts/$name" "$stage/scripts/$name"
+          done
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            tests/test_v10_ci_remote_monotonic_head_authority.py \
+            "$stage/tests/test_v10_ci_remote_monotonic_head_authority.py"
+          echo "SAFE_STAGE=$stage" >> "$GITHUB_ENV"
+          echo "PINNED_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - name: REAL UID65532 TLS and independent OS process remote signed durable CAS
+        run: |
+          set -euo pipefail
+          # multiprocessing.spawn restores the parent's CWD in the new
+          # process. GitHub checkout is non-traversable by UID65532;
+          # use the private staged suite, not a chmod of repository.
+          # The temp root is 0700 owned by 65532; the checkout owner
+          # must NOT chdir into it before dropping privileges.
+          sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
+            env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+                PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$SAFE_STAGE" \
+                PINNED_PYTHON="$PINNED_PYTHON" \
+                PYTHONPATH="$SAFE_STAGE/scripts:$SAFE_STAGE/tests" \
+            bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -m unittest discover \
+              -s "$SAFE_STAGE/tests" \
+              -p test_v10_ci_remote_monotonic_head_authority.py -v'
+      - name: Refuse publication or a new Core/container effect
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          auth=Path('scripts/v10_remote_monotonic_head_authority.py').read_text()
+          client=Path('scripts/v10_remote_monotonic_head_client.py').read_text()
+          assert 'BEGIN IMMEDIATE' in auth
+          assert 'PRAGMA synchronous=FULL' in auth
+          assert 'ssl.PROTOCOL_TLS_SERVER' in auth
+          assert '.sign(_bytes(body))' in auth
+          assert 'ProxyHandler({})' in client
+          assert 'secrets.token_hex(32)' in client
+          assert 'No' in client and 'retry' in client.lower()
+          assert 'production_ready' not in auth or 'False' in auth
+          PY
