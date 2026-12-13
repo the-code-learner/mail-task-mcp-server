@@ -1,6 +1,6 @@
 """Static refusal contract for ORIGINAL v9 ScheduledEmailService v10 send interception.
 
-24 actual dynamic original nine-store/legacy worker tests in networkless,
+30 actual dynamic original nine-store/legacy worker tests in networkless,
 nonroot OCI are separately mandatory and cannot be replaced by source
 assertions.
 """
@@ -13,6 +13,7 @@ _J=(_ROOT/"src/postmaster/core_v10_smtp_handoff_journal.py").read_text()
 _V9=(_ROOT/"src/postmaster/scheduled_email_v98919.py").read_text()
 _T=(_ROOT/"tests/test_v10_actual_original_scheduled_mail_journal_dispatch.py").read_text()
 _BOOT=(_ROOT/"ci/v10_container_boot_probe.py").read_text()
+_REVIEW=(_ROOT/"scripts/v10_original_smtp_cross_wal_startup_review.py").read_text()
 _CI=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
 
 
@@ -127,7 +128,7 @@ class OriginalScheduledTransportFenceAdmission(unittest.TestCase):
             "FullyPinnedOriginalNineServiceMailPreflightTests",
         ):
             self.assertIn(needle,_T)
-        self.assertEqual(_T.count("    def test_"),20)
+        self.assertEqual(_T.count("    def test_"),26)
 
     def test_actual_source_pinned_frozen_backup_bytes_unchanged(self):
         for needle in (
@@ -146,8 +147,37 @@ class OriginalScheduledTransportFenceAdmission(unittest.TestCase):
             "test_worker_race_claim_is_atomic",
         ):
             self.assertIn(name,_BOOT)
-        self.assertIn("run.testsRun==24",_BOOT)
+        self.assertIn("run.testsRun==30",_BOOT)
         self.assertIn("not run.skipped",_BOOT)
+
+    def test_original_cross_wal_startup_review_never_automatically_replays(self):
+        for needle in (
+            "review_original_scheduled_mail_cross_wal_by_host(",
+            "grant_from_source_pinned_original_job(",
+            "journal.audit_all(",
+            "journal.lookup_original(",
+            'if mail_state=="in_doubt" or mail_state=="operator_review":',
+            '"quarantined"',
+            "original_approved_payload_sha256",
+            "expected_original_generation_sha256",
+            "independent_review_hmac_key",
+            "automatic_replay_allowed:bool=False",
+        ):
+            self.assertIn(needle,_REVIEW)
+        for prohibited in (
+            ".send_email(", ".process_once(", ".start(", "smtplib.SMTP(",
+            "imaplib.IMAP4(", "subprocess.run(", "docker ",
+        ):
+            self.assertNotIn(prohibited,_REVIEW)
+        self.assertIn(
+            "scripts/v10_original_smtp_cross_wal_startup_review.py",_CI,
+        )
+        self.assertIn(
+            "self.assertEqual(result.ambiguous_manual_quarantine,1)",_T,
+        )
+        self.assertIn(
+            'self.assertEqual(result.acknowledged_read_only,1)',_T,
+        )
 
     def test_offline_nonroot_oci_proves_original_dispatch_and_zero_real_mail(self):
         for needle in (
