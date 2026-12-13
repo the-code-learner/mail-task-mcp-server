@@ -28,6 +28,10 @@ from postmaster.core_v10_scheduled_smtp_guard import (
     V10ProtectedSMTPDenied,OriginalScheduledV10GuardedMailClientFactory,
     grant_from_source_pinned_original_job,
 )
+from v10_original_smtp_cross_wal_startup_review import (
+    OriginalV10CrossWalMailReviewDenied,
+    review_original_scheduled_mail_cross_wal_by_host,
+)
 from test_v10_manifest_pinned_nine_service_preflight import (
     FullyPinnedOriginalNineServiceMailPreflightTests,
 )
@@ -136,6 +140,106 @@ class OriginalV9ActuallyGuardedSchedulerSMTPTests(unittest.TestCase):
 
     def receipt(self):
         return self.journal.read_original(original_job_id=self.job)
+
+    def review_original_crash(self,*,grant=None,journal=None):
+        return review_original_scheduled_mail_cross_wal_by_host(
+            scheduler=self.scheduler,
+            journal=journal or self.journal,
+            original_scheduler_snapshot=self.frozen,
+            expected_original_scheduler_sha256=self.frozen_sha,
+            expected_original_manifest_sha256=self.old.pin,
+            expected_original_replay_sha256=self.grant.original_replay_sha256,
+            expected_original_generation_sha256=self.generation,
+            verified_original_grants={
+                self.job:self.grant if grant is None else grant,
+            },
+            independent_review_hmac_key=b"original-test-only-cross-wal-report-key-2026",
+            explicit_development_opt_in=True,
+        )
+
+    def test_cross_wal_restart_held_remains_held_without_any_provider(self):
+        before=self.frozen.read_bytes()
+        result=self.review_original_crash()
+        self.assertEqual(result.held_without_transport,1)
+        self.assertEqual(result.ambiguous_manual_quarantine,0)
+        self.assertEqual(result.acknowledged_read_only,0)
+        self.assertFalse(result.automatic_replay_allowed)
+        self.assertTrue(result.no_cross_sqlite_atomicity_claimed)
+        self.assertEqual(len(result.private_recovery_hmac_sha256),64)
+        self.assertEqual(before,self.frozen.read_bytes())
+        self.assertEqual(self.client.sent,[])
+
+    def test_cross_wal_restart_sending_plus_held_is_manual_quarantine(self):
+        with self.scheduler._connect() as db:
+            db.execute(
+                "UPDATE jobs SET status='sending' WHERE id=?",
+                (self.job,),
+            )
+        reopened=DurableSMTPHandoffJournalV10(self.root)
+        result=self.review_original_crash(journal=reopened)
+        self.assertEqual(result.held_without_transport,0)
+        self.assertEqual(result.ambiguous_manual_quarantine,1)
+        self.assertFalse(result.automatic_replay_allowed)
+        self.assertEqual(self.client.sent,[])
+        self.assertEqual(self.frozen_sha,hashlib.sha256(
+            self.frozen.read_bytes(),
+        ).hexdigest())
+
+    def test_cross_wal_restart_sending_plus_in_doubt_never_rearms(self):
+        with self.scheduler._connect() as db:
+            db.execute(
+                "UPDATE jobs SET status='sending' WHERE id=?",
+                (self.job,),
+            )
+        self.journal.arm_before_any_transport(
+            original_job_id=self.job,generation_sha256=self.generation,
+            explicit_owner_send_authorized=True,
+        )
+        reopened=DurableSMTPHandoffJournalV10(self.root)
+        result=self.review_original_crash(journal=reopened)
+        self.assertEqual(result.ambiguous_manual_quarantine,1)
+        self.assertEqual(result.acknowledged_read_only,0)
+        self.assertFalse(result.automatic_replay_allowed)
+        self.assertEqual(self.client.sent,[])
+        with self.assertRaises(V10SMTPHandoffDenied):
+            reopened.arm_before_any_transport(
+                original_job_id=self.job,generation_sha256=self.generation,
+                explicit_owner_send_authorized=True,
+            )
+
+    def test_cross_wal_restart_accepted_requires_durable_ack_but_no_replay(self):
+        self.due()
+        self.assertTrue(self.worker.process_once())
+        self.assertEqual(self.receipt().state,"accepted")
+        reopened=DurableSMTPHandoffJournalV10(self.root)
+        result=self.review_original_crash(journal=reopened)
+        self.assertEqual(result.acknowledged_read_only,1)
+        self.assertEqual(result.ambiguous_manual_quarantine,0)
+        self.assertFalse(result.automatic_replay_allowed)
+        self.assertFalse(self.worker.process_once())
+        self.assertEqual(len(self.client.sent),1)
+
+    def test_cross_wal_restart_changed_working_payload_is_denied(self):
+        with self.scheduler._connect() as db:
+            db.execute(
+                "UPDATE jobs SET payload_json='{}' WHERE id=?",
+                (self.job,),
+            )
+        with self.assertRaises(OriginalV10CrossWalMailReviewDenied):
+            self.review_original_crash()
+        self.assertEqual(self.client.sent,[])
+        self.assertEqual(self.frozen_sha,hashlib.sha256(
+            self.frozen.read_bytes(),
+        ).hexdigest())
+
+    def test_cross_wal_restart_foreign_original_source_grant_is_denied(self):
+        bad=replace(self.grant,original_sender_address="other@example.invalid")
+        with self.assertRaises(OriginalV10CrossWalMailReviewDenied):
+            self.review_original_crash(grant=bad)
+        self.assertEqual(self.client.sent,[])
+        self.assertEqual(self.frozen_sha,hashlib.sha256(
+            self.frozen.read_bytes(),
+        ).hexdigest())
 
     def test_exact_original_process_once_commits_wal_before_fake_smtp_and_marks_accepted(self):
         def fake_send(**kw):
