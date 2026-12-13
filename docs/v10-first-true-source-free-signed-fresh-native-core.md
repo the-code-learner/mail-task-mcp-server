@@ -43,17 +43,20 @@ introduces assemble_original_v10_first_fresh_signed_core_by_host(...).
    real SQLite initialization and rejects a changed signed source/archive.
    A failed partial initialization leaves its dedicated directory
    quarantined; it is never deleted, reused or auto-promoted.
-7. Reports explicitly that the initial fresh assembly has NO native HMAC
-   event journal, signed persistence generation HEAD, provider mail services
-   or production deployment. The **separate fresh service lifetime** now
-   attaches the compiled original Rust Runner as an exact Linux child with
-   pidfd/SO_PEERCRED and serves signed HTTPS/FastMCP in the SAME lifetime.
+7. The fresh Core now adds an **independent HMAC-signed generation HEAD**
+   across all original first-party SQLite/WAL/blob bytes and an externally
+   supplied head SHA required BEFORE any second-generation SQLite open.
+   The separate fresh service lifetime attaches the compiled original
+   Rust Runner, drains SDK before sealing HEAD under a live exclusive lock,
+   then reaps the kernel-pidfd child. Native per-domain atomic WIT event
+   journals, real external monotonic HEAD publishing, SMTP/IMAP, production
+   image and deployment remain separate release blockers.
 
 ## Mandatory true first-install end-to-end OCI acceptance
 
 tests/test_v10_actual_first_fresh_native_signed_core.py is added to the
 nonroot networkless ORIGINAL complete-install GitHub Actions acceptance. Its
-three zero-skip cases run the same real offline fresh transaction and signed
+five zero-skip cases run the same real offline fresh transaction and signed
 archive verifier used by upgrades. An actual signed JWT/ASGI/MCP SDK call
 then creates a project, a manual-only reminder and a Knowledge memory on
 the actual original first-party databases, and reads back the committed
@@ -67,7 +70,17 @@ Runner under the fresh Core PID before its no-fork guard, binds a real
 Knowledge and manual reminder writes through HTTPS. The trusted host stops
 Uvicorn/SDK first, then releases the private Core lock, then reaps the
 exact Rust child; it re-verifies the same signed fresh archive/installation.
-No automatic restart or clean-generation SHA/HEAD is claimed.
+The first clean TLS stop signs an independent HMAC physical HEAD over
+files.db/knowledge.db/scheduler.db, all exact WAL/SHM sidecars and blob
+directory membership. An explicitly externally pinned SHA permits one
+trusted second fresh Core+Rust TLS boot; a second clean stop advances HEAD
+from generation 1 to 2 with different SHA. No automatic restart is claimed.
+
+Two additional source-free negative cases verify that an unsealed stop can
+NEVER reopen the working databases and that a forged independently pinned
+HEAD, an altered real SQLite byte or a mismatched Ed25519 archive prevents
+Core construction BEFORE any first-party DB is opened. Neither negative
+test erases or rewrites user data, and no mail is ever replayed.
 
 The acceptance also tests that incorrect source commit and unrelated
 signed fresh installation receipt cannot create any private Core root.
@@ -82,9 +95,11 @@ source readiness manifest and the CI Python compile/changed-path contract.
 The original source-migrated v9→v10 host now runs real Core+Rust under two
 signed independent HEAD generations. The new fresh Core now has a **distinct real original Rust pidfd child and
 bounded loopback TLS/SDK lifetime** rather than a fake v9 source wrapper.
-It still lacks native fresh HMAC Knowledge/Scheduler event journals and a
-durable independent monotonic clean-generation HEAD; these must be implemented
-before any safe automated or operator-approved restart. Fresh-installed mail accounts,
+It now has an independent per-generation HMAC HEAD with a separate
+witness root and explicit externally pinned SHA input. The external
+monotonic HOST head publisher, host-level crash recovery controller, native
+same-WAL Knowledge/Scheduler event delivery and complete plugin/mail domains
+still have to be integrated before any real operator deployment. Fresh-installed mail accounts,
 credential vault, tracking and analytics are not initialized or approved.
 The signed developer OCI archive in these tests is NOT the published
 rootfs nor official publisher-signed production release. The deployment
