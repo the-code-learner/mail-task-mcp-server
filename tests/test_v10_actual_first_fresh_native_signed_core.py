@@ -32,6 +32,7 @@ from v10_fresh_generation_witness import (
     seal_fresh_clean_host_head_under_core_lock_by_host,
 )
 from v10_fresh_native_atomic_event_journal import V10FreshAtomicEventDenied
+from v10_fresh_signed_owner_dormant_accounts import FreshDormantAccountDenied
 from v10_fresh_native_mail_analytics import (
     FreshNativeMailAnalytics,V10FreshNativeMailAnalyticsDenied,
 )
@@ -1225,6 +1226,198 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         with self.assertRaises(V10FirstFreshNativeCoreDenied):
             host.recheck_by_host()
         self.assertEqual(self.sdk.fixture.bridge,host.access_bridge)
+        self.signed.base.assert_original_untouched()
+
+
+    def test_signed_owner_HTTPS_rotates_only_own_dormant_passwords_without_mail(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        owner=host.mail_native.enrollment
+        headers={"Cf-Access-Jwt-Assertion":self.sdk.fixture.token}
+        record=owner.create_dormant(
+            headers=headers,csrf=owner.issue_one_use_csrf(headers=headers),
+            fields=self.dormant_fields(),
+        )
+        account_id=record["id"]
+        rotated_imap="new-imap-secret-only-11"
+        rotated_smtp="new-smtp-secret-only-22"
+        async def live():
+            async with host.original_app.router.lifespan_context(host.original_app):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    page=await client.get("/owner/v10/accounts",headers=headers)
+                    self.assertEqual(page.status_code,200,page.text[:200])
+                    found=re.search(
+                        r'name="csrf" value="([A-Za-z0-9_-]{43})"',page.text,
+                    )
+                    self.assertIsNotNone(found)
+                    token=found.group(1)
+                    data={
+                        "csrf":token,"account_id":account_id,
+                        "imap_password":rotated_imap,
+                        "smtp_password":rotated_smtp,
+                    }
+                    saved=await client.post(
+                        "/owner/v10/accounts/rotate",
+                        headers={**headers,"Origin":ORIGIN},data=data,
+                    )
+                    self.assertEqual(saved.status_code,200,saved.text[:240])
+                    self.assertIn("credentials rotated",saved.text)
+                    self.assertNotIn(rotated_imap,saved.text)
+                    self.assertNotIn(rotated_smtp,saved.text)
+                    replay=await client.post(
+                        "/owner/v10/accounts/rotate",
+                        headers={**headers,"Origin":ORIGIN},data=data,
+                    )
+                    self.assertEqual(replay.status_code,403)
+                    foreign={"Cf-Access-Jwt-Assertion":
+                             self.sdk.fixture.sign(subject="person-2")}
+                    foreign_page=await client.get(
+                        "/owner/v10/accounts",headers=foreign,
+                    )
+                    self.assertEqual(foreign_page.status_code,200)
+                    self.assertNotIn(account_id,foreign_page.text)
+                    foreign_csrf=re.search(
+                        r'name="csrf" value="([A-Za-z0-9_-]{43})"',
+                        foreign_page.text,
+                    ).group(1)
+                    denied=await client.post(
+                        "/owner/v10/accounts/rotate",
+                        headers={**foreign,"Origin":ORIGIN},
+                        data={**data,"csrf":foreign_csrf},
+                    )
+                    self.assertEqual(denied.status_code,403)
+                    rejected=await client.post(
+                        "/owner/v10/accounts/rotate",
+                        headers={**headers,"Origin":ORIGIN},
+                        data={**data,"csrf":token,"enabled":"1"},
+                    )
+                    self.assertEqual(rejected.status_code,403)
+        asyncio.run(live())
+        with host.mail_native.accounts._connect(read_only=True) as db:
+            row=db.execute(
+                "SELECT * FROM mail_accounts WHERE id=?",(account_id,),
+            ).fetchone()
+            self.assertEqual((
+                row["enabled"],row["is_default"],row["tracking_default"],
+            ),(0,0,0))
+            self.assertEqual(
+                host.mail_native.accounts._fernet.decrypt(
+                    row["imap_password_enc"].encode("ascii"),
+                ).decode("utf-8"),rotated_imap,
+            )
+            self.assertEqual(
+                host.mail_native.accounts._fernet.decrypt(
+                    row["smtp_password_enc"].encode("ascii"),
+                ).decode("utf-8"),rotated_smtp,
+            )
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_fresh_account_credential_rotations"
+            ).fetchone()[0],1)
+        self.assertEqual(owner.audit_by_host()[
+            "signed_original_owner_dormant_accounts"
+        ],1)
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.signed.base.assert_original_untouched()
+
+    def test_owner_credential_rotation_HMAC_failure_rolls_back_original_SQLite_credentials(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        owner=host.mail_native.enrollment
+        headers={"Cf-Access-Jwt-Assertion":self.sdk.fixture.token}
+        account_id=owner.create_dormant(
+            headers=headers,csrf=owner.issue_one_use_csrf(headers=headers),
+            fields=self.dormant_fields(),
+        )["id"]
+        def ciphertext():
+            with host.mail_native.accounts._connect(read_only=True) as db:
+                row=db.execute(
+                    "SELECT imap_password_enc,smtp_password_enc FROM mail_accounts WHERE id=?",
+                    (account_id,),
+                ).fetchone()
+                return tuple(row)
+        before=ciphertext()
+        csrf=owner.issue_one_use_csrf(headers=headers)
+        with patch.object(
+            owner,"_rotation_mac",side_effect=RuntimeError("test-only failpoint"),
+        ):
+            with self.assertRaises(FreshDormantAccountDenied):
+                owner.rotate_dormant_credentials(
+                    headers=headers,csrf=csrf,account_id=account_id,
+                    imap_password="replace-imap-password-888",
+                    smtp_password="replace-smtp-password-999",
+                )
+        self.assertEqual(ciphertext(),before)
+        with host.mail_native.accounts._connect(read_only=True) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_fresh_account_credential_rotations"
+            ).fetchone()[0],0)
+        self.assertEqual(owner.audit_by_host()[
+            "signed_original_owner_dormant_accounts"
+        ],1)
+        with self.assertRaises(FreshDormantAccountDenied):
+            owner.rotate_dormant_credentials(
+                headers=headers,csrf=csrf,account_id=account_id,
+                imap_password="replace-imap-password-888",
+                smtp_password="replace-smtp-password-999",
+            )
+        owner.rotate_dormant_credentials(
+            headers=headers,csrf=owner.issue_one_use_csrf(headers=headers),
+            account_id=account_id,
+            imap_password="replace-imap-password-888",
+            smtp_password="replace-smtp-password-999",
+        )
+        self.assertNotEqual(ciphertext(),before)
+        self.assertEqual(host.recheck_by_host()["fresh_encrypted_mail_accounts"],1)
+        self.signed.base.assert_original_untouched()
+
+    def test_signed_owner_dormant_rotation_HMAC_tamper_and_clean_restart(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        owner=host.mail_native.enrollment
+        headers={"Cf-Access-Jwt-Assertion":self.sdk.fixture.token}
+        account_id=owner.create_dormant(
+            headers=headers,csrf=owner.issue_one_use_csrf(headers=headers),
+            fields=self.dormant_fields(),
+        )["id"]
+        for n in range(2):
+            owner.rotate_dormant_credentials(
+                headers=headers,csrf=owner.issue_one_use_csrf(headers=headers),
+                account_id=account_id,
+                imap_password="secret-imap-rotation-"+str(n),
+                smtp_password="secret-smtp-rotation-"+str(n),
+            )
+        self.assertEqual(host.recheck_by_host()["fresh_encrypted_mail_accounts"],1)
+        sealed=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=host,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        host.close()
+        resumed=self.build(
+            externally_pinned_fresh_head_sha256=sealed[
+                "trusted_external_head_sha256_for_next_process"
+            ],
+            expected_prior_clean_fresh_generation=1,
+        )
+        self.addCleanup(resumed.close)
+        self.assertEqual(
+            resumed.mail_native.enrollment.audit_by_host()[
+                "signed_original_owner_dormant_accounts"
+            ],1)
+        with resumed.mail_native.accounts._connect() as db:
+            db.execute(
+                "UPDATE v10_fresh_account_credential_rotations "
+                "SET event_mac=? WHERE seq=1",("f"*64,),
+            )
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            resumed.recheck_by_host()
+        self.assertFalse(resumed.mail_native.smtp_imap_transport_allowed)
         self.signed.base.assert_original_untouched()
 
     def test_fresh_actual_ninth_original_reliability_first_party_schema_shares_analytics_and_is_empty(self):

@@ -107,6 +107,19 @@ class SignedFreshDormantAccountEnrollment:
                         event_mac TEXT NOT NULL
                     )
                 """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS v10_fresh_account_credential_rotations(
+                        seq INTEGER PRIMARY KEY,
+                        account_id TEXT NOT NULL,
+                        principal_id TEXT NOT NULL,
+                        tenant_id TEXT NOT NULL,
+                        previous_row_sha256 TEXT NOT NULL,
+                        row_sha256 TEXT NOT NULL,
+                        previous_mac TEXT NOT NULL,
+                        event_mac TEXT NOT NULL,
+                        FOREIGN KEY(account_id) REFERENCES mail_accounts(id)
+                    )
+                """)
                 db.commit()
             self.audit_by_host()
         except BaseException:
@@ -261,6 +274,17 @@ class SignedFreshDormantAccountEnrollment:
             "row_sha256":row_sha,"previous_mac":previous,
         }),hashlib.sha256).hexdigest()
 
+    def _rotation_mac(
+        self,*,seq:int,account_id:str,principal:str,tenant:str,
+        previous_row_sha:str,row_sha:str,previous:str,
+    )->str:
+        return hmac.new(self._key,_DOMAIN+b"credential-rotate\0"+_json({
+            "seq":seq,"account_id":account_id,
+            "principal_id":principal,"tenant_id":tenant,
+            "previous_row_sha256":previous_row_sha,
+            "row_sha256":row_sha,"previous_mac":previous,
+        }),hashlib.sha256).hexdigest()
+
     @staticmethod
     def _row_sha(row:sqlite3.Row)->str:
         return hashlib.sha256(_json(dict(row))).hexdigest()
@@ -275,6 +299,11 @@ class SignedFreshDormantAccountEnrollment:
         events=db.execute(
             "SELECT * FROM v10_fresh_account_owner_events ORDER BY seq"
         ).fetchall()
+        rotations=db.execute(
+            "SELECT * FROM v10_fresh_account_credential_rotations ORDER BY seq"
+        ).fetchall()
+        if len(rotations)>512:
+            _deny()
         if len(originals)>_MAX or len(originals)!=len(bindings) or len(bindings)!=len(events):
             _deny()
         binding_by_id={str(row["account_id"]):row for row in bindings}
@@ -287,6 +316,9 @@ class SignedFreshDormantAccountEnrollment:
             _deny()
         prior="0"*64
         seen=set()
+        current_sha={}
+        current_mac={}
+        revision_counts={}
         for seq,event in enumerate(events,1):
             account_id=event["account_id"]
             binding=binding_by_id.get(account_id)
@@ -297,7 +329,6 @@ class SignedFreshDormantAccountEnrollment:
                 or event["principal_id"]!=binding["principal_id"]
                 or event["tenant_id"]!=binding["tenant_id"]
                 or event["previous_mac"]!=prior
-                or event["row_sha256"]!=self._row_sha(original)
                 or event["event_mac"]!=self._mac(
                     seq=seq,account_id=account_id,
                     principal=binding["principal_id"],
@@ -324,7 +355,39 @@ class SignedFreshDormantAccountEnrollment:
                 except BaseException:
                     _deny()
             seen.add(account_id)
+            current_sha[account_id]=event["row_sha256"]
+            current_mac[account_id]=event["event_mac"]
+            revision_counts[account_id]=0
             prior=event["event_mac"]
+        # The creation ledger is immutable. Every later password change is
+        # appended to a separate SAME-WAL keyed chain rooted in that exact
+        # original account event; it never replaces the initial signature.
+        for seq,event in enumerate(rotations,1):
+            account_id=event["account_id"]
+            binding=binding_by_id.get(account_id)
+            if (
+                event["seq"]!=seq or binding is None
+                or event["principal_id"]!=binding["principal_id"]
+                or event["tenant_id"]!=binding["tenant_id"]
+                or event["previous_row_sha256"]!=current_sha[account_id]
+                or event["previous_mac"]!=current_mac[account_id]
+                or revision_counts[account_id]>=8
+                or event["event_mac"]!=self._rotation_mac(
+                    seq=seq,account_id=account_id,
+                    principal=binding["principal_id"],
+                    tenant=binding["tenant_id"],
+                    previous_row_sha=current_sha[account_id],
+                    row_sha=event["row_sha256"],
+                    previous=current_mac[account_id],
+                )
+            ):
+                _deny()
+            current_sha[account_id]=event["row_sha256"]
+            current_mac[account_id]=event["event_mac"]
+            revision_counts[account_id]+=1
+        for account_id,original in original_by_id.items():
+            if current_sha.get(account_id)!=self._row_sha(original):
+                _deny()
         return len(originals)
 
     def audit_by_host(self)->dict[str,Any]:
@@ -458,6 +521,111 @@ class SignedFreshDormantAccountEnrollment:
                     "passwords_returned":False,
                     "smtp_imap_enabled":False,
                     "tracking_enabled":False,
+                }
+            except BaseException:
+                _deny()
+
+    def rotate_dormant_credentials(
+        self,*,headers:Mapping[str,str],csrf:str,account_id:str,
+        imap_password:str,smtp_password:str,
+    )->dict[str,Any]:
+        """Replace only two encrypted passwords, never promote send/network."""
+        identity=self.signed_owner(headers)
+        if (
+            type(account_id) is not str
+            or re.fullmatch(r"fresh_[0-9a-f]{32}",account_id) is None
+        ):
+            _deny()
+        for password in (imap_password,smtp_password):
+            if (
+                type(password) is not str or not 8<=len(password)<=2048
+                or "\x00" in password or "\r" in password
+                or "\n" in password
+            ):
+                _deny()
+        with self._lock:
+            self._consume_csrf(identity,csrf)
+            try:
+                self.audit_by_host()
+                if self.signed_owner(headers)!=identity:
+                    _deny()
+                principal=identity.caller.principal_id
+                tenant=identity.caller.tenant_id
+                with closing(self._accounts._connect()) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    self._audit(db)
+                    existing=db.execute("""
+                        SELECT a.* FROM mail_accounts a
+                        JOIN v10_fresh_account_owners o ON o.account_id=a.id
+                        WHERE a.id=? AND o.principal_id=? AND o.tenant_id=?
+                    """,(account_id,principal,tenant)).fetchone()
+                    if existing is None:
+                        _deny()
+                    prior=db.execute("""
+                        SELECT seq,event_mac FROM v10_fresh_account_credential_rotations
+                        ORDER BY seq DESC LIMIT 1
+                    """).fetchone()
+                    count=db.execute("""
+                        SELECT COUNT(*) FROM v10_fresh_account_credential_rotations
+                        WHERE account_id=?
+                    """,(account_id,)).fetchone()[0]
+                    if count>=8 or (prior is not None and prior["seq"]>=512):
+                        _deny()
+                    origin=db.execute("""
+                        SELECT event_mac FROM v10_fresh_account_owner_events
+                        WHERE account_id=?
+                    """,(account_id,)).fetchone()
+                    recent=db.execute("""
+                        SELECT event_mac FROM v10_fresh_account_credential_rotations
+                        WHERE account_id=? ORDER BY seq DESC LIMIT 1
+                    """,(account_id,)).fetchone()
+                    if origin is None:
+                        _deny()
+                    prev_mac=recent["event_mac"] if recent else origin["event_mac"]
+                    previous_sha=self._row_sha(existing)
+                    new_imap=self._accounts._enc(imap_password)
+                    new_smtp=self._accounts._enc(smtp_password)
+                    updated=db.execute("""
+                        UPDATE mail_accounts
+                        SET imap_password_enc=?,smtp_password_enc=?,updated_at=?
+                        WHERE id=? AND enabled=0 AND is_default=0
+                          AND tracking_default=0 AND amp_enabled=0
+                    """,(
+                        new_imap,new_smtp,
+                        datetime.now(timezone.utc).isoformat(),account_id,
+                    ))
+                    if updated.rowcount!=1:
+                        _deny()
+                    new_row=db.execute(
+                        "SELECT * FROM mail_accounts WHERE id=?",(account_id,),
+                    ).fetchone()
+                    new_sha=self._row_sha(new_row)
+                    seq=prior["seq"]+1 if prior else 1
+                    signature=self._rotation_mac(
+                        seq=seq,account_id=account_id,
+                        principal=principal,tenant=tenant,
+                        previous_row_sha=previous_sha,row_sha=new_sha,
+                        previous=prev_mac,
+                    )
+                    db.execute("""
+                        INSERT INTO v10_fresh_account_credential_rotations(
+                            seq,account_id,principal_id,tenant_id,
+                            previous_row_sha256,row_sha256,previous_mac,event_mac
+                        ) VALUES(?,?,?,?,?,?,?,?)
+                    """,(
+                        seq,account_id,principal,tenant,previous_sha,new_sha,
+                        prev_mac,signature,
+                    ))
+                    self._audit(db)
+                    if self.signed_owner(headers)!=identity:
+                        _deny()
+                    db.commit()
+                self.audit_by_host()
+                return {
+                    "state":"encrypted-dormant-no-provider",
+                    "owner_scope_verified":True,
+                    "credential_rotation_HMAC_committed":True,
+                    "smtp_imap_enabled":False,"passwords_returned":False,
                 }
             except BaseException:
                 _deny()
