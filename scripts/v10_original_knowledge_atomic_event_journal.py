@@ -42,6 +42,7 @@ _EVT=re.compile(r"evt_[a-f0-9]{32}\Z")
 _ALLOWED=frozenset({"create","update","delete"})
 _LIMIT=100000
 _MAX_DETAILS=32768
+_MAX_SNAPSHOT=256*1024
 
 
 class OriginalV10KnowledgeEventDenied(PermissionError):
@@ -65,6 +66,27 @@ def _canonical(obj:Any)->bytes:
         return raw
     except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):
         _deny()
+
+
+def _source_item_sha(item:sqlite3.Row)->str:
+    """Hash actual canonical first-party Knowledge row, including UTF-8.
+
+    The event envelope is tiny, but a valid signed Core Knowledge message
+    may contain ~16K international characters with >32K ASCII escaping.
+    Bound source snapshot separately so UTF-8 is never silently rejected.
+    """
+    if not isinstance(item,sqlite3.Row):
+        _deny()
+    try:
+        raw=json.dumps(
+            dict(item),sort_keys=True,separators=(",",":"),
+            ensure_ascii=True,allow_nan=False,
+        ).encode("ascii")
+    except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):
+        _deny()
+    if not 1<=len(raw)<=_MAX_SNAPSHOT:
+        _deny()
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _unique_pairs(pairs:list[tuple[str,Any]])->dict:
@@ -200,6 +222,7 @@ class OriginalV10KnowledgeAtomicEventJournal:
 
     def _audit_locked(
         self,db:sqlite3.Connection,*,pending_audit_id:int|None=None,
+        in_flight_item_id:str|None=None,
     )->tuple[int,str,int]:
         anchors=db.execute(
             "SELECT id,item_id,owner_id,project_id,action,actor,"
@@ -242,6 +265,7 @@ class OriginalV10KnowledgeAtomicEventJournal:
             _deny()
         prev=marker["mac"]
         seq=0
+        latest={}
         for row in db.execute(
             "SELECT id,item_id,owner_id,project_id,action,actor,"
             "details_json,created_at FROM knowledge_audit "
@@ -300,7 +324,37 @@ class OriginalV10KnowledgeAtomicEventJournal:
             ])
             if not hmac.compare_digest(envelope["mac"],expected):
                 _deny()
+            latest[current["item_id"]]=(
+                current["action"],envelope["snapshot_sha256"],
+                current["owner_id"],current["project_id"],
+            )
             prev=expected
+        # A valid audit MAC alone cannot protect the live FIRST-PARTY row
+        # from a direct private-SQLite edit after the signed operation.
+        # Check each item's most recent native source snapshot (or deletion).
+        # The one in-flight item is deliberately exempt INSIDE its own
+        # canonical uncommitted KnowledgeStore transaction: create/update
+        # has already changed it, and delete is recorded BEFORE DELETE SQL.
+        # The signed MCP return path and all later Core admissions check
+        # the completed committed state without this exemption.
+        for item_id,(action,snapshot,owner,project) in latest.items():
+            if item_id==in_flight_item_id:
+                continue
+            source_item=db.execute(
+                "SELECT * FROM knowledge_items WHERE id=?",(item_id,),
+            ).fetchone()
+            if action=="delete":
+                if source_item is not None:
+                    _deny()
+            elif (
+                source_item is None
+                or source_item["owner_id"]!=owner
+                or source_item["project_id"]!=project
+                or not hmac.compare_digest(
+                    snapshot,_source_item_sha(source_item),
+                )
+            ):
+                _deny()
         # The FIRST verified scan establishes the in-memory tail at the
         # independently HMAC-verified adoption anchor. Subsequent scans
         # reject same-count tail replacement and any truncated suffix.
@@ -384,6 +438,7 @@ class OriginalV10KnowledgeAtomicEventJournal:
                 _deny()
             count,prev,anchor=self._audit_locked(
                 db,pending_audit_id=audit_id,
+                in_flight_item_id=item_id,
             )
             if count>=_LIMIT:
                 _deny()
@@ -414,7 +469,7 @@ class OriginalV10KnowledgeAtomicEventJournal:
             ).fetchone()
             if item is None:
                 _deny()
-            snapshot_sha=hashlib.sha256(_canonical(dict(item))).hexdigest()
+            snapshot_sha=_source_item_sha(item)
             body={
                 "schema":_DOMAIN,
                 "seq":count+1,
@@ -451,7 +506,9 @@ class OriginalV10KnowledgeAtomicEventJournal:
                 _deny()
             # The signed marker and newly staged record must independently
             # validate BEFORE KnowledgeStore commits its write transaction.
-            staged_count,staged_tail,_=self._audit_locked(db)
+            staged_count,staged_tail,_=self._audit_locked(
+                db,in_flight_item_id=item_id,
+            )
             if (
                 staged_count!=count+1
                 or not hmac.compare_digest(staged_tail,body["mac"])
