@@ -1,0 +1,98 @@
+name: v10 single OCI runtime Core/offline roles Linux source and deny gate (preprod)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-runtime-roles-entrypoint-source-ci.yml'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'scripts/v10_candidate_runtime_entrypoint.py'
+      - 'tests/test_v10_candidate_runtime_entrypoint.py'
+      - 'ci/v10-python-runtime-candidate.Dockerfile'
+      - 'ci/v10_offline_image_archive_gate.py'
+      - 'tests/test_v10_ci_offline_image_archive_gate.py'
+      - 'ci/v10_container_boot_probe.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-single-oci-role-entry-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unprivileged-image-role-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax/source-check both actual OCI entrypoints and archive contract
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            scripts/v10_candidate_runtime_entrypoint.py \
+            ci/v10_container_boot_probe.py \
+            tests/test_v10_candidate_runtime_entrypoint.py \
+            ci/v10_offline_image_archive_gate.py \
+            tests/test_v10_ci_offline_image_archive_gate.py
+          python - <<'PY'
+          from pathlib import Path
+          image=Path('ci/v10-python-runtime-candidate.Dockerfile').read_text()
+          gate=Path('ci/v10_offline_image_archive_gate.py').read_text()
+          workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          entrant='"/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py"'
+          assert 'ENTRYPOINT ["/opt/venv/bin/python",'+entrant+']' in image
+          assert '_ENTRY=["/opt/venv/bin/python",'+entrant+']' in gate
+          assert entrant in workflow
+          assert 'COPY --chown=65532:65532 scripts/' in image
+          assert 'com.postmaster.runtime.status="PREPRODUCTION-NOT-DEPLOYABLE"' in image
+          assert 'com.postmaster.runtime.cutover="DENIED"' in image
+          assert 'USER 65532:65532' in image
+          assert 'EXPOSE' not in image
+          assert 'RUN --network=none' in image
+          PY
+      - name: Stage only original reviewed routing sources, no repo or customer data
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d /tmp/v10-single-entrypoint.XXXXXX)"
+          sudo --non-interactive chown 65532:65532 "$stage"
+          sudo --non-interactive install -d -o 65532 -g 65532 -m 0700 \
+            "$stage/scripts" "$stage/tests" "$stage/ci"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            scripts/v10_candidate_runtime_entrypoint.py \
+            "$stage/scripts/v10_candidate_runtime_entrypoint.py"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            tests/test_v10_candidate_runtime_entrypoint.py \
+            "$stage/tests/test_v10_candidate_runtime_entrypoint.py"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            ci/v10_container_boot_probe.py \
+            "$stage/ci/v10_container_boot_probe.py"
+          echo "SAFE_STAGE=$stage" >> "$GITHUB_ENV"
+          echo "PINNED_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - name: REAL UID65532 role dispatch, secrets, no-send and existing 42-mode CLI contract
+        run: |
+          set -euo pipefail
+          sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
+            env PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$SAFE_STAGE" \
+              PINNED_PYTHON="$PINNED_PYTHON" \
+              PYTHONPATH="$SAFE_STAGE/scripts:$SAFE_STAGE/tests" \
+            bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -m unittest discover \
+              -s "$SAFE_STAGE/tests" -p test_v10_candidate_runtime_entrypoint.py -v'
+      - name: Only trusted host controller may approve a real Core service
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('scripts/v10_candidate_runtime_entrypoint.py').read_text()
+          assert 'value==["--core"] or value==["--offline-migration"]' in s
+          assert '            _deny()' in s
+          assert 'original_smtp_effects_replayed":False' in s
+          assert 'live_cutover_authorized":False' in s
+          assert 'production_ready":False' in s
+          assert 'os.execv(' in s
+          assert 'complete_original_v10_offline_install' in s
+          assert 'verify_original_v10_complete_offline_install' in s
+          PY
