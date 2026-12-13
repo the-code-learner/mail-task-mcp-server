@@ -948,9 +948,34 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         )
         async def second_live():
             service=asyncio.create_task(self.outer.gated_second.serve())
-            await asyncio.wait_for(
+            port=await asyncio.wait_for(
                 self.outer.gated_second.wait_until_ready(),timeout=30,
             )
+            # The actual second-generation HTTPS/Rust host is live, but
+            # the last signed HEAD's native WAL has NOT yet been attached.
+            # A valid JWT/MCP request must get only 503, not mutate
+            # Knowledge or kill the listener needed for host recovery.
+            tls=ssl.create_default_context(cafile=str(self.outer.base.ca))
+            async with httpx.AsyncClient(
+                verify=tls,trust_env=False,
+                base_url=f"https://127.0.0.1:{port}",
+                timeout=httpx.Timeout(30.0),http2=False,
+            ) as client:
+                for rpc_id in (9210,9211):
+                    denied=await self.outer.base.rpc(
+                        client,"v10_core_knowledge",{
+                            "action":"create","kind":"memory",
+                            "title":"MUST-NOT-COMMIT-BEFORE-EXTENSION-HEAD",
+                            "content":"MUST-NOT-REACH-ORIGINAL-KNOWLEDGE",
+                        },self.headers,rpc_id,
+                    )
+                    self.assertEqual(denied.status_code,503)
+                self.assertFalse(second.supervisor._tls._revoked)
+                self.assertEqual(
+                    second.core.knowledge.event_journal.audit_all()[
+                        "original_first_party_atomic_signed_event_count"
+                    ],1,
+                )
             runner=second.supervisor._runner
             dispatch=CoreWitExtensionDispatcher(
                 runner=RunnerProbeClient(
@@ -975,6 +1000,21 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                 self.assertEqual(
                     state.snapshot_sha256_by_host(),captured["snapshot"],
                 )
+                # Only a *verified* native HEAD/WAL reattach opens
+                # authenticated MCP. It may now read the original event.
+                async with httpx.AsyncClient(
+                    verify=tls,trust_env=False,
+                    base_url=f"https://127.0.0.1:{port}",
+                    timeout=httpx.Timeout(30.0),http2=False,
+                ) as client:
+                    allowed=await self.outer.base.rpc(
+                        client,"v10_core_events",
+                        {"domain":"knowledge"},self.headers,9212,
+                    )
+                    self.assertEqual(
+                        allowed.status_code,200,allowed.text[:150],
+                    )
+                    self.assertIn("knowledge.create",allowed.text)
                 self.assertEqual(
                     second.supervisor.audit_attached_original_native_events_by_host()[
                         "attempt_in_doubt_no_auto_replay_count"
