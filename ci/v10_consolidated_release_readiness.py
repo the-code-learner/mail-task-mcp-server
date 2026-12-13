@@ -43,6 +43,7 @@ _MANDATORY_SOURCE = (
     "scripts/v10_original_mutable_core_runner_supervisor.py",
     "scripts/v10_original_mutable_core_runner_long_lived_service.py",
     "scripts/v10_original_knowledge_atomic_event_journal.py",
+    "scripts/v10_original_scheduler_atomic_manual_event_journal.py",
     "scripts/v10_original_opaque_data_sealed_vault.py",
     "scripts/v10_original_data_three_copy_exact_coverage.py",
     "ci/v10_original_v9_nine_service_ro_mount_handoff.py",
