@@ -23,6 +23,7 @@ from postmaster.system_settings_v10 import SystemSettingsV10
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from v10_container_real_loopback_tls_core import _make_ephemeral_tls
 from v10_both_modes_original_host_boot import (
+    V10BothModesOriginalHostDenied,
     assemble_original_v10_both_modes_core_runner_by_host,
 )
 from v10_fresh_generation_witness import (
@@ -392,22 +393,39 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         for field in ("preview_parameters","offline_install_parameters",
                       "expected_source_commit"):
             del params_two[field]
+        real_runner={
+            "runner_binary":binary,
+            "expected_original_runner_sha256":sha,
+            "runner_private_directory":Path(ipc2.name),
+            "startup_signed_wit_identity":identity,
+            "tls_cert_file":cert,"tls_key_file":key,
+            "external_anchor_root":outside_root,
+            "external_anchor_host_key":outside_key,
+            "explicit_development_opt_in":True,
+        }
+        # The trusted host cannot be tricked into using a caller-supplied
+        # stale or future HEAD even if an attacker knows the live SHA format.
+        with self.assertRaises(V10BothModesOriginalHostDenied):
+            assemble_original_v10_both_modes_core_runner_by_host(
+                mode="fresh",
+                preview_parameters=self.preview,
+                offline_install_parameters=self.install,
+                expected_source_commit="a"*40,
+                fresh_core_parameters={
+                    **params_two,
+                    "externally_pinned_fresh_head_sha256":"f"*64,
+                    "expected_prior_clean_fresh_generation":1,
+                },
+                fresh_runner_parameters=real_runner,
+                explicit_development_opt_in=True,
+            )
         second=assemble_original_v10_both_modes_core_runner_by_host(
             mode="fresh",
             preview_parameters=self.preview,
             offline_install_parameters=self.install,
             expected_source_commit="a"*40,
             fresh_core_parameters=params_two,
-            fresh_runner_parameters={
-                "runner_binary":binary,
-                "expected_original_runner_sha256":sha,
-                "runner_private_directory":Path(ipc2.name),
-                "startup_signed_wit_identity":identity,
-                "tls_cert_file":cert,"tls_key_file":key,
-                "external_anchor_root":outside_root,
-                "external_anchor_host_key":outside_key,
-                "explicit_development_opt_in":True,
-            },
+            fresh_runner_parameters=real_runner,
             explicit_development_opt_in=True,
         )
         self.addCleanup(second.core.close)
