@@ -1129,26 +1129,76 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         host=self.build()
         self.addCleanup(host.close)
         owner=host.mail_native.enrollment
-        with patch.object(
-            owner,"_mac",side_effect=RuntimeError("test-only HMAC event refusal"),
-        ):
-            failed=asyncio.run(self.signed_owner_account_flow(host))
-        self.assertEqual(failed[0][1].status_code,403)
-        with host.mail_native.accounts._connect(read_only=True) as db:
-            for table in (
-                "mail_accounts","v10_fresh_account_owners",
-                "v10_fresh_account_owner_events",
-            ):
-                self.assertEqual(
-                    db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0],0,
-                    table,
-                )
-        self.assertEqual(owner.audit_by_host()[
-            "signed_original_owner_dormant_accounts"
-        ],0)
-        self.assertEqual(host.recheck_by_host()["fresh_encrypted_mail_accounts"],0)
-        passed=asyncio.run(self.signed_owner_account_flow(host))
-        self.assertEqual(passed[0][1].status_code,200,passed[0][1].text[:200])
+        # The original MCP SDK StreamableHTTP session manager has ONE
+        # lifespan for each signed Core host. Do NOT start a second event
+        # loop/lifespan on the SAME app after the intentionally failed
+        # account POST. Instead retry under the SAME genuine active
+        # RS256 owner HTTPS connection with a NEW single-use CSRF.
+        async def original_one_host_lifetime():
+            headers={"Cf-Access-Jwt-Assertion":self.sdk.fixture.token}
+            async with host.original_app.router.lifespan_context(host.original_app):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    async def one_csrf()->str:
+                        home=await client.get("/owner/v10/accounts",headers=headers)
+                        self.assertEqual(home.status_code,200,home.text[:240])
+                        found=re.search(
+                            r'name="csrf" value="([A-Za-z0-9_-]{43})"',
+                            home.text,
+                        )
+                        self.assertIsNotNone(found,home.text[:240])
+                        return found.group(1)
+                    first=await one_csrf()
+                    with patch.object(
+                        owner,"_mac",
+                        side_effect=RuntimeError("test-only HMAC event refusal"),
+                    ):
+                        failed=await client.post(
+                            "/owner/v10/accounts",
+                            headers={**headers,"Origin":ORIGIN},
+                            data={"csrf":first,**self.dormant_fields()},
+                        )
+                    self.assertEqual(failed.status_code,403)
+                    with host.mail_native.accounts._connect(read_only=True) as db:
+                        for table in (
+                            "mail_accounts","v10_fresh_account_owners",
+                            "v10_fresh_account_owner_events",
+                        ):
+                            self.assertEqual(
+                                db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0],
+                                0,table,
+                            )
+                    self.assertEqual(owner.audit_by_host()[
+                        "signed_original_owner_dormant_accounts"
+                    ],0)
+                    self.assertEqual(
+                        host.recheck_by_host()["fresh_encrypted_mail_accounts"],0,
+                    )
+                    # A failed HMAC commits no original account, cannot
+                    # reuse its consumed CSRF and cannot silently retry
+                    # any SMTP. New explicit signed owner GET+POST only.
+                    stale=await client.post(
+                        "/owner/v10/accounts",
+                        headers={**headers,"Origin":ORIGIN},
+                        data={"csrf":first,**self.dormant_fields()},
+                    )
+                    self.assertEqual(stale.status_code,403)
+                    next_csrf=await one_csrf()
+                    self.assertNotEqual(first,next_csrf)
+                    passed=await client.post(
+                        "/owner/v10/accounts",
+                        headers={**headers,"Origin":ORIGIN},
+                        data={"csrf":next_csrf,**self.dormant_fields()},
+                    )
+                    self.assertEqual(passed.status_code,200,passed.text[:240])
+                    self.assertIn("Encrypted dormant account saved",passed.text)
+                    self.assertNotIn(
+                        self.dormant_fields()["smtp_password"],passed.text,
+                    )
+        asyncio.run(original_one_host_lifetime())
         self.assertEqual(owner.audit_by_host()[
             "signed_original_owner_dormant_accounts"
         ],1)
