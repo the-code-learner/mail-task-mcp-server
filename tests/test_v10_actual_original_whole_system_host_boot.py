@@ -17,6 +17,10 @@ import httpx
 from postmaster.plugin_tool_catalog_v10 import (
     ToolCatalog, ToolDeclaration, VerifiedArtifact,
 )
+from postmaster.mailbox_cache_v963 import MailboxCacheStore
+from v10_original_signed_mailbox_read_core import (
+    approve_original_v10_mailbox_accounts_by_host,
+)
 from test_v10_actual_original_single_host_core_runner_boot import (
     RealOriginalSingleHostCompositeCoreRunnerBootTests,
 )
@@ -43,6 +47,10 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
         self.scheduler_key = os.urandom(32)
         self.catalog_exec_count = 0
         self.catalog = None
+        self.mailbox_approval = None
+        self.mailbox_account = None
+        self.foreign_mailbox_account = None
+        self.mailbox_approval_key = os.urandom(32)
         self.artifact = VerifiedArtifact(
             "com.postmaster.reviewed-demo", "inst_reviewed12345",
             hashlib.sha256(b"metadata-only-synthetic-no-WASM-installed").hexdigest(),
@@ -82,7 +90,33 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                         required_capabilities=("tasks.list",),
                     )], tenant_id="tenant-a",
                 )
+            if self.mailbox_approval is None:
+                # The ORIGINAL v9 AccountStore, never an MCP agent, selects
+                # which account the signed host binds to this JWT tenant.
+                source = f.original.file_store
+                accounts = source._mount._stores[
+                    "mail_accounts"
+                ].connection.execute(
+                    "SELECT id FROM mail_accounts ORDER BY id LIMIT 2"
+                ).fetchall()
+                self.assertEqual(len(accounts), 2)
+                self.mailbox_account = accounts[0][0]
+                self.foreign_mailbox_account = accounts[1][0]
+                self.mailbox_approval = approve_original_v10_mailbox_accounts_by_host(
+                    source=source,
+                    root=source._mount._stage.parents[1] /
+                         "candidate-mailbox-account-adoption",
+                    host_key=self.mailbox_approval_key,
+                    bindings=[{
+                        "signed_principal": f.sdk.fixture.admin_principal,
+                        "signed_tenant": "tenant-a",
+                        "account_id": self.mailbox_account,
+                    }],
+                    explicit_development_opt_in=True,
+                )
+                self.addCleanup(self.mailbox_approval.close)
             parameters = {
+                "approved_mailbox_accounts_by_host": self.mailbox_approval,
                 "approved_original_knowledge_event_host_key": self.knowledge_key,
                 "approved_original_scheduler_event_host_key": self.scheduler_key,
                 "approved_plugin_catalog_by_host": self.catalog,
@@ -95,6 +129,43 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
         self.first = self.base.first
         self.f = self.base.fixture
         self.assertIs(self.first.core.catalog, self.catalog)
+        self.assertIs(self.first.core.mailbox_approval, self.mailbox_approval)
+        self.assertIsNotNone(self.first.core.mailbox)
+        self.assertFalse(self.first.core.recheck_by_host()[
+            "original_live_IMAP_or_mail_send_enabled"
+        ])
+        # Seed ONLY the derived private mailbox cache with first-party
+        # originals. No IMAP connection, live v9 data, or foreign grants.
+        cache = MailboxCacheStore(self.first.core.mailbox.reader.db_path)
+        for account, uid, subject in (
+            (self.mailbox_account, "203", "Whole-system approved mailbox"),
+            (self.foreign_mailbox_account, "204", "MUST-NOT-LEAK-FOREIGN-MAIL"),
+        ):
+            cache.replace_mailboxes(
+                account, [{"name": "INBOX", "role": "received", "flags": []}],
+                synced_at="2030-01-01T00:00:00+00:00",
+            )
+            cache.upsert_header(
+                account_id=account, mailbox="INBOX", uid=uid,
+                uidvalidity=101,
+                row={
+                    "message_id": f"<system-source-{uid}@example.invalid>",
+                    "date": "2030-01-01T00:00:00+00:00",
+                    "from": "Synthetic Sender <sender@example.invalid>",
+                    "to": "Synthetic Recipient <receiver@example.invalid>",
+                    "subject": subject,
+                },
+                flags=[], size_bytes=128,
+                header_bytes=b"original-full-system-synthetic-private-cache",
+            )
+        cache.store_body(
+            self.mailbox_account, "INBOX", "203",
+            b"From: Synthetic Sender <sender@example.invalid>\r\n"
+            b"To: Synthetic Recipient <receiver@example.invalid>\r\n"
+            b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+            b"Source-derived read-only mailbox in one Core+Rust host.",
+            truncated=False,
+        )
         self.assertIsNotNone(self.first.core.knowledge.event_journal)
         self.assertIsNotNone(self.first.core.projects.event_journal)
         self.assertFalse(self.first.core.recheck_by_host()[
@@ -131,7 +202,7 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 self.assertEqual(tools, {
                     "v10_core_files", "v10_core_knowledge",
                     "v10_core_projects_tasks", "v10_core_plugins_search",
-                    "v10_core_plugins_describe",
+                    "v10_core_plugins_describe", "v10_core_mailbox",
                 })
                 project = await base.rpc(client, "v10_core_projects_tasks", {
                     "action": "create_project", "name": "Whole-system group",
@@ -174,6 +245,29 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 }, headers, 3108)
                 self.assertEqual(files.status_code, 200, files.text[:250])
                 self.assertIn(file_ref["id"], files.text)
+                folder = await base.rpc(client, "v10_core_mailbox", {
+                    "action": "folders",
+                }, headers, 3109)
+                self.assertEqual(folder.status_code, 200, folder.text[:250])
+                self.assertIn("INBOX", folder.text)
+                messages = await base.rpc(client, "v10_core_mailbox", {
+                    "action": "messages", "mailbox": "INBOX",
+                }, headers, 3110)
+                self.assertEqual(messages.status_code, 200, messages.text[:250])
+                self.assertIn("Whole-system approved mailbox", messages.text)
+                self.assertNotIn("MUST-NOT-LEAK-FOREIGN-MAIL", messages.text)
+                message = await base.rpc(client, "v10_core_mailbox", {
+                    "action": "message", "mailbox": "INBOX", "uid": "203",
+                }, headers, 3111)
+                self.assertEqual(message.status_code, 200, message.text[:250])
+                self.assertIn("Source-derived read-only mailbox", message.text)
+                forged_mailbox = await base.rpc(client, "v10_core_mailbox", {
+                    "action": "messages", "mailbox": "INBOX",
+                    "account_id": self.foreign_mailbox_account,
+                }, headers, 3112)
+                self.assertEqual(
+                    forged_mailbox.status_code, 403, forged_mailbox.text[:250],
+                )
                 self.assertEqual(
                     first.core.knowledge.event_journal.audit_all()[
                         "original_first_party_atomic_signed_event_count"
@@ -204,6 +298,8 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
         self.addCleanup(second.core.close)
         self.assertTrue(proof.spent)
         self.assertIs(second.core.catalog, self.catalog)
+        self.assertIs(second.core.mailbox_approval, self.mailbox_approval)
+        self.assertIsNotNone(second.core.mailbox)
         self.assertEqual(
             second.core.files.store.read_text(file_ref["id"])["text"],
             "one v9 source to signed Core, real Rust, events and catalog",
@@ -243,6 +339,12 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 }, headers, 3203)
                 self.assertEqual(found.status_code, 200, found.text[:250])
                 self.assertIn("Reviewed test task catalog", found.text)
+                message = await base.rpc(client, "v10_core_mailbox", {
+                    "action": "messages", "mailbox": "INBOX",
+                }, headers, 3204)
+                self.assertEqual(message.status_code, 200, message.text[:250])
+                self.assertIn("Whole-system approved mailbox", message.text)
+                self.assertNotIn("MUST-NOT-LEAK-FOREIGN-MAIL", message.text)
                 self.assertEqual(self.catalog_exec_count, 0)
                 second.request_shutdown_by_host("operator")
             return await asyncio.wait_for(service, timeout=22)
