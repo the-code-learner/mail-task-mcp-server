@@ -19,12 +19,14 @@ import socket
 import ssl
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import httpx
 
 from test_v10_actual_original_single_host_core_runner_boot import (
     RealOriginalSingleHostCompositeCoreRunnerBootTests,
 )
+import test_v10_actual_original_single_host_core_runner_boot as base_boot_module
 from test_v10_signed_image_archive_binding import (
     RealSignedImageArchivePairTests,
 )
@@ -41,6 +43,7 @@ from v10_original_signed_install_live_host_admission import (
 from v10_original_receipt_bound_core_runner_host import (
     V10OriginalReceiptBoundCoreRunnerDenied,
     admit_preexisting_original_v10_receipt_bound_core_runner_by_host,
+    assemble_original_v10_receipt_bound_core_runner_by_host,
 )
 
 class RealOriginalReceiptBoundLiveCoreRustTests(unittest.TestCase):
@@ -247,6 +250,131 @@ class RealOriginalReceiptBoundLiveCoreRustTests(unittest.TestCase):
             self.bind()
         self.assertEqual(self.base.first.service.phase,"unstarted")
         self.unchanged()
+
+
+class RealOriginalCanonicalBeforeCoreConstructorTests(unittest.TestCase):
+    """Prove signed receipt is checked before ORIGINAL mutable Core creation."""
+
+    @classmethod
+    def setUpClass(cls):
+        RealOriginalSingleHostCompositeCoreRunnerBootTests.setUpClass()
+
+    def test_canonical_real_nine_service_HMAC_before_writable_Core_then_live_TLS(self):
+        if (
+            os.name!="posix" or os.geteuid()!=65532
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_OPERATOR_CI_ONLY")!="1"
+        ):
+            self.fail("source-built nonroot original Core/Rust OCI required")
+        tar=RealSignedImageArchivePairTests(
+            "test_real_signed_oci_manifest_and_whole_tar_both_bound"
+        )
+        self.addCleanup(tar.doCleanups)
+        tar.setUp()
+        tar.archive.chmod(0o600)
+        private=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-original-receipt-before-core-",
+        )
+        self.addCleanup(private.cleanup)
+        root=Path(private.name)
+        root.chmod(0o700)
+        compose=root/"original-receipt-before-Core.yml"
+        receipt=root/"original-receipt-before-Core.json"
+        base=RealOriginalSingleHostCompositeCoreRunnerBootTests(
+            "test_exact_host_only_original_first_boot_then_two_real_HTTPS_Rust_service_generations_and_safe_v9"
+        )
+        self.addCleanup(base.doCleanups)
+        original_build=base.build
+        gate_holder={}
+
+        def receipt_authorized_build(**changes):
+            # The real original nine-service install/restore and the
+            # read-only source mount already exist, but NO first-party
+            # derived writable Core is constructed at this intercept.
+            source_stage=base.fixture.original.stage
+            preview=source_stage.signed.inputs("upgrade")
+            preview.update({
+                "owner_release_policy":tar.policy,
+                "signed_release_manifest":tar.manifest,
+                "detached_release_signature":tar.signature,
+                "archive_path":tar.archive,
+                "expected_archive_sha256":tar.archive_sha,
+                "host_evidence_key":os.urandom(32),
+            })
+            offline=source_stage.original
+            planned=preview["proposed_new_volume_names"]
+            attested=attest_v10_preexisting_completed_original_offline_install_by_host(
+                preview_parameters=preview,
+                offline_install_parameters=offline,
+                planned_new_volume_names=planned,
+                output_compose=compose,output_receipt=receipt,
+                explicit_offline_preproduction_only=True,
+            )
+            self.assertTrue(attested["signed_actual_OCI_leaf_and_full_archive_verified"])
+            self.assertTrue(attested["original_v9_rollback_verified"])
+            self.assertFalse(attested["live_cutover_authorized"])
+
+            def original_signed_constructor(**kwargs):
+                # This method is the ONLY original one-host constructor
+                # called by the first-party test fixture. It MUST reopen
+                # physical signed HMAC/Compose/TAR/source BEFORE calling
+                # the mutating first-party Core factory.
+                gate=assemble_original_v10_receipt_bound_core_runner_by_host(
+                    original_host_parameters=kwargs,
+                    preview_parameters=preview,
+                    offline_install_parameters=offline,
+                    planned_new_volume_names=planned,
+                    output_compose=compose,output_receipt=receipt,
+                    expected_source_commit="a"*40,
+                    explicit_preproduction_only=True,
+                )
+                gate_holder["actual_original_gate"]=gate
+                return gate.host.host
+
+            with patch.object(
+                base_boot_module,
+                "assemble_original_v10_complete_one_host_core_runner_by_host",
+                original_signed_constructor,
+            ):
+                return original_build(**changes)
+
+        base.build=receipt_authorized_build
+        base.setUp()
+        self.assertIn("actual_original_gate",gate_holder)
+        gate=gate_holder["actual_original_gate"]
+        self.assertIs(gate.host.host,base.first)
+        first=gate.preflight_by_host()
+        self.assertTrue(first["original_nine_service_HMAC_receipt_reopened_before_TLS"])
+        self.assertFalse(first["production_ready"])
+        f=base.fixture
+
+        async def live():
+            task=asyncio.create_task(gate.serve())
+            port=await asyncio.wait_for(gate.wait_until_ready(),timeout=30)
+            tls=ssl.create_default_context(cafile=str(base.ca))
+            async with httpx.AsyncClient(
+                verify=tls,trust_env=False,
+                base_url=f"https://127.0.0.1:{port}",
+                timeout=httpx.Timeout(30.0),http2=False,
+            ) as client:
+                listed=await client.post("/mcp",
+                    headers={**f.headers,"Host":HOST},
+                    json={"jsonrpc":"2.0","id":4701,"method":"tools/list"},
+                )
+                self.assertEqual(listed.status_code,200,listed.text[:240])
+                self.assertIn("v10_core_files",listed.text)
+                self.assertIsNotNone(base.first.supervisor.runner_pid)
+                gate.request_shutdown_by_host("operator")
+            return await asyncio.wait_for(task,timeout=30)
+
+        report=asyncio.run(live())
+        self.assertTrue(report["same_owner_private_HMAC_receipt_reverified_after_stop"])
+        self.assertTrue(report["same_original_signed_Core_Rust_lifetime_cleanly_stopped"])
+        self.assertEqual(report["signed_original_clean_generation"],1)
+        self.assertFalse(report["live_cutover_authorized"])
+        self.assertIsNone(base.first.supervisor.runner_pid)
+        source_stage.signed.base.assert_original_untouched()
 
 
 if __name__=="__main__":
