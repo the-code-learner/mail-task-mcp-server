@@ -11,6 +11,7 @@ import hashlib
 import os
 import ssl
 import unittest
+from unittest.mock import patch
 
 import httpx
 
@@ -24,10 +25,12 @@ from v10_original_signed_mailbox_read_core import (
 from v10_original_signed_install_live_host_admission import (
     OriginalV10SignedInstalledHostDenied,
     admit_original_v10_signed_installed_host_by_host,
+    assemble_original_v10_signed_installed_live_host_by_host,
 )
 from test_v10_actual_original_single_host_core_runner_boot import (
     RealOriginalSingleHostCompositeCoreRunnerBootTests,
 )
+import test_v10_actual_original_single_host_core_runner_boot as base_boot_module
 from test_v10_core_mcp_asgi_real_sdk import HOST
 
 
@@ -55,6 +58,8 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
         self.mailbox_account = None
         self.foreign_mailbox_account = None
         self.mailbox_approval_key = os.urandom(32)
+        self.gated_first = None
+        self.gated_second = None
         self.artifact = VerifiedArtifact(
             "com.postmaster.reviewed-demo", "inst_reviewed12345",
             hashlib.sha256(b"metadata-only-synthetic-no-WASM-installed").hexdigest(),
@@ -126,7 +131,47 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 "approved_plugin_catalog_by_host": self.catalog,
             }
             parameters.update(changes)
-            return original_build(**parameters)
+            preview = f.original.stage.signed.inputs("upgrade")
+            offline = f.original.stage.original
+
+            def signed_factory(**args):
+                gate = assemble_original_v10_signed_installed_live_host_by_host(
+                    original_host_parameters=args,
+                    preview_parameters=preview,
+                    offline_install_parameters=offline,
+                    expected_source_commit="a" * 40,
+                    explicit_development_opt_in=True,
+                )
+                if self.gated_first is None:
+                    self.gated_first = gate
+                else:
+                    self.gated_second = gate
+                return gate.host
+
+            if self.gated_first is None:
+                # A forged-but-shaped release is refused before ANY
+                # FileStore/Knowledge/Scheduler working SQL constructors.
+                def wrong_source_factory(**args):
+                    return assemble_original_v10_signed_installed_live_host_by_host(
+                        original_host_parameters=args,
+                        preview_parameters=preview,
+                        offline_install_parameters=offline,
+                        expected_source_commit="b" * 40,
+                        explicit_development_opt_in=True,
+                    )
+                with patch.object(
+                    base_boot_module,
+                    "assemble_original_v10_complete_one_host_core_runner_by_host",
+                    wrong_source_factory,
+                ):
+                    with self.assertRaises(OriginalV10SignedInstalledHostDenied):
+                        original_build(**parameters)
+            with patch.object(
+                base_boot_module,
+                "assemble_original_v10_complete_one_host_core_runner_by_host",
+                signed_factory,
+            ):
+                return original_build(**parameters)
 
         self.base.build = integrated_build
         self.base.setUp()
@@ -154,12 +199,7 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 expected_source_commit="a" * 40,
                 explicit_development_opt_in=True,
             )
-        self.gated_first = admit_original_v10_signed_installed_host_by_host(
-            host=self.first, preview_parameters=self.preview,
-            offline_install_parameters=self.install,
-            expected_source_commit="a" * 40,
-            explicit_development_opt_in=True,
-        )
+        self.assertIs(self.gated_first.host, self.first)
         self.assertTrue(self.gated_first.preflight_by_host()[
             "host_release_manifest_and_installation_bound"
         ])
@@ -358,12 +398,12 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
         # A separately verified signed installation is mandatory on the
         # NEXT host generation too: last run's HMAC preview cannot be reused
         # as a naked boolean bypass.
-        gated_second = admit_original_v10_signed_installed_host_by_host(
-            host=second, preview_parameters=self.preview,
-            offline_install_parameters=self.install,
-            expected_source_commit="a" * 40,
-            explicit_development_opt_in=True,
-        )
+        gated_second = self.gated_second
+        self.assertIsNotNone(gated_second)
+        self.assertIs(gated_second.host, second)
+        self.assertTrue(gated_second.preflight_by_host()[
+            "host_release_manifest_and_installation_bound"
+        ])
         async def live_two():
             service = asyncio.create_task(gated_second.serve())
             port = await asyncio.wait_for(
