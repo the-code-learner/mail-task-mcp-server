@@ -1292,6 +1292,60 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
+      - name: ACTUALLY EXECUTE original v9 ScheduledEmailService.process_once through v10 pretransport SQLite WAL and fake SMTP, with real unchanged legacy regression, 30 zero-skip cases incl six cross-WAL startup triage cases
+        run: |
+          set -euo pipefail
+          cid="$(docker create --init \
+            --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=256 --memory=3g --cpus=2 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
+            --env POSTMASTER_V10_DEV_ONLY=1 \
+            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            --name "v10-original-scheduled-mail-$GITHUB_RUN_ID" \
+            postmaster-v10-local-ci-only:smoke --ci-original-scheduled-smtp-worker)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
+          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
+          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
+          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
+          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse any real host bind in original scheduled SMTP worker' >&2; exit 1 ;;
+          esac
+          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
+            null|'[]') ;;
+            *) echo 'refuse live v9 mail folder in original scheduled SMTP worker' >&2; exit 1 ;;
+          esac
+          report="/tmp/v10-original-guarded-smtp-$GITHUB_RUN_ID.json"
+          timeout --signal=TERM --kill-after=10s 240s \
+            docker start -a "$cid" | tee "$report"
+          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
+          python - "$report" <<'PY'
+          import json,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text().splitlines()
+          assert len(lines)==1, "original sender must emit exactly one no-address JSON receipt"
+          v=json.loads(lines[0])
+          assert v["kind"]=="postmaster.v10.preproduction.ci-only-original-scheduled-smtp-transport-fence.v1"
+          assert v["original_real_scheduler_and_smtp_adapter_test_cases"]==30
+          assert v["original_real_scheduler_and_smtp_adapter_skips"]==0
+          assert v["original_real_cross_wal_startup_review_cases"]==6
+          assert v["original_ambiguous_smtp_auto_replay_allowed"] is False
+          assert v["actual_v9_scheduled_email_service_process_once_exercised"] is True
+          assert v["real_v10_full_wal_handoff_before_fake_smtp_verified"] is True
+          assert v["original_pinned_nine_service_source_verified"] is True
+          assert v["actual_legacy_v9_scheduling_regression_preserved"] is True
+          assert v["real_mail_smtp_imap_network_calls"]==0
+          assert v["user_v9_volume_mounted"] is False
+          assert v["nonroot"] is True
+          assert v["real_rust_wasmtime_self_test"] is True
+          assert v["production_ready"] is False
+          assert v["live_cutover_authorized"] is False
+          PY
+
       - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 64 signed Core/Rust, 10 private SQLite, 7 StoredFile, 9 encrypted opaque v9 files and 4 exact original V3 DATA no-omission cases + 7 actual first-party private writable FileStore/Access/MCP SDK/WebUI CRUD cases + 5 REAL original writable Knowledge/Scopes FTS5+revision cases + 6 REAL original private Scheduler owner/project/reminder writable tests + 8 ONE signed JWT/ASGI MCP three-domain runtime and historical owner-adoption tests + 2 ACTUAL real loopback TLS/HTTPS signed 3-domain Core tests + 3 HMAC one/two-generation reboots, stale-witness/tamper refusal and unsealed-crash quarantines + 2 original signed mailbox account ACL/cache MCP source cases + 2 genuine original independently-HMACed host generation HEAD/TLS restart cases + 3 ACTUAL source-migrated signed writable Core plus compiled Rust Runner joint TLS/SDK/HEAD and SIGKILL no-seal cases + 3 source-signed JWT+same Rust Runner original Core authority/HMAC/event WIT one-use WAL/no-replay cases + 3 true original signed mutable Core/Runner active service SIGTERM clean HEAD / SIGKILL and cancellation no false-seal cases + 3 ACTUAL original source-migrated signed KnowledgeStore CRUD in the SAME WAL original audit HMAC event/rollback/tamper/reboot cases + 3 ACTUAL original private SchedulerEngine manual-only job+job_history native same-WAL HMAC event/rollback/tamper/reboot cases + 2 original signed JWT/ASGI real MCP progressive plugin metadata search+describe tenant/revoke/no-execute cases + 2 ACTUAL full original nine-service one-host signed Core+Rust service boot/recovery under separate HMAC host HEAD and provider rejection + 1 whole-system simultaneous native WAL events, catalog metadata, TLS/MCP, signed Core+Rust restart
         run: |
           set -euo pipefail
@@ -1989,59 +2043,6 @@ jobs:
           assert v["live_cutover_authorized"] is False
           PY
 
-      - name: ACTUALLY EXECUTE original v9 ScheduledEmailService.process_once through v10 pretransport SQLite WAL and fake SMTP, with real unchanged legacy regression, 30 zero-skip cases incl six cross-WAL startup triage cases
-        run: |
-          set -euo pipefail
-          cid="$(docker create --init \
-            --network=none --read-only --cap-drop=ALL \
-            --security-opt=no-new-privileges:true \
-            --pids-limit=256 --memory=3g --cpus=2 \
-            --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
-            --env POSTMASTER_V10_DEV_ONLY=1 \
-            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
-            --name "v10-original-scheduled-mail-$GITHUB_RUN_ID" \
-            postmaster-v10-local-ci-only:smoke --ci-original-scheduled-smtp-worker)"
-          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
-          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" = 'none'
-          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = 'true'
-          test "$(docker inspect -f '{{.Config.User}}' "$cid")" = '65532:65532'
-          test "$(docker inspect -f '{{.HostConfig.Privileged}}' "$cid")" = 'false'
-          test "$(docker inspect -f '{{.HostConfig.Init}}' "$cid")" = 'true'
-          case "$(docker inspect -f '{{json .HostConfig.Binds}}' "$cid")" in
-            null|'[]') ;;
-            *) echo 'refuse any real host bind in original scheduled SMTP worker' >&2; exit 1 ;;
-          esac
-          case "$(docker inspect -f '{{json .Mounts}}' "$cid")" in
-            null|'[]') ;;
-            *) echo 'refuse live v9 mail folder in original scheduled SMTP worker' >&2; exit 1 ;;
-          esac
-          report="/tmp/v10-original-guarded-smtp-$GITHUB_RUN_ID.json"
-          timeout --signal=TERM --kill-after=10s 240s \
-            docker start -a "$cid" | tee "$report"
-          test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
-          test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
-          python - "$report" <<'PY'
-          import json,sys
-          from pathlib import Path
-          lines=Path(sys.argv[1]).read_text().splitlines()
-          assert len(lines)==1, "original sender must emit exactly one no-address JSON receipt"
-          v=json.loads(lines[0])
-          assert v["kind"]=="postmaster.v10.preproduction.ci-only-original-scheduled-smtp-transport-fence.v1"
-          assert v["original_real_scheduler_and_smtp_adapter_test_cases"]==30
-          assert v["original_real_scheduler_and_smtp_adapter_skips"]==0
-          assert v["original_real_cross_wal_startup_review_cases"]==6
-          assert v["original_ambiguous_smtp_auto_replay_allowed"] is False
-          assert v["actual_v9_scheduled_email_service_process_once_exercised"] is True
-          assert v["real_v10_full_wal_handoff_before_fake_smtp_verified"] is True
-          assert v["original_pinned_nine_service_source_verified"] is True
-          assert v["actual_legacy_v9_scheduling_regression_preserved"] is True
-          assert v["real_mail_smtp_imap_network_calls"]==0
-          assert v["user_v9_volume_mounted"] is False
-          assert v["nonroot"] is True
-          assert v["real_rust_wasmtime_self_test"] is True
-          assert v["production_ready"] is False
-          assert v["live_cutover_authorized"] is False
-          PY
 
       - name: REAL original RS256 Access JWT verified owner consent, HMAC-sealed durable source and SAME-WAL revoke-versus-SMTP race with actual original mail worker (20 zero-skip cases)
         run: |
