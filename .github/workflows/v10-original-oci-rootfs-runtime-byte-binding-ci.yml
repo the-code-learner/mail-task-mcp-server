@@ -1,0 +1,71 @@
+name: v10 original signed OCI rootfs matches executing Core and Rust byte identity (CI-only)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-original-oci-rootfs-runtime-byte-binding-ci.yml'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'ci/v10_original_oci_rootfs_runtime_binding.py'
+      - 'ci/v10_offline_image_archive_gate.py'
+      - 'ci/v10-python-runtime-candidate.Dockerfile'
+      - 'tests/test_v10_ci_original_oci_rootfs_runtime_binding.py'
+      - 'tests/test_v10_actual_exported_oci_original_operator.py'
+      - 'scripts/v10_original_signed_install_live_host_admission.py'
+      - 'scripts/v10_both_modes_original_host_boot.py'
+      - 'src/postmaster/core_v10_runner_supervisor.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-oci-rootfs-real-core-rust-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  exact-layered-runtime-source-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax, 12 layer overlay/whiteout/link cases, actual OCI integration wiring
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            ci/v10_original_oci_rootfs_runtime_binding.py \
+            tests/test_v10_ci_original_oci_rootfs_runtime_binding.py \
+            tests/test_v10_actual_exported_oci_original_operator.py
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci:tests python -m unittest -v \
+            test_v10_ci_original_oci_rootfs_runtime_binding
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          code=Path('ci/v10_original_oci_rootfs_runtime_binding.py').read_text()
+          tree=ast.parse(code)
+          methods={n.name for n in tree.body if isinstance(n,ast.FunctionDef)}
+          assert 'prove_actual_signed_image_matches_running_core_and_rust' in methods
+          assert '_current_rootfs_digests' in methods
+          for token in ('audit_original_offline_image_archive(',
+                        'member.issym() or member.islnk()',
+                        'source_commit','linux_fence','rust_runner',
+                        'signed_live_admission','fresh_upgrade_boot',
+                        'publisher_registry_provenance_verified'):
+              assert token in code,token
+          assert 'subprocess' not in code
+          assert 'socket.create_connection' not in code
+          integration=Path('tests/test_v10_actual_exported_oci_original_operator.py').read_text()
+          workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert integration.count('    def test_')==5
+          assert 'test_real_signed_oci_rootfs_bytes_equal_original_executing_Core_and_Rust' in integration
+          assert 'Ran 5 tests in ' in workflow
+          assert '/mnt/v10-reviewed-ci-source' in workflow
+          assert 'POSTMASTER_V10_REAL_IMAGE_LEAF' in workflow
+          assert 'postmaster-v10-local-ci-only:smoke' in workflow
+          assert 'target=/mnt/v10-real-source-oci,readonly' in workflow
+          assert 'com.postmaster.runtime.status="PREPRODUCTION-NOT-DEPLOYABLE"' in Path(
+              'ci/v10-python-runtime-candidate.Dockerfile'
+          ).read_text()
+          PY
