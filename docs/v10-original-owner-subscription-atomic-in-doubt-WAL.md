@@ -1,0 +1,23 @@
+# v10 original signed owner subscription: revoke vs in_doubt arm, ONE WAL transaction
+
+**Preproduction security acceptance; no v9/main/Portainer/data/SMTP/provider or production release permission.**
+
+## The interleaving this closes
+
+The first-party original signed KnowledgeStore/SchedulerEngine native event source and its generic Core outbox are *independent* original SQLite databases, and this work does not pretend otherwise. The existing original Core WIT bridge checks the real signed JWT, owner/tenant, installed plugin artifact SHA and generation, the selected resource grant and event subscription before guest IPC. The generic Core handoff already durable-commits `prepared -> in_doubt` before the genuine source-compiled Rust/Wasmtime UDS call.
+
+A prior standalone signed owner subscription check could race with a concurrent owner consent revoke **after preflight but just before the separate generic WAL arm transaction**. This patch makes **that specific consent→arm decision atomic within the same generic Core SQLite FULL WAL**. A concurrent revocation and the `in_doubt` arm can no longer both believe they won the same consent revision.
+
+## Host-only same-transaction fence
+
+`CoreGenericEventHandoffV10` now accepts an **optional trusted Core-only** `owner_subscription_arm_guard` callback. Its one-use `arm_before_any_guest_ipc_by_host` path calls this guard **inside the very `BEGIN IMMEDIATE` transaction** on the exact generic outbox WAL just before it writes and commits the irreversible `in_doubt` transition. Legacy pure fixture and generic handoffs without this optional callback are unchanged. The callback never executes a guest, opens a provider, claims an external side effect, or copies source plaintext.
+
+The new `OriginalOwnerNativeEventSubscriptionLedger.assert_live_under_generic_arm_transaction_by_host` validates the trusted original caller and contribution, current signed installation generation, same original generic Core WAL inode/mode/FULL-sync writer connection, complete generic native→outbox HMAC link chain, complete owner approval/revocation HMAC transition chain, exact queued event tenant/actor/resource/event/WIT schema and exact plugin artifact SHA/installation/generation. It accepts **only a currently approved** selected subscription and fails closed on tampering or any owner revocation. No fresh authority JWT transaction is opened underneath the already-held generic WAL write lock; the real authority broker/revocation/grants have independently been verified immediately before arm and will be rechecked by the original WIT bridge after Rust returns.
+
+The **actual native WIT bridge refuses to run at all** unless its handoff's arm callback is exactly the bound method of the **same current HMAC subscription ledger**, not a caller-provided arbitrary function. If a signed owner revoke committed earlier, the arm transaction refuses and rolls back, leaving the previous `prepared` state and **no `in_doubt`, no IPC**. If the arm committed first, any later revoke cannot undo the already burned one-use claim; eventual SIGKILL/timeout is in_doubt and **never automatically retried**.
+
+## Mandatory actual original source + compiled Rust acceptance
+
+Four original source-migrated signed nine-service Core+real kernel parent source-compiled Rust/Wasmtime cases are required: (1) genuine KnowledgeStore same-WAL HMAC→generic original outbox→signed owner approval→real numeric WIT accepted once/no replay, (2) no selected grant, revoked grant, revoked subscription and revoked JWT never arm, (3) foreign signed principal or tampered consent HMAC refuse before WIT, (4) **deterministic revoke race injected between the original authority broker pre-arm check and the generic outbox `in_doubt` SQLite arm**, proving the committed HMAC owner revocation wins, the handoff stays `prepared` with zero in_doubt and no Rust callback. The underlying pinned original v9 DATA+CODE migration/rollback and fresh source-free install acceptance are unchanged and mandatory.
+
+This closes the **consent-vs-generic-WAL arm** gap only. Other release gates remain: no arbitrary/effectful WIT plugin invocation, no typed general payloads, no proven atomicity across the original authority broker SQLite, original native Knowledge/Scheduler WAL and generic outbox (they are different databases), no native source index beyond bounded event cursors, and no operator approval UI or deployment. Issue #394 and #130 stay open. This test remains an import-free numeric-only WIT fixture, not evidence that external effects are safe.
