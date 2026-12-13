@@ -70,7 +70,9 @@ on:
       - 'tests/test_v10_actual_original_host_generation_head_witness.py'
       - 'scripts/v10_original_mutable_core_runner_supervisor.py'
       - 'tests/test_v10_actual_original_mutable_core_runner_supervisor.py'
-      - 'tests/test_v10_actual_original_mutable_core_runner_event_bridge.py'
+      - 'tests/test_v10_actual_original_mutable_core_runner_event_bridge.py scripts/v10_original_mutable_core_runner_long_lived_service.py tests/test_v10_actual_original_mutable_core_runner_long_lived_service.py'
+      - 'scripts/v10_original_mutable_core_runner_long_lived_service.py'
+      - 'tests/test_v10_actual_original_mutable_core_runner_long_lived_service.py'
       - 'tests/test_v10_actual_original_mutable_generation_recovery.py'
       - 'tests/test_v10_actual_original_three_domain_loopback_tls_host.py'
       - 'tests/test_v10_actual_original_three_domain_signed_core_runtime.py'
@@ -1273,7 +1275,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 64 signed Core/Rust, 10 private SQLite, 7 StoredFile, 9 encrypted opaque v9 files and 4 exact original V3 DATA no-omission cases + 7 actual first-party private writable FileStore/Access/MCP SDK/WebUI CRUD cases + 5 REAL original writable Knowledge/Scopes FTS5+revision cases + 6 REAL original private Scheduler owner/project/reminder writable tests + 8 ONE signed JWT/ASGI MCP three-domain runtime and historical owner-adoption tests + 2 ACTUAL real loopback TLS/HTTPS signed 3-domain Core tests + 3 HMAC one/two-generation reboots, stale-witness/tamper refusal and unsealed-crash quarantines + 2 original signed mailbox account ACL/cache MCP source cases + 2 genuine original independently-HMACed host generation HEAD/TLS restart cases + 3 ACTUAL source-migrated signed writable Core plus compiled Rust Runner joint TLS/SDK/HEAD and SIGKILL no-seal cases + 3 source-signed JWT+same Rust Runner original Core authority/HMAC/event WIT one-use WAL/no-replay cases
+      - name: REAL original complete one-entrypoint offline first install / nine-service v9 upgrade + full restore, private config and SMTP held Core WAL, SIGKILL and two processes (15 zero-skip) + 64 signed Core/Rust, 10 private SQLite, 7 StoredFile, 9 encrypted opaque v9 files and 4 exact original V3 DATA no-omission cases + 7 actual first-party private writable FileStore/Access/MCP SDK/WebUI CRUD cases + 5 REAL original writable Knowledge/Scopes FTS5+revision cases + 6 REAL original private Scheduler owner/project/reminder writable tests + 8 ONE signed JWT/ASGI MCP three-domain runtime and historical owner-adoption tests + 2 ACTUAL real loopback TLS/HTTPS signed 3-domain Core tests + 3 HMAC one/two-generation reboots, stale-witness/tamper refusal and unsealed-crash quarantines + 2 original signed mailbox account ACL/cache MCP source cases + 2 genuine original independently-HMACed host generation HEAD/TLS restart cases + 3 ACTUAL source-migrated signed writable Core plus compiled Rust Runner joint TLS/SDK/HEAD and SIGKILL no-seal cases + 3 source-signed JWT+same Rust Runner original Core authority/HMAC/event WIT one-use WAL/no-replay cases + 3 true original signed mutable Core/Runner active service SIGTERM clean HEAD / SIGKILL and cancellation no false-seal cases
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1331,6 +1333,12 @@ jobs:
           assert row["real_original_independent_host_generation_head_cases"]==2
           assert row["real_original_mutable_core_compiled_rust_single_lifetime_cases"]==3
           assert row["real_original_source_signed_core_runner_WIT_event_cases"]==3
+          assert row["real_original_signed_writable_core_runner_active_service_cases"]==3
+          assert row["original_nine_service_signed_mutable_Core_and_Rust_long_lived"] is True
+          assert row["original_active_service_trusted_SIGTERM_stop_seals_independent_host_HEAD"] is True
+          assert row["original_active_service_runner_SIGKILL_does_not_seal_or_restart"] is True
+          assert row["original_active_service_cancelled_core_does_not_false_seal"] is True
+          assert row["original_active_service_authenticated_mcp_write_recovered_after_restart"] is True
           assert row["original_signed_JWT_session_equals_wit_authority_ticket"] is True
           assert row["actual_parent_pinned_Wasmtime_event_fixture_invoked_under_live_TLS_Core"] is True
           assert row["original_generic_core_event_HMAC_resource_actor_and_schema_verified"] is True
