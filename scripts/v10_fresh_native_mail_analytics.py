@@ -202,6 +202,22 @@ class _FreshOriginalAccountStore(MailAccountStore):
             db.close()
             raise
 
+    def list_accounts(self,*args,**kwargs):
+        # The original v9 API is INSTANCE-GLOBAL, without tenant ACL.
+        # It may only be used to see a genuinely empty NEW installation;
+        # after a signed owner enrolls, the sole permitted list endpoint
+        # is the JWT-scoped enrollment.list_own() path.
+        with closing(self._connect(read_only=True)) as db:
+            if db.execute(
+                "SELECT COUNT(*) FROM mail_accounts"
+            ).fetchone()[0]!=0:
+                _deny()
+        return super().list_accounts(*args,**kwargs)
+
+    def resolve_id(self,*args,**kwargs): _deny()
+    def get_account(self,*args,**kwargs): _deny()
+    def _dec(self,*args,**kwargs): _deny()
+
     def save_account(self,*args,**kwargs): _deny()
     def delete_account(self,*args,**kwargs): _deny()
     def set_default(self,*args,**kwargs): _deny()
