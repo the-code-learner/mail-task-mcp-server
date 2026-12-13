@@ -87,6 +87,42 @@ def _private_file(p:Path)->None:
         _deny()
 
 
+def _frozen_v3_source_file(p:Path)->None:
+    """Preserve EXACT source-v9 file mode inside a 0700 HMAC-pinned backup.
+
+    The original nine-service V3 copier preserves the *original* SQLite
+    mode instead of chmodding its byte-identical frozen backup to 0600.
+    A valid legacy source can be owner/world-readable 0644 under a fully
+    private parent; it must not be group/world WRITABLE, executable, an
+    alias, or an unexpected file type. Never chmod or rewrite the backup.
+    """
+    try:
+        s=p.lstat()
+        parent=p.parent.lstat()
+        backup=p.parent.parent.lstat()
+        mode=stat.S_IMODE(s.st_mode)
+        if (
+            not p.is_absolute() or p.is_symlink()
+            or p.parent.is_symlink() or p.parent.parent.is_symlink()
+            or p.resolve(strict=True)!=p
+            or not stat.S_ISREG(s.st_mode)
+            or s.st_uid!=os.geteuid()
+            or s.st_nlink!=1
+            or not 512<=s.st_size<=512*1024*1024
+            or mode&0o111!=0
+            or mode&0o022!=0
+            or mode&0o400==0
+            or not stat.S_ISDIR(parent.st_mode)
+            or parent.st_uid!=os.geteuid()
+            or not stat.S_ISDIR(backup.st_mode)
+            or backup.st_uid!=os.geteuid()
+            or stat.S_IMODE(backup.st_mode)!=0o700
+        ):
+            _deny()
+    except (OSError,ValueError):
+        _deny()
+
+
 def _status(original_state:str,mail_state:str)->str:
     if original_state not in VALID_JOB_STATUSES or mail_state not in (
         "held","in_doubt","accepted","operator_review",
@@ -156,7 +192,7 @@ def review_original_scheduled_mail_cross_wal_by_host(
     try:
         work=Path(scheduler.settings.db_path)
         _private_file(work)
-        _private_file(original_scheduler_snapshot)
+        _frozen_v3_source_file(original_scheduler_snapshot)
         if work==original_scheduler_snapshot or work.samefile(original_scheduler_snapshot):
             _deny()
         if journal.path==work or journal.path==original_scheduler_snapshot:
