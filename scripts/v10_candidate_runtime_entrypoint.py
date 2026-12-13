@@ -163,8 +163,9 @@ def _original_separate_private_host_input(
         or not stat.S_ISDIR(folder.st_mode)
         or stat.S_IMODE(folder.st_mode)!=0o700
         or node.st_uid!=65532
-        or stat.S_IMODE(node.st_mode)!=0o700 if directory
-           else stat.S_IMODE(node.st_mode)!=0o600
+        or stat.S_IMODE(node.st_mode)!=(
+            0o700 if directory else 0o600
+        )
     ):
         _deny()
     if directory:
