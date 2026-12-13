@@ -96,6 +96,8 @@ jobs:
           for required in ('operator_from_private_intent', '_mode_intent',
                            '_private_bytes', '_require_ci', 'main'):
               assert required in cli_funcs
+          assert '--trusted-release-public-key-file' in operator
+          assert 'independently_pinned_release_key' in operator
           for marker in ('POSTMASTER_V10_OPERATOR_CI_ONLY',
                          'original_volume_inspection_file',
                          'release_public_key_file', 'release_signature_file',
@@ -106,7 +108,7 @@ jobs:
           assert 'subprocess' not in operator
           assert 'docker compose' not in operator
           cases=Path('tests/test_v10_actual_operator_intent_cli.py').read_text()
-          assert cases.count('    def test_')==7
+          assert cases.count('    def test_')==8
           full=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
           assert 'test_v10_actual_operator_intent_cli.RealOwnerPrivateOriginalInstallCLITests' in full
           assert 'Ran 7 tests in ' in full
