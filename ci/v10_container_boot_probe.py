@@ -863,7 +863,7 @@ def main():
                               file=sys.stderr,flush=True)
                 tail=trace.strip().splitlines()[-1].split(":",1)[0].strip()
                 if __import__("re").fullmatch(
-                    r"(?:[A-Za-z_][A-Za-z0-9_]*\\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Denied|Exception|Failure)",
+                    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Denied|Exception|Failure)",
                     tail,
                 ):
                     print("original outside HEAD failure type "+
