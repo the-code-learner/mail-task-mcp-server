@@ -359,6 +359,21 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             self.assertEqual(self.subscriptions.audit_by_host()[
                 "approved_selected_subscriptions"
             ],1)
+            # Original Android-style permission revocation must not make
+            # cleanup of a formerly approved plugin event impossible.
+            installation=ScopedInstallation.from_host(
+                "tenant-a",self.artifact,3,
+            )
+            decision=self.scoped.authorize(
+                installation,PermissionRequest(
+                    "knowledge.memories","read",proof.resource_handle,
+                ),
+            )
+            self.scoped.revoke_by_host(
+                installation,decision.grant_id,
+                authorized_actor=self.caller.principal_id,
+                user_confirmed=True,approver=self.caller,
+            )
             self.subscriptions.revoke_selected_by_host(
                 identity=self.identity,contribution=self.contribution,
                 domain="knowledge",
