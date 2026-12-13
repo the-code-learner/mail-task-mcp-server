@@ -37,6 +37,7 @@ from v10_fresh_native_mail_analytics import (
 )
 from postmaster.account_store import MailAccountStore
 from postmaster.email_analytics import EmailAnalyticsStore
+from postmaster.delivery_reliability import ReliabilityStore
 from postmaster.mailbox_cache_v963 import MailboxCacheStore
 from postmaster.contacts_v984 import ContactBook
 from postmaster.tracking_policy_v984 import TrackingApprovalStore
@@ -1224,6 +1225,103 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         with self.assertRaises(V10FirstFreshNativeCoreDenied):
             host.recheck_by_host()
         self.assertEqual(self.sdk.fixture.bridge,host.access_bridge)
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_actual_ninth_original_reliability_first_party_schema_shares_analytics_and_is_empty(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        native=host.mail_native
+        self.assertIsInstance(native.reliability,ReliabilityStore)
+        self.assertEqual(native.reliability.db_path,native.analytics.db_path)
+        self.assertFalse((host.private_root/"reliability.db").exists())
+        self.assertEqual(native.reliability.list_suppressions(),[])
+        self.assertEqual(native.reliability.list_attempts(),[])
+        with native.reliability._connect(read_only=True) as db:
+            tables={
+                row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            self.assertTrue({
+                "delivery_attempts","recipient_suppressions",
+                "suppression_events","conversation_events",
+                "tracking_deliveries",
+            }<=tables)
+            columns={
+                row[1] for row in db.execute(
+                    "PRAGMA table_info(tracking_deliveries)"
+                )
+            }
+            self.assertTrue(
+                set(ReliabilityStore.DELIVERY_COLUMNS)<=columns,
+            )
+        status=native.audit_empty_source_free_by_host()
+        self.assertTrue(status[
+            "original_first_party_ninth_ReliabilityStore_shares_analytics_SQLite"
+        ])
+        for name in (
+            "native_delivery_reliability_attempts",
+            "native_recipient_suppressions",
+            "native_bounce_and_conversation_events",
+        ):
+            self.assertEqual(status[name],0)
+        self.assertFalse(status["native_legacy_SMTP_retry_or_transport_authorized"])
+        self.assertEqual(host.recheck_by_host()[
+            "fresh_native_SMTP_attempts_suppression_and_DSN_events"
+        ],0)
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_original_ninth_reliability_disallows_attempt_retry_suppress_bounce_DSN_and_inbound(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        rel=host.mail_native.reliability
+        for action in (
+            lambda:rel.record_attempt(
+                operation_id="no-send",delivery_id="fake",account_id="none",
+                recipient="fake@example.invalid",attempt_number=1,
+                state="sent",message_id="none",idempotency_key="fake",
+            ),
+            lambda:rel.suppress(
+                "fake@example.invalid",reason="unauthorized",
+            ),
+            lambda:rel.unsuppress(
+                "fake@example.invalid",
+            ),
+            lambda:rel.record_bounce(
+                recipient="fake@example.invalid",classification="hard",
+            ),
+            lambda:rel.correlate_delivery({}),
+            lambda:rel.process_inbound(
+                b"From: fake@example.invalid\r\n\r\n",
+            ),
+        ):
+            with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+                action()
+        self.assertEqual(rel.list_attempts(),[])
+        self.assertEqual(rel.list_suppressions(),[])
+        self.assertEqual(host.mail_native.audit_empty_source_free_by_host()[
+            "native_bounce_and_conversation_events"
+        ],0)
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_ninth_reliability_tamper_refuses_signed_Core_although_no_old_v9_data(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        self.assertEqual(host.mail_native.reliability.list_suppressions(),[])
+        with host.mail_native.reliability._connect() as db:
+            db.execute(
+                "INSERT INTO recipient_suppressions("
+                "recipient,active,reason,source,created_at,updated_at)"
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    "unconsented@invalid.example",1,"test-only",
+                    "malicious-bypass","2035-01-01","2035-01-01",
+                ),
+            )
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            host.recheck_by_host()
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
         self.signed.base.assert_original_untouched()
 
     def test_outside_host_HEAD_is_append_only_exclusive_and_tamper_fails_closed(self):

@@ -25,6 +25,7 @@ from cryptography.fernet import Fernet
 
 from postmaster.account_store import MailAccountStore
 from postmaster.email_analytics import EmailAnalyticsStore
+from postmaster.delivery_reliability import ReliabilityStore
 from postmaster.mailbox_cache_v963 import MailboxCacheStore
 from postmaster.contacts_v984 import ContactBook
 from postmaster.tracking_policy_v984 import TrackingApprovalStore
@@ -254,6 +255,34 @@ class _FreshOriginalAnalyticsStore(EmailAnalyticsStore):
     def record_amp_view(self,*args,**kwargs): _deny()
 
 
+class _FreshOriginalReliabilityStore(ReliabilityStore):
+    """Actual original ninth service shares analytics SQLite, NEVER transport.
+
+    Original schema still enforces the real suppressions, attempts,
+    bounce/conversation and delivery-state columns. New source-free
+    install has ZERO historical rows, no SMTP, retries or DSN ingest.
+    """
+
+    def _connect(self,*,read_only:bool=False):
+        db=super()._connect(read_only=read_only)
+        try:
+            if not read_only:
+                db.execute("PRAGMA synchronous=FULL")
+                if db.execute("PRAGMA synchronous").fetchone()[0]!=2:
+                    _deny()
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    def record_attempt(self,*args,**kwargs): _deny()
+    def suppress(self,*args,**kwargs): _deny()
+    def unsuppress(self,*args,**kwargs): _deny()
+    def record_bounce(self,*args,**kwargs): _deny()
+    def correlate_delivery(self,*args,**kwargs): _deny()
+    def process_inbound(self,*args,**kwargs): _deny()
+
+
 class _FreshOriginalMailboxCacheStore(MailboxCacheStore):
     """Real original v9.6.3 header/body/resource schema, no IMAP synchronizer."""
 
@@ -352,6 +381,7 @@ def _read_only_original_tracking_approvals(path:Path):
 class FreshNativeMailAnalytics:
     accounts:MailAccountStore
     analytics:EmailAnalyticsStore
+    reliability:ReliabilityStore
     mailbox:MailboxCacheStore
     contacts:ContactBook
     tracking_approvals:TrackingApprovalStore
@@ -370,6 +400,11 @@ class FreshNativeMailAnalytics:
             or os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
             or type(self.accounts) is not _FreshOriginalAccountStore
             or type(self.analytics) is not _FreshOriginalAnalyticsStore
+            or type(self.reliability) is not _FreshOriginalReliabilityStore
+            or self.reliability.db_path!=str(
+                self.private_root/"email_analytics.db"
+            )
+            or self.reliability.db_path!=self.analytics.db_path
             or type(self.mailbox) is not _FreshOriginalMailboxCacheStore
             or type(self.contacts) is not _FreshOriginalContactBook
             or type(self.tracking_approvals) is not _FreshOriginalTrackingApprovals
@@ -439,6 +474,33 @@ class FreshNativeMailAnalytics:
                         "SELECT COUNT(*) FROM "+table
                     ).fetchone()[0]!=0:
                         _deny()
+            with closing(self.reliability._connect(read_only=True)) as db:
+                if db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok":
+                    _deny()
+                tables={
+                    str(row[0]) for row in db.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+                required={
+                    "delivery_attempts","recipient_suppressions",
+                    "suppression_events","conversation_events",
+                    "tracking_deliveries",
+                }
+                if not required<=tables:
+                    _deny()
+                for table in sorted(required):
+                    if db.execute(
+                        "SELECT COUNT(*) FROM "+table
+                    ).fetchone()[0]!=0:
+                        _deny()
+                delivered={
+                    str(row[1]) for row in db.execute(
+                        "PRAGMA table_info(tracking_deliveries)"
+                    )
+                }
+                if not set(ReliabilityStore.DELIVERY_COLUMNS)<=delivered:
+                    _deny()
             with closing(self.mailbox._connect(read_only=True)) as db:
                 if db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok":
                     _deny()
@@ -470,6 +532,11 @@ class FreshNativeMailAnalytics:
             _deny()
         return {
             "original_first_party_eight_native_store_schemas_bound":True,
+            "original_first_party_ninth_ReliabilityStore_shares_analytics_SQLite":True,
+            "native_delivery_reliability_attempts":0,
+            "native_recipient_suppressions":0,
+            "native_bounce_and_conversation_events":0,
+            "native_legacy_SMTP_retry_or_transport_authorized":False,
             "actual_first_party_MailboxCacheStore_bound":True,
             "actual_first_party_ContactBook_bound":True,
             "actual_first_party_TrackingApprovalStore_bound":True,
@@ -560,6 +627,9 @@ def assemble_fresh_first_party_mail_analytics_by_host(
             analytics=_FreshOriginalAnalyticsStore(
                 db_path=str(private_root/"email_analytics.db"),
                 key_path=str(private_root/"email_analytics.key"),
+            ),
+            reliability=_FreshOriginalReliabilityStore(
+                db_path=str(private_root/"email_analytics.db"),
             ),
             mailbox=_FreshOriginalMailboxCacheStore(
                 db_path=str(private_root/"mailbox_cache.db"),

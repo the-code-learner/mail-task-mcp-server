@@ -89,6 +89,12 @@ class V10BothModesOriginalHost:
                 or result.get("native_email_account_owner_provisioning_enabled") is not False
                 or result.get("original_first_party_eight_native_store_schemas_bound")
                    is not True
+                or result.get(
+                    "original_first_party_ninth_ReliabilityStore_shares_analytics_SQLite"
+                ) is not True
+                or result.get("fresh_native_SMTP_attempts_suppression_and_DSN_events")!=0
+                or result.get("fresh_native_reliability_send_retry_egress_enabled")
+                   is not False
                 or any(result.get(key)!=0 for key in (
                     "fresh_native_mailbox_cache_messages",
                     "fresh_native_contacts","fresh_native_tracking_approvals",
