@@ -30,6 +30,11 @@ from v10_fresh_generation_witness import (
     seal_fresh_clean_host_head_under_core_lock_by_host,
 )
 from v10_fresh_native_atomic_event_journal import V10FreshAtomicEventDenied
+from v10_fresh_native_mail_analytics import (
+    FreshNativeMailAnalytics,V10FreshNativeMailAnalyticsDenied,
+)
+from postmaster.account_store import MailAccountStore
+from postmaster.email_analytics import EmailAnalyticsStore
 from v10_fresh_external_head_anchor import (
     FreshOutsideHostHead,V10OutsideFreshHeadDenied,
 )
@@ -636,6 +641,139 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         restored=os.umask(0o077)
         os.umask(restored)
         self.assertEqual(restored,before)
+
+    def test_fresh_first_party_original_mail_accounts_and_analytics_are_native_empty_encrypted_and_inert(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        native=host.mail_native
+        self.assertIsInstance(native,FreshNativeMailAnalytics)
+        self.assertIsInstance(native.accounts,MailAccountStore)
+        self.assertIsInstance(native.analytics,EmailAnalyticsStore)
+        self.assertEqual(native.accounts.list_accounts(),[])
+        proof=native.audit_empty_source_free_by_host()
+        self.assertTrue(proof["actual_first_party_encrypted_MailAccountStore_bound"])
+        self.assertTrue(proof["actual_first_party_EmailAnalyticsStore_bound"])
+        self.assertFalse(proof["original_v9_mail_accounts_or_credentials_imported"])
+        self.assertFalse(proof["real_IMAP_SMTP_provider_or_public_tracking_started"])
+        self.assertEqual(proof["native_email_accounts"],0)
+        self.assertEqual(proof["native_email_campaigns"],0)
+        self.assertFalse(host.recheck_by_host()[
+            "native_email_account_owner_provisioning_enabled"
+        ])
+        for name in (
+            "mail_accounts.db","mail_accounts.key",
+            "email_analytics.db","email_analytics.key",
+        ):
+            file=host.private_root/name
+            self.assertTrue(file.is_file())
+            self.assertFalse(file.is_symlink())
+            self.assertEqual(stat.S_IMODE(file.lstat().st_mode),0o600)
+            self.assertEqual(file.lstat().st_nlink,1)
+        self.assertEqual(len((host.private_root/"email_analytics.key").read_bytes()),32)
+        self.assertEqual(len((host.private_root/"mail_accounts.key").read_bytes()),45)
+        self.assertNotEqual(
+            (host.private_root/"email_analytics.key").read_bytes(),
+            (host.private_root/"mail_accounts.key").read_bytes()[:32],
+        )
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+            native.accounts.save_account(account_id="legacy-forbidden")
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+            native.analytics.record_open("nonexistent")
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+            native.analytics.create_campaign(account_id="forbidden")
+        self.assertEqual(native.accounts.list_accounts(),[])
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_encrypted_keys_and_native_mail_analytics_SQLite_survive_two_signed_generations(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        names=(
+            "mail_accounts.db","mail_accounts.key",
+            "email_analytics.db","email_analytics.key",
+        )
+        before={n:hashlib.sha256((host.private_root/n).read_bytes()).hexdigest()
+                for n in names}
+        first=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=host,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        head=first["trusted_external_head_sha256_for_next_process"]
+        self.assertEqual(first["clean_signed_fresh_generation"],1)
+        host.close()
+        resumed=self.build(
+            externally_pinned_fresh_head_sha256=head,
+            expected_prior_clean_fresh_generation=1,
+        )
+        self.addCleanup(resumed.close)
+        self.assertEqual(
+            resumed.recheck_by_host()["fresh_signed_prior_clean_generation"],1,
+        )
+        self.assertEqual(resumed.mail_native.accounts.list_accounts(),[])
+        self.assertEqual(resumed.mail_native.audit_empty_source_free_by_host()[
+            "native_email_tracking_events"
+        ],0)
+        for name in ("mail_accounts.key","email_analytics.key"):
+            self.assertEqual(
+                hashlib.sha256((resumed.private_root/name).read_bytes()).hexdigest(),
+                before[name],
+            )
+        second=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=resumed,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=resumed.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        self.assertEqual(second["clean_signed_fresh_generation"],2)
+        resumed.close()
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_original_encrypted_key_tamper_refuses_second_signed_Core_before_any_SQL(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        first=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=host,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        prior=first["trusted_external_head_sha256_for_next_process"]
+        host.close()
+        target=host.private_root/"mail_accounts.key"
+        with target.open("ab") as out:
+            out.write(b"altered-original-credential-key")
+            out.flush()
+            os.fsync(out.fileno())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(
+                externally_pinned_fresh_head_sha256=prior,
+                expected_prior_clean_fresh_generation=1,
+            )
+        self.assertTrue(target.exists())
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_mail_analytics_unknown_legacy_import_and_tracking_env_are_refused(self):
+        root=self.install["workspace"]/(
+            "fresh-first-party-native-core-"+self.install["job_id"]
+        )
+        with patch.dict(os.environ,{
+            "MAIL_EMAIL":"unapproved@source.invalid",
+            "MAIL_PASSWORD":"never-import-this-legacy-secret",
+        }):
+            with self.assertRaises(V10FirstFreshNativeCoreDenied):
+                self.build()
+        self.assertFalse(root.exists())
+        with patch.dict(os.environ,{
+            "PUBLIC_EMAIL_BASE_URL":"https://unapproved.invalid",
+        }):
+            with self.assertRaises(V10FirstFreshNativeCoreDenied):
+                self.build()
+        self.assertFalse(root.exists())
+        self.signed.base.assert_original_untouched()
 
     def test_outside_host_HEAD_is_append_only_exclusive_and_tamper_fails_closed(self):
         outside=tempfile.TemporaryDirectory(
