@@ -1040,7 +1040,17 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             ).fetchone()[0],1)
         self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
         self.assertFalse(host.mail_native.public_tracking_allowed)
-        self.assertEqual(host.mail_native.accounts.list_accounts()[0]["enabled"],False)
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+            host.mail_native.accounts.list_accounts()
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+            host.mail_native.accounts.get_account(
+                include_secrets=True,
+            )
+        owner=host.mail_native.enrollment.list_own(headers={
+            "Cf-Access-Jwt-Assertion":self.sdk.fixture.token,
+        })
+        self.assertEqual(len(owner),1)
+        self.assertEqual(owner[0]["state"],"encrypted-dormant-no-provider")
         self.signed.base.assert_original_untouched()
 
     def test_fresh_owner_CSFR_origin_and_extra_fields_refused_without_creating_account(self):
@@ -1123,10 +1133,12 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             host.mail_native.accounts.save_account(
                 account_id="native-alias",label="forbidden",
             )
-        with self.assertRaises(Exception):
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
             host.mail_native.accounts.get_account(
                 include_secrets=True,
             )
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+            host.mail_native.accounts.resolve_id()
         with host.mail_native.accounts._connect() as db:
             db.execute("UPDATE mail_accounts SET enabled=1")
         with self.assertRaises(V10FirstFreshNativeCoreDenied):
