@@ -343,18 +343,10 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertFalse(receipt["production_ready"])
         self.assertIsNone(runtime.runner_pid)
         self.assertTrue(host._closed)
-        # Both event chains are committed in the SAME WAL as each original
-        # Knowledge audit and original Scheduler job_history source row.
-        self.assertEqual(
-            host.knowledge.event_journal.audit_all()[
-                "original_first_party_atomic_signed_event_count"
-            ],1,
-        )
-        self.assertEqual(
-            host.projects.event_journal.audit_all()[
-                "actual_signed_manual_only_job_events"
-            ],1,
-        )
+        # NEVER reopen SQLite after signed HEAD seal: even a read-only
+        # connection might affect physical -shm bytes. The next Core
+        # performs all witness validation BEFORE touching any SQLite and
+        # then re-audits both native same-WAL HMAC event chains.
         # Reboot the SAME truly source-free first-party SQLite/blobs ONLY
         # after an EXTERNALLY PINNED signed head has been verified before
         # any new FileStore/Knowledge/Scheduler constructor opens SQLite.
@@ -425,16 +417,8 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         )
         self.assertTrue(second.core._closed)
         self.assertIsNone(second.runner_pid)
-        self.assertEqual(
-            second.core.knowledge.event_journal.audit_all()[
-                "original_first_party_atomic_signed_event_count"
-            ],1,
-        )
-        self.assertEqual(
-            second.core.projects.event_journal.audit_all()[
-                "actual_signed_manual_only_job_events"
-            ],1,
-        )
+        # No SQLite reads after HEAD2 sealed; a third Core must first
+        # verify exact externally pinned physical bytes and HMAC chain.
         self.assertFalse(receipt_two["production_ready"])
         self.assertEqual(
             verify_original_v10_complete_offline_install(**self.install)[
