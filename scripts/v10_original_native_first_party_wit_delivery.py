@@ -84,6 +84,15 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
             )
             or subscription_ledger.materializer is not materializer
             or subscription_ledger.dispatcher is not dispatcher
+            or getattr(
+                handoff._owner_subscription_arm_guard,"__self__",None,
+            ) is not subscription_ledger
+            or getattr(
+                handoff._owner_subscription_arm_guard,"__func__",None,
+            ) is not (
+                OriginalOwnerNativeEventSubscriptionLedger
+                .assert_live_under_generic_arm_transaction_by_host
+            )
             or dispatcher._surfaces is not handoff.source._surfaces
             or not isinstance(identity,CoreRequestIdentity)
             or not isinstance(identity.caller,TrustedCaller)
@@ -95,6 +104,15 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
             )
             or subscription_ledger.materializer is not materializer
             or subscription_ledger.dispatcher is not dispatcher
+            or getattr(
+                handoff._owner_subscription_arm_guard,"__self__",None,
+            ) is not subscription_ledger
+            or getattr(
+                handoff._owner_subscription_arm_guard,"__func__",None,
+            ) is not (
+                OriginalOwnerNativeEventSubscriptionLedger
+                .assert_live_under_generic_arm_transaction_by_host
+            )
             or not isinstance(contribution,ActiveContribution)
             or proof.original_native_event_id!=original_native_event_id
             or proof.queued_event_id!=generic_queued_event_id
