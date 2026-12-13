@@ -30,6 +30,10 @@ a partially recovered generation.
 - On successful reattach, the Core-only callback becomes ready, and audits the
   source/consent/attempt ledgers before admitting requests. A corrupted
   attached ledger raises and still irrevocably revokes TLS.
+- Clean shutdown checks this very same recovery prerequisite **before**
+  creating any new Core-generation receipt; a pending signed extension
+  never leaves an orphan clean-generation seal followed by a failed HEAD.
+  The original last verified HEAD remains authoritative for operator review.
 - Fresh original Core generations and older signed HEAD generations without
   any extension sidecar keep their existing admission behavior.
 - No guest, plugin, MCP agent, request body, URL or untrusted environment
@@ -38,8 +42,10 @@ a partially recovered generation.
 The mandatory real nonroot/offline OCI acceptance now sends two **valid**
 signed Knowledge write calls before the second-generation extension reattach,
 expects two 503 results, checks no signed native first-party event committed
-and the actual TLS listener stays alive; attaches the signed old state and
-then checks an authenticated source-event read succeeds. The existing
+and the actual TLS listener stays alive; verifies the clean-seal precondition
+rejects pending recovery; attaches the signed old state, confirms the
+precondition now succeeds, and then checks an authenticated source-event
+read succeeds. The existing
 `in_doubt` claim remains unrepeatable, and original v9 DATA+CODE/rollback
 physical bytes remain unchanged.
 
