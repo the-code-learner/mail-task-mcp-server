@@ -842,7 +842,7 @@ def main():
         fresh_native_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(fresh_native_suite)
-        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=5:
+        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=6:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in fresh_native_run.failures+fresh_native_run.errors})
             print("source-free fresh signed native Core denied: "+
@@ -865,9 +865,9 @@ def main():
                 ):
                     print("fresh native Core refusal type "+
                           tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
-        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==5
+        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==6
                  and not fresh_native_run.skipped and not fresh_native_run.expectedFailures,
-                 "five TRUE no-v9 signed fresh Core and original source-compiled Rust dual signed HEAD generations, crash/tamper no-replay cases unproven")
+                 "six TRUE fresh native signed Core+Rust dual HMAC HEAD and source-atomic Knowledge/Scheduler WAL rollback/no-replay cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -898,6 +898,8 @@ def main():
             "fresh_native_actual_Rust_Wasmtime_parent_pidfd_TLS_one_lifetime":True,
             "original_both_modes_ONE_verified_Core_Runner_factory":True,
             "fresh_native_TWO_real_signed_independent_HMAC_head_generations":True,
+            "fresh_native_Knowledge_and_Scheduler_events_same_original_WAL_rollback":True,
+            "fresh_native_signed_events_survive_two_Rust_TLS_HEAD_generations":True,
             "fresh_native_missing_head_forged_head_and_SQLite_tamper_refused":True,
             "fresh_native_EXTERNAL_monotonic_head_provider_still_not_integrated":True,
             "original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound":True,
