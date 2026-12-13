@@ -667,6 +667,32 @@ def main():
         _require(event_wit_run.wasSuccessful() and event_wit_run.testsRun==3
                  and not event_wit_run.skipped and not event_wit_run.expectedFailures,
                  "three original source Core + signed Access session+scope, real Rust event WIT HMAC and no-replay source/ACL cases unproven")
+        lifetime_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_mutable_core_runner_long_lived_service."
+            "RealOriginalMutableCoreRunnerLongLivedTests"
+        )
+        lifetime_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(lifetime_suite)
+        if not lifetime_run.wasSuccessful() or lifetime_run.testsRun!=3:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in lifetime_run.failures+lifetime_run.errors})
+            print("original active signed writable Core+Rust service denied: "+
+                  ",".join(bad[:3]),file=sys.stderr,flush=True)
+            for _,trace in lifetime_run.failures+lifetime_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original active service refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(lifetime_run.wasSuccessful() and lifetime_run.testsRun==3
+                 and not lifetime_run.skipped and not lifetime_run.expectedFailures,
+                 "three original long-lived signed writable Core+Rust service trusted generation/host HEAD stop, Runner SIGKILL and cancellation no-seal cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -685,6 +711,12 @@ def main():
             "real_original_independent_host_generation_head_cases":head_run.testsRun,
             "real_original_mutable_core_compiled_rust_single_lifetime_cases":runner_core_run.testsRun,
             "real_original_source_signed_core_runner_WIT_event_cases":event_wit_run.testsRun,
+            "real_original_signed_writable_core_runner_active_service_cases":lifetime_run.testsRun,
+            "original_nine_service_signed_mutable_Core_and_Rust_long_lived":True,
+            "original_active_service_trusted_SIGTERM_stop_seals_independent_host_HEAD":True,
+            "original_active_service_runner_SIGKILL_does_not_seal_or_restart":True,
+            "original_active_service_cancelled_core_does_not_false_seal":True,
+            "original_active_service_authenticated_mcp_write_recovered_after_restart":True,
             "original_signed_JWT_session_equals_wit_authority_ticket":True,
             "actual_parent_pinned_Wasmtime_event_fixture_invoked_under_live_TLS_Core":True,
             "original_generic_core_event_HMAC_resource_actor_and_schema_verified":True,
