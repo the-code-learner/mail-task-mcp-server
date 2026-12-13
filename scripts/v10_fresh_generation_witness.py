@@ -438,6 +438,16 @@ def _recheck_no_pending_first_party_uploads(core:Any)->None:
                 "fresh_signed_owner_accounts_approved_without_transport"
             ] is not True
             or account_status["native_email_campaigns"]!=0
+            or account_status[
+                "original_first_party_ninth_ReliabilityStore_shares_analytics_SQLite"
+            ] is not True
+            or account_status["native_legacy_SMTP_retry_or_transport_authorized"]
+               is not False
+            or any(account_status[k]!=0 for k in (
+                "native_delivery_reliability_attempts",
+                "native_recipient_suppressions",
+                "native_bounce_and_conversation_events",
+            ))
             or account_status["native_email_deliveries"]!=0
             or account_status["native_email_tracking_events"]!=0
             or account_status["original_first_party_eight_native_store_schemas_bound"]
