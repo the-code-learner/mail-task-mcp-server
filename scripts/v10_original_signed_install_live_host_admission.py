@@ -222,7 +222,10 @@ class OriginalV10SignedInstalledHost:
         }
 
     async def wait_until_ready(self) -> int:
-        if not self._started or os.getpid() != self._owner_pid:
+        # A caller may schedule serve() and then race this coroutine before
+        # its first event-loop step. The genuine Core service's readiness
+        # event remains authoritative and cannot return a false live port.
+        if os.getpid() != self._owner_pid:
             _deny()
         return await self.host.wait_until_ready()
 
