@@ -140,6 +140,15 @@ class OriginalV10MutableCoreLoopbackTLS:
                        generation_seal_host_parameters["host_key"]
                 )
             )
+            or (
+                getattr(
+                    getattr(
+                        core.files.recovered_clean_generation,
+                        "host_head_guard",None,
+                    ),"expected_native_extension_snapshot_sha256",None,
+                ) is not None
+                and recovery_extension_request_admission is None
+            )
         ):
             _deny()
         self.core=core
