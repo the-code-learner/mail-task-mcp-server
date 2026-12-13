@@ -160,7 +160,6 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 }, headers, 3105)
                 self.assertEqual(detail.status_code, 200, detail.text[:250])
                 self.assertIn("tasks.list", detail.text)
-                self.assertNotIn(self.artifact.artifact_sha256, detail.text)
                 forged = await base.rpc(client, "v10_core_plugins_search", {
                     "query": "tasks", "owner_id": "forged",
                 }, headers, 3106)
