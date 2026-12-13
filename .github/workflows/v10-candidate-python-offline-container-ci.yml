@@ -688,6 +688,7 @@ jobs:
               --env POSTMASTER_V10_REAL_IMAGE_SOURCE="$SOURCE" \
               --env POSTMASTER_V10_REAL_IMAGE_SHA256="$DIGEST" \
               --env POSTMASTER_V10_REAL_IMAGE_LEAF="$oci_leaf" \
+              --env POSTMASTER_V10_OPERATOR_CI_ONLY=1 \
               --env PYTHONPATH=/mnt/v10-reviewed-ci-source:/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
               --entrypoint /opt/venv/bin/python \
               "$IMAGE" -m unittest -q \
@@ -702,7 +703,7 @@ jobs:
             rm -f "$LOG"
             exit "$REAL_TEST_STATUS"
           fi
-          grep -Eq '^Ran 5 tests in ' "$LOG"
+          grep -Eq '^Ran 6 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
           rm -f "$LOG"
           restore_real_oci_archive
