@@ -1,6 +1,6 @@
 """Static refusal contract for ORIGINAL v9 ScheduledEmailService v10 send interception.
 
-24 actual dynamic original nine-store/legacy worker tests in networkless,
+30 actual dynamic original nine-store/legacy worker tests in networkless,
 nonroot OCI are separately mandatory and cannot be replaced by source
 assertions.
 """
@@ -127,7 +127,7 @@ class OriginalScheduledTransportFenceAdmission(unittest.TestCase):
             "FullyPinnedOriginalNineServiceMailPreflightTests",
         ):
             self.assertIn(needle,_T)
-        self.assertEqual(_T.count("    def test_"),20)
+        self.assertEqual(_T.count("    def test_"),26)
 
     def test_actual_source_pinned_frozen_backup_bytes_unchanged(self):
         for needle in (
@@ -146,7 +146,7 @@ class OriginalScheduledTransportFenceAdmission(unittest.TestCase):
             "test_worker_race_claim_is_atomic",
         ):
             self.assertIn(name,_BOOT)
-        self.assertIn("run.testsRun==24",_BOOT)
+        self.assertIn("run.testsRun==30",_BOOT)
         self.assertIn("not run.skipped",_BOOT)
 
     def test_offline_nonroot_oci_proves_original_dispatch_and_zero_real_mail(self):
