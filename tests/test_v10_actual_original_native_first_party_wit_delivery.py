@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import ssl
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -53,6 +54,9 @@ from v10_original_native_owner_event_subscriptions import (
 from v10_original_core_native_event_persistent_reattach import (
     OriginalNativeEventPersistentCoreDenied,
     attach_original_native_event_persistent_core_by_host,
+)
+from v10_original_mutable_core_runner_supervisor import (
+    OriginalV10MutableCoreRunnerDenied,
 )
 from v10_original_host_generation_head_witness import (
     OriginalV10HostGenerationWitnessDenied,
@@ -890,6 +894,27 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             ).forwarded
             self.assertEqual(len(forwarded),1)
             generic=forwarded[0]["generic_queued_event_id"]
+            # Preserve a REAL, internally authenticated older whole
+            # extension WAL via the SQLite Online Backup API (not a fake
+            # corrupt row). It still has the valid source-link HMAC, but
+            # predates owner approval and the irreversible in_doubt claim.
+            # Restoring it after the signed host HEAD must NOT be admitted.
+            captured["original_private_db"]=state.outbox.path
+            captured["old_valid_private_db"]=(
+                self.root/"pre-consent-valid-extension.sqlite"
+            )
+            source_db=sqlite3.connect(str(state.outbox.path))
+            old_snapshot=sqlite3.connect(
+                str(captured["old_valid_private_db"])
+            )
+            try:
+                source_db.backup(old_snapshot)
+            finally:
+                old_snapshot.close()
+                source_db.close()
+            captured["old_valid_snapshot_sha256"]=(
+                state.snapshot_sha256_by_host()
+            )
             approval=state.subscriptions.approve_selected_by_host(
                 identity=self.identity,contribution=self.contribution,
                 domain="knowledge",original_native_event_id=original,
@@ -917,6 +942,24 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             })
             self.assertTrue(self.supervisor._runner.healthy_by_host())
         asyncio.run(self.live(first))
+        # A second consistent SQLite online backup captures the *latest*
+        # fully signed four-domain state after the original Core cleanly
+        # stopped. The tests will switch between this and the old signed
+        # SQLite state without touching a single original v9 source byte.
+        captured["current_valid_private_db"]=(
+            self.root/"current-valid-extension.sqlite"
+        )
+        source_db=sqlite3.connect(
+            str(captured["original_private_db"])
+        )
+        current_snapshot=sqlite3.connect(
+            str(captured["current_valid_private_db"])
+        )
+        try:
+            source_db.backup(current_snapshot)
+        finally:
+            current_snapshot.close()
+            source_db.close()
         original_supervisor=self.outer.gated_first.host.supervisor
         witness=original_supervisor.clean_host_witness_receipt
         self.assertIsNotNone(witness)
@@ -1035,6 +1078,54 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                     and resource==captured["resource"],
             )
             try:
+                def restore_authenticated_sqlite_snapshot(path):
+                    """Restore FULL SQLite contents, not a forged HMAC row."""
+                    original=sqlite3.connect(str(path))
+                    restored=sqlite3.connect(
+                        str(captured["original_private_db"])
+                    )
+                    try:
+                        original.backup(restored)
+                    finally:
+                        restored.close()
+                        original.close()
+
+                self.assertNotEqual(
+                    captured["old_valid_snapshot_sha256"],
+                    captured["snapshot"],
+                )
+                restore_authenticated_sqlite_snapshot(
+                    captured["old_valid_private_db"]
+                )
+                # The older DB is *internally HMAC VALID*, not corrupt:
+                # independently verify every complete chain while the
+                # second signed host's externally pinned HEAD denies it.
+                with self.assertRaises(OriginalV10MutableCoreRunnerDenied):
+                    second.supervisor.attach_original_native_events_by_host(
+                        dispatcher=dispatch,surfaces=second_registry,
+                        trusted_host_keys=keys,
+                        initialize_new_private_state=False,
+                        explicit_development_opt_in=True,
+                    )
+                self.assertIsNone(
+                    second.supervisor._native_event_state
+                )
+                self.assertFalse(second.supervisor._tls._revoked)
+                async with httpx.AsyncClient(
+                    verify=tls,trust_env=False,
+                    base_url=f"https://127.0.0.1:{port}",
+                    timeout=httpx.Timeout(30.0),http2=False,
+                ) as client:
+                    rejected=await self.outer.base.rpc(
+                        client,"v10_core_events",
+                        {"domain":"knowledge"},self.headers,9213,
+                    )
+                    self.assertEqual(rejected.status_code,503)
+                # Reattach ONLY the exact post-consent/in_doubt signed WAL,
+                # never reissue consent or recreate the missing attempt.
+                restore_authenticated_sqlite_snapshot(
+                    captured["current_valid_private_db"]
+                )
                 state=second.supervisor.attach_original_native_events_by_host(
                     dispatcher=dispatch,surfaces=second_registry,
                     trusted_host_keys=keys,
