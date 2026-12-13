@@ -218,7 +218,7 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
         # Docker Compose ONLY reads and parses this byte-verified review
         # artifact. No daemon call, image pull, create/start or Portainer.
         done=subprocess.run(
-            ["docker","compose","-f",str(self.output),
+            ["docker","compose","--profile","*","-f",str(self.output),
              "config","--format","json"],
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             text=True,timeout=12,check=False,
@@ -243,7 +243,7 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
             self.fail("GitHub Actions Docker Compose v2 executable required")
         render(**self.inputs(mode="upgrade"))
         done=subprocess.run(
-            ["docker","compose","-f",str(self.output),
+            ["docker","compose","--profile","*","-f",str(self.output),
              "config","--format","json"],
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             text=True,timeout=12,check=False,
