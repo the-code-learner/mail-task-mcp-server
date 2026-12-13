@@ -1358,7 +1358,7 @@ jobs:
           assert row["real_original_whole_system_one_host_integrated_case"]==1
           assert row["original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound"] is True
           assert row["original_live_host_never_activates_unpublished_signed_image"] is True
-          assert row["real_first_source_free_signed_fresh_native_core_cases"]==6
+          assert row["real_first_source_free_signed_fresh_native_core_cases"]==7
           assert row["original_fresh_FirstParty_FileStore_Knowledge_Scheduler_real_signed_JWT_FastMCP"] is True
           assert row["fresh_native_Core_NO_legacy_data_or_old_volumes_mounted"] is True
           assert row["fresh_native_actual_Rust_Wasmtime_parent_pidfd_TLS_one_lifetime"] is True
