@@ -35,7 +35,11 @@ _MAX_FILES=4096
 _MAX_BYTES=512*1024*1024
 _MAX_HEAD_BYTES=512*1024
 _MAX_GENERATION=128
-_REQUIRED_DB={"files.db","knowledge.db","scheduler.db"}
+_REQUIRED_DB={
+    "files.db","knowledge.db","scheduler.db",
+    "mail_accounts.db","email_analytics.db",
+}
+_REQUIRED_KEYS={"mail_accounts.key","email_analytics.key"}
 
 
 class V10FreshHeadDenied(PermissionError):
@@ -156,13 +160,15 @@ def _tree(root:Path)->list[list[str|int]]:
     try:
         names=sorted(x.name for x in root.iterdir())
         if set(names)-{
-            "files","files.db","knowledge.db","scheduler.db",
-            "files.db-wal","files.db-shm",
-            "knowledge.db-wal","knowledge.db-shm",
-            "scheduler.db-wal","scheduler.db-shm",
+            "files",*_REQUIRED_DB,*_REQUIRED_KEYS,
+            *[db+"-wal" for db in _REQUIRED_DB],
+            *[db+"-shm" for db in _REQUIRED_DB],
         }:
             _deny()
-        if not _REQUIRED_DB.issubset(names) or "files" not in names:
+        if (
+            not (_REQUIRED_DB|_REQUIRED_KEYS).issubset(names)
+            or "files" not in names
+        ):
             _deny()
         output=[]
         stack=[(root,"")]
@@ -189,6 +195,7 @@ def _tree(root:Path)->list[list[str|int]]:
                 is_db=(
                     relative=="" and (
                         name in _REQUIRED_DB
+                        or name in _REQUIRED_KEYS
                         or any(name==db+"-wal" or name==db+"-shm"
                                for db in _REQUIRED_DB)
                     )
@@ -420,6 +427,14 @@ def _recheck_no_pending_first_party_uploads(core:Any)->None:
                 _deny()
         staging=core.files.store.incoming_root
         if any(staging.iterdir()):
+            _deny()
+        account_status=core.mail_native.audit_empty_source_free_by_host()
+        if (
+            account_status["native_email_accounts"]!=0
+            or account_status["native_email_campaigns"]!=0
+            or account_status["native_email_deliveries"]!=0
+            or account_status["native_email_tracking_events"]!=0
+        ):
             _deny()
         for store in (
             core.knowledge.knowledge,core.projects.scheduler,
