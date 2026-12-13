@@ -94,6 +94,7 @@ def _verify_host_chain(*,root:Path,key:bytes,candidate:str,generation:int,
         _deny()
     previous=None
     last=None
+    prior_native_extension_bound=False
     for i in range(1,generation+1):
         raw=_pinned_private_file(root/_entry(i),minimum=100,maximum=10240)
         doc=json.loads(raw,object_pairs_hook=_unique_pairs,
@@ -143,6 +144,17 @@ def _verify_host_chain(*,root:Path,key:bytes,candidate:str,generation:int,
             )
         ):
             _deny()
+        # Once the original signed Core begins attesting its native
+        # event WAL, later host HEADs MUST retain this binding. An
+        # upgrade/disable/rollback can never silently strip the extension
+        # witness and reenable an old in_doubt or revoked consent.
+        if (
+            prior_native_extension_bound
+            and "native_extension_snapshot_sha256" not in payload
+        ):
+            _deny()
+        if "native_extension_snapshot_sha256" in payload:
+            prior_native_extension_bound=True
         if generation_journal is not None:
             # Head journal and Core data journal are independent HMAC
             # domains; every host head must reference the EXACT physical
@@ -227,7 +239,13 @@ def _append_host_head(
             source_fingerprint=_source_fingerprint(source),
             generation_journal=generation_journal,
         )
-        if previous["generation"]!=generation-1:
+        if (
+            previous["generation"]!=generation-1
+            or (
+                previous.get("native_extension_snapshot_sha256") is not None
+                and native_extension_snapshot_sha256 is None
+            )
+        ):
             _deny()
     # Read and verify EVERY true original HMAC generation ancestor and
     # ALL current physical SQLite/blob bytes BEFORE we acknowledge its
