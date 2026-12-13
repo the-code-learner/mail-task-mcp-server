@@ -33,6 +33,9 @@ from starlette.applications import Starlette
 from postmaster.core_mcp_file_dispatch_v10 import CORE_FILE_TOOL_NAME
 from postmaster.file_store import FileStore
 from postmaster.system_settings_v10 import SystemSettingsV10
+from postmaster.plugin_tool_catalog_v10 import (
+    ToolCatalog,CatalogError,CatalogDenied,
+)
 from postmaster.plugin_access_jwt_v10 import (
     CoreAccessSessionBridge,CoreRequestIdentity,AccessAuthenticationDenied,
 )
@@ -73,6 +76,8 @@ from v10_original_migrated_file_store_core_binding import (
 _ORIGINAL_KNOWLEDGE_TOOL="v10_core_knowledge"
 _ORIGINAL_SCHEDULER_TOOL="v10_core_projects_tasks"
 _ORIGINAL_MAILBOX_TOOL="v10_core_mailbox"
+_ORIGINAL_PLUGIN_SEARCH_TOOL="v10_core_plugins_search"
+_ORIGINAL_PLUGIN_DESCRIBE_TOOL="v10_core_plugins_describe"
 _ID=re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _MAX_CONTENT=16384
 
@@ -90,6 +95,10 @@ def _deny()->None:
 _STRICT_KNOWLEDGE_FIELDS=frozenset({
     "action","item_id","kind","query","title","content","expected_revision",
 })
+_STRICT_PLUGIN_SEARCH_FIELDS=frozenset({
+    "query","category","plugin_id","limit","cursor",
+})
+_STRICT_PLUGIN_DESCRIBE_FIELDS=frozenset({"tool_id"})
 _STRICT_MAILBOX_FIELDS=frozenset({
     "action","mailbox","uid","subject","text","page","unread_only",
 })
@@ -111,7 +120,9 @@ def _unique_pairs(pairs:list[tuple[str,Any]])->dict:
     return result
 
 
-def _check_exact_original_mcp_jsonrpc(raw:bytes)->None:
+def _check_exact_original_mcp_jsonrpc(
+    raw:bytes,*,catalog_enabled:bool=False,
+)->None:
     """Deny unrecognized agent JSON arguments BEFORE official SDK drops them."""
     try:
         rpc=json.loads(raw,object_pairs_hook=_unique_pairs,
@@ -141,10 +152,26 @@ def _check_exact_original_mcp_jsonrpc(raw:bytes)->None:
             _ORIGINAL_KNOWLEDGE_TOOL:_STRICT_KNOWLEDGE_FIELDS,
             _ORIGINAL_SCHEDULER_TOOL:_STRICT_TASK_FIELDS,
             _ORIGINAL_MAILBOX_TOOL:_STRICT_MAILBOX_FIELDS,
+            _ORIGINAL_PLUGIN_SEARCH_TOOL:_STRICT_PLUGIN_SEARCH_FIELDS,
+            _ORIGINAL_PLUGIN_DESCRIBE_TOOL:_STRICT_PLUGIN_DESCRIBE_FIELDS,
         }.get(name)
-        if allowed is None or set(rpc["params"]["arguments"])-allowed:
+        if (
+            allowed is None
+            or set(rpc["params"]["arguments"])-allowed
+            or name in {
+                _ORIGINAL_PLUGIN_SEARCH_TOOL,_ORIGINAL_PLUGIN_DESCRIBE_TOOL,
+            } and not catalog_enabled
+        ):
             _deny()
-        if "action" not in rpc["params"]["arguments"]:
+        if name in {
+            _ORIGINAL_PLUGIN_SEARCH_TOOL,_ORIGINAL_PLUGIN_DESCRIBE_TOOL,
+        }:
+            if (
+                name==_ORIGINAL_PLUGIN_DESCRIBE_TOOL
+                and "tool_id" not in rpc["params"]["arguments"]
+            ):
+                _deny()
+        elif "action" not in rpc["params"]["arguments"]:
             _deny()
     except Exception:
         _deny()
@@ -212,7 +239,9 @@ class _PrivateSignedThreeDomainIngress:
                 if total!=int(lengths[0]):
                     _deny()
                 wire=b"".join(chunks)
-                _check_exact_original_mcp_jsonrpc(wire)
+                _check_exact_original_mcp_jsonrpc(
+                    wire,catalog_enabled=self._owner.catalog is not None,
+                )
             except BaseException:
                 from postmaster.core_v10_asgi_assembly import _reject
                 await _reject(send,403)
@@ -246,6 +275,7 @@ class OriginalV10ThreeDomainCore:
     owner_pid:int
     owner_adoption:OriginalV10ApprovedOwnerAdoption|None
     historical_owner_ids:frozenset[str]
+    catalog:ToolCatalog|None=None
     _closed:bool=False
 
     def recheck_by_host(self)->dict[str,Any]:
@@ -270,6 +300,11 @@ class OriginalV10ThreeDomainCore:
         ):
             _deny()
         self.files._active()
+        if self.catalog is not None and (
+            not isinstance(self.catalog,ToolCatalog)
+            or not self.catalog.multi_tenant
+        ):
+            _deny()
         if self.owner_adoption is not None:
             self.owner_adoption.assert_active()
         if self.mailbox_approval is not None:
@@ -317,6 +352,9 @@ class OriginalV10ThreeDomainCore:
             "original_scheduler_same_SQLite_signed_manual_job_events":
                 self.projects.event_journal is not None,
             "actual_one_mcp_sdk_and_jwt_browser_app":True,
+            "original_signed_progressive_catalog_metadata_only_enabled":
+                self.catalog is not None,
+            "original_catalog_guest_invoke_or_install_enabled":False,
             "original_signed_owner_session_reverified_each_domain_call":True,
             "kernel_directory_lock_generation_shared_across_three_domains":True,
             "legacy_smtp_and_automatic_worker_allowed":False,
@@ -792,6 +830,56 @@ def _bind_authenticated_multi_domain_tools(
     mcp.add_tool(v10_core_knowledge,name=_ORIGINAL_KNOWLEDGE_TOOL)
     mcp.add_tool(v10_core_projects_tasks,name=_ORIGINAL_SCHEDULER_TOOL)
     expected={CORE_FILE_TOOL_NAME,_ORIGINAL_KNOWLEDGE_TOOL,_ORIGINAL_SCHEDULER_TOOL}
+    if host.catalog is not None:
+        # Fixed small progressive metadata interface. The ORIGINAL
+        # Core JWT and persisted session are required for EVERY lookup.
+        # This exposes only host-reviewed tool IDs, descriptions and
+        # schemas; NEVER a plugin invoke function, WIT callback, install,
+        # grant mutation or anonymous tool advertisement.
+        def v10_core_plugins_search(
+            ctx:Context,query:str="",category:str|None=None,
+            plugin_id:str|None=None,limit:int=8,cursor:str|None=None,
+        )->dict[str,Any]:
+            """Find reviewed plugin tool metadata without enabling execution.
+
+            Discover by purpose under YOUR authenticated Core Access
+            session and tenant; use describe to inspect exact schema.
+            Only Core-admin-installed reviewed metadata can be visible.
+            """
+            identity=require_signed(ctx)
+            try:
+                with router._original_session_guard(identity):
+                    result=host.catalog.search(
+                        identity.caller,query,category=category,
+                        plugin_id=plugin_id,limit=limit,cursor=cursor,
+                    )
+                    host.recheck_thread_safe_by_host()
+                    return result
+            except (CatalogError,CatalogDenied,ValueError,TypeError):
+                _deny()
+
+        def v10_core_plugins_describe(
+            tool_id:str,ctx:Context,
+        )->dict[str,Any]:
+            """Describe one reviewed plugin schema; never invoke or grant."""
+            identity=require_signed(ctx)
+            try:
+                with router._original_session_guard(identity):
+                    result=host.catalog.describe(identity.caller,tool_id)
+                    host.recheck_thread_safe_by_host()
+                    return result
+            except (CatalogError,CatalogDenied,ValueError,TypeError):
+                _deny()
+
+        mcp.add_tool(
+            v10_core_plugins_search,name=_ORIGINAL_PLUGIN_SEARCH_TOOL,
+        )
+        mcp.add_tool(
+            v10_core_plugins_describe,name=_ORIGINAL_PLUGIN_DESCRIBE_TOOL,
+        )
+        expected.update({
+            _ORIGINAL_PLUGIN_SEARCH_TOOL,_ORIGINAL_PLUGIN_DESCRIBE_TOOL,
+        })
     if host.mailbox is not None:
         if host.mailbox_approval is None:
             _deny()
@@ -812,6 +900,7 @@ def assemble_first_original_three_domain_signed_core(
     approved_mailbox_accounts_by_host:OriginalV10ApprovedMailboxAccounts|None=None,
     approved_original_knowledge_event_host_key:bytes|None=None,
     approved_original_scheduler_event_host_key:bytes|None=None,
+    approved_plugin_catalog_by_host:ToolCatalog|None=None,
     recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10ThreeDomainCore:
@@ -835,6 +924,9 @@ def assemble_first_original_three_domain_signed_core(
                 and approved_original_scheduler_event_host_key is not None
                 and approved_original_knowledge_event_host_key==
                     approved_original_scheduler_event_host_key)
+            or (approved_plugin_catalog_by_host is not None
+                and (not isinstance(approved_plugin_catalog_by_host,ToolCatalog)
+                     or not approved_plugin_catalog_by_host.multi_tenant))
             or type(public_host) is not str or not 3<=len(public_host)<=250
             or source._owner_pid!=os.getpid()
             or not isinstance(source._mount,OriginalV10MountedEightSQLiteSource)
@@ -931,6 +1023,7 @@ def assemble_first_original_three_domain_signed_core(
             source=source,original_app=app,app=None,owner_pid=os.getpid(),
             owner_adoption=approved_owner_adoption_by_host,
             historical_owner_ids=frozenset(old_owners),
+            catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(runtime)
         runtime.app=_PrivateSignedThreeDomainIngress(app,runtime)
