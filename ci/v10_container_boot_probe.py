@@ -842,7 +842,7 @@ def main():
         fresh_native_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(fresh_native_suite)
-        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=2:
+        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=3:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in fresh_native_run.failures+fresh_native_run.errors})
             print("source-free fresh signed native Core denied: "+
@@ -865,9 +865,9 @@ def main():
                 ):
                     print("fresh native Core refusal type "+
                           tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
-        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==2
+        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==3
                  and not fresh_native_run.skipped and not fresh_native_run.expectedFailures,
-                 "two TRUE no-v9 first-install signed FileStore Knowledge Scheduler JWT FastMCP and wrong-signature admission cases unproven")
+                 "three TRUE no-v9 signed fresh Core and exact source-compiled parent-fenced Rust TLS/MCP, wrong-signature cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -895,7 +895,8 @@ def main():
             "real_first_source_free_signed_fresh_native_core_cases":fresh_native_run.testsRun,
             "original_fresh_FirstParty_FileStore_Knowledge_Scheduler_real_signed_JWT_FastMCP":True,
             "fresh_native_Core_NO_legacy_data_or_old_volumes_mounted":True,
-            "fresh_native_Core_Rust_Runner_and_mutable_HEAD_still_release_blocked":True,
+            "fresh_native_actual_Rust_Wasmtime_parent_pidfd_TLS_one_lifetime":True,
+            "fresh_native_Core_mutable_signed_HEAD_still_release_blocked":True,
             "original_full_nine_service_source_to_signed_Core_Rust_lifetime_ONE_factory":True,
             "original_host_factory_first_TLS_JWT_WIT_and_two_independent_HMAC_HEADs":True,
             "original_host_factory_exact_external_SHA_witness_before_recovery":True,
