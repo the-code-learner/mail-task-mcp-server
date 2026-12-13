@@ -118,7 +118,7 @@ def main():
         run=unittest.TextTestRunner(
             stream=sink,verbosity=0,failfast=False,
         ).run(suite)
-        if not run.wasSuccessful() or run.testsRun!=12:
+        if not run.wasSuccessful() or run.testsRun!=37:
             failed=sorted({t.id().rsplit(".",1)[-1]
                            for t,_ in run.failures+run.errors})
             print("original migrated owner runtime test denial: "+
@@ -126,7 +126,7 @@ def main():
             for _,trace in run.failures+run.errors:
                 for line in trace.splitlines():
                     matched=__import__("re").search(
-                        r'File "/opt/postmaster/(tests/test_v10_actual_original_migrated_mail_owner_runtime.py|scripts/v10_original_migrated_mail_owner_runtime.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        r'File "/opt/postmaster/(tests/test_v10_actual_original_migrated_mail_owner_runtime.py|scripts/v10_original_migrated_mail_owner_runtime.py|scripts/v10_original_migrated_mail_review_only_reopen.py|scripts/v10_original_smtp_cross_wal_startup_review.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
                         line,
                     )
                     if matched:
@@ -134,9 +134,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==31
+        _require(run.wasSuccessful() and run.testsRun==37
                  and not run.skipped and not run.expectedFailures,
-                 "31 original signed source owner real localhost TLS, review-only SIGKILL and no-replay cases unproven")
+                 "37 original signed source owner real localhost TLS, review-only native cross-WAL SIGKILL and no-replay cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-original-migrated-owner-scheduler.v1",
             "original_git_commit":source,
@@ -144,6 +144,8 @@ def main():
             "skips":len(run.skipped),
             "real_full_v9_nine_service_mail_and_code_migrated":True,
             "original_scheduler_private_sqlite_copy_verified":True,
+            "original_signed_owner_query_only_cross_wal_recovery_cases":6,
+            "native_crash_recovery_does_not_instantiate_scheduler":True,
             "original_rs256_jwt_owner_asgi_post_verified":True,
             "original_owner_approval_and_revoke_same_wal":True,
             "original_scheduled_mail_sends_once_after_exact_signed_consent":True,
