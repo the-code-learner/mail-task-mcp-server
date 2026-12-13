@@ -45,6 +45,9 @@ from v10_fresh_native_mail_analytics import (
 from v10_fresh_dormant_mail_account_owner_web import (
     install_fresh_original_owner_account_web_by_host,
 )
+from v10_fresh_owner_accounts_mcp import (
+    install_fresh_native_mail_accounts_mcp_by_host,
+)
 from v10_fresh_generation_witness import (
     FreshCleanHostHead,
     verify_fresh_clean_host_head_before_any_sql_by_host,
@@ -364,6 +367,7 @@ class FreshFirstPartyCore:
                 or self.signed_gateway._bridge is not self.access_bridge
                 or self.app is None or self.app._owner is not self
                 or self.app._app is not self.original_app
+                or self.app._fresh_mail_account_enabled is not True
                 or self.projects.scheduler.mail_client is not None
             ):
                 _deny()
@@ -433,6 +437,7 @@ class FreshFirstPartyCore:
             "fresh_encrypted_mail_accounts":mail["native_email_accounts"],
             "fresh_signed_dormant_owner_accounts_HMAC_bound":True,
             "fresh_owner_account_web_enrollment_no_provider_enabled":True,
+            "fresh_native_signed_tenant_scoped_MCP_mail_metadata":True,
             "fresh_tracking_campaigns_or_events":0,
             "native_email_account_owner_provisioning_enabled":False,
             "real_signed_JWT_ASGI_FastMCP_access_enabled":True,
@@ -689,7 +694,10 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(host)
-        host.app=_PrivateSignedThreeDomainIngress(app,host)
+        host.app=_PrivateSignedThreeDomainIngress(
+            app,host,fresh_mail_account_enabled=True,
+        )
+        install_fresh_native_mail_accounts_mcp_by_host(host=host)
         install_fresh_original_owner_account_web_by_host(
             host=host,public_host=public_host,
         )

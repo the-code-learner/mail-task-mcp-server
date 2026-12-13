@@ -78,6 +78,7 @@ _ORIGINAL_SCHEDULER_TOOL="v10_core_projects_tasks"
 _ORIGINAL_MAILBOX_TOOL="v10_core_mailbox"
 _ORIGINAL_PLUGIN_SEARCH_TOOL="v10_core_plugins_search"
 _ORIGINAL_PLUGIN_DESCRIBE_TOOL="v10_core_plugins_describe"
+_FRESH_MAIL_ACCOUNT_TOOL="v10_core_mail_accounts"
 _ID=re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _MAX_CONTENT=16384
 
@@ -99,6 +100,7 @@ _STRICT_PLUGIN_SEARCH_FIELDS=frozenset({
     "query","category","plugin_id","limit","cursor",
 })
 _STRICT_PLUGIN_DESCRIBE_FIELDS=frozenset({"tool_id"})
+_STRICT_FRESH_MAIL_ACCOUNT_FIELDS=frozenset({"action","account_id"})
 _STRICT_MAILBOX_FIELDS=frozenset({
     "action","mailbox","uid","subject","text","page","unread_only",
 })
@@ -122,6 +124,7 @@ def _unique_pairs(pairs:list[tuple[str,Any]])->dict:
 
 def _check_exact_original_mcp_jsonrpc(
     raw:bytes,*,catalog_enabled:bool=False,
+    fresh_mail_account_enabled:bool=False,
 )->None:
     """Deny unrecognized agent JSON arguments BEFORE official SDK drops them."""
     try:
@@ -154,6 +157,7 @@ def _check_exact_original_mcp_jsonrpc(
             _ORIGINAL_MAILBOX_TOOL:_STRICT_MAILBOX_FIELDS,
             _ORIGINAL_PLUGIN_SEARCH_TOOL:_STRICT_PLUGIN_SEARCH_FIELDS,
             _ORIGINAL_PLUGIN_DESCRIBE_TOOL:_STRICT_PLUGIN_DESCRIBE_FIELDS,
+            _FRESH_MAIL_ACCOUNT_TOOL:_STRICT_FRESH_MAIL_ACCOUNT_FIELDS,
         }.get(name)
         if (
             allowed is None
@@ -161,8 +165,25 @@ def _check_exact_original_mcp_jsonrpc(
             or name in {
                 _ORIGINAL_PLUGIN_SEARCH_TOOL,_ORIGINAL_PLUGIN_DESCRIBE_TOOL,
             } and not catalog_enabled
+            or name==_FRESH_MAIL_ACCOUNT_TOOL
+               and not fresh_mail_account_enabled
         ):
             _deny()
+        if name==_FRESH_MAIL_ACCOUNT_TOOL:
+            fields=rpc["params"]["arguments"]
+            action=fields.get("action")
+            if (
+                action not in ("list","inspect")
+                or (action=="list" and set(fields)!={"action"})
+                or (action=="inspect" and (
+                    set(fields)!={"action","account_id"}
+                    or type(fields.get("account_id")) is not str
+                    or re.fullmatch(
+                        r"fresh_[0-9a-f]{32}",fields["account_id"],
+                    ) is None
+                ))
+            ):
+                _deny()
         if name in {
             _ORIGINAL_PLUGIN_SEARCH_TOOL,_ORIGINAL_PLUGIN_DESCRIBE_TOOL,
         }:
@@ -180,9 +201,13 @@ def _check_exact_original_mcp_jsonrpc(
 class _PrivateSignedThreeDomainIngress:
     """Fail-closed host fence BEFORE original JWT/browser/MCP ASGI handlers."""
 
-    def __init__(self,original:Starlette,owner:"OriginalV10ThreeDomainCore"):
+    def __init__(
+        self,original:Starlette,owner:"OriginalV10ThreeDomainCore",
+        *,fresh_mail_account_enabled:bool=False,
+    ):
         self._app=original
         self._owner=owner
+        self._fresh_mail_account_enabled=fresh_mail_account_enabled
         self.router=original.router
 
     async def __call__(self,scope,receive,send):
@@ -241,6 +266,7 @@ class _PrivateSignedThreeDomainIngress:
                 wire=b"".join(chunks)
                 _check_exact_original_mcp_jsonrpc(
                     wire,catalog_enabled=self._owner.catalog is not None,
+                    fresh_mail_account_enabled=self._fresh_mail_account_enabled,
                 )
             except BaseException:
                 from postmaster.core_v10_asgi_assembly import _reject

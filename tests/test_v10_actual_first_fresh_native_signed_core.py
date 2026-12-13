@@ -186,6 +186,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     names={entry["name"] for entry in listed.json()["result"]["tools"]}
                     self.assertEqual(names,{
                         "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
+                        "v10_core_mail_accounts",
                     })
                     projects=await self.rpc(client,"v10_core_projects_tasks",{
                         "action":"create_project","name":"First fresh signed project",
@@ -346,6 +347,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                 names={t["name"] for t in listed.json()["result"]["tools"]}
                 self.assertEqual(names,{
                     "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
+                        "v10_core_mail_accounts",
                 })
                 project=await self.rpc(client,"v10_core_projects_tasks",{
                     "action":"create_project","name":"Real first-install TLS project",
@@ -1418,6 +1420,112 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         with self.assertRaises(V10FirstFreshNativeCoreDenied):
             resumed.recheck_by_host()
         self.assertFalse(resumed.mail_native.smtp_imap_transport_allowed)
+        self.signed.base.assert_original_untouched()
+
+
+    def test_fresh_actual_signed_MCP_lists_ONLY_own_encrypted_dormant_mail_metadata(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        owner=host.mail_native.enrollment
+        jwt_headers={"Cf-Access-Jwt-Assertion":self.sdk.fixture.token}
+        account=owner.create_dormant(
+            headers=jwt_headers,csrf=owner.issue_one_use_csrf(headers=jwt_headers),
+            fields=self.dormant_fields(),
+        )
+        account_id=account["id"]
+        headers={**self.sdk.headers,"Host":HOST}
+
+        async def live():
+            async with host.original_app.router.lifespan_context(host.original_app):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    result=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"list",
+                    },headers,8510)
+                    self.assertEqual(result.status_code,200,result.text[:250])
+                    self.assertIn(account_id,result.text)
+                    self.assertIn("encrypted-dormant-no-provider",result.text)
+                    self.assertNotIn(
+                        self.dormant_fields()["imap_password"],result.text,
+                    )
+                    self.assertNotIn(
+                        self.dormant_fields()["smtp_password"],result.text,
+                    )
+                    inspect=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"inspect","account_id":account_id,
+                    },headers,8511)
+                    self.assertEqual(inspect.status_code,200,inspect.text[:250])
+                    self.assertIn(account_id,inspect.text)
+                    foreign={**headers,"Cf-Access-Jwt-Assertion":
+                             self.sdk.fixture.sign(subject="person-2")}
+                    other=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"list",
+                    },foreign,8512)
+                    self.assertEqual(other.status_code,200,other.text[:240])
+                    self.assertNotIn(account_id,other.text)
+                    denied=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"inspect","account_id":account_id,
+                    },foreign,8513)
+                    self.assertNotIn(account_id,denied.text)
+                    forged=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"list","principal_id":"forged",
+                    },headers,8514)
+                    self.assertEqual(forged.status_code,403)
+                    forbidden=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"activate","account_id":account_id,
+                    },headers,8515)
+                    self.assertNotIn(account_id,forbidden.text)
+                    self.assertNotIn("imap_password_enc",result.text)
+                    self.assertNotIn("smtp_password_enc",result.text)
+        asyncio.run(live())
+        self.assertEqual(owner.audit_by_host()[
+            "signed_original_owner_dormant_accounts"
+        ],1)
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_MCP_mail_metadata_requires_original_host_and_never_grants_transport(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        headers={**self.sdk.headers,"Host":HOST}
+        async def live():
+            async with host.original_app.router.lifespan_context(host.original_app):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    all_tools=await client.post("/mcp",headers=headers,json={
+                        "jsonrpc":"2.0","id":8600,"method":"tools/list",
+                    })
+                    self.assertEqual(all_tools.status_code,200)
+                    names={entry["name"] for entry in
+                           all_tools.json()["result"]["tools"]}
+                    self.assertIn("v10_core_mail_accounts",names)
+                    self.assertNotIn("v10_core_mail_send",names)
+                    self.assertNotIn("v10_core_mail_activate",names)
+                    invalid=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"list","smtp_password":"forbidden",
+                    },headers,8601)
+                    self.assertEqual(invalid.status_code,403)
+                    bad=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"inspect","account_id":"../../mail_accounts.db",
+                    },headers,8602)
+                    self.assertEqual(bad.status_code,403)
+                    self.assertEqual(bad.text,"Forbidden")
+                    self.assertNotIn("mail_accounts.db",bad.text)
+                    unsigned=await self.rpc(client,"v10_core_mail_accounts",{
+                        "action":"list",
+                    },{"Host":HOST},8603)
+                    self.assertEqual(unsigned.status_code,403)
+        asyncio.run(live())
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+            host.mail_native.accounts.get_account(include_secrets=True)
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.assertFalse(host.mail_native.public_tracking_allowed)
         self.signed.base.assert_original_untouched()
 
     def test_fresh_actual_ninth_original_reliability_first_party_schema_shares_analytics_and_is_empty(self):
