@@ -289,14 +289,19 @@ def review_original_scheduled_mail_cross_wal_by_host(
             _deny()
         # Frozen scheduler database read integrity; preproduction invokes
         # this only under the external original host's exclusive lease.
-        with scheduler._connect(read_only=True) as db:
+        with scheduler._lock,scheduler._connect(read_only=True) as db:
+            if db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok":
+                _deny()
             current=list(db.execute(
-                "SELECT id,status FROM jobs WHERE action_type='scheduled_email_send' "
-                "AND id IN ("+",".join("?" for _ in original_seen)+") ORDER BY id",
-                tuple(sorted(original_seen)),
+                "SELECT id,owner_id,action_type,status,payload_json FROM jobs "
+                "WHERE action_type='scheduled_email_send' ORDER BY id"
             ))
-        if len(current)!=len(original_seen) or any(
-            row["status"]!=actual_states[row["id"]] for row in current
+        # Defend against a scheduler writer racing between independent
+        # journal and private source reads, including new foreign jobs,
+        # owner-transfer and payload mutation with unchanged status.
+        if len(current)!=len(all_original) or any(
+            tuple(after)!=tuple(before)
+            for before,after in zip(all_original,current)
         ):
             _deny()
         report=json.dumps([
