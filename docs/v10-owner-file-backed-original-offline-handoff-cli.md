@@ -21,9 +21,13 @@ POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 and
 POSTMASTER_V10_OPERATOR_CI_ONLY=1. These exact CI-only restrictions
 deliberately prevent accidental use on an actual operator machine.
 
-The only command-line credential-adjacent value is the absolute intent
-filename; secret key bytes are never supplied as arguments or environment
-variables. An intent is an owner-0600 JSON file in an owner-0700 directory;
+The command line additionally supplies the ABSOLUTE PATH to the independently
+pinned Ed25519 public key file (never private key bytes), located under a
+separate owner-0700 directory outside the intent and candidate workspace.
+The intent also references the claimed public key, and the CLI compares
+the exact 32 bytes to this separate trust root before any staging.
+The only command-line credential-adjacent values are private file PATHS;
+secret key bytes are never supplied as arguments or environment variables. An intent is an owner-0600 JSON file in an owner-0700 directory;
 all small source/trust/host keys are independently read with O_NOFOLLOW,
 inode, owner, hardlink, size and private-parent checks.
 
@@ -74,9 +78,9 @@ credentials, original DB values, volume names, mail identifiers or message
 content may appear on stdout or in failure diagnostics. Failure returns
 only a fixed refusal and exit code 71.
 
-Mandatory CI contains seven real UID65532 networkless original Core/Rust
+Mandatory CI contains eight real UID65532 networkless original Core/Rust
 OCI subprocess cases for v9 full upgrade, zero-source fresh, HMAC recheck,
-one-use no-repeat, wrong signer, missing opt-in, permission refusal,
+one-use no-repeat, wrong signer, external trust-root substitution, missing opt-in, permission refusal,
 unexpected JSON and fresh/upgrade source mix. This is separate from the
 actual exported OCI TAR signed-leaf integration already in stacked #504.
 
