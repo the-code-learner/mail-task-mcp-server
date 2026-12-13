@@ -264,7 +264,7 @@ class NativeCoreSourceEventMaterializer:
         except BaseException:
             _deny()
 
-    def forward_page_by_host(
+    def _forward_page_under_signed_session(
         self,*,identity:CoreRequestIdentity,domain:str,
         cursor:str|None=None,limit:int=20,
         explicit_owner_approval:bool=False,
@@ -396,6 +396,34 @@ class NativeCoreSourceEventMaterializer:
                 next_cursor=feed["next_cursor"],
                 has_more=feed["has_more"],
             )
+        except BaseException:
+            _deny()
+
+
+    def forward_page_by_host(
+        self,*,identity:CoreRequestIdentity,domain:str,
+        cursor:str|None=None,limit:int=20,
+        explicit_owner_approval:bool=False,
+    )->NativeCoreOutboxForwardReceipt:
+        """Hold the exact Core persisted JWT session/revoke SQLite fence.
+
+        No JSON actor selection or arbitrary verified identity is enough:
+        even a once-valid identity whose original session was revoked must
+        not create a NEW generic source materialization after revocation.
+        """
+        try:
+            if (
+                not isinstance(identity,CoreRequestIdentity)
+                or not identity.host_session_id
+            ):
+                _deny()
+            router=self.host.original_app.state.v10_core_files
+            with router._original_session_guard(identity):
+                return self._forward_page_under_signed_session(
+                    identity=identity,domain=domain,cursor=cursor,
+                    limit=limit,
+                    explicit_owner_approval=explicit_owner_approval,
+                )
         except BaseException:
             _deny()
 
