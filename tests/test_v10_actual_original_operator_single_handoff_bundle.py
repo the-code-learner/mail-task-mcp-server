@@ -48,6 +48,12 @@ class RealOriginalSingleSignedOperatorHandoffTests(unittest.TestCase):
         )
         self.addCleanup(tar.doCleanups)
         tar.setUp()
+        # The independent tiny OCI TAR test factory is byte-accurate
+        # but inherits CI's ordinary umask (often 0644). The ORIGINAL
+        # host signed-stage verifier correctly demands an independently
+        # owned 0600 archive. In production the owner creates it 0600;
+        # the disposable fixture must preserve the same host contract.
+        tar.archive.chmod(0o600)
         self.tar=tar
         d=tempfile.TemporaryDirectory(
             prefix="v10-one-signed-original-operator-bundle-",dir="/tmp",
