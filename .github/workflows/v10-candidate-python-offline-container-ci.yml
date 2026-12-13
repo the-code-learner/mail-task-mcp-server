@@ -1308,10 +1308,12 @@ jobs:
             null|'{}') ;;
             *) echo "refuse exposed host port in complete offline install" >&2; exit 1 ;;
           esac
-          # This original signed nine-service+64 HTTPS/Rust+multi-derivative
-          # source-backed suite remains bounded, but 420s truncates a
-          # genuine 7/9-case file/key preservation run mid-setup. No skip.
-          timeout --signal=TERM --kill-after=10s 900s docker start -a "$cid" | tee "$report"
+          # This COMPLETE original nine-service+64 HTTPS/Rust+many real
+          # first-party source tests is still bounded to 30 minutes. The
+          # previous 900s limit cut a valid 138-case test run mid-case,
+          # returning timeout 124 without reaching any assertion summary.
+          # Never skip tests or weaken original v9 DATA/rollback proofs.
+          timeout --signal=TERM --kill-after=10s 1800s docker start -a "$cid" | tee "$report"
           test "$(docker inspect -f '{{.State.Running}}' "$cid")" = false
           test "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" -eq 0
           python - "$report" <<'PY'
