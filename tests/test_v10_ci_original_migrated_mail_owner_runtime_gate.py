@@ -236,7 +236,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
             "review.signed_original_cross_wal_recovery_counts",
             tls,
         )
-        self.assertIn("self._trusted_recovery({",html)
+        self.assertIn("self._trusted_recovery(headers={",html)
         self.assertIn("Uncertain jobs for manual review: ",html)
         self.assertIn("Automatic delivery and replay are disabled",html)
         for prohibited in (
