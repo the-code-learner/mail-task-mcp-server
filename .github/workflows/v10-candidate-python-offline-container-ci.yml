@@ -701,7 +701,7 @@ jobs:
             rm -f "$LOG"
             exit "$REAL_TEST_STATUS"
           fi
-          grep -Eq '^Ran 3 tests in ' "$LOG"
+          grep -Eq '^Ran 4 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
           rm -f "$LOG"
           restore_real_oci_archive
