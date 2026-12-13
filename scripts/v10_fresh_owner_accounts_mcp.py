@@ -19,7 +19,7 @@ from v10_fresh_signed_owner_dormant_accounts import (
 )
 
 _NAME="v10_core_mail_accounts"
-_ID=re.compile(r"fresh_[0-9a-f]{32}\\Z")
+_ID=re.compile(r"fresh_[0-9a-f]{32}\Z")
 
 
 class FreshNativeMailAccountMCPDenied(PermissionError):
