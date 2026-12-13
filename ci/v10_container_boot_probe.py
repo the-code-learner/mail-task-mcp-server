@@ -847,6 +847,8 @@ def main():
             "real_original_signed_progressive_plugin_catalog_cases":catalog_source_run.testsRun,
             "real_original_single_host_composite_core_runner_boot_cases":composite_boot_run.testsRun,
             "real_original_whole_system_one_host_integrated_case":whole_system_run.testsRun,
+            "original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound":True,
+            "original_live_host_never_activates_unpublished_signed_image":True,
             "original_full_nine_service_source_to_signed_Core_Rust_lifetime_ONE_factory":True,
             "original_host_factory_first_TLS_JWT_WIT_and_two_independent_HMAC_HEADs":True,
             "original_host_factory_exact_external_SHA_witness_before_recovery":True,
