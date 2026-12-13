@@ -1,0 +1,23 @@
+# v10 original source-atomic event → generic Core outbox (preproduction)
+
+**This is a Core-host-only staging bridge, not an external plugin dispatcher.** It composes existing first-party KnowledgeStore/SchedulerEngine native event journals with the already implemented generic `CoreGenericTransactionalEventOutboxV10`. It works on source-free first installs and signed original v9 DATA+CODE upgrades, without moving v9 DATA, secrets or mail workers.
+
+## Transaction model, without a false cross-SQLite atomicity claim
+
+1. An original first-party signed Core Knowledge/Scheduler mutation **commits natively**, together with its own HMAC event in the **exact same native domain SQLite FULL WAL**. A failed native event append rolls back that first-party transaction. This was previously proven by the original suite; see `v10_core_events` and native journals.
+2. A trusted operator (never a plugin/agent-supplied principal) may explicitly authorize one **bounded page** of those *already committed* owner/tenant-scoped HMAC-verified native events. The owner session is verified under the existing Core authority broker `BEGIN IMMEDIATE` and may have been revoked.
+3. The host writes a **source-attested metadata-only event** and a source-link record, with its own dense HMAC predecessor chain, **inside one separate generic Core outbox SQLite FULL WAL transaction**. Link and generic event roll back together if the second transaction fails. The original source event is never rolled back, deleted, moved or rewritten to fabricate cross-DB atomicity.
+4. The operation ID is deterministically bound to the native `evt_...` ID and its Core actor/tenant. Repeating an explicitly approved *pure metadata forwarding* operation checks the independent HMAC-linked existing record and returns its original generic queued event ID, never a second generic event. Uncertain external **plugin** side effects are fundamentally different and must **never** be automatically retried.
+5. The generic `CoreGenericEventHandoffV10` and `OriginalCorePureWitEventBridgeV10` still have to be integrated into the unified running host with current signed installation, WIT ABI, owner-selected resource grants and persistent `prepared -> in_doubt` written **before** guest IPC. Neither this feature nor the ordinary MCP `v10_core_events` tool can claim or send events to a guest.
+
+## Threat boundaries
+
+Only owner-scoped source `event_id`, domain, event name, opaque hashed resource handle, host timestamp and SHA-256 attestation enter the generic outbox. The link ledger records only source and generic event IDs, HMAC-bound tenant/principal/resource fingerprints, event type and HMAC chain; no Knowledge body/title, job text, SMTP/IMAP credential, recipient or provider URL. All native source rows, current original Knowledge/Job snapshots and complete first-party HMAC event chains are independently rechecked before a page may be forwarded. The separate generic outbox and link chains are audited before and after each explicit materialization.
+
+Foreign tenants see no native event rows, forged/revoked Core sessions fail closed and missing owner approval refuses the operation. An injected SQLite append error leaves the original source signed and intact, while neither a generic queued event nor link exists; a **new explicitly approved metadata forwarding** is possible. Forging either existing generic event content or the HMAC link makes the entire materializer refuse. No listener, timer, worker, guest ABI call, provider transport, network, automatic event backlog processing, plugin grant or production deployment is enabled.
+
+## Acceptance and release restrictions
+
+Adds two real nonroot/offline **original signed native Core+FastMCP** cases: fresh Knowledge/Scheduler mutation → source audit → 2 generic events + two HMAC links, duplicate-only-one; and rollback fault injection → source preserved, session revoke denial, tampered HMAC link refusal. The mandatory fresh original first-party suite increases **33→35** (including upstream #484), alongside the unchanged full source-compiled Rust/Wasmtime+original v9 upgrade and rollback OCI pipeline. These tests are system integration toward issue [#394](https://github.com/the-code-learner/mail-task-mcp-server/issues/394), but do **not** close it. The new interface is host-only, **not an agent MCP tool**.
+
+No release, Docker image publication, Portainer cutover, v9 `main`, user original DATA/CODE, SMTP/IMAP or untrusted plugin execution is authorized by this preproduction development feature.

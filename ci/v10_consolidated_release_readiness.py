@@ -50,6 +50,7 @@ _MANDATORY_SOURCE = (
     "scripts/v10_fresh_dormant_mail_account_owner_web.py",
     "scripts/v10_fresh_owner_accounts_mcp.py",
     "scripts/v10_original_signed_native_event_inventory.py",
+    "scripts/v10_original_native_event_outbox_materializer.py",
     "scripts/v10_fresh_core_rust_lifetime.py",
     "scripts/v10_fresh_external_head_anchor.py",
     "scripts/v10_fresh_generation_witness.py",
