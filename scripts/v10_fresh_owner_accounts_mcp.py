@@ -94,11 +94,17 @@ def install_fresh_native_mail_accounts_mcp_by_host(*,host:Any)->None:
                 # Repeat original signed session+grant fence used by all
                 # native Core tools; no fallback to global v9 account list.
                 with router._original_session_guard(signed):
-                    jwt=ctx.headers.get("cf-access-jwt-assertion")
-                    if jwt is None:
-                        jwt=ctx.headers.get("Cf-Access-Jwt-Assertion")
-                    if type(jwt) is not str or len(jwt)>8192:
+                    matches=[
+                        value for key,value in ctx.headers.items()
+                        if type(key) is str
+                        and key.lower()=="cf-access-jwt-assertion"
+                    ]
+                    if (
+                        len(matches)!=1 or type(matches[0]) is not str
+                        or not 1<=len(matches[0])<=8192
+                    ):
                         _deny()
+                    jwt=matches[0]
                     own=host.mail_native.enrollment.list_own(headers={
                         "Cf-Access-Jwt-Assertion":jwt,
                     })
