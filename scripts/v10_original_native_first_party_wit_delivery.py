@@ -34,6 +34,9 @@ from v10_original_native_event_outbox_materializer import (
     NativeCoreSourceEventMaterializer,
     NativeCoreOutboxVerifiedSource,
 )
+from v10_original_native_owner_event_subscriptions import (
+    OriginalOwnerNativeEventSubscriptionLedger,
+)
 
 
 class OriginalNativeFirstPartyWitDenied(PermissionError):
@@ -64,6 +67,8 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
         domain:str,original_native_event_id:str,
         generic_queued_event_id:str,
         proof:NativeCoreOutboxVerifiedSource,
+        subscription_ledger:OriginalOwnerNativeEventSubscriptionLedger,
+        contribution:ActiveContribution,
         source_cursor:str|None=None,
     )->None:
         if (
@@ -74,12 +79,23 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
             or not isinstance(handoff,CoreGenericEventHandoffV10)
             or handoff.source is not materializer.outbox
             or not isinstance(dispatcher,CoreWitExtensionDispatcher)
+            or not isinstance(
+                subscription_ledger,OriginalOwnerNativeEventSubscriptionLedger,
+            )
+            or subscription_ledger.materializer is not materializer
+            or subscription_ledger.dispatcher is not dispatcher
             or dispatcher._surfaces is not handoff.source._surfaces
             or not isinstance(identity,CoreRequestIdentity)
             or not isinstance(identity.caller,TrustedCaller)
             or not identity.host_session_id
             or identity.caller.principal_id.startswith("plugin:")
             or not isinstance(proof,NativeCoreOutboxVerifiedSource)
+            or not isinstance(
+                subscription_ledger,OriginalOwnerNativeEventSubscriptionLedger,
+            )
+            or subscription_ledger.materializer is not materializer
+            or subscription_ledger.dispatcher is not dispatcher
+            or not isinstance(contribution,ActiveContribution)
             or proof.original_native_event_id!=original_native_event_id
             or proof.queued_event_id!=generic_queued_event_id
             or proof.external_effects_authorized is not False
@@ -99,6 +115,37 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
         self.generic_queued_event_id=generic_queued_event_id
         self.source_cursor=source_cursor
         self.proof=proof
+        self.subscription_ledger=subscription_ledger
+        self.contribution=contribution
+
+    def _broker_fence(
+        self,caller:TrustedCaller,contribution:ActiveContribution,
+        *,resource_id:str,
+    )->None:
+        """Recheck consent at EACH Core broker barrier, not only preflight.
+
+        The original bridge calls this before prepare, AGAIN before the
+        irreversible in_doubt WAL arm and AFTER the real Wasmtime callback.
+        Revoking the owner subscription before arm prevents guest IPC;
+        revoking it after arm leaves the attempt in_doubt, never retried.
+        """
+        super()._broker_fence(
+            caller,contribution,resource_id=resource_id,
+        )
+        try:
+            if (
+                resource_id!=self.proof.resource_handle
+                or caller!=self.identity.caller
+                or self.subscription_ledger.authorize_original_native_event_by_host(
+                    identity=self.identity,contribution=contribution,
+                    domain=self.domain,
+                    original_native_event_id=self.native_event_id,
+                    generic_queued_event_id=self.generic_queued_event_id,
+                ) is not True
+            ):
+                _deny()
+        except BaseException:
+            _deny()
 
     def _assert_original_numeric_source(
         self,*,caller:TrustedCaller,
@@ -127,6 +174,12 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
             )
             if current!=self.proof:
                 _deny()
+            if self.subscription_ledger.authorize_original_native_event_by_host(
+                identity=self.identity,contribution=contribution,
+                domain=self.domain,original_native_event_id=self.native_event_id,
+                generic_queued_event_id=self.generic_queued_event_id,
+            ) is not True:
+                _deny()
         except BaseException:
             _deny()
 
@@ -136,6 +189,7 @@ async def dispatch_original_native_first_party_wit_once_by_host(
     materializer:NativeCoreSourceEventMaterializer,
     handoff:CoreGenericEventHandoffV10,
     dispatcher:CoreWitExtensionDispatcher,
+    subscription_ledger:OriginalOwnerNativeEventSubscriptionLedger,
     signed_access_headers:Mapping[str,str],
     contribution:ActiveContribution,
     domain:str,original_native_event_id:str,
@@ -189,12 +243,19 @@ async def dispatch_original_native_first_party_wit_once_by_host(
         )
         if contribution.declaration.surface_name!=proof.event_name:
             _deny()
+        if subscription_ledger.authorize_original_native_event_by_host(
+            identity=identity,contribution=contribution,
+            domain=domain,original_native_event_id=original_native_event_id,
+            generic_queued_event_id=generic_queued_event_id,
+        ) is not True:
+            _deny()
         bridge=OriginalNativeFirstPartyPureWitBridge(
             materializer=materializer,handoff=handoff,
             dispatcher=dispatcher,identity=identity,
             domain=domain,original_native_event_id=original_native_event_id,
             generic_queued_event_id=generic_queued_event_id,
-            proof=proof,source_cursor=source_cursor,
+            proof=proof,subscription_ledger=subscription_ledger,
+            contribution=contribution,source_cursor=source_cursor,
         )
         result=await supervisor.dispatch_pure_original_wit_event_by_host(
             bridge=bridge,
