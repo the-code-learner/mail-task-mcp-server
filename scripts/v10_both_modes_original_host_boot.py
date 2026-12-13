@@ -107,9 +107,13 @@ class V10BothModesOriginalHost:
                 )
             )
             or (
-                self.mode=="fresh" and
-                receipt.get("durable_fresh_independent_signed_generation_HEAD_completed")
-                   is not False
+                self.mode=="fresh" and (
+                    receipt.get("durable_fresh_independent_signed_generation_HEAD_completed")
+                       is not True
+                    or type(receipt.get("clean_signed_fresh_generation")) is not int
+                    or receipt.get("trusted_independent_host_generation_head_sha256")
+                       is None
+                )
             )
         ):
             _deny()
@@ -117,7 +121,8 @@ class V10BothModesOriginalHost:
             **receipt,
             "install_mode":self.mode,
             "real_original_first_party_signed_Core_Rust_TLS_same_lifetime":True,
-            "fresh_clean_signed_generation_HEAD_still_required":
+            "fresh_clean_signed_generation_HEAD_still_required":False,
+            "fresh_independent_EXTERNAL_head_anchor_publication_required":
                 self.mode=="fresh",
             "operator_host_cutover_authorized":False,
             "production_ready":False,
