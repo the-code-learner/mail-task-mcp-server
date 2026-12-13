@@ -719,6 +719,32 @@ def main():
         _require(knowledge_event_run.wasSuccessful() and knowledge_event_run.testsRun==3
                  and not knowledge_event_run.skipped and not knowledge_event_run.expectedFailures,
                  "three real signed JWT original KnowledgeStore same-WAL HMAC event create/update/delete, authenticated bypass rollback, 503 tamper and new Core clean generation cases unproven")
+        scheduler_event_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_scheduler_atomic_manual_events."
+            "RealOriginalSchedulerAtomicManualEventTests"
+        )
+        scheduler_event_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(scheduler_event_suite)
+        if not scheduler_event_run.wasSuccessful() or scheduler_event_run.testsRun!=3:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in scheduler_event_run.failures+scheduler_event_run.errors})
+            print("original Scheduler native WAL signed manual event denied: "+
+                  ",".join(bad[:3]),file=sys.stderr,flush=True)
+            for _,trace in scheduler_event_run.failures+scheduler_event_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original first-party Scheduler refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(scheduler_event_run.wasSuccessful() and scheduler_event_run.testsRun==3
+                 and not scheduler_event_run.skipped and not scheduler_event_run.expectedFailures,
+                 "three actual original SchedulerEngine same-WAL signed manual job event, direct bypass rollback/503 tamper and source-pinned clean Core reboot cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -739,6 +765,14 @@ def main():
             "real_original_source_signed_core_runner_WIT_event_cases":event_wit_run.testsRun,
             "real_original_signed_writable_core_runner_active_service_cases":lifetime_run.testsRun,
             "real_original_knowledge_signed_same_sqlite_atomic_event_cases":knowledge_event_run.testsRun,
+            "real_original_scheduler_signed_same_sqlite_atomic_manual_event_cases":scheduler_event_run.testsRun,
+            "original_first_party_SchedulerEngine_uses_exact_existing_job_history_WAL":True,
+            "original_scheduler_HMAC_manual_event_no_schema_additions":True,
+            "original_scheduler_signed_JWT_owner_and_HMAC_resource_verified":True,
+            "original_scheduler_nonjwt_create_job_rolls_back_original_job_and_history":True,
+            "original_scheduler_event_tamper_revokes_all_core_MCP_domains":True,
+            "original_scheduler_event_HMAC_key_rechecked_after_new_core_reboot":True,
+            "original_scheduler_never_automatically_replays_or_sends_mail":True,
             "original_first_party_KnowledgeStore_event_uses_exact_existing_SQLite_WAL_transaction":True,
             "original_knowledge_same_SQLite_event_no_schema_additions":True,
             "original_knowledge_signed_JWT_owner_and_HMAC_actor_scope_verified":True,
