@@ -67,10 +67,10 @@ reinitialize from blank or replay a mail operation.
 
 ## Offline CI acceptance
 
-Five new source-backed original native tests increase the mandatory
+Six new source-backed original native tests increase the mandatory
 UID65532 `--network=none --read-only`, signed HTTPS/JWT/MCP,
 real original source-compiled Rust/Wasmtime first-install suite
-**17 → 22 zero-skips**:
+**17 → 23 zero-skips**:
 
 - Actual signed owner HTTPS GET and POST, original encrypted mail
   SQLite row, single-transaction scope/HMAC, no password in response
@@ -81,7 +81,7 @@ real original source-compiled Rust/Wasmtime first-install suite
   encryption key and dormant owner account;
 - Tampering with the chained owner HMAC event refuses the entire
   signed Core before provider access;
-- Legacy original `save_account` and encrypted secret resolution
+- Injected failure between the original encrypted row and the chained\n  owner HMAC verifies all three same-WAL writes roll back, then a\n  fresh owner CSRF can submit exactly once without an SMTP call;\n- Legacy original `save_account` and encrypted secret resolution
   cannot promote an unapproved account; external alteration of
   `enabled` is caught by actual Core readiness.
 
