@@ -12,7 +12,7 @@ source paths or mail data enter the stdout response.
 from __future__ import annotations
 
 import argparse
-import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -167,7 +167,9 @@ def _keys_only(obj: Any, mandatory: frozenset[str], allowed: frozenset[str]) -> 
         _deny()
 
 
-def _mode_intent(intent: dict[str, Any]) -> tuple[dict, dict, dict, Path, Path]:
+def _mode_intent(
+    intent: dict[str, Any], *, independently_pinned_release_key: bytes,
+) -> tuple[dict, dict, dict, Path, Path]:
     _keys_only(intent, frozenset(("schema", "mode", "source", "installation", "outputs")),
                frozenset(("schema", "mode", "source", "installation", "outputs")))
     if intent["schema"] != _SCHEMA or intent["mode"] not in ("fresh", "upgrade"):
@@ -224,10 +226,19 @@ def _mode_intent(intent: dict[str, Any]) -> tuple[dict, dict, dict, Path, Path]:
             }
         ):
             _deny()
+    # The intent's key is untrusted until compared to the separate
+    # operator-pinned trust root supplied outside the intent file.
+    supplied_key = _private_bytes(
+        source["release_public_key_file"], limit=32, exact=32,
+    )
+    if (
+        type(independently_pinned_release_key) is not bytes
+        or len(independently_pinned_release_key) != 32
+        or not hmac.compare_digest(supplied_key, independently_pinned_release_key)
+    ):
+        _deny()
     release = OriginalV10SignedFeedOwnerPolicy(
-        public_ed25519_key=_private_bytes(
-            source["release_public_key_file"], limit=32, exact=32,
-        ),
+        public_ed25519_key=independently_pinned_release_key,
         source_repository=source["release_source_repository"],
         image_repository=source["release_image_repository"],
         channel=source["release_channel"],
@@ -318,15 +329,34 @@ def _mode_intent(intent: dict[str, Any]) -> tuple[dict, dict, dict, Path, Path]:
 
 
 def operator_from_private_intent(
-    *, intent_file: Path, action: str, explicit_preproduction_only: bool = False,
+    *, intent_file: Path, trusted_release_root_file: Path,
+    action: str, explicit_preproduction_only: bool = False,
 ) -> dict[str, Any]:
     """Run actual original one-use assembler or restart-safe readonly verifier."""
     try:
         _require_ci()
         if explicit_preproduction_only is not True or action not in ("assemble", "verify"):
             _deny()
-        intent = _values(str(intent_file), size=8192)
-        preview, stage, planned, compose, receipt = _mode_intent(intent)
+        # A trust key chosen by the mutable intent is not independent
+        # publisher authentication. It MUST come from a separately
+        # operator-provided owner-private directory outside intent state.
+        pinned_root = _path(str(trusted_release_root_file))
+        intent_path = _path(str(intent_file))
+        if (
+            pinned_root == intent_path
+            or pinned_root.is_relative_to(intent_path.parent)
+        ):
+            _deny()
+        pinned_pub = _private_bytes(str(pinned_root), limit=32, exact=32)
+        intent = _values(str(intent_path), size=8192)
+        preview, stage, planned, compose, receipt = _mode_intent(
+            intent, independently_pinned_release_key=pinned_pub,
+        )
+        if (
+            pinned_root in (compose, receipt)
+            or pinned_root.is_relative_to(stage["workspace"])
+        ):
+            _deny()
         if intent_file in (compose, receipt) or intent_file.is_relative_to(
             stage["workspace"]
         ):
@@ -383,11 +413,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         parser = _Parser(add_help=False, exit_on_error=False)
         parser.add_argument("--intent-file", required=True, type=Path)
+        parser.add_argument("--trusted-release-public-key-file", required=True, type=Path)
         parser.add_argument("--action", required=True, choices=("assemble", "verify"))
         parser.add_argument("--explicit-preproduction-only", action="store_true")
         args = parser.parse_args(sys.argv[1:] if argv is None else argv)
         report = operator_from_private_intent(
-            intent_file=args.intent_file, action=args.action,
+            intent_file=args.intent_file,
+            trusted_release_root_file=args.trusted_release_public_key_file,
+            action=args.action,
             explicit_preproduction_only=args.explicit_preproduction_only,
         )
         print(json.dumps(report, sort_keys=True, separators=(",",":")), flush=True)
