@@ -109,8 +109,33 @@ def build_original_v10_operator_trusted_remote_client_by_host(
             or not isinstance(verified_private_core_root,Path)
             or not verified_private_core_root.is_absolute()
             or verified_private_core_root.is_symlink()
-            or not verified_private_core_root.exists()
-            or not verified_private_core_root.is_dir()
+            or (
+                mode=="upgrade" and (
+                    not verified_private_core_root.exists()
+                    or not verified_private_core_root.is_dir()
+                )
+            )
+            or (
+                mode=="fresh" and
+                verified_private_core_root.exists()
+            )
+        ):
+            _deny()
+        # The source-free fresh Core directory MUST be absent until the
+        # factory has independently verified the signed OCI + complete
+        # fresh install. Its 0700 parent is already trusted and existing.
+        anchor=(verified_private_core_root if mode=="upgrade"
+                else verified_private_core_root.parent)
+        if (
+            anchor.is_symlink() or not anchor.is_dir()
+            or anchor.resolve(strict=True)!=anchor
+        ):
+            _deny()
+        owner=anchor.lstat()
+        if (
+            not stat.S_ISDIR(owner.st_mode)
+            or owner.st_uid!=os.geteuid()
+            or stat.S_IMODE(owner.st_mode)!=0o700
         ):
             _deny()
         roots=(
