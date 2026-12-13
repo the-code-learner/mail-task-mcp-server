@@ -248,7 +248,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
                     # page receives these exact aggregate states. The host
                     # callback independently re-verifies the same signed
                     # header, full original v9 V3 source and native WAL.
-                    summary=self._trusted_recovery({
+                    summary=self._trusted_recovery(headers={
                         "Cf-Access-Jwt-Assertion":
                             environ["HTTP_CF_ACCESS_JWT_ASSERTION"],
                     })
