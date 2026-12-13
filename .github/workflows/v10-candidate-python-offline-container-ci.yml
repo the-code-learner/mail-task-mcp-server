@@ -1559,7 +1559,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original migrated nine-service signed owner Core mail runtime, private SchedulerEngine, exact RS256 owner approve/revoke, first-party same-WAL fake SMTP and suppression (29 zero-skip), query-only native crash recovery TLS post-SIGKILL (37 total)
+      - name: REAL original migrated nine-service signed owner Core mail runtime, private SchedulerEngine, exact RS256 owner approve/revoke, first-party same-WAL fake SMTP and suppression; after SIGKILL signed TLS query-only recovery without SchedulerEngine (37 zero-skip)
         run: |
           set -euo pipefail
           cid="$(docker create --init \
