@@ -96,7 +96,7 @@ class RealOriginalKnowledgeAtomicEventJournalTests(unittest.TestCase):
             create=await self.rpc(client,"v10_core_knowledge",{
                 "action":"create","kind":"memory",
                 "title":"PRIVATE Knowledge atomic v10 event title",
-                "content":"MUST-NOT-BE-IN-EXTENSION-HMAC-PAYLOAD-BODY"+"漢"*7500,
+                "content":"MUST-NOT-BE-IN-EXTENSION-HMAC-PAYLOAD-BODY"+"😀"*3200,
             },f.headers,1601)
             self.assertEqual(create.status_code,200,create.text[:220])
             records=f.runtime.knowledge.knowledge.list_items(
