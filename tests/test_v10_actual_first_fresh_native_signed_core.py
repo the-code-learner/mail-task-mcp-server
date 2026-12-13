@@ -1,0 +1,760 @@
+"""True FIRST install native v10 Core, NOT a renamed synthetic v9 upgrade.
+
+Real original first-party FileStore/KnowledgeStore/SchedulerEngine and original
+signed Access JWT FastMCP/ASGI on fresh-only private databases. Exact genuine
+Ed25519 developer archive + no-v9 offline install gate precedes each write.
+No Runner, deployment, provider, SMTP/IMAP or production cutover.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import ssl
+import stat
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+from postmaster.system_settings_v10 import SystemSettingsV10
+from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+from v10_container_real_loopback_tls_core import _make_ephemeral_tls
+from v10_both_modes_original_host_boot import (
+    V10BothModesOriginalHostDenied,
+    assemble_original_v10_both_modes_core_runner_by_host,
+)
+from v10_fresh_generation_witness import (
+    seal_fresh_clean_host_head_under_core_lock_by_host,
+)
+from v10_fresh_native_atomic_event_journal import V10FreshAtomicEventDenied
+from v10_fresh_external_head_anchor import (
+    FreshOutsideHostHead,V10OutsideFreshHeadDenied,
+)
+from v10_operator_signed_staging_preview import (
+    verify_original_v10_complete_install_bound_to_signed_preview,
+)
+from test_v10_actual_original_signed_install_bridge import (
+    ActualOriginalOfflineInstallSignedSourceBridgeTests,
+)
+from test_v10_core_mcp_asgi_real_sdk import RealSDKCoreFileASGIAssemblyTests,HOST,ORIGIN
+from v10_original_complete_offline_install_workflow import (
+    complete_original_v10_offline_install,
+    verify_original_v10_complete_offline_install,
+)
+from v10_fresh_first_party_signed_core import (
+    V10FirstFreshNativeCoreDenied,
+    assemble_original_v10_first_fresh_signed_core_by_host,
+)
+
+
+class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        RealSDKCoreFileASGIAssemblyTests.setUpClass()
+
+    def setUp(self):
+        if (
+            os.name!="posix" or os.geteuid()!=65532
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            self.fail("source-free signed fresh Core requires networkless nonroot OCI")
+        signed=ActualOriginalOfflineInstallSignedSourceBridgeTests(
+            "test_real_first_install_no_old_volumes_and_no_phantom_mail"
+        )
+        signed.setUp()
+        self.addCleanup(signed.doCleanups)
+        self.signed=signed
+        self.original_snapshot=signed.base.original_data
+        self.fresh_witness_key=os.urandom(32)
+        self.fresh_knowledge_key=os.urandom(32)
+        self.fresh_scheduler_key=os.urandom(32)
+        self.install=signed.stage("fresh")
+        self.preview=signed.inputs("fresh")
+        record=complete_original_v10_offline_install(**self.install)
+        self.assertTrue(record["fresh_has_zero_phantom_v9_mail"])
+        self.assertEqual(record["original_pending_mail_in_core_full_wal_held"],0)
+        self.assertFalse(record["original_full_v9_data_code_restore_verified"])
+        self.assertFalse(record["full_v10_daemon_operational"])
+        sdk=RealSDKCoreFileASGIAssemblyTests(
+            "test_real_sdk_jsonrpc_authenticates_and_isolates_principals"
+        )
+        sdk.setUp()
+        self.addCleanup(sdk.doCleanups)
+        self.sdk=sdk
+        self.settings=SystemSettingsV10(
+            str(signed.base.workspace/"fresh-native-settings.db"),
+            environment={
+                "FILE_STORE_MAX_BYTES":"16777216",
+                "FILE_STORE_MAX_TOTAL_BYTES":"33554432",
+            },
+        )
+        self.assertEqual(
+            self.original_snapshot,signed.base.original_data,
+        )
+
+    def fresh_core_parameters(self,**changes):
+        args={
+            "preview_parameters":self.preview,
+            "offline_install_parameters":self.install,
+            "expected_source_commit":"a"*40,
+            "settings":self.settings,
+            "access_bridge":self.sdk.fixture.bridge,
+            "original_signed_gateway_factory":
+                lambda store:self.sdk.fixture.new_gateway(
+                    settings=self.settings,file_store_status=store.status,
+                    file_upload=store,
+                ),
+            "public_host":HOST,
+            "fresh_witness_host_key":self.fresh_witness_key,
+            "fresh_knowledge_event_host_key":self.fresh_knowledge_key,
+            "fresh_scheduler_event_host_key":self.fresh_scheduler_key,
+            "explicit_development_opt_in":True,
+        }
+        args.update(changes)
+        return args
+
+    def build(self,**changes):
+        return assemble_original_v10_first_fresh_signed_core_by_host(
+            **self.fresh_core_parameters(**changes)
+        )
+
+    @staticmethod
+    async def rpc(client,name,args,headers,ident):
+        return await client.post("/mcp",headers=headers,json={
+            "jsonrpc":"2.0","id":ident,"method":"tools/call",
+            "params":{"name":name,"arguments":args},
+        })
+
+    def test_signed_native_first_boot_three_domains_without_ANY_v9_mount(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        status=host.recheck_by_host()
+        self.assertFalse(status["installed_v9_source_required"])
+        self.assertTrue(status["original_first_party_FileStore_Knowledge_Scheduler_bound"])
+        self.assertFalse(status["real_Rust_Runner_attached_to_fresh_Core"])
+        self.assertFalse(status["legacy_SMTP_IMAP_or_mail_worker_enabled"])
+        self.assertFalse(host.projects.scheduler.status()["autonomous_execution"])
+        self.assertFalse(host.projects.scheduler.list_owners())
+        self.assertIsNone(host.mailbox)
+        signed_owner=self.sdk.fixture.admin_principal
+        self.assertFalse(host.projects.scheduler.list_owners())
+        # Direct untrusted domain writes without a verified signed MCP
+        # context must not bypass the native Core's owner/tenant gate.
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            host.knowledge.knowledge.create_item(
+                kind="memory",owner_id=signed_owner,project_id="tenant-a",
+                title="unauthorized",content="must not commit",
+            )
+        saved=host.files.store.save_bytes(
+            owner_id=signed_owner,project_id="tenant-a",
+            filename="fresh-first-party-signed-source-free.txt",
+            data=b"first signed native v10 Core has NO legacy data",
+        )
+        headers={**self.sdk.headers,"Host":HOST}
+
+        async def run():
+            async with host.original_app.router.lifespan_context(
+                host.original_app
+            ):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    listed=await client.post("/mcp",headers=headers,json={
+                        "jsonrpc":"2.0","id":7000,"method":"tools/list",
+                    })
+                    self.assertEqual(listed.status_code,200,listed.text[:200])
+                    names={entry["name"] for entry in listed.json()["result"]["tools"]}
+                    self.assertEqual(names,{
+                        "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
+                    })
+                    projects=await self.rpc(client,"v10_core_projects_tasks",{
+                        "action":"create_project","name":"First fresh signed project",
+                    },headers,7001)
+                    self.assertEqual(projects.status_code,200,projects.text[:240])
+                    jobs=await self.rpc(client,"v10_core_projects_tasks",{
+                        "action":"create_reminder",
+                        "title":"First fresh native reminder",
+                        "when_utc":"2035-01-01T10:00:00+00:00",
+                    },headers,7002)
+                    self.assertEqual(jobs.status_code,200,jobs.text[:240])
+                    self.assertIn("First fresh native reminder",jobs.text)
+                    knowledge=await self.rpc(client,"v10_core_knowledge",{
+                        "action":"create","kind":"memory",
+                        "title":"First fresh native Knowledge",
+                        "content":"Original first-party empty v10 directly initialized.",
+                    },headers,7003)
+                    self.assertEqual(knowledge.status_code,200,knowledge.text[:240])
+                    self.assertIn("First fresh native Knowledge",knowledge.text)
+                    listing=await self.rpc(client,"v10_core_files",{
+                        "action":"list",
+                    },headers,7004)
+                    self.assertEqual(listing.status_code,200,listing.text[:240])
+                    self.assertIn(saved["id"],listing.text)
+                    found=await self.rpc(client,"v10_core_knowledge",{
+                        "action":"search","query":"first-party empty",
+                    },headers,7005)
+                    self.assertEqual(found.status_code,200,found.text[:240])
+                    self.assertIn("First fresh native Knowledge",found.text)
+                    spoof=await self.rpc(client,"v10_core_projects_tasks",{
+                        "action":"projects","owner_id":"foreign",
+                    },headers,7006)
+                    self.assertEqual(spoof.status_code,403,spoof.text[:150])
+                    forbidden=await self.rpc(client,"v10_core_plugin_invoke",{
+                        "tool_id":"fake","arguments":{},
+                    },headers,7007)
+                    # Trusted host ASGI ingress refuses unregistered
+                    # effectful guest plugin/mail routes BEFORE FastMCP.
+                    # Original UID65532 OCI returned HTTP 403, not 200.
+                    self.assertEqual(forbidden.status_code,403,forbidden.text[:150])
+                    self.assertEqual(forbidden.text,"Forbidden")
+                    mailbox=await self.rpc(client,"v10_core_mailbox",{
+                        "action":"folders",
+                    },headers,7008)
+                    # The read-only mailbox name is on the trusted
+                    # JSON-RPC whitelist for upgraded Core deployments,
+                    # but NOT registered on a source-free fresh Core.
+                    # The official SDK returns HTTP 200 + JSON-RPC
+                    # unknown-tool error; it never creates mail accounts
+                    # or performs an IMAP/provider call.
+                    self.assertEqual(mailbox.status_code,200,mailbox.text[:150])
+                    denied_mail=mailbox.json()
+                    self.assertTrue(
+                        "error" in denied_mail
+                        or denied_mail.get("result",{}).get("isError") is True,
+                        mailbox.text[:150],
+                    )
+        asyncio.run(run())
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],1,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],1,
+        )
+        self.assertEqual(
+            host.knowledge.knowledge.list_items(
+                owner_id=signed_owner,project_id="tenant-a",
+                include_global=False,limit=20,
+            )[0]["title"],"First fresh native Knowledge",
+        )
+        self.assertEqual(
+            host.projects.scheduler.list_jobs(
+                owner_id=signed_owner,project_id="tenant-a",limit=20,
+            )[0]["approval_mode"],"manual_only",
+        )
+        self.assertEqual(
+            verify_original_v10_complete_offline_install(**self.install)[
+                "original_pending_mail_in_core_full_wal_held"
+            ],0,
+        )
+        self.signed.base.assert_original_untouched()
+        host.close()
+
+    def test_real_native_fresh_signed_mcp_TLS_and_exact_compiled_rust_child(self):
+        binary=Path("/opt/postmaster/bin/postmaster-plugin-runner")
+        self.assertTrue(binary.is_file() and not binary.is_symlink())
+        sha=hashlib.sha256(binary.read_bytes()).hexdigest()
+        tls=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-fresh-native-rust-tls-",
+        )
+        self.addCleanup(tls.cleanup)
+        ca,cert,key=_make_ephemeral_tls(Path(tls.name))
+        ipc=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-fresh-native-rust-ipc-",
+        )
+        self.addCleanup(ipc.cleanup)
+        identity=VerifiedArtifact(
+            "com.postmaster.smoke","inst_smoke123",
+            hashlib.sha256(b"\0asm\r\0\x01\0").hexdigest(),
+        )
+        outside=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-outside-fresh-head-",
+        )
+        self.addCleanup(outside.cleanup)
+        outside_root=Path(outside.name)
+        outside_key=os.urandom(32)
+        fresh_parameters=self.fresh_core_parameters()
+        del fresh_parameters["preview_parameters"]
+        del fresh_parameters["offline_install_parameters"]
+        del fresh_parameters["expected_source_commit"]
+        runtime=assemble_original_v10_both_modes_core_runner_by_host(
+            mode="fresh",
+            preview_parameters=self.preview,
+            offline_install_parameters=self.install,
+            expected_source_commit="a"*40,
+            fresh_core_parameters=fresh_parameters,
+            fresh_runner_parameters={
+                "runner_binary":binary,
+                "expected_original_runner_sha256":sha,
+                "runner_private_directory":Path(ipc.name),
+                "startup_signed_wit_identity":identity,
+                "tls_cert_file":cert,
+                "tls_key_file":key,
+                "external_anchor_root":outside_root,
+                "external_anchor_host_key":outside_key,
+                "explicit_development_opt_in":True,
+            },
+            explicit_development_opt_in=True,
+        )
+        self.assertEqual(runtime.mode,"fresh")
+        self.assertIsNone(runtime.host)
+        host=runtime.core
+        self.addCleanup(host.close)
+        self.assertTrue(runtime.preflight_by_host()[
+            "fresh_has_zero_original_v9_DATA"
+        ])
+        headers={**self.sdk.headers,"Host":HOST}
+
+        async def live():
+            task=asyncio.create_task(runtime.serve())
+            port=await asyncio.wait_for(runtime.wait_until_ready(),timeout=30)
+            self.assertIsNotNone(runtime.runner_pid)
+            self.assertTrue(runtime.runtime._runner.healthy_by_host())
+            verify=ssl.create_default_context(cafile=str(ca))
+            async with httpx.AsyncClient(
+                verify=verify,trust_env=False,
+                base_url=f"https://127.0.0.1:{port}",
+                timeout=httpx.Timeout(30.0),http2=False,
+            ) as client:
+                listed=await client.post("/mcp",headers=headers,json={
+                    "jsonrpc":"2.0","id":8011,"method":"tools/list",
+                })
+                self.assertEqual(listed.status_code,200,listed.text[:240])
+                names={t["name"] for t in listed.json()["result"]["tools"]}
+                self.assertEqual(names,{
+                    "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
+                })
+                project=await self.rpc(client,"v10_core_projects_tasks",{
+                    "action":"create_project","name":"Real first-install TLS project",
+                },headers,8012)
+                self.assertEqual(project.status_code,200,project.text[:240])
+                knowledge=await self.rpc(client,"v10_core_knowledge",{
+                    "action":"create","kind":"memory",
+                    "title":"Real native fresh TLS Knowledge",
+                    "content":"One fresh original Core and exact Rust child",
+                },headers,8013)
+                self.assertEqual(knowledge.status_code,200,knowledge.text[:240])
+                self.assertIn("Real native fresh TLS Knowledge",knowledge.text)
+                reminder=await self.rpc(client,"v10_core_projects_tasks",{
+                    "action":"create_reminder",
+                    "title":"Native fresh Rust signed manual reminder",
+                    "when_utc":"2035-01-02T10:00:00+00:00",
+                },headers,8014)
+                self.assertEqual(reminder.status_code,200,reminder.text[:240])
+                self.assertIn("Native fresh Rust signed manual reminder",reminder.text)
+                unknown=await self.rpc(client,"v10_core_plugin_invoke",{
+                    "tool_id":"untrusted","arguments":{},
+                },headers,8015)
+                # The live signed TLS ingress rejects the effectful,
+                # unregistered plugin invoke route BEFORE FastMCP sees it.
+                # 403 is correct here; accepting it as a fake tool-result
+                # 200 would weaken the trusted host authorization fence.
+                self.assertEqual(unknown.status_code,403,unknown.text[:120])
+                self.assertEqual(unknown.text,"Forbidden")
+                runtime.request_shutdown_by_host("operator")
+            return await asyncio.wait_for(task,timeout=22)
+
+        receipt=asyncio.run(live())
+        self.assertTrue(receipt[
+            "source_free_fresh_original_first_party_Core_plus_compiled_Rust"
+        ])
+        self.assertTrue(receipt[
+            "original_signed_JWT_FastMCP_TLS_port_served_then_drained"
+        ])
+        self.assertTrue(receipt[
+            "real_linux_kernel_parent_pidfd_runner_probed_and_reaped"
+        ])
+        self.assertTrue(receipt[
+            "durable_fresh_independent_signed_generation_HEAD_completed"
+        ])
+        self.assertEqual(receipt["clean_signed_fresh_generation"],1)
+        self.assertTrue(receipt["fresh_host_outside_durable_head_published"])
+        self.assertFalse(
+            receipt["fresh_independent_EXTERNAL_head_anchor_publication_required"]
+        )
+        head_one=receipt["trusted_independent_host_generation_head_sha256"]
+        self.assertEqual(len(head_one),64)
+        self.assertFalse(receipt["production_ready"])
+        self.assertIsNone(runtime.runner_pid)
+        self.assertTrue(host._closed)
+        # NEVER reopen SQLite after signed HEAD seal: even a read-only
+        # connection might affect physical -shm bytes. The next Core
+        # performs all witness validation BEFORE touching any SQLite and
+        # then re-audits both native same-WAL HMAC event chains.
+        # Reboot the SAME truly source-free first-party SQLite/blobs ONLY
+        # after an EXTERNALLY PINNED signed head has been verified before
+        # any new FileStore/Knowledge/Scheduler constructor opens SQLite.
+        ipc2=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-fresh-native-rust-restart-ipc-",
+        )
+        self.addCleanup(ipc2.cleanup)
+        # No model, operator-supplied "latest" SHA, or unsafe discovery.
+        # The trusted host reads the independent HMAC-journal under flock
+        # and supplies EXACT previous generation before opening any DB.
+        params_two=self.fresh_core_parameters()
+        for field in ("preview_parameters","offline_install_parameters",
+                      "expected_source_commit"):
+            del params_two[field]
+        real_runner={
+            "runner_binary":binary,
+            "expected_original_runner_sha256":sha,
+            "runner_private_directory":Path(ipc2.name),
+            "startup_signed_wit_identity":identity,
+            "tls_cert_file":cert,"tls_key_file":key,
+            "external_anchor_root":outside_root,
+            "external_anchor_host_key":outside_key,
+            "explicit_development_opt_in":True,
+        }
+        # The trusted host cannot be tricked into using a caller-supplied
+        # stale or future HEAD even if an attacker knows the live SHA format.
+        with self.assertRaises(V10BothModesOriginalHostDenied):
+            assemble_original_v10_both_modes_core_runner_by_host(
+                mode="fresh",
+                preview_parameters=self.preview,
+                offline_install_parameters=self.install,
+                expected_source_commit="a"*40,
+                fresh_core_parameters={
+                    **params_two,
+                    "externally_pinned_fresh_head_sha256":"f"*64,
+                    "expected_prior_clean_fresh_generation":1,
+                },
+                fresh_runner_parameters=real_runner,
+                explicit_development_opt_in=True,
+            )
+        second=assemble_original_v10_both_modes_core_runner_by_host(
+            mode="fresh",
+            preview_parameters=self.preview,
+            offline_install_parameters=self.install,
+            expected_source_commit="a"*40,
+            fresh_core_parameters=params_two,
+            fresh_runner_parameters=real_runner,
+            explicit_development_opt_in=True,
+        )
+        self.addCleanup(second.core.close)
+        self.assertEqual(
+            second.core.recheck_by_host()["fresh_signed_prior_clean_generation"],1,
+        )
+        self.assertEqual(
+            second.core.recheck_by_host()["fresh_native_knowledge_signed_atomic_event_count"],1,
+        )
+        self.assertEqual(
+            second.core.recheck_by_host()["fresh_native_scheduler_signed_atomic_event_count"],1,
+        )
+        async def live_two():
+            service=asyncio.create_task(second.serve())
+            port=await asyncio.wait_for(second.wait_until_ready(),timeout=30)
+            self.assertIsNotNone(second.runner_pid)
+            verify=ssl.create_default_context(cafile=str(ca))
+            async with httpx.AsyncClient(
+                verify=verify,trust_env=False,
+                base_url=f"https://127.0.0.1:{port}",
+                timeout=httpx.Timeout(30.0),http2=False,
+            ) as client:
+                knowledge=await self.rpc(client,"v10_core_knowledge",{
+                    "action":"search","query":"native fresh TLS",
+                },headers,8221)
+                self.assertEqual(knowledge.status_code,200,knowledge.text[:240])
+                self.assertIn("Real native fresh TLS Knowledge",knowledge.text)
+                jobs=await self.rpc(client,"v10_core_projects_tasks",{
+                    "action":"jobs",
+                },headers,8222)
+                self.assertEqual(jobs.status_code,200,jobs.text[:240])
+                self.assertIn("Native fresh Rust signed manual reminder",jobs.text)
+                second.request_shutdown_by_host("operator")
+            return await asyncio.wait_for(service,timeout=22)
+        receipt_two=asyncio.run(live_two())
+        self.assertEqual(receipt_two["clean_signed_fresh_generation"],2)
+        self.assertTrue(receipt_two["fresh_host_outside_durable_head_published"])
+        confirmed=FreshOutsideHostHead(
+            anchor_root=outside_root,private_core_root=host.private_root,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            host_key=outside_key,
+        )
+        try:
+            self.assertEqual(confirmed.prior(),(
+                2,receipt_two["trusted_independent_host_generation_head_sha256"]
+            ))
+        finally:
+            confirmed.close()
+        self.assertNotEqual(
+            receipt_two["trusted_independent_host_generation_head_sha256"],
+            head_one,
+        )
+        self.assertTrue(second.core._closed)
+        self.assertIsNone(second.runner_pid)
+        # No SQLite reads after HEAD2 sealed; a third Core must first
+        # verify exact externally pinned physical bytes and HMAC chain.
+        self.assertFalse(receipt_two["production_ready"])
+        self.assertEqual(
+            verify_original_v10_complete_offline_install(**self.install)[
+                "original_pending_mail_in_core_full_wal_held"
+            ],0,
+        )
+        self.signed.base.assert_original_untouched()
+
+    def test_original_first_party_knowledge_and_reminder_rollback_on_event_failure(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        identity=self.sdk.fixture.bridge.authenticate_headers(self.sdk.headers)
+        scope=(identity.caller.principal_id,identity.caller.tenant_id)
+        knowledge=host.knowledge.knowledge
+        scheduler=host.projects.scheduler
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],0,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],0,
+        )
+        # REAL original KnowledgeStore._audit is invoked after native
+        # FTS5/chunks/revision writes but BEFORE their same WAL COMMIT.
+        with patch.object(
+            host.knowledge.event_journal,
+            "append_under_first_party_sql_transaction",
+            side_effect=V10FreshAtomicEventDenied("injected WAL failure"),
+        ):
+            with knowledge._v10_signed_event_guard(identity,scope):
+                with self.assertRaises(V10FreshAtomicEventDenied):
+                    knowledge.create_item(
+                        kind="memory",owner_id=scope[0],project_id=scope[1],
+                        title="MUST-NOT-COMMIT-KNOWLEDGE",
+                        content="original FTS5 revision rollback",
+                        actor="signed-core-mcp",
+                    )
+        with knowledge._conn(read_only=True) as db:
+            for table in (
+                "knowledge_items","knowledge_audit","knowledge_revisions",
+                "knowledge_chunks","knowledge_fts",
+            ):
+                self.assertEqual(
+                    db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],0,
+                    table,
+                )
+        with scheduler._v10_signed_event_guard(identity,scope):
+            scheduler.create_project(
+                owner_id=scope[0],project_id=scope[1],
+                name="Signed first-party atomic event project",
+            )
+        # REAL original SchedulerEngine._record is invoked after native
+        # job INSERT but BEFORE COMMIT, without a mail worker/provider.
+        with patch.object(
+            host.projects.event_journal,
+            "append_under_first_party_sql_transaction",
+            side_effect=V10FreshAtomicEventDenied("injected WAL failure"),
+        ):
+            with scheduler._v10_signed_event_guard(identity,scope):
+                with self.assertRaises(V10FreshAtomicEventDenied):
+                    scheduler.create_job(
+                        owner_id=scope[0],project_id=scope[1],
+                        title="MUST-NOT-COMMIT-SCHEDULER",description="",
+                        action_type="reminder",execution_profile_id=None,
+                        payload={},schedule_type="once",
+                        schedule_value="2035-02-01T10:00:00+00:00",
+                        timezone="UTC",approval_mode="manual_only",
+                    )
+        with scheduler._connect(read_only=True) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],0)
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM job_history").fetchone()[0],0,
+            )
+        self.assertFalse(scheduler.status()["autonomous_execution"])
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],0,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],0,
+        )
+        with knowledge._v10_signed_event_guard(identity,scope):
+            knowledge.create_item(
+                kind="memory",owner_id=scope[0],project_id=scope[1],
+                title="ATOMIC-NATIVE-KNOWLEDGE",
+                content="HMAC event after original FTS5 in same WAL",
+                actor="signed-core-mcp",
+            )
+        with scheduler._v10_signed_event_guard(identity,scope):
+            scheduler.create_job(
+                owner_id=scope[0],project_id=scope[1],
+                title="ATOMIC-NATIVE-REMINDER",description="",
+                action_type="reminder",execution_profile_id=None,payload={},
+                schedule_type="once",schedule_value="2035-02-02T10:00:00+00:00",
+                timezone="UTC",approval_mode="manual_only",
+            )
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],1,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],1,
+        )
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_core_keeps_sqlite_sidecars_and_blobs_private_until_close(self):
+        # The ambient CI process may have a public 0022 umask. SQLite's
+        # -wal/-shm and FileStore blobs can appear AFTER constructor chmod.
+        # Core must guard their creation for its entire live lifetime.
+        before=os.umask(0o077)
+        os.umask(before)
+        host=self.build()
+        self.addCleanup(host.close)
+        live_mask=os.umask(0o077)
+        os.umask(live_mask)
+        self.assertEqual(live_mask,0o077)
+        host.files.store.save_bytes(
+            owner_id=self.sdk.fixture.admin_principal,
+            project_id="tenant-a",
+            filename="private-blob-during-signed-fresh-host.bin",
+            data=b"private and independently sealed",
+        )
+        files=[p for p in host.private_root.rglob("*") if p.is_file()]
+        self.assertGreaterEqual(len(files),4)
+        for file in files:
+            self.assertEqual(
+                stat.S_IMODE(file.lstat().st_mode),0o600,
+                "fresh Core created a group/world-readable SQLite sidecar or blob",
+            )
+        host.close()
+        restored=os.umask(0o077)
+        os.umask(restored)
+        self.assertEqual(restored,before)
+
+    def test_outside_host_HEAD_is_append_only_exclusive_and_tamper_fails_closed(self):
+        outside=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-outside-fresh-head-",
+        )
+        self.addCleanup(outside.cleanup)
+        root=Path(outside.name)
+        key=os.urandom(32)
+        receipt=verify_original_v10_complete_install_bound_to_signed_preview(
+            preview_parameters=self.preview,
+            offline_install_parameters=self.install,
+        )
+        def new_anchor():
+            return FreshOutsideHostHead(
+                anchor_root=root,
+                private_core_root=self.install["workspace"]/(
+                    "fresh-first-party-native-core-"+self.install["job_id"]
+                ),
+                expected_source_commit="a"*40,
+                expected_archive_sha256=receipt["signed_archive_sha256"],
+                host_key=key,
+            )
+        first=new_anchor()
+        self.assertIsNone(first.prior())
+        self.assertTrue(first.publish(
+            generation=1,head_sha256="1"*64,
+            expected_previous_head_sha256=None,
+        )["external_host_append_only_head_published"])
+        self.assertEqual(first.prior(),(1,"1"*64))
+        # Two competing host processes/leases may not publish two HEADs.
+        with self.assertRaises(V10OutsideFreshHeadDenied):
+            new_anchor()
+        with self.assertRaises(V10OutsideFreshHeadDenied):
+            first.publish(
+                generation=3,head_sha256="2"*64,
+                expected_previous_head_sha256="1"*64,
+            )
+        first.close()
+        reopened=new_anchor()
+        self.assertEqual(reopened.prior(),(1,"1"*64))
+        self.assertEqual(reopened.publish(
+            generation=2,head_sha256="2"*64,
+            expected_previous_head_sha256="1"*64,
+        )["trusted_host_anchor_generation"],2)
+        reopened.close()
+        # A local tamper or torn receipt is never silently skipped.
+        target=root/"host-head-00000001.json"
+        with target.open("ab") as out:
+            out.write(b"altered-after-fsync")
+            out.flush()
+            os.fsync(out.fileno())
+        with self.assertRaises(V10OutsideFreshHeadDenied):
+            new_anchor()
+        self.signed.base.assert_original_untouched()
+
+    def test_unsealed_fresh_crash_cannot_be_restarted_or_destroyed(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        host.close()
+        root=host.private_root
+        self.assertTrue(root.exists())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build()
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(
+                externally_pinned_fresh_head_sha256="0"*64,
+                expected_prior_clean_fresh_generation=1,
+            )
+        self.assertTrue(root.exists())
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_signed_head_wrong_pin_and_sqlite_byte_tamper_block_reboot(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        first=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=host,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        head=first["trusted_external_head_sha256_for_next_process"]
+        self.assertEqual(first["clean_signed_fresh_generation"],1)
+        host.close()
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(
+                externally_pinned_fresh_head_sha256="f"*64,
+                expected_prior_clean_fresh_generation=1,
+            )
+        target=host.private_root/"knowledge.db"
+        with target.open("ab") as out:
+            out.write(b"v10-first-party-undisclosed-tamper")
+            out.flush()
+            os.fsync(out.fileno())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(
+                externally_pinned_fresh_head_sha256=head,
+                expected_prior_clean_fresh_generation=1,
+            )
+        self.assertTrue(target.exists())
+        self.signed.base.assert_original_untouched()
+
+    def test_wrong_archive_source_or_upgrade_cannot_initialize_new_fresh_core(self):
+        target=self.install["workspace"]/(
+            "fresh-first-party-native-core-"+self.install["job_id"]
+        )
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(expected_source_commit="b"*40)
+        self.assertFalse(target.exists())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(offline_install_parameters={
+                **self.install,"job_id":"unrelated-signed-fresh",
+            })
+        self.assertFalse(target.exists())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(preview_parameters={**self.preview,"mode":"upgrade"})
+        self.assertFalse(target.exists())
+        self.signed.base.assert_original_untouched()
+
+
+if __name__=="__main__":
+    unittest.main()

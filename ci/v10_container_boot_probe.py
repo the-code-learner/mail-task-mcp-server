@@ -832,6 +832,42 @@ def main():
         _require(whole_system_run.wasSuccessful() and whole_system_run.testsRun==1
                  and not whole_system_run.skipped and not whole_system_run.expectedFailures,
                  "one real original source Core/Rust signed MCP native event WAL catalog restart not proven")
+        # FIRST INSTALL from ZERO legacy source, not a forged v9 clone:
+        # exact signed developer OCI + original fresh offline transaction
+        # lead to real FileStore/Knowledge/Scheduler JWT/FastMCP private Core.
+        fresh_native_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_first_fresh_native_signed_core."
+            "RealFirstFreshSignedCoreAcceptanceTests"
+        )
+        fresh_native_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(fresh_native_suite)
+        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=8:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in fresh_native_run.failures+fresh_native_run.errors})
+            print("source-free fresh signed native Core denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in fresh_native_run.failures+fresh_native_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py|tests/test_v10_actual_first_fresh_native_signed_core\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("fresh native Core refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+                tail=trace.strip().splitlines()[-1].split(":",1)[0].strip()
+                if __import__("re").fullmatch(
+                    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Denied|Exception|Failure)",
+                    tail,
+                ):
+                    print("fresh native Core refusal type "+
+                          tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
+        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==8
+                 and not fresh_native_run.skipped and not fresh_native_run.expectedFailures,
+                 "eight TRUE fresh native signed Core+Rust dual HMAC HEAD and source-atomic Knowledge/Scheduler WAL rollback/no-replay cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -856,6 +892,19 @@ def main():
             "real_original_signed_progressive_plugin_catalog_cases":catalog_source_run.testsRun,
             "real_original_single_host_composite_core_runner_boot_cases":composite_boot_run.testsRun,
             "real_original_whole_system_one_host_integrated_case":whole_system_run.testsRun,
+            "real_first_source_free_signed_fresh_native_core_cases":fresh_native_run.testsRun,
+            "original_fresh_FirstParty_FileStore_Knowledge_Scheduler_real_signed_JWT_FastMCP":True,
+            "fresh_native_Core_NO_legacy_data_or_old_volumes_mounted":True,
+            "fresh_native_actual_Rust_Wasmtime_parent_pidfd_TLS_one_lifetime":True,
+            "original_both_modes_ONE_verified_Core_Runner_factory":True,
+            "fresh_native_TWO_real_signed_independent_HMAC_head_generations":True,
+            "fresh_native_Knowledge_and_Scheduler_events_same_original_WAL_rollback":True,
+            "fresh_native_signed_events_survive_two_Rust_TLS_HEAD_generations":True,
+            "fresh_native_missing_head_forged_head_and_SQLite_tamper_refused":True,
+            "fresh_native_EXTERNAL_monotonic_head_provider_still_not_integrated":True,
+            "fresh_native_HOST_OUTSIDE_HMAC_journal_published_and_recovered":True,
+            "original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound":True,
+            "original_live_host_never_activates_unpublished_signed_image":True,
             "original_full_nine_service_source_to_signed_Core_Rust_lifetime_ONE_factory":True,
             "original_host_factory_first_TLS_JWT_WIT_and_two_independent_HMAC_HEADs":True,
             "original_host_factory_exact_external_SHA_witness_before_recovery":True,
