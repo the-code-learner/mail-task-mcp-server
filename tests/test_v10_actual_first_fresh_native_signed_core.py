@@ -186,7 +186,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     names={entry["name"] for entry in listed.json()["result"]["tools"]}
                     self.assertEqual(names,{
                         "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
-                        "v10_core_mail_accounts",
+                        "v10_core_mail_accounts","v10_core_events",
                     })
                     projects=await self.rpc(client,"v10_core_projects_tasks",{
                         "action":"create_project","name":"First fresh signed project",
@@ -347,7 +347,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                 names={t["name"] for t in listed.json()["result"]["tools"]}
                 self.assertEqual(names,{
                     "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
-                        "v10_core_mail_accounts",
+                        "v10_core_mail_accounts","v10_core_events",
                 })
                 project=await self.rpc(client,"v10_core_projects_tasks",{
                     "action":"create_project","name":"Real first-install TLS project",
