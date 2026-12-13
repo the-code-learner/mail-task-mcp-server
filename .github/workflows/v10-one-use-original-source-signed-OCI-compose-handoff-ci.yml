@@ -6,6 +6,9 @@ on:
       - '.github/workflows/v10-one-use-original-source-signed-OCI-compose-handoff-ci.yml'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - 'operator/v10_single_offline_handoff_bundle.py'
+      - 'operator/v10_offline_handoff_cli.py'
+      - 'tests/test_v10_actual_operator_intent_cli.py'
+      - 'docs/v10-owner-file-backed-original-offline-handoff-cli.md'
       - 'tests/test_v10_actual_original_operator_single_handoff_bundle.py'
       - 'operator/v10_signed_runtime_compose_materializer.py'
       - 'scripts/v10_operator_signed_staging_preview.py'
@@ -34,7 +37,9 @@ jobs:
           set -euo pipefail
           python -m py_compile \
             operator/v10_single_offline_handoff_bundle.py \
-            tests/test_v10_actual_original_operator_single_handoff_bundle.py
+            tests/test_v10_actual_original_operator_single_handoff_bundle.py \
+            operator/v10_offline_handoff_cli.py \
+            tests/test_v10_actual_operator_intent_cli.py
           python - <<'PY'
           from pathlib import Path
           import ast
@@ -84,6 +89,27 @@ jobs:
                         'original_v9_docker_volume_inspection',
                         'signed_primary_oci_manifest_digest_verified'):
               assert value in all_source,value
+          operator=Path('operator/v10_offline_handoff_cli.py').read_text()
+          cli=ast.parse(operator)
+          cli_funcs={n.name for n in cli.body if isinstance(n,ast.FunctionDef)}
+          for required in ('operator_from_private_intent', '_mode_intent',
+                           '_private_bytes', '_require_ci', 'main'):
+              assert required in cli_funcs
+          for marker in ('POSTMASTER_V10_OPERATOR_CI_ONLY',
+                         'original_volume_inspection_file',
+                         'release_public_key_file', 'release_signature_file',
+                         'operator_hmac_key_file', 'action == "assemble"',
+                         'original_first_party_transaction_verified',
+                         'live_cutover_authorized'):
+              assert marker in operator,marker
+          assert 'subprocess' not in operator
+          assert 'docker compose' not in operator
+          cases=Path('tests/test_v10_actual_operator_intent_cli.py').read_text()
+          assert cases.count('    def test_')==7
+          full=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert 'test_v10_actual_operator_intent_cli.RealOwnerPrivateOriginalInstallCLITests' in full
+          assert 'Ran 7 tests in ' in full
+          assert 'POSTMASTER_V10_REAL_IMAGE_LEAF' in full
           for forbidden in ('subprocess.run','docker compose up',
                             'requests.post','httpx.post','socket.socket',
                             'os.system','mail.send','SMTP('):
