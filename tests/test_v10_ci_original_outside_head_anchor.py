@@ -139,6 +139,25 @@ class OriginalOutsideHeadJournalTests(unittest.TestCase):
         with self.assertRaises(V10OutsideOriginalHeadDenied):
             self.open(anchor=inside)
 
+    def test_original_real_workspace_and_anchor_are_disjoint_tmp_siblings(self):
+        # The actual original signed installer pins the private Core at
+        # /tmp/<verified-ci-workspace> and the independent HEAD at a
+        # DIFFERENT /tmp subtree. A common /tmp parent is not containment.
+        sibling=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-original-private-workspace-ci-",
+        )
+        self.addCleanup(sibling.cleanup)
+        private=Path(sibling.name)
+        os.chmod(private,0o700)
+        legitimate=self.open(stage=private)
+        self.assertIsNone(legitimate.prior())
+        legitimate.close()
+        # Real nested directory is still forbidden as an outside journal.
+        inside=private/"v10-outside-original-head-forbidden"
+        inside.mkdir(mode=0o700)
+        with self.assertRaises(V10OutsideOriginalHeadDenied):
+            self.open(stage=private,anchor=inside)
+
     def test_missing_stage_or_invalid_empty_key_refuses_before_mutation(self):
         for kwargs in (
             {"key":b""},
