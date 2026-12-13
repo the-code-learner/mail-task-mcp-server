@@ -299,10 +299,12 @@ class OriginalV10MutableCoreRunnerSupervisor:
         # NEVER be treated as an independently clean signed Core stop.
         # This does not claim that the original eight-DB HEAD has attested
         # the separate event sidecar; external HEAD is still required.
+        sidecar_damaged=False
         if self._native_event_state is not None:
             try:
                 self._native_event_state.audit_by_host()
             except BaseException:
+                sidecar_damaged=True
                 healthy=False
                 self._fence()
         self._phase="stopping"
@@ -313,7 +315,7 @@ class OriginalV10MutableCoreRunnerSupervisor:
                 await asyncio.gather(task,return_exceptions=True)
         self._watch=None
         self._auto_stop=None
-        failed=False
+        failed=sidecar_damaged
         try:
             # Clean only if Uvicorn and the SAME PID-fenced Rust Runner were
             # healthy all the way through a trusted host-initiated stop.
