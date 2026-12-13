@@ -149,6 +149,22 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 "approved_plugin_catalog_by_host": self.catalog,
             }
             parameters.update(changes)
+            # A separately spawned signed TLS monotonic authority may be
+            # attached by the TRUSTED HOST before any writable source-Core
+            # constructor. No fixture or MCP call chooses the stream.
+            remote_factory=getattr(
+                self,"external_remote_factory_for_original",None,
+            )
+            if remote_factory is not None:
+                self.assertTrue(callable(remote_factory))
+                self.assertIsNotNone(
+                    getattr(self,"external_anchor_for_original",None),
+                )
+                parameters["remote_monotonic_head_client_by_host"]=(
+                    remote_factory(
+                        f.original.stage.signed.base.workspace,
+                    )
+                )
             # Optional ORIGINAL outside-host HMAC HEAD acceptance: the
             # install-mode router acquires the Linux flock BEFORE any
             # writable Core constructor, in BOTH clean generations.
