@@ -278,7 +278,7 @@ class SignedFreshDormantAccountEnrollment:
         self,*,seq:int,account_id:str,principal:str,tenant:str,
         previous_row_sha:str,row_sha:str,previous:str,
     )->str:
-        return hmac.new(self._key,_DOMAIN+b"credential-rotate\\0"+_json({
+        return hmac.new(self._key,_DOMAIN+b"credential-rotate\0"+_json({
             "seq":seq,"account_id":account_id,
             "principal_id":principal,"tenant_id":tenant,
             "previous_row_sha256":previous_row_sha,
@@ -539,8 +539,8 @@ class SignedFreshDormantAccountEnrollment:
         for password in (imap_password,smtp_password):
             if (
                 type(password) is not str or not 8<=len(password)<=2048
-                or "\\x00" in password or "\\r" in password
-                or "\\n" in password
+                or "\x00" in password or "\r" in password
+                or "\n" in password
             ):
                 _deny()
         with self._lock:
