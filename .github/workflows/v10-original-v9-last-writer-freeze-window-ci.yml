@@ -37,7 +37,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           code=Path('ci/v10_original_v9_last_writer_stable_window.py').read_text()
-          for value in ('require_no_native_original_writers(roots)',
+          for value in ('pids=(os.getpid(),)',
                         'OriginalSourceInotifyWatch(roots)',
                         'watch.assert_quiet()',
                         'os.O_NOFOLLOW',
