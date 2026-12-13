@@ -878,9 +878,9 @@ jobs:
             grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
             exit "$code"
           fi
-          grep -Eq '^Ran 7 tests in ' "$LOG"
+          grep -Eq '^Ran 8 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
-          echo 'Seven actual one-use owner-private CLI subprocess cases PASS with original v9 DATA+CODE, held SMTP WAL, source-free fresh, and signed OCI/Compose HMAC (no deployment)'
+          echo 'Eight actual one-use owner-private CLI subprocess cases PASS with original v9 DATA+CODE, held SMTP WAL, source-free fresh, and signed OCI/Compose HMAC (no deployment)'
 
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
