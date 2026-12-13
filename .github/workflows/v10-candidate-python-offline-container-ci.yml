@@ -884,7 +884,7 @@ jobs:
           grep -qx 'OK' "$LOG"
           echo 'Eight actual one-use owner-private CLI subprocess cases PASS with original v9 DATA+CODE, held SMTP WAL, source-free fresh, and signed OCI/Compose HMAC (no deployment)'
 
-      - name: REAL original v9 nine-service already-installed receipt HMAC + signed OCI/Compose -> ACTIVE Core+Rust HTTPS MCP, five nonmocked OCI cases
+      - name: REAL original v9 nine-service already-installed receipt HMAC + signed OCI/Compose -> ACTIVE Core+Rust HTTPS MCP, six nonmocked OCI cases
         run: |
           set -euo pipefail
           IMAGE=postmaster-v10-local-ci-only:smoke
@@ -901,7 +901,7 @@ jobs:
               --security-opt=no-new-privileges:true \
               --pids-limit=256 --memory=3g --cpus=2 \
               --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
-              --mount "type=bind,source=\${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
               --env POSTMASTER_V10_DEV_ONLY=1 \
               --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
               --env POSTMASTER_V10_OPERATOR_CI_ONLY=1 \
@@ -909,6 +909,7 @@ jobs:
               --entrypoint /opt/venv/bin/python \
               "$IMAGE" -m unittest -q \
                 test_v10_actual_original_receipt_bound_core_runner.RealOriginalReceiptBoundLiveCoreRustTests \
+                test_v10_actual_original_receipt_bound_core_runner.RealOriginalCanonicalBeforeCoreConstructorTests 
             > "$LOG" 2>&1
           code=$?
           set -e
@@ -918,9 +919,9 @@ jobs:
             grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
             exit "$code"
           fi
-          grep -Eq '^Ran 5 tests in ' "$LOG"
+          grep -Eq '^Ran 6 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
-          echo 'Five REAL already-completed original nine-service upgrade/rollback + signed OCI, single YAML HMAC and actual first-party Core+Rust TLS/MCP startup/clean-stop cases PASS; no provider, deployment or stage replay'
+          echo 'Six REAL already-completed original nine-service upgrade/rollback + signed OCI, single YAML HMAC and actual first-party Core+Rust TLS/MCP startup/clean-stop cases PASS; no provider, deployment or stage replay'
 
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
