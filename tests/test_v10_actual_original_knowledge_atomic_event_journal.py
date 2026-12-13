@@ -96,7 +96,7 @@ class RealOriginalKnowledgeAtomicEventJournalTests(unittest.TestCase):
             create=await self.rpc(client,"v10_core_knowledge",{
                 "action":"create","kind":"memory",
                 "title":"PRIVATE Knowledge atomic v10 event title",
-                "content":"MUST-NOT-BE-IN-EXTENSION-HMAC-PAYLOAD-BODY",
+                "content":"MUST-NOT-BE-IN-EXTENSION-HMAC-PAYLOAD-BODY"+"漢"*7500,
             },f.headers,1601)
             self.assertEqual(create.status_code,200,create.text[:220])
             records=f.runtime.knowledge.knowledge.list_items(
@@ -168,6 +168,26 @@ class RealOriginalKnowledgeAtomicEventJournalTests(unittest.TestCase):
             },f.headers,1611)
             self.assertEqual(made.status_code,200,made.text[:250])
             self.assertEqual(self.status()["original_first_party_atomic_signed_event_count"],1)
+            # A syntactically valid SQL edit that changes the native
+            # Knowledge row but NOT its signed audit HMAC MUST still be
+            # caught at Core admission, not merely when sealing blobs.
+            with store._conn() as db:
+                db.execute(
+                    "UPDATE knowledge_items SET content=? WHERE title=?",
+                    ("TAMPERED-CANONICAL-KNOWLEDGE-ROW",
+                     "Verified before HMAC tampering"),
+                )
+            with self.assertRaises(OriginalV10KnowledgeEventDenied):
+                self.status()
+            with store._conn() as db:
+                db.execute(
+                    "UPDATE knowledge_items SET content=? WHERE title=?",
+                    ("HMAC integrity without synthetic contact DB",
+                     "Verified before HMAC tampering"),
+                )
+            self.assertEqual(self.status()[
+                "original_first_party_atomic_signed_event_count"
+            ],1)
             with store._conn() as db:
                 db.execute(
                     "UPDATE knowledge_audit SET details_json='{}' "
