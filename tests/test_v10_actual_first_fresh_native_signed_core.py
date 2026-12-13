@@ -8,7 +8,9 @@ No Runner, deployment, provider, SMTP/IMAP or production cutover.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import ssl
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,6 +18,9 @@ import unittest
 import httpx
 
 from postmaster.system_settings_v10 import SystemSettingsV10
+from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+from v10_container_real_loopback_tls_core import _make_ephemeral_tls
+from v10_fresh_core_rust_lifetime import FreshNativeCoreRustLifetime
 from test_v10_actual_original_signed_install_bridge import (
     ActualOriginalOfflineInstallSignedSourceBridgeTests,
 )
@@ -201,6 +206,105 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         )
         self.signed.base.assert_original_untouched()
         host.close()
+
+    def test_real_native_fresh_signed_mcp_TLS_and_exact_compiled_rust_child(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        binary=Path("/opt/postmaster/bin/postmaster-plugin-runner")
+        self.assertTrue(binary.is_file() and not binary.is_symlink())
+        sha=hashlib.sha256(binary.read_bytes()).hexdigest()
+        tls=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-fresh-native-rust-tls-",
+        )
+        self.addCleanup(tls.cleanup)
+        ca,cert,key=_make_ephemeral_tls(Path(tls.name))
+        ipc=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-fresh-native-rust-ipc-",
+        )
+        self.addCleanup(ipc.cleanup)
+        identity=VerifiedArtifact(
+            "com.postmaster.smoke","inst_smoke123",
+            hashlib.sha256(b"\0asm\r\0\x01\0").hexdigest(),
+        )
+        runtime=FreshNativeCoreRustLifetime(
+            core=host,runner_binary=binary,
+            expected_original_runner_sha256=sha,
+            runner_private_directory=Path(ipc.name),
+            startup_signed_wit_identity=identity,
+            tls_cert_file=cert,tls_key_file=key,
+            preview_parameters=self.preview,
+            offline_install_parameters=self.install,
+            expected_source_commit="a"*40,
+            explicit_development_opt_in=True,
+        )
+        headers={**self.sdk.headers,"Host":HOST}
+
+        async def live():
+            task=asyncio.create_task(runtime.serve())
+            port=await asyncio.wait_for(runtime.wait_until_ready(),timeout=30)
+            self.assertIsNotNone(runtime.runner_pid)
+            self.assertTrue(runtime._runner.healthy_by_host())
+            verify=ssl.create_default_context(cafile=str(ca))
+            async with httpx.AsyncClient(
+                verify=verify,trust_env=False,
+                base_url=f"https://127.0.0.1:{port}",
+                timeout=httpx.Timeout(30.0),http2=False,
+            ) as client:
+                listed=await client.post("/mcp",headers=headers,json={
+                    "jsonrpc":"2.0","id":8011,"method":"tools/list",
+                })
+                self.assertEqual(listed.status_code,200,listed.text[:240])
+                names={t["name"] for t in listed.json()["result"]["tools"]}
+                self.assertEqual(names,{
+                    "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
+                })
+                project=await self.rpc(client,"v10_core_projects_tasks",{
+                    "action":"create_project","name":"Real first-install TLS project",
+                },headers,8012)
+                self.assertEqual(project.status_code,200,project.text[:240])
+                knowledge=await self.rpc(client,"v10_core_knowledge",{
+                    "action":"create","kind":"memory",
+                    "title":"Real native fresh TLS Knowledge",
+                    "content":"One fresh original Core and exact Rust child",
+                },headers,8013)
+                self.assertEqual(knowledge.status_code,200,knowledge.text[:240])
+                self.assertIn("Real native fresh TLS Knowledge",knowledge.text)
+                reminder=await self.rpc(client,"v10_core_projects_tasks",{
+                    "action":"create_reminder",
+                    "title":"Native fresh Rust signed manual reminder",
+                    "when_utc":"2035-01-02T10:00:00+00:00",
+                },headers,8014)
+                self.assertEqual(reminder.status_code,200,reminder.text[:240])
+                self.assertIn("Native fresh Rust signed manual reminder",reminder.text)
+                unknown=await self.rpc(client,"v10_core_plugin_invoke",{
+                    "tool_id":"untrusted","arguments":{},
+                },headers,8015)
+                self.assertEqual(unknown.status_code,403,unknown.text[:120])
+                runtime.request_shutdown_by_host("operator")
+            return await asyncio.wait_for(task,timeout=22)
+
+        receipt=asyncio.run(live())
+        self.assertTrue(receipt[
+            "source_free_fresh_original_first_party_Core_plus_compiled_Rust"
+        ])
+        self.assertTrue(receipt[
+            "original_signed_JWT_FastMCP_TLS_port_served_then_drained"
+        ])
+        self.assertTrue(receipt[
+            "real_linux_kernel_parent_pidfd_runner_probed_and_reaped"
+        ])
+        self.assertFalse(receipt[
+            "durable_fresh_independent_signed_generation_HEAD_completed"
+        ])
+        self.assertFalse(receipt["production_ready"])
+        self.assertIsNone(runtime.runner_pid)
+        self.assertTrue(host._closed)
+        self.assertEqual(
+            verify_original_v10_complete_offline_install(**self.install)[
+                "original_pending_mail_in_core_full_wal_held"
+            ],0,
+        )
+        self.signed.base.assert_original_untouched()
 
     def test_wrong_archive_source_or_upgrade_cannot_initialize_new_fresh_core(self):
         target=self.install["workspace"]/(
