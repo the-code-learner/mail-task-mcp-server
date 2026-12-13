@@ -25,20 +25,27 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
     def setUp(self):
         if os.name!="posix" or os.geteuid()!=65532:
             self.fail("source-built nonroot Linux UID65532 role checks required")
-        d=tempfile.TemporaryDirectory(prefix="v10-role-scratch-",dir="/tmp")
+        d=tempfile.TemporaryDirectory(
+            prefix="postmaster-v10-offline-ci-role-",dir="/tmp",
+        )
         self.addCleanup(d.cleanup)
         self.root=Path(d.name)
         os.chmod(self.root,0o700)
-        self.workspace=self.root/"workspace"
-        self.workspace.mkdir(mode=0o700)
+        self.workspace=self.root
         self.keys=self.workspace/"operator-secrets"
         self.keys.mkdir(mode=0o700)
-        self.candidate=self.workspace/"candidate-operator-env"
+        env=tempfile.TemporaryDirectory(
+            prefix="postmaster-v10-role-private-env-ci-",dir="/tmp",
+        )
+        self.addCleanup(env.cleanup)
+        self.env_root=Path(env.name)
+        os.chmod(self.env_root,0o700)
+        self.candidate=self.env_root/"candidate-operator-env"
         self.candidate.write_bytes(b"candidate-not-production")
         os.chmod(self.candidate,0o600)
         self.secret=self._key("admission",b"A"*32)
         self.addCleanup(lambda:None)
-        self.patcher=patch.object(role,"_ROOT",self.root)
+        self.patcher=patch.object(role,"_ROOT",Path("/tmp"))
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
         # In a source-only Linux UID65532 CI stage, the exact reviewed
@@ -96,9 +103,9 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
         self.assertNotIn("no_send_host_key",v)
 
     def test_upgrade_explicit_original_snapshot_keys_and_new_workspace_only(self):
-        backup=self.workspace/"immutable-backup"
+        backup=self.env_root/"immutable-backup"
         backup.mkdir(mode=0o700)
-        old=self.workspace/"old-operator-env"
+        old=self.env_root/"old-operator-env"
         old.write_bytes(b"old")
         old.chmod(0o600)
         no_send=self._key("no-send",b"B"*32)
