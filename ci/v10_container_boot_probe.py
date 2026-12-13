@@ -844,7 +844,7 @@ def main():
         fresh_native_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(fresh_native_suite)
-        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=26:
+        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=29:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in fresh_native_run.failures+fresh_native_run.errors})
             print("source-free fresh signed native Core denied: "+
@@ -867,7 +867,7 @@ def main():
                 ):
                     print("fresh native Core refusal type "+
                           tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
-        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==26
+        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==29
                  and not fresh_native_run.skipped and not fresh_native_run.expectedFailures,
                  "eight TRUE fresh native signed Core+Rust dual HMAC HEAD and source-atomic Knowledge/Scheduler WAL rollback/no-replay cases unproven")
         print(json.dumps({
