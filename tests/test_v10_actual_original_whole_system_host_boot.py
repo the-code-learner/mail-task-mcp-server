@@ -28,6 +28,9 @@ from v10_original_signed_install_live_host_admission import (
     admit_original_v10_signed_installed_host_by_host,
     assemble_original_v10_signed_installed_live_host_by_host,
 )
+from v10_both_modes_original_host_boot import (
+    assemble_original_v10_both_modes_core_runner_by_host,
+)
 from test_v10_actual_original_single_host_core_runner_boot import (
     RealOriginalSingleHostCompositeCoreRunnerBootTests,
 )
@@ -150,8 +153,9 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
             offline = f.original.stage.original
 
             def signed_factory(**args):
-                gate = assemble_original_v10_signed_installed_live_host_by_host(
-                    original_host_parameters=args,
+                gate = assemble_original_v10_both_modes_core_runner_by_host(
+                    mode="upgrade",
+                    upgrade_host_parameters=args,
                     preview_parameters=preview,
                     offline_install_parameters=offline,
                     expected_source_commit="a" * 40,
