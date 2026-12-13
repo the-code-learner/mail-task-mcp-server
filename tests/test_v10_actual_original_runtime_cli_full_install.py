@@ -13,11 +13,8 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
-import shutil
 import stat
-import tempfile
 import unittest
-from unittest.mock import patch
 
 from test_v10_actual_original_complete_offline_install import (
     RealOriginalCompleteOfflineInstallWorkflowTests,
@@ -41,40 +38,29 @@ class RealOriginalSourceCompleteInstallViaRuntimeCLI(unittest.TestCase):
         self.addCleanup(source.doCleanups)
         source.setUp()
         self.source=source
-        d=tempfile.TemporaryDirectory(
-            prefix="v10-real-original-entry-cli-",dir="/tmp",
-        )
-        self.addCleanup(d.cleanup)
-        self.root=Path(d.name)
-        os.chmod(self.root,0o700)
-        self.workspace=self.root/"private-original-operator-job"
-        self.workspace.mkdir(mode=0o700)
+        # Use the EXACT original audited one-use workspace, not a
+        # second unrecognized name. This source code deliberately requires
+        # /tmp/postmaster-v10-offline-ci-* with 0700 owner permissions.
+        # Source backup and both external dotenv files MUST remain
+        # physically disjoint from this writable staging workspace.
+        self.workspace=source.workspace
+        self.root=Path("/tmp")
         self.credentials=self.workspace/"operator-keys"
         self.credentials.mkdir(mode=0o700)
-        # Exact source-backed v9 old config is COPIED only into another
-        # disposable private operator fixture, never read from installed v9.
-        self.candidate_env=self.workspace/"candidate-private.env"
-        shutil.copy2(source.candidate_env,self.candidate_env)
-        self.candidate_env.chmod(0o600)
-        self.old_env=self.workspace/"original-private.env"
-        shutil.copy2(source.old_env,self.old_env)
-        self.old_env.chmod(0o600)
+        self.candidate_env=source.candidate_env
+        self.old_env=source.old_env
         self.key=self._key("admission",source.key)
         self.no_send=self._key("no-send",source.no_send_key)
         self.adoption=self._key("adoption",source.adoption_key)
-        self.backup=self.workspace/"isolated-original-v9-backup"
-        shutil.copytree(
-            source.backup,self.backup,
-            symlinks=False,copy_function=shutil.copy2,
-        )
-        self.addCleanup(lambda:None)
-        self.fence=patch.object(entry,"_ROOT",self.root)
-        self.fence.start()
-        self.addCleanup(self.fence.stop)
-        # Test fixture provenance: all actual original v9 DATA+CODE
-        # snapshots are physically disjoint from new workspace.
+        self.backup=source.backup
+        self.assertEqual(self.workspace.parent,Path("/tmp"))
+        self.assertTrue(self.workspace.name.startswith(
+            "postmaster-v10-offline-ci-"
+        ))
         self.assertFalse(source.backup.is_relative_to(self.workspace))
-        self.assertFalse(self.backup.is_relative_to(source.old.data))
+        self.assertFalse(source.old.data.is_relative_to(self.workspace))
+        self.assertFalse(self.candidate_env.is_relative_to(self.workspace))
+        self.assertFalse(self.old_env.is_relative_to(self.workspace))
         self.assertEqual(self.key.stat().st_mode & 0o777,0o600)
 
     def _key(self,name,raw):
