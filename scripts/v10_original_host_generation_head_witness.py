@@ -104,12 +104,28 @@ def _verify_host_chain(*,root:Path,key:bytes,candidate:str,generation:int,
         mac=doc["mac"]
         if (
             type(payload) is not dict
-            or set(payload)!={
-                "schema","candidate","source_fingerprint","generation",
-                "generation_receipt_sha256","previous_head_sha256",
-                "original_v9_data_and_rollback_unchanged",
-                "live_cutover_authorized",
-            }
+            or set(payload) not in (
+                {
+                    "schema","candidate","source_fingerprint","generation",
+                    "generation_receipt_sha256","previous_head_sha256",
+                    "original_v9_data_and_rollback_unchanged",
+                    "live_cutover_authorized",
+                },
+                {
+                    "schema","candidate","source_fingerprint","generation",
+                    "generation_receipt_sha256","previous_head_sha256",
+                    "original_v9_data_and_rollback_unchanged",
+                    "live_cutover_authorized","native_extension_snapshot_sha256",
+                },
+            )
+            or (
+                "native_extension_snapshot_sha256" in payload
+                and (
+                    type(payload["native_extension_snapshot_sha256"]) is not str
+                    or _SHA.fullmatch(payload["native_extension_snapshot_sha256"])
+                        is None
+                )
+            )
             or payload["schema"]!=_SCHEMA
             or payload["candidate"]!=candidate
             or payload["source_fingerprint"]!=source_fingerprint
@@ -157,18 +173,24 @@ class OriginalV10HostHeadGuard:
     generation:int
     expected_witness_sha256:str
     owner_pid:int
+    expected_native_extension_snapshot_sha256:str|None=None
 
     def assert_active(self)->None:
         try:
             if self.owner_pid!=os.getpid():
                 _deny()
-            _verify_host_chain(
+            payload=_verify_host_chain(
                 root=self.root,key=self.witness_host_key,
                 candidate=self.candidate,generation=self.generation,
                 sha256=self.expected_witness_sha256,
                 source_fingerprint=self.source_fingerprint,
                 generation_journal=self.generation_journal,
             )
+            if (
+                payload.get("native_extension_snapshot_sha256")
+                !=self.expected_native_extension_snapshot_sha256
+            ):
+                _deny()
         except BaseException:
             _deny()
 
@@ -180,10 +202,19 @@ def _append_host_head(
     generation_journal:Path,candidate:str,generation_host_key:bytes,
     generation:int,generation_sha256:str,
     previous_witness_sha256:str|None=None,
+    native_extension_snapshot_sha256:str|None=None,
     explicit_development_opt_in:bool=False,
 )->dict[str,Any]:
     _root(source,root,witness_host_key,explicit_development_opt_in)
     _generation_entry(generation)
+    if (
+        native_extension_snapshot_sha256 is not None
+        and (
+            type(native_extension_snapshot_sha256) is not str
+            or _SHA.fullmatch(native_extension_snapshot_sha256) is None
+        )
+    ):
+        _deny()
     if generation==1:
         if previous_witness_sha256 is not None or root.exists() or root.is_symlink():
             _deny()
@@ -221,6 +252,8 @@ def _append_host_head(
         "original_v9_data_and_rollback_unchanged":True,
         "live_cutover_authorized":False,
     }
+    if native_extension_snapshot_sha256 is not None:
+        payload["native_extension_snapshot_sha256"]=native_extension_snapshot_sha256
     raw=_canonical({
         "payload":payload,
         "mac":hmac.new(witness_host_key,_DOMAIN+_canonical(payload),
@@ -248,6 +281,7 @@ def _append_host_head(
         "all_current_original_private_SQLite_and_blobs_reverified":True,
         "prior_generation_head_sha256":previous_witness_sha256,
         "external_monotonic_anchor_still_required":True,
+        "original_native_extension_snapshot_sha256":native_extension_snapshot_sha256,
         "original_v9_data_and_rollback_untouched":True,
         "production_ready":False,
         "live_cutover_authorized":False,
@@ -261,6 +295,7 @@ def append_original_v10_host_generation_head_by_host(
     generation_journal:Path,candidate:str,generation_host_key:bytes,
     generation:int,generation_sha256:str,
     previous_witness_sha256:str|None=None,
+    native_extension_snapshot_sha256:str|None=None,
     explicit_development_opt_in:bool=False,
 )->dict[str,Any]:
     """Append one durable independent host-owned HMAC HEAD after clean seal."""
@@ -273,6 +308,7 @@ def append_original_v10_host_generation_head_by_host(
             generation_host_key=generation_host_key,generation=generation,
             generation_sha256=generation_sha256,
             previous_witness_sha256=previous_witness_sha256,
+            native_extension_snapshot_sha256=native_extension_snapshot_sha256,
             explicit_development_opt_in=explicit_development_opt_in,
         )
     except BaseException:
@@ -285,6 +321,7 @@ def load_original_v10_host_witness_bound_generation_by_host(
     generation_root_db:Path,generation_root_blobs:Path,
     generation_journal:Path,candidate:str,generation_host_key:bytes,
     expected_generation:int,expected_host_witness_sha256:str,
+    expected_native_extension_snapshot_sha256:str|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10CleanGeneration:
     """Trusted Core boot requires externally supplied witness HEAD, never latest file."""
@@ -296,6 +333,11 @@ def load_original_v10_host_witness_bound_generation_by_host(
             source_fingerprint=_source_fingerprint(source),
             generation_journal=generation_journal,
         )
+        if (
+            payload.get("native_extension_snapshot_sha256")
+            !=expected_native_extension_snapshot_sha256
+        ):
+            _deny()
         proof=load_original_clean_mutable_generation_by_host(
             source=source,root_db=generation_root_db,
             root_blobs=generation_root_blobs,journal=generation_journal,
@@ -311,6 +353,8 @@ def load_original_v10_host_witness_bound_generation_by_host(
             generation=expected_generation,
             expected_witness_sha256=expected_host_witness_sha256,
             owner_pid=os.getpid(),
+            expected_native_extension_snapshot_sha256=
+                expected_native_extension_snapshot_sha256,
         )
         proof.host_head_guard.assert_active()
         return proof
