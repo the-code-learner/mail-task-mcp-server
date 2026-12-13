@@ -97,7 +97,7 @@ class V10RemoteMonotonicAuthority:
             os.name!="posix" or os.geteuid()==0
             or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
-            or type(directory) is not Path or not directory.is_absolute()
+            or not isinstance(directory,Path) or not directory.is_absolute()
             or directory.is_symlink() or not directory.is_dir()
             or not isinstance(signer,Ed25519PrivateKey)
             or type(operator_token) is not str
