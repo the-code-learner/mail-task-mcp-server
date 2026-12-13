@@ -1,0 +1,76 @@
+name: v10 original signed outside host HEAD Linux source and lease (draft)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-original-outside-host-head-source-ci.yml'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'scripts/v10_original_external_head_anchor.py'
+      - 'scripts/v10_both_modes_original_host_boot.py'
+      - 'scripts/v10_original_single_host_core_runner_boot.py'
+      - 'scripts/v10_original_mutable_core_runner_supervisor.py'
+      - 'scripts/v10_original_three_domain_loopback_tls_host.py'
+      - 'tests/test_v10_ci_original_outside_head_anchor.py'
+      - 'tests/test_v10_actual_original_outside_head_anchor.py'
+      - 'docs/v10-original-outside-host-head-lease-and-two-generation-boot.md'
+      - 'ci/v10_container_boot_probe.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-outside-original-head-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-and-real-nonroot-head:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax compile actual source gate and both-mode one-host factory
+        run: |
+          python3 -m py_compile \
+            scripts/v10_original_external_head_anchor.py \
+            scripts/v10_both_modes_original_host_boot.py \
+            scripts/v10_original_single_host_core_runner_boot.py \
+            scripts/v10_original_mutable_core_runner_supervisor.py \
+            scripts/v10_original_three_domain_loopback_tls_host.py \
+            tests/test_v10_ci_original_outside_head_anchor.py \
+            tests/test_v10_actual_original_outside_head_anchor.py \
+            tests/test_v10_actual_original_whole_system_host_boot.py \
+            ci/v10_container_boot_probe.py
+      - name: Exact Linux UID65532 exclusive outside HEAD journal and real HMAC tests
+        run: |
+          # GitHub checkout's home parent is not traversable by UID65532.
+          # Stage ONLY two audited, dependency-free files in a private
+          # root-owned CI scratch directory. Never chmod the repository.
+          stage="$(mktemp -d /tmp/v10-original-head-ci.XXXXXX)"
+          sudo --non-interactive chown 65532:65532 "$stage"
+          sudo --non-interactive install -d -o 65532 -g 65532 -m 0700 \
+            "$stage/scripts" "$stage/tests"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            scripts/v10_original_external_head_anchor.py \
+            "$stage/scripts/v10_original_external_head_anchor.py"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            tests/test_v10_ci_original_outside_head_anchor.py \
+            "$stage/tests/test_v10_ci_original_outside_head_anchor.py"
+          sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
+            env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+                PYTHONPATH="$stage/scripts" \
+            python3 -m unittest discover -s "$stage/tests" \
+              -p 'test_v10_ci_original_outside_head_anchor.py' -v
+          sudo --non-interactive rm -rf -- "$stage"
+      - name: Refuse deploy or Docker/Portainer side effects
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path('scripts/v10_original_external_head_anchor.py').read_text()
+          assert 'production_ready":False' in code
+          assert 'live_cutover_authorized":False' in code
+          assert 'fcntl.flock' in code
+          assert 'os.O_NOFOLLOW' in code
+          assert 'os.fsync' in code
+          assert 'hmac.compare_digest' in code
+          PY

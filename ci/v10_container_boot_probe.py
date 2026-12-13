@@ -834,6 +834,43 @@ def main():
         _require(whole_system_run.wasSuccessful() and whole_system_run.testsRun==1
                  and not whole_system_run.skipped and not whole_system_run.expectedFailures,
                  "one real original source Core/Rust signed MCP native event WAL catalog restart not proven")
+        # REAL original source-migrated signed Core/Rust upgrade with an
+        # independent append-only HOST HMAC HEAD lease OUTSIDE the signed
+        # candidate workspace. A distinct kernel generation must load the
+        # exact published HEAD before any original mutable SQLite boot.
+        outside_head_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_outside_head_anchor."
+            "RealOriginalExternalHeadOneHostTests"
+        )
+        outside_head_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(outside_head_suite)
+        if not outside_head_run.wasSuccessful() or outside_head_run.testsRun!=1:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in outside_head_run.failures+outside_head_run.errors})
+            print("original outside HMAC HEAD real Core/Rust service denied: "+
+                  ",".join(failed[:2]),file=sys.stderr,flush=True)
+            for _,trace in outside_head_run.failures+outside_head_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original outside HEAD refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+                tail=trace.strip().splitlines()[-1].split(":",1)[0].strip()
+                if __import__("re").fullmatch(
+                    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Denied|Exception|Failure)",
+                    tail,
+                ):
+                    print("original outside HEAD failure type "+
+                          tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
+        _require(outside_head_run.wasSuccessful() and outside_head_run.testsRun==1
+                 and not outside_head_run.skipped and not outside_head_run.expectedFailures,
+                 "one real original source Core/Rust signed two-generation externally owned HEAD lease+publication unavailable")
         # Actual source-compiled Wasmtime guest in the SAME original v9
         # migrated first-party Core, after genuine KnowledgeStore._audit
         # original SQLite HMAC -> generic outbox/linked HMAC ->
@@ -933,6 +970,7 @@ def main():
             "real_original_signed_progressive_plugin_catalog_cases":catalog_source_run.testsRun,
             "real_original_single_host_composite_core_runner_boot_cases":composite_boot_run.testsRun,
             "real_original_whole_system_one_host_integrated_case":whole_system_run.testsRun,
+            "real_original_outside_host_HEAD_real_two_gen_case":outside_head_run.testsRun,
             "real_original_first_party_native_WIT_same_host_cases":native_wit_run.testsRun,
             "real_first_source_free_signed_fresh_native_core_cases":fresh_native_run.testsRun,
             "first_party_native_mail_analytics_no_v9_credentials":True,
@@ -952,6 +990,7 @@ def main():
             "fresh_native_Core_NO_legacy_data_or_old_volumes_mounted":True,
             "fresh_native_actual_Rust_Wasmtime_parent_pidfd_TLS_one_lifetime":True,
             "original_both_modes_ONE_verified_Core_Runner_factory":True,
+            "original_upgrade_OUTSIDE_host_HEAD_two_real_Core_Rust_generations":True,
             "fresh_native_TWO_real_signed_independent_HMAC_head_generations":True,
             "fresh_native_Knowledge_and_Scheduler_events_same_original_WAL_rollback":True,
             "fresh_native_signed_events_survive_two_Rust_TLS_HEAD_generations":True,

@@ -54,6 +54,7 @@ from v10_original_mutable_core_runner_supervisor import (
 from v10_original_mutable_core_runner_long_lived_service import (
     OriginalV10MutableCoreRunnerServiceLifetime,
 )
+from v10_original_external_head_anchor import OriginalOutsideHostHead
 
 
 class OriginalV10CompositeHostBootDenied(PermissionError):
@@ -82,12 +83,14 @@ class OriginalV10CompositeHostBoot:
         supervisor:OriginalV10MutableCoreRunnerSupervisor,
         service:OriginalV10MutableCoreRunnerServiceLifetime,
         original_immutable_source_evidence:Any,
+        outside_original_head_anchor_by_host:OriginalOutsideHostHead|None=None,
     )->None:
         self.source=source
         self.core=core
         self.supervisor=supervisor
         self.service=service
         self._source_evidence=original_immutable_source_evidence
+        self._outside_head=outside_original_head_anchor_by_host
         self._owner_pid=os.getpid()
 
     def _source_unchanged(self)->None:
@@ -107,6 +110,10 @@ class OriginalV10CompositeHostBoot:
     def preflight_by_host(self)->dict[str,Any]:
         """Report only booleans. Never return source credentials or paths."""
         self._source_unchanged()
+        if self._outside_head is not None:
+            self._outside_head._active()
+            if self.supervisor._tls._outside_head is not self._outside_head:
+                _deny()
         if (
             self.supervisor.core is not self.core
             or self.service._supervisor is not self.supervisor
@@ -155,8 +162,31 @@ class OriginalV10CompositeHostBoot:
             or self.core.files.lease.active
         ):
             _deny()
+        outside=self._outside_head
+        if outside is not None:
+            witness=self.supervisor.clean_host_witness_receipt
+            outside_receipt=self.supervisor._tls.clean_outside_head_receipt
+            if (
+                witness is None or outside_receipt is None
+                or outside_receipt.get("external_host_append_only_head_published")
+                    is not True
+                or outside_receipt.get("trusted_host_anchor_head_sha256")
+                    !=witness.get("host_witness_sha256")
+                or outside_receipt.get("trusted_host_anchor_generation")
+                    !=witness.get("generation")
+                or outside.prior()!=(
+                    witness.get("generation"),witness.get("host_witness_sha256"),
+                )
+            ):
+                _deny()
+            # Core and both original kernel DB/blob locks are now retired.
+            # Do not release independent host anchor on an unclean stop.
+            outside.close()
         return {
             **receipt,
+            "original_outside_host_HEAD_verified_and_published":(
+                outside is not None
+            ),
             "original_full_host_composite_boot_and_clean_stop":True,
             "operator_v9_source_and_rollback_unchanged":True,
             "original_Knowledge_Scheduler_mailbox_and_plugin_catalog_opt_ins_honored":True,
@@ -181,6 +211,8 @@ class OriginalV10CompositeHostBoot:
             _deny()
         self.core.close()
         self._source_unchanged()
+        if self._outside_head is not None:
+            self._outside_head.close()
 
 
 def assemble_original_v10_complete_one_host_core_runner_by_host(
@@ -196,6 +228,7 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
     startup_signed_wit_identity:VerifiedArtifact,
     generation_seal_host_parameters:dict[str,Any],
     host_head_witness_parameters:dict[str,Any],
+    outside_original_head_anchor_by_host:OriginalOutsideHostHead|None=None,
     approved_owner_adoption_by_host:OriginalV10ApprovedOwnerAdoption|None=None,
     approved_mailbox_accounts_by_host:OriginalV10ApprovedMailboxAccounts|None=None,
     approved_original_knowledge_event_host_key:bytes|None=None,
@@ -248,6 +281,11 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
         }
         or type(register_process_signals) is not bool
         or (
+            outside_original_head_anchor_by_host is not None and
+            not isinstance(outside_original_head_anchor_by_host,
+                           OriginalOutsideHostHead)
+        )
+        or (
             recovered_clean_generation_by_host is not None
             and (
                 not isinstance(recovered_clean_generation_by_host,
@@ -295,6 +333,15 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
             ) if k is not None
         ])
         or (
+            outside_original_head_anchor_by_host is not None and (
+                outside_original_head_anchor_by_host.private_root
+                    !=workspace
+                or outside_original_head_anchor_by_host._key in (
+                    gen["host_key"],head["witness_host_key"],
+                )
+            )
+        )
+        or (
             recovered_clean_generation_by_host is not None
             and (
                 recovered_clean_generation_by_host.candidate!=gen["candidate"]
@@ -306,6 +353,22 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
     ):
         _deny()
     try:
+        if outside_original_head_anchor_by_host is not None:
+            outside_original_head_anchor_by_host._active()
+            prior=outside_original_head_anchor_by_host.prior()
+            expected_previous=head["previous_witness_sha256"]
+            if (
+                (prior is None and expected_previous is not None)
+                or (prior is not None and (
+                    prior[1]!=expected_previous
+                    or recovered_clean_generation_by_host is None
+                    or recovered_clean_generation_by_host.generation_index!=prior[0]
+                    or recovered_clean_generation_by_host.host_head_guard is None
+                    or recovered_clean_generation_by_host.host_head_guard
+                        .expected_witness_sha256!=prior[1]
+                ))
+            ):
+                _deny()
         frozen_source=source.prove_migrated_original_source()
     except BaseException:
         _deny()
@@ -337,6 +400,7 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
             startup_signed_wit_identity=startup_signed_wit_identity,
             generation_seal_host_parameters=gen,
             host_head_witness_parameters=head,
+            outside_original_head_anchor_by_host=outside_original_head_anchor_by_host,
             explicit_development_opt_in=True,
         )
         life=OriginalV10MutableCoreRunnerServiceLifetime(
@@ -346,6 +410,7 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
         result=OriginalV10CompositeHostBoot(
             source=source,core=core,supervisor=sup,service=life,
             original_immutable_source_evidence=frozen_source,
+            outside_original_head_anchor_by_host=outside_original_head_anchor_by_host,
         )
         result.preflight_by_host()
         return result

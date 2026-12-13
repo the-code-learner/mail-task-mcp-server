@@ -49,6 +49,7 @@ from v10_original_three_domain_signed_core_runtime import (
 from v10_original_three_domain_loopback_tls_host import (
     OriginalV10MutableCoreLoopbackTLS,
 )
+from v10_original_external_head_anchor import OriginalOutsideHostHead
 
 _SMOKE=hashlib.sha256(b"\0asm\r\0\x01\0").hexdigest()
 _ID=("com.postmaster.smoke","inst_smoke123",_SMOKE)
@@ -76,6 +77,7 @@ class OriginalV10MutableCoreRunnerSupervisor:
         runner_max_connections:int=8,
         generation_seal_host_parameters:dict[str,Any]|None=None,
         host_head_witness_parameters:dict[str,Any]|None=None,
+        outside_original_head_anchor_by_host:OriginalOutsideHostHead|None=None,
         explicit_development_opt_in:bool=False,
     )->None:
         if (
@@ -119,6 +121,7 @@ class OriginalV10MutableCoreRunnerSupervisor:
             tls_cert_file=tls_cert_file,tls_key_file=tls_key_file,
             generation_seal_host_parameters=generation_seal_host_parameters,
             host_head_witness_parameters=host_head_witness_parameters,
+            outside_original_head_anchor_by_host=outside_original_head_anchor_by_host,
             additional_host_only_admission=self._runner_ready_by_host,
             recovery_extension_request_admission=(
                 self._recovery_extension_ingress_ready_by_host

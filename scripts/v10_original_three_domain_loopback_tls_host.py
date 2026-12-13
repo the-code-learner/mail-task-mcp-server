@@ -24,6 +24,7 @@ from v10_original_mutable_generation_recovery import (
 from v10_original_host_generation_head_witness import (
     append_original_v10_host_generation_head_by_host,
 )
+from v10_original_external_head_anchor import OriginalOutsideHostHead
 from v10_original_three_domain_signed_core_runtime import (
     OriginalV10ThreeDomainCore,
 )
@@ -56,6 +57,7 @@ class _HostRevocableASGI:
             # The original private three-domain app separately rechecks
             # immutable SHA and owner permissions before JWT/MCP parsing.
             self.owner.core.recheck_by_host()
+            self.owner._assert_outside_head_predecessor_by_host()
             if (
                 self.owner._additional_admission is not None
                 and self.owner._additional_admission() is not True
@@ -102,6 +104,7 @@ class OriginalV10MutableCoreLoopbackTLS:
         tls_key_file:Path,
         generation_seal_host_parameters:dict[str,Any]|None=None,
         host_head_witness_parameters:dict[str,Any]|None=None,
+        outside_original_head_anchor_by_host:OriginalOutsideHostHead|None=None,
         additional_host_only_admission:Callable[[],bool]|None=None,
         recovery_extension_request_admission:Callable[[],bool]|None=None,
         explicit_development_opt_in:bool=False,
@@ -124,6 +127,20 @@ class OriginalV10MutableCoreLoopbackTLS:
             or (
                 additional_host_only_admission is not None
                 and not callable(additional_host_only_admission)
+            )
+            or (
+                outside_original_head_anchor_by_host is not None and (
+                    not isinstance(outside_original_head_anchor_by_host,
+                                   OriginalOutsideHostHead)
+                    or host_head_witness_parameters is None
+                    or generation_seal_host_parameters is None
+                    or outside_original_head_anchor_by_host._key in (
+                        host_head_witness_parameters.get("witness_host_key"),
+                        generation_seal_host_parameters.get("host_key"),
+                    )
+                    or outside_original_head_anchor_by_host.private_root
+                        !=generation_seal_host_parameters["root_db"].parent
+                )
             )
             or (
                 recovery_extension_request_admission is not None
@@ -160,6 +177,8 @@ class OriginalV10MutableCoreLoopbackTLS:
             dict(host_head_witness_parameters)
             if host_head_witness_parameters is not None else None
         )
+        self._outside_head=outside_original_head_anchor_by_host
+        self.clean_outside_head_receipt:dict[str,Any]|None=None
         self._additional_admission=additional_host_only_admission
         # The recovery-only HTTP/WS gate is deliberately NOT a startup,
         # watchdog or clean-seal gate. Those must still run while the old
@@ -217,7 +236,29 @@ class OriginalV10MutableCoreLoopbackTLS:
             _deny()
         return snapshot
 
+    def _assert_outside_head_predecessor_by_host(self)->None:
+        """Fail closed on a replaced/revoked outside HEAD during live MCP.
+
+        This runs not only at startup but for every authenticated request,
+        periodic watchdog audit, and before the original clean seal.
+        No guest may replace the trusted predecessor by a local "latest".
+        """
+        anchor=self._outside_head
+        if anchor is None:
+            return
+        anchor._active()
+        prior=anchor.prior()
+        expected_previous=self._host_head_witness[
+            "previous_witness_sha256"
+        ]
+        if (
+            (prior is None and expected_previous is not None)
+            or (prior is not None and prior[1]!=expected_previous)
+        ):
+            _deny()
+
     def _preflight(self)->None:
+        self._assert_outside_head_predecessor_by_host()
         if (
             self._revoked or self._owner_pid!=os.getpid()
             or os.name!="posix" or os.geteuid()==0
@@ -264,6 +305,7 @@ class OriginalV10MutableCoreLoopbackTLS:
                     return
                 try:
                     self.core.recheck_by_host()
+                    self._assert_outside_head_predecessor_by_host()
                     if (
                         self._additional_admission is not None
                         and self._additional_admission() is not True
@@ -411,6 +453,9 @@ class OriginalV10MutableCoreLoopbackTLS:
                     ):
                         # Uvicorn has fully drained all SDK workers. The
                         # original private Linux flocks remain held here.
+                        # Outside host custody must still contain the exact
+                        # predecessor at seal time, not merely at boot.
+                        self._assert_outside_head_predecessor_by_host()
                         # First freeze the FOUR signed extension WAL ledgers
                         # and bind their logical tail/counts to the SAME
                         # independently HMAC-signed original generation HEAD.
@@ -450,6 +495,27 @@ class OriginalV10MutableCoreLoopbackTLS:
                                     **self._host_head_witness,
                                 )
                             )
+                            if self._outside_head is not None:
+                                # Publish OUTSIDE source, cloned SQL/blob
+                                # workspace and original signed HEAD while
+                                # all Core kernel leases remain held. If
+                                # this second acknowledgement is torn, do
+                                # not report clean stop or auto recover.
+                                self.clean_outside_head_receipt=(
+                                    self._outside_head.publish(
+                                        generation=self.clean_host_witness_receipt[
+                                            "generation"
+                                        ],
+                                        head_sha256=self.clean_host_witness_receipt[
+                                            "host_witness_sha256"
+                                        ],
+                                        expected_previous_head_sha256=(
+                                            self._host_head_witness[
+                                                "previous_witness_sha256"
+                                            ]
+                                        ),
+                                    )
+                                )
                 except BaseException:
                     signed_generation_failed=True
                 finally:
