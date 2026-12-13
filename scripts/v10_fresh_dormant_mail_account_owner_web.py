@@ -25,6 +25,7 @@ from v10_fresh_signed_owner_dormant_accounts import (
 )
 
 _PATH="/owner/v10/accounts"
+_ROTATE_PATH="/owner/v10/accounts/rotate"
 _MAX_POST=8192
 _CONTROL=re.compile(r"%(?![a-fA-F0-9]{2})")
 _FIXED_HEADERS={
@@ -111,10 +112,46 @@ def _fields_from_post(request:Request,raw:bytes)->tuple[str,dict[str,str]]:
         _deny()
 
 
+def _rotation_from_post(request:Request,raw:bytes)->tuple[str,str,str,str]:
+    """Strict independent form, never accepts enabled/default/egress flags."""
+    try:
+        if (
+            not 1<=len(raw)<=_MAX_POST
+            or request.headers.get("content-type","").split(";",1)[0].strip().lower()
+              !="application/x-www-form-urlencoded"
+            or not request.headers.get("content-length","").isdigit()
+            or int(request.headers["content-length"])!=len(raw)
+            or request.headers.get("origin")!=(
+                "https://"+request.headers["host"]
+            )
+        ):
+            _deny()
+        wire=raw.decode("ascii")
+        if _CONTROL.search(wire):
+            _deny()
+        pairs=parse_qsl(
+            wire,strict_parsing=True,keep_blank_values=True,
+            encoding="utf-8",errors="strict",max_num_fields=4,
+        )
+        if len(pairs)!=4 or set(k for k,_ in pairs)!={
+            "csrf","account_id","imap_password","smtp_password",
+        }:
+            _deny()
+        fields=dict(pairs)
+        if len(fields)!=4:
+            _deny()
+        return (
+            fields["csrf"],fields["account_id"],
+            fields["imap_password"],fields["smtp_password"],
+        )
+    except BaseException:
+        _deny()
+
+
 def _owner_page(
     *,csrf:str,
     owned:tuple[dict[str,str],...],
-    created:bool=False,
+    created:bool=False,rotated:bool=False,
 )->str:
     if (
         type(csrf) is not str or len(csrf)!=43
@@ -151,12 +188,24 @@ def _owner_page(
     ])
     table="".join(
         "<li>"+html.escape(item["label"])+" — "+
-        html.escape(item["email_address"])+" (disabled, no SMTP/IMAP)</li>"
+        html.escape(item["email_address"])+" (disabled, no SMTP/IMAP)"
+        '<form method="post" action="'+_ROTATE_PATH+'" autocomplete="off">'
+        '<input type="hidden" name="csrf" value="'+html.escape(csrf,quote=True)+'">'
+        '<input type="hidden" name="account_id" value="'+
+        html.escape(item["id"],quote=True)+'">'
+        '<label>New IMAP password<input type="password" name="imap_password" '
+        'autocomplete="new-password" minlength="8" required></label>'
+        '<label>New SMTP password<input type="password" name="smtp_password" '
+        'autocomplete="new-password" minlength="8" required></label>'
+        "<button type='submit'>Rotate credentials; keep disabled</button></form></li>"
         for item in owned
     )
     message=(
         "<p>Encrypted dormant account saved. No email was sent.</p>"
-        if created else ""
+        if created else (
+            "<p>Dormant encrypted credentials rotated. No mail connection opened.</p>"
+            if rotated else ""
+        )
     )
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
@@ -190,7 +239,7 @@ def install_fresh_original_owner_account_web_by_host(
                 SignedFreshDormantAccountEnrollment,
             )
             or host.mail_native.enrollment._bridge is not host.access_bridge
-            or any(getattr(route,"path",None)==_PATH
+            or any(getattr(route,"path",None) in (_PATH,_ROTATE_PATH)
                    for route in host.original_app.router.routes)
         ):
             _deny()
@@ -228,17 +277,31 @@ def install_fresh_original_owner_account_web_by_host(
                 ):
                     _deny()
                 raw=await request.body()
-                csrf,fields=_fields_from_post(request,raw)
-                host.mail_native.enrollment.create_dormant(
-                    headers=headers,csrf=csrf,fields=fields,
-                )
+                rotated=request.url.path==_ROTATE_PATH
+                if rotated:
+                    csrf,account_id,imap_password,smtp_password=(
+                        _rotation_from_post(request,raw)
+                    )
+                    host.mail_native.enrollment.rotate_dormant_credentials(
+                        headers=headers,csrf=csrf,account_id=account_id,
+                        imap_password=imap_password,
+                        smtp_password=smtp_password,
+                    )
+                elif request.url.path==_PATH:
+                    csrf,fields=_fields_from_post(request,raw)
+                    host.mail_native.enrollment.create_dormant(
+                        headers=headers,csrf=csrf,fields=fields,
+                    )
+                else:
+                    _deny()
                 owned=host.mail_native.enrollment.list_own(headers=headers)
                 new_csrf=host.mail_native.enrollment.issue_one_use_csrf(
                     headers=headers,
                 )
                 host.recheck_by_host()
                 return _respond(_owner_page(
-                    csrf=new_csrf,owned=owned,created=True,
+                    csrf=new_csrf,owned=owned,
+                    created=not rotated,rotated=rotated,
                 ))
             except (FreshOwnerWebDenied,FreshDormantAccountDenied):
                 return _respond("Forbidden",403)
@@ -252,6 +315,9 @@ def install_fresh_original_owner_account_web_by_host(
         # BEFORE that mount, still inside the outer physical ASGI fence.
         host.original_app.router.routes.insert(
             0,Route(_PATH,endpoint=route,methods=["GET","POST"]),
+        )
+        host.original_app.router.routes.insert(
+            0,Route(_ROTATE_PATH,endpoint=route,methods=["POST"]),
         )
     except BaseException:
         _deny()
