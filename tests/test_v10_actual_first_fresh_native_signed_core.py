@@ -216,8 +216,19 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     mailbox=await self.rpc(client,"v10_core_mailbox",{
                         "action":"folders",
                     },headers,7008)
-                    self.assertEqual(mailbox.status_code,403,mailbox.text[:150])
-                    self.assertEqual(mailbox.text,"Forbidden")
+                    # The read-only mailbox name is on the trusted
+                    # JSON-RPC whitelist for upgraded Core deployments,
+                    # but NOT registered on a source-free fresh Core.
+                    # The official SDK returns HTTP 200 + JSON-RPC
+                    # unknown-tool error; it never creates mail accounts
+                    # or performs an IMAP/provider call.
+                    self.assertEqual(mailbox.status_code,200,mailbox.text[:150])
+                    denied_mail=mailbox.json()
+                    self.assertTrue(
+                        "error" in denied_mail
+                        or denied_mail.get("result",{}).get("isError") is True,
+                        mailbox.text[:150],
+                    )
         asyncio.run(run())
         self.assertEqual(
             host.knowledge.event_journal.audit_all()[
