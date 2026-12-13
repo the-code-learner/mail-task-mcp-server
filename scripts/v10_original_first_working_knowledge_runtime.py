@@ -10,6 +10,8 @@ no JWT/MCP knowledge writer route, plugin or scheduler is enabled here.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import os
 from pathlib import Path
@@ -17,6 +19,10 @@ import sqlite3
 
 from postmaster.knowledge_store import KnowledgeStore
 from postmaster.knowledge_scopes import KnowledgeScopeStore
+from postmaster.plugin_access_jwt_v10 import CoreRequestIdentity
+from v10_original_knowledge_atomic_event_journal import (
+    OriginalV10KnowledgeAtomicEventJournal,
+)
 
 from v10_original_eight_db_private_derivative import (
     _file_sha256,_regular_private,_source_rows,
@@ -39,11 +45,73 @@ def _deny()->None:
 class _WorkingKnowledgeStore(KnowledgeStore):
     def __init__(self,db_path:str,*,lease):
         self._v10_lease=lease
+        self._v10_event_journal=None
+        self._v10_signed_ctx=ContextVar(
+            "original_v10_knowledge_signed_event_context",default=None,
+        )
         super().__init__(db_path=db_path,chunk_chars=1200,chunk_overlap=160)
 
     def _conn(self,*,read_only:bool=False)->sqlite3.Connection:
         self._v10_lease.assert_active()
-        return super()._conn(read_only=read_only)
+        db=super()._conn(read_only=read_only)
+        # Original v9 SQLite journal uses true WAL. New v10 signed
+        # first-party write/event must share FULL durable COMMIT.
+        if not read_only:
+            try:
+                db.execute("PRAGMA synchronous=FULL")
+                if db.execute("PRAGMA synchronous").fetchone()[0]!=2:
+                    _deny()
+            except BaseException:
+                db.close()
+                _deny()
+        return db
+
+    @contextmanager
+    def _v10_signed_event_guard(
+        self,identity:CoreRequestIdentity,scope:tuple[str,str],
+    ):
+        self._v10_lease.assert_active()
+        if self._v10_event_journal is None:
+            yield
+            return
+        if (
+            not isinstance(identity,CoreRequestIdentity)
+            or not isinstance(scope,tuple)
+            or len(scope)!=2 or not all(type(v) is str and v for v in scope)
+            or self._v10_signed_ctx.get() is not None
+        ):
+            _deny()
+        token=self._v10_signed_ctx.set((identity,scope))
+        try:
+            yield
+        finally:
+            self._v10_signed_ctx.reset(token)
+
+    def _audit(self,conn:sqlite3.Connection,*,item_id:str|None,
+               owner_id:str|None,project_id:str|None,action:str,
+               actor:str,details:dict|None=None)->None:
+        super()._audit(
+            conn,item_id=item_id,owner_id=owner_id,
+            project_id=project_id,action=action,actor=actor,
+            details=details,
+        )
+        if self._v10_event_journal is not None:
+            current=self._v10_signed_ctx.get()
+            if (
+                current is None or actor!="signed-core-mcp"
+                or type(item_id) is not str
+                or type(owner_id) is not str
+                or type(project_id) is not str
+            ):
+                # A non-Core/direct write must roll back together with
+                # its uncommitted canonical KnowledgeStore changes.
+                _deny()
+            identity,scope=current
+            self._v10_event_journal.append_under_original_knowledge_audit_transaction(
+                db=conn,identity=identity,scope=scope,
+                item_id=item_id,owner_id=owner_id,
+                project_id=project_id,action=action,
+            )
 
 
 class _WorkingKnowledgeScopes(KnowledgeScopeStore):
@@ -65,6 +133,7 @@ class OriginalV10FirstWorkingKnowledgeRuntime:
     file_runtime:OriginalV10FirstWorkingFileRuntime
     source_rows:int
     owner_pid:int
+    event_journal:OriginalV10KnowledgeAtomicEventJournal|None=None
 
     def host_status(self)->dict:
         self.file_runtime._active()
@@ -84,8 +153,17 @@ class OriginalV10FirstWorkingKnowledgeRuntime:
                 )
             }:
                 _deny()
+        event_status=(
+            self.event_journal.audit_all()
+            if self.event_journal is not None else None
+        )
         return {
             "kind":"postmaster.v10.preproduction.first-working-private-knowledge.v1",
+            "source_original_knowledge_atomic_HMAC_event_journal_enabled":
+                event_status is not None,
+            "source_original_knowledge_signed_event_count":
+                (event_status["original_first_party_atomic_signed_event_count"]
+                 if event_status else 0),
             "actual_first_party_knowledge_writable_on_v10_private_clone":True,
             "actual_first_party_knowledge_scope_writable_on_same_sqlite":True,
             "historical_knowledge_items_before_writes":self.source_rows,
@@ -106,6 +184,7 @@ class OriginalV10FirstWorkingKnowledgeRuntime:
 
 def attach_original_v10_private_working_knowledge(
     *,file_runtime:OriginalV10FirstWorkingFileRuntime,
+    approved_original_knowledge_event_host_key:bytes|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10FirstWorkingKnowledgeRuntime:
     """Link canonical original Knowledge+scope classes to same private SQLite."""
@@ -189,10 +268,29 @@ def attach_original_v10_private_working_knowledge(
         scopes=_WorkingKnowledgeScopes(
             str(target),lease=file_runtime.lease,
         )
+        event_journal=None
+        if approved_original_knowledge_event_host_key is not None:
+            event_journal=OriginalV10KnowledgeAtomicEventJournal(
+                store=knowledge,
+                source_knowledge_sha256=pinned.physical_sha256,
+                host_event_key=approved_original_knowledge_event_host_key,
+                initialize_new_journal=recovered is None,
+                explicit_development_opt_in=True,
+            )
+            knowledge._v10_event_journal=event_journal
+        else:
+            # A source-migrated signed event marker must NEVER be
+            # silently disregarded by reopening without its host key.
+            with knowledge._conn(read_only=True) as db:
+                if db.execute(
+                    "SELECT 1 FROM knowledge_audit "
+                    "WHERE action='v10_host_knowledge_event_anchor' LIMIT 1"
+                ).fetchone() is not None:
+                    _deny()
         runtime=OriginalV10FirstWorkingKnowledgeRuntime(
             knowledge=knowledge,scopes=scopes,
             file_runtime=file_runtime,source_rows=source_rows,
-            owner_pid=os.getpid(),
+            owner_pid=os.getpid(),event_journal=event_journal,
         )
         count=runtime.host_status()["v10_private_knowledge_items_now"]
         expected=(source_rows if recovered is None else
