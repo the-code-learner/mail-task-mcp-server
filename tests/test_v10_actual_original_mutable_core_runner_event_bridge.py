@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import ssl
 import subprocess
 import tempfile
 import unittest
@@ -248,16 +249,17 @@ class RealOriginalMigratedCoreRunnerWitEventTests(unittest.TestCase):
             self.assertFalse(report.auto_replay_allowed)
             self.assertEqual(self.handoff.audit_all()["accepted"],1)
             self.assertEqual(self.handoff.audit_all()["in_doubt"],0)
-            with self.assertRaises((OriginalV10MutableCoreRunnerDenied,Exception)):
+            with self.assertRaises(OriginalV10MutableCoreRunnerDenied):
                 # Terminal HMAC ledger bars the same source event forever.
                 await self.dispatch(bridge=bridge)
             self.assertEqual(self.handoff.audit_all()["accepted"],1)
             self.assertEqual(self.source.audit_all()["event_count"],1)
             # Original JWT/FastMCP+FileStore remains the SAME live Core.
+            verify=ssl.create_default_context(cafile=str(self.original.base.ca))
             async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=self.core.app),
-                base_url="https://core-v10.example.test",
-                trust_env=False,timeout=httpx.Timeout(30.0),
+                verify=verify,
+                base_url=f"https://127.0.0.1:{self.host.bound_port}",
+                trust_env=False,timeout=httpx.Timeout(30.0),http2=False,
             ) as client:
                 # The actual original server is already live; verify
                 # no unexpected extra MCP tool was registered by WIT.
