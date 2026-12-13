@@ -834,6 +834,45 @@ def main():
         _require(whole_system_run.wasSuccessful() and whole_system_run.testsRun==1
                  and not whole_system_run.skipped and not whole_system_run.expectedFailures,
                  "one real original source Core/Rust signed MCP native event WAL catalog restart not proven")
+        # Actual source-compiled Wasmtime guest in the SAME original v9
+        # migrated first-party Core, after genuine KnowledgeStore._audit
+        # original SQLite HMAC -> generic outbox/linked HMAC ->
+        # original broker/selected grant -> one-use in_doubt before Rust IPC.
+        native_wit_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_native_first_party_wit_delivery."
+            "RealOriginalNativeFirstPartyToRustWitTests"
+        )
+        native_wit_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(native_wit_suite)
+        if not native_wit_run.wasSuccessful() or native_wit_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in native_wit_run.failures+native_wit_run.errors})
+            print("original native source to REAL Rust WIT denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in native_wit_run.failures+native_wit_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original native real WIT refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+                tail=trace.strip().splitlines()[-1].split(":",1)[0].strip()
+                if __import__("re").fullmatch(
+                    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Denied|Exception|Failure)",
+                    tail,
+                ):
+                    print("original native real WIT refusal type "+
+                          tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
+        _require(
+            native_wit_run.wasSuccessful() and native_wit_run.testsRun==2
+            and not native_wit_run.skipped and not native_wit_run.expectedFailures,
+            "original source-atomic first-party Knowledge->generic outbox->real kernel Rust WIT one-use+revocation unproven",
+        )
         # FIRST INSTALL from ZERO legacy source, not a forged v9 clone:
         # exact signed developer OCI + original fresh offline transaction
         # lead to real FileStore/Knowledge/Scheduler JWT/FastMCP private Core.
@@ -894,6 +933,7 @@ def main():
             "real_original_signed_progressive_plugin_catalog_cases":catalog_source_run.testsRun,
             "real_original_single_host_composite_core_runner_boot_cases":composite_boot_run.testsRun,
             "real_original_whole_system_one_host_integrated_case":whole_system_run.testsRun,
+            "real_original_first_party_native_WIT_same_host_cases":native_wit_run.testsRun,
             "real_first_source_free_signed_fresh_native_core_cases":fresh_native_run.testsRun,
             "first_party_native_mail_analytics_no_v9_credentials":True,
             "fresh_original_eight_complete_native_state_stores":True,
