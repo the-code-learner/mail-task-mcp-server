@@ -696,6 +696,7 @@ jobs:
           # fixture under /tmp, never actual installed v9 or Portainer data.
           LOG="/tmp/v10-original-real-entry-cli-$GITHUB_RUN_ID.log"
           trap 'rm -f "$LOG"' EXIT
+          set +e
           timeout --signal=TERM --kill-after=10s 600s \
             docker run --rm --init \
               --network=none --read-only --cap-drop=ALL \
@@ -708,6 +709,25 @@ jobs:
               "$IMAGE" -m unittest -q \
                 test_v10_actual_original_runtime_cli_full_install.RealOriginalSourceCompleteInstallViaRuntimeCLI \
             > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # This runner contains ONLY freshly created synthetic original
+            # test email/DB, never external v9 or any provider credentials.
+            # Do NOT print full traceback, paths, mail IDs, HMAC or secrets.
+            python - "$LOG" <<'PY'
+          import re,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          print("REAL original one-entrypoint CLI test failed, redacted diagnostic:")
+          for line in lines[-350:]:
+              if line.startswith(("ERROR:","FAIL:","Ran ","FAILED ","Traceback","ImportError:","AssertionError:")):
+                  print(re.sub(r"\\([^\\s]*\\)",r"<redacted>",line[:180]))
+              elif re.match(r"^\\w+(?:Error|Denied|Exception):",line):
+                  print(line.partition(":")[0]+": <synthetic fixture details redacted>")
+          PY
+            exit "$code"
+          fi
           grep -Eq '^Ran 4 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
           echo 'Four ACTUAL original nine-service v9→v10 source DATA+CODE rollback and fresh first-install one-use CLI acceptance tests passed; not a deployable service'
