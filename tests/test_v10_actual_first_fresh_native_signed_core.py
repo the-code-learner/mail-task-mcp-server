@@ -23,6 +23,9 @@ from v10_container_real_loopback_tls_core import _make_ephemeral_tls
 from v10_both_modes_original_host_boot import (
     assemble_original_v10_both_modes_core_runner_by_host,
 )
+from v10_fresh_generation_witness import (
+    seal_fresh_clean_host_head_under_core_lock_by_host,
+)
 from test_v10_actual_original_signed_install_bridge import (
     ActualOriginalOfflineInstallSignedSourceBridgeTests,
 )
@@ -56,6 +59,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.addCleanup(signed.doCleanups)
         self.signed=signed
         self.original_snapshot=signed.base.original_data
+        self.fresh_witness_key=os.urandom(32)
         self.install=signed.stage("fresh")
         self.preview=signed.inputs("fresh")
         record=complete_original_v10_offline_install(**self.install)
@@ -93,6 +97,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     file_upload=store,
                 ),
             "public_host":HOST,
+            "fresh_witness_host_key":self.fresh_witness_key,
             "explicit_development_opt_in":True,
         }
         args.update(changes)
@@ -315,17 +320,132 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertTrue(receipt[
             "real_linux_kernel_parent_pidfd_runner_probed_and_reaped"
         ])
-        self.assertFalse(receipt[
+        self.assertTrue(receipt[
             "durable_fresh_independent_signed_generation_HEAD_completed"
         ])
+        self.assertEqual(receipt["clean_signed_fresh_generation"],1)
+        head_one=receipt["trusted_independent_host_generation_head_sha256"]
+        self.assertEqual(len(head_one),64)
         self.assertFalse(receipt["production_ready"])
         self.assertIsNone(runtime.runner_pid)
         self.assertTrue(host._closed)
+        # Reboot the SAME truly source-free first-party SQLite/blobs ONLY
+        # after an EXTERNALLY PINNED signed head has been verified before
+        # any new FileStore/Knowledge/Scheduler constructor opens SQLite.
+        ipc2=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-fresh-native-rust-restart-ipc-",
+        )
+        self.addCleanup(ipc2.cleanup)
+        params_two=self.fresh_core_parameters(
+            externally_pinned_fresh_head_sha256=head_one,
+            expected_prior_clean_fresh_generation=1,
+        )
+        for field in ("preview_parameters","offline_install_parameters",
+                      "expected_source_commit"):
+            del params_two[field]
+        second=assemble_original_v10_both_modes_core_runner_by_host(
+            mode="fresh",
+            preview_parameters=self.preview,
+            offline_install_parameters=self.install,
+            expected_source_commit="a"*40,
+            fresh_core_parameters=params_two,
+            fresh_runner_parameters={
+                "runner_binary":binary,
+                "expected_original_runner_sha256":sha,
+                "runner_private_directory":Path(ipc2.name),
+                "startup_signed_wit_identity":identity,
+                "tls_cert_file":cert,"tls_key_file":key,
+                "explicit_development_opt_in":True,
+            },
+            explicit_development_opt_in=True,
+        )
+        self.addCleanup(second.core.close)
+        self.assertEqual(
+            second.core.recheck_by_host()["fresh_signed_prior_clean_generation"],1,
+        )
+        async def live_two():
+            service=asyncio.create_task(second.serve())
+            port=await asyncio.wait_for(second.wait_until_ready(),timeout=30)
+            self.assertIsNotNone(second.runner_pid)
+            verify=ssl.create_default_context(cafile=str(ca))
+            async with httpx.AsyncClient(
+                verify=verify,trust_env=False,
+                base_url=f"https://127.0.0.1:{port}",
+                timeout=httpx.Timeout(30.0),http2=False,
+            ) as client:
+                knowledge=await self.rpc(client,"v10_core_knowledge",{
+                    "action":"search","query":"native fresh TLS",
+                },headers,8221)
+                self.assertEqual(knowledge.status_code,200,knowledge.text[:240])
+                self.assertIn("Real native fresh TLS Knowledge",knowledge.text)
+                jobs=await self.rpc(client,"v10_core_projects_tasks",{
+                    "action":"jobs",
+                },headers,8222)
+                self.assertEqual(jobs.status_code,200,jobs.text[:240])
+                self.assertIn("Native fresh Rust signed manual reminder",jobs.text)
+                second.request_shutdown_by_host("operator")
+            return await asyncio.wait_for(service,timeout=22)
+        receipt_two=asyncio.run(live_two())
+        self.assertEqual(receipt_two["clean_signed_fresh_generation"],2)
+        self.assertNotEqual(
+            receipt_two["trusted_independent_host_generation_head_sha256"],
+            head_one,
+        )
+        self.assertTrue(second.core._closed)
+        self.assertIsNone(second.runner_pid)
+        self.assertFalse(receipt_two["production_ready"])
         self.assertEqual(
             verify_original_v10_complete_offline_install(**self.install)[
                 "original_pending_mail_in_core_full_wal_held"
             ],0,
         )
+        self.signed.base.assert_original_untouched()
+
+    def test_unsealed_fresh_crash_cannot_be_restarted_or_destroyed(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        host.close()
+        root=host.private_root
+        self.assertTrue(root.exists())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build()
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(
+                externally_pinned_fresh_head_sha256="0"*64,
+                expected_prior_clean_fresh_generation=1,
+            )
+        self.assertTrue(root.exists())
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_signed_head_wrong_pin_and_sqlite_byte_tamper_block_reboot(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        first=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=host,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        head=first["trusted_external_head_sha256_for_next_process"]
+        self.assertEqual(first["clean_signed_fresh_generation"],1)
+        host.close()
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(
+                externally_pinned_fresh_head_sha256="f"*64,
+                expected_prior_clean_fresh_generation=1,
+            )
+        target=host.private_root/"knowledge.db"
+        with target.open("ab") as out:
+            out.write(b"v10-first-party-undisclosed-tamper")
+            out.flush()
+            os.fsync(out.fileno())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(
+                externally_pinned_fresh_head_sha256=head,
+                expected_prior_clean_fresh_generation=1,
+            )
+        self.assertTrue(target.exists())
         self.signed.base.assert_original_untouched()
 
     def test_wrong_archive_source_or_upgrade_cannot_initialize_new_fresh_core(self):
