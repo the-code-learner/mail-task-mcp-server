@@ -46,7 +46,11 @@ def _require_synthetic_roots(data:Path,code:Path)->tuple[Path,Path]:
         or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
         or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
         or Path("/data").exists()
-        or Path("/var/run/docker.sock").exists()
+        # The GitHub CI HOST has a daemon socket, but this real nonroot
+        # UID65532 source audit must have NO ability to open it. Deny
+        # accessible sockets, not merely a socket inode owned by root.
+        or os.access("/var/run/docker.sock",os.R_OK)
+        or os.access("/var/run/docker.sock",os.W_OK)
         or type(data) is not Path or type(code) is not Path
         or data==code or data.parent!=code.parent
         or data.parent.parent!=Path("/tmp")
