@@ -79,7 +79,12 @@ class V10BothModesOriginalHost:
                    is not True
                 or result.get("original_first_party_MailAccountStore_EmailAnalyticsStore_bound")
                    is not True
-                or result.get("fresh_encrypted_mail_accounts")!=0
+                or type(result.get("fresh_encrypted_mail_accounts")) is not int
+                or not 0<=result["fresh_encrypted_mail_accounts"]<=128
+                or result.get("fresh_signed_dormant_owner_accounts_HMAC_bound")
+                   is not True
+                or result.get("fresh_owner_account_web_enrollment_no_provider_enabled")
+                   is not True
                 or result.get("fresh_tracking_campaigns_or_events")!=0
                 or result.get("native_email_account_owner_provisioning_enabled") is not False
                 or result.get("original_first_party_eight_native_store_schemas_bound")
