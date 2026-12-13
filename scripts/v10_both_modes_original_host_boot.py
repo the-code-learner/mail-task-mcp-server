@@ -28,6 +28,7 @@ from v10_fresh_first_party_signed_core import (
 )
 from v10_fresh_core_rust_lifetime import FreshNativeCoreRustLifetime
 from v10_fresh_external_head_anchor import FreshOutsideHostHead
+from v10_original_external_head_anchor import OriginalOutsideHostHead
 from v10_offline_transactional_candidate_controller import _verify_workspace
 from pathlib import Path
 
@@ -254,8 +255,63 @@ def assemble_original_v10_both_modes_core_runner_by_host(
         ):
             _deny()
         if mode=="upgrade":
+            upgrade_args=dict(upgrade_host_parameters)
+            outside_root=upgrade_args.pop("external_anchor_root",None)
+            outside_key=upgrade_args.pop("external_anchor_host_key",None)
+            if (outside_root is None)!=(outside_key is None):
+                _deny()
+            if outside_root is not None:
+                native=upgrade_args["generation_seal_host_parameters"]
+                witness=upgrade_args["host_head_witness_parameters"]
+                if (
+                    type(outside_key) is not bytes
+                    or any(outside_key==key for key in (
+                        native.get("host_key"),
+                        witness.get("witness_host_key"),
+                        upgrade_args.get(
+                            "approved_original_knowledge_event_host_key"
+                        ),
+                        upgrade_args.get(
+                            "approved_original_scheduler_event_host_key"
+                        ),
+                    ) if key is not None)
+                ):
+                    _deny()
+                private_stage=(
+                    _verify_workspace(offline_install_parameters["workspace"])
+                    /offline_install_parameters["job_id"]
+                )
+                outside_anchor=OriginalOutsideHostHead(
+                    anchor_root=outside_root,
+                    private_core_root=private_stage,
+                    expected_source_commit=expected_source_commit,
+                    expected_archive_sha256=signed["signed_archive_sha256"],
+                    host_key=outside_key,
+                )
+                prior=outside_anchor.prior()
+                recovered=upgrade_args.get(
+                    "recovered_clean_generation_by_host"
+                )
+                previous=witness.get("previous_witness_sha256")
+                if (
+                    (prior is None and (
+                        previous is not None or recovered is not None
+                    ))
+                    or (prior is not None and (
+                        previous!=prior[1]
+                        or recovered is None
+                        or recovered.generation_index!=prior[0]
+                        or recovered.host_head_guard is None
+                        or recovered.host_head_guard.expected_witness_sha256
+                            !=prior[1]
+                    ))
+                ):
+                    _deny()
+                upgrade_args[
+                    "outside_original_head_anchor_by_host"
+                ]=outside_anchor
             upgrade=assemble_original_v10_signed_installed_live_host_by_host(
-                original_host_parameters=upgrade_host_parameters,
+                original_host_parameters=upgrade_args,
                 preview_parameters=preview_parameters,
                 offline_install_parameters=offline_install_parameters,
                 expected_source_commit=expected_source_commit,
