@@ -6,6 +6,7 @@ from 0600 host file, TLS CA pinned; real SIGTERM clean stop and restart.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,9 +17,7 @@ import sys
 import unittest
 
 from cryptography.hazmat.primitives import serialization
-from test_v10_ci_remote_monotonic_head_authority import (
-    RemoteIndependentMonotonicHeadTests,
-)
+import test_v10_ci_remote_monotonic_head_authority as remote_fixture_module
 
 
 class RealOperatorRemoteHeadServiceCLITests(unittest.TestCase):
@@ -29,12 +28,13 @@ class RealOperatorRemoteHeadServiceCLITests(unittest.TestCase):
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
         ):
             self.fail("real nonroot separate authority executable required")
-        self.fixture=RemoteIndependentMonotonicHeadTests(
+        self.fixture=remote_fixture_module.RemoteIndependentMonotonicHeadTests(
             "test_real_tls_ed25519_genesis_and_two_durable_single_writer_generations"
         )
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         self.fixture.stop()
+        self._initial_remote_files=self._remote_files()
         f=self.fixture
         self.signer=f._write_private("operator-ed25519-private.raw",f.seed)
         public=f.public.public_bytes(
@@ -46,6 +46,16 @@ class RealOperatorRemoteHeadServiceCLITests(unittest.TestCase):
         self.assertTrue(self.entry.is_file())
         self.process=None
         self.addCleanup(self._close)
+
+    def _remote_files(self):
+        # The fixture already created an empty, durable signed SQLite
+        # service database during its deliberate isolated test setup.
+        # Denials must preserve those exact pre-existing bytes, not
+        # pretend the remote authority has no files at all.
+        return {
+            p.name:hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in self.fixture.remote_dir.iterdir() if p.is_file()
+        }
 
     def args(self,*,optin=True,signer=None,token=None,pinned=None):
         f=self.fixture
@@ -132,21 +142,21 @@ class RealOperatorRemoteHeadServiceCLITests(unittest.TestCase):
 
     def test_no_operator_optin_no_service_no_mutable_source_effect(self):
         self.deny(self.args(optin=False))
-        self.assertEqual(list(self.fixture.remote_dir.iterdir()),[])
+        self.assertEqual(self._remote_files(),self._initial_remote_files)
 
     def test_wrong_signer_identity_and_insecure_token_files_fail_closed(self):
         alt=self.fixture._write_private("wrong-public",b"z"*32)
         self.deny(self.args(pinned=alt))
         os.chmod(self.token,0o644)
         self.deny(self.args())
-        self.assertEqual(list(self.fixture.remote_dir.iterdir()),[])
+        self.assertEqual(self._remote_files(),self._initial_remote_files)
 
     def test_real_private_trust_file_required_and_foreign_key_denied(self):
         import secrets
         other=self.fixture._write_private("wrong-ed25519-key.raw",
                                           secrets.token_bytes(32))
         self.deny(self.args(signer=other))
-        self.assertEqual(list(self.fixture.remote_dir.iterdir()),[])
+        self.assertEqual(self._remote_files(),self._initial_remote_files)
 
 
 if __name__=="__main__":
