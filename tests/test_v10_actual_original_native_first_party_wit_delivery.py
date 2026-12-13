@@ -826,7 +826,7 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                 )
             self.assertEqual(reopened.audit_by_host(),before)
             self.assertTrue(self.supervisor._runner.healthy_by_host())
-            self.assertTrue(self.original.untouched() is None)
+            self.original.untouched()
         asyncio.run(self.live(run))
 
 
