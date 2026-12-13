@@ -306,6 +306,98 @@ class OriginalOwnerNativeEventSubscriptionLedger:
         except BaseException:
             _deny()
 
+    def assert_live_under_generic_arm_transaction_by_host(
+        self,db:sqlite3.Connection,caller:Any,
+        contribution:ActiveContribution,generation:int,
+        queued_event_id:str,
+    )->None:
+        """Atomic signed subscription consent fence with the in_doubt WAL.
+
+        MUST be called only by trusted CoreGenericEventHandoffV10 under
+        the original generic Core outbox SAME SQLite BEGIN IMMEDIATE that
+        writes one-use in_doubt, with PRAGMA synchronous=FULL. It does NOT
+        create a new JWT/broker connection, spawn a guest or perform an
+        external effect. Concurrent owner revocation on this SAME WAL
+        cannot commit between this check and the durable arm transition.
+        """
+        try:
+            if (
+                self._pid!=os.getpid()
+                or not isinstance(db,sqlite3.Connection)
+                or not db.in_transaction
+                or not isinstance(contribution,ActiveContribution)
+                or not hasattr(caller,"principal_id")
+                or not hasattr(caller,"tenant_id")
+                or type(caller.principal_id) is not str
+                or not caller.principal_id
+                or caller.principal_id.startswith("plugin:")
+                or type(caller.tenant_id) is not str
+                or not caller.tenant_id
+                or contribution.tenant_id!=caller.tenant_id
+                or type(generation) is not int
+                or generation!=self.dispatcher._generation
+                or type(queued_event_id) is not str
+                or _EVT.fullmatch(queued_event_id) is None
+            ):
+                _deny()
+            # This also verifies exact trusted SQLite inode, WAL, FULL
+            # sync durability and that the caller ALREADY owns a writer
+            # transaction, never a faked duplicate source DB handle.
+            self.materializer.outbox._check_domain_connection(db)
+            _,links=self.materializer._audit_locked(db)
+            _,subscriptions=self._locked_audit(db)
+            queued=db.execute(
+                "SELECT tenant,event_name,schema_digest,principal_hash,"
+                "resource_hash FROM v10_extension_events WHERE event_id=?",
+                (queued_event_id,),
+            ).fetchone()
+            if queued is None or queued["tenant"]!=caller.tenant_id:
+                _deny()
+            principal_hash=self.materializer.outbox._seal(
+                "principal",caller.tenant_id,caller.principal_id,
+            )
+            if not hmac.compare_digest(
+                principal_hash,queued["principal_hash"],
+            ):
+                _deny()
+            link=[r for r in links.values()
+                  if r["queued_event_id"]==queued_event_id]
+            if len(link)!=1:
+                _deny()
+            source=link[0]
+            if (
+                source["tenant_id"]!=caller.tenant_id
+                or source["principal_hash"]!=principal_hash
+                or source["resource_hash"]!=queued["resource_hash"]
+                or source["event_name"]!=queued["event_name"]
+            ):
+                _deny()
+            eligible=[
+                row for row in subscriptions.values()
+                if (
+                    row["transition"]=="approve"
+                    and row["tenant_id"]==caller.tenant_id
+                    and row["owner_mac"]==principal_hash
+                    and row["resource_mac"]==queued["resource_hash"]
+                    and row["source_domain"]==source["source_domain"]
+                    and row["event_name"]==queued["event_name"]
+                    and row["schema_digest"]==queued["schema_digest"]
+                    and row["plugin_id"]==contribution.identity.plugin_id
+                    and row["installation_id"]==
+                        contribution.identity.installation_id
+                    and row["artifact_sha256"]==
+                        contribution.identity.artifact_sha256
+                    and row["generation"]==generation
+                    and row["event_name"]==
+                        contribution.declaration.surface_name
+                    and contribution.declaration.export_name=="on_event"
+                )
+            ]
+            if len(eligible)!=1:
+                _deny()
+        except BaseException:
+            _deny()
+
     def _approved_source(
         self,*,identity:CoreRequestIdentity,
         contribution:ActiveContribution,domain:str,
