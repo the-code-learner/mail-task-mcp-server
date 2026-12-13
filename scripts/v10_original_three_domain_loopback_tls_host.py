@@ -61,6 +61,15 @@ class _HostRevocableASGI:
                 and self.owner._additional_admission() is not True
             ):
                 _deny()
+            # Only a trusted recovered Core whose signed HEAD binds a
+            # native extension WAL can enter this temporary state.
+            # Return a bounded 503 WITHOUT revoking the listener: the
+            # host must still attach and audit the original private WAL.
+            # Exceptions (e.g. HMAC/source tamper) still revoke below.
+            extension_pending=(
+                self.owner._recovery_extension_request_admission is not None
+                and self.owner._recovery_extension_request_admission() is not True
+            )
         except BaseException:
             self.owner._revoked=True
             # A request can detect source tamper BEFORE the periodic source
@@ -69,6 +78,12 @@ class _HostRevocableASGI:
             # the watchdog loop exits on the shared revoked flag.
             if self.owner._server is not None:
                 self.owner._server.should_exit=True
+            if scope.get("type")=="http":
+                await _reject(send,503)
+            elif scope.get("type")=="websocket":
+                await send({"type":"websocket.close","code":1013})
+            return
+        if extension_pending:
             if scope.get("type")=="http":
                 await _reject(send,503)
             elif scope.get("type")=="websocket":
@@ -88,6 +103,7 @@ class OriginalV10MutableCoreLoopbackTLS:
         generation_seal_host_parameters:dict[str,Any]|None=None,
         host_head_witness_parameters:dict[str,Any]|None=None,
         additional_host_only_admission:Callable[[],bool]|None=None,
+        recovery_extension_request_admission:Callable[[],bool]|None=None,
         explicit_development_opt_in:bool=False,
     )->None:
         if (
@@ -110,6 +126,10 @@ class OriginalV10MutableCoreLoopbackTLS:
                 and not callable(additional_host_only_admission)
             )
             or (
+                recovery_extension_request_admission is not None
+                and not callable(recovery_extension_request_admission)
+            )
+            or (
                 host_head_witness_parameters is not None and (
                     type(host_head_witness_parameters) is not dict
                     or set(host_head_witness_parameters)!={
@@ -119,6 +139,15 @@ class OriginalV10MutableCoreLoopbackTLS:
                     or host_head_witness_parameters["witness_host_key"]==
                        generation_seal_host_parameters["host_key"]
                 )
+            )
+            or (
+                getattr(
+                    getattr(
+                        core.files.recovered_clean_generation,
+                        "host_head_guard",None,
+                    ),"expected_native_extension_snapshot_sha256",None,
+                ) is not None
+                and recovery_extension_request_admission is None
             )
         ):
             _deny()
@@ -132,6 +161,12 @@ class OriginalV10MutableCoreLoopbackTLS:
             if host_head_witness_parameters is not None else None
         )
         self._additional_admission=additional_host_only_admission
+        # The recovery-only HTTP/WS gate is deliberately NOT a startup,
+        # watchdog or clean-seal gate. Those must still run while the old
+        # extension WAL is awaiting its authenticated host-only reattach.
+        self._recovery_extension_request_admission=(
+            recovery_extension_request_admission
+        )
         self.clean_generation_receipt:dict[str,Any]|None=None
         self.clean_host_witness_receipt:dict[str,Any]|None=None
         # The original Core+kernel Runner supervisor may attach ONE reviewed
@@ -152,6 +187,35 @@ class OriginalV10MutableCoreLoopbackTLS:
         self._watch:asyncio.Task|None=None
         self._sock:socket.socket|None=None
         self._port:int|None=None
+
+    def _sealed_extension_snapshot_by_host(self)->str|None:
+        """Never seal a new Core generation before bound native WAL recovery.
+
+        For a predecessor HEAD with a signed extension snapshot, a trusted
+        host shutdown without a successful native WAL reattach must NOT
+        write a new SQL/blob generation seal and then fail to append the
+        independent host HEAD. Leave the old signed HEAD authoritative
+        and quarantine the incomplete recovery instead.
+        """
+        recovered=self.core.files.recovered_clean_generation
+        guard=getattr(recovered,"host_head_guard",None)
+        required=getattr(
+            guard,"expected_native_extension_snapshot_sha256",None,
+        )
+        callback=self._native_event_snapshot_by_host
+        if required is not None and callback is None:
+            _deny()
+        if callback is None:
+            return None
+        if self._host_head_witness is None:
+            _deny()
+        snapshot=callback()
+        if (
+            type(snapshot) is not str or len(snapshot)!=64
+            or any(c not in "0123456789abcdef" for c in snapshot)
+        ):
+            _deny()
+        return snapshot
 
     def _preflight(self)->None:
         if (
@@ -352,18 +416,9 @@ class OriginalV10MutableCoreLoopbackTLS:
                         # independently HMAC-signed original generation HEAD.
                         # No callback is allowed during a failed/revoked
                         # stop; no event may be rearmed or replayed here.
-                        native_snapshot=None
-                        if self._native_event_snapshot_by_host is not None:
-                            if self._host_head_witness is None:
-                                _deny()
-                            native_snapshot=self._native_event_snapshot_by_host()
-                            if (
-                                type(native_snapshot) is not str
-                                or len(native_snapshot)!=64
-                                or any(x not in "0123456789abcdef"
-                                       for x in native_snapshot)
-                            ):
-                                _deny()
+                        native_snapshot=(
+                            self._sealed_extension_snapshot_by_host()
+                        )
                         # Atomic one-use HMAC seals EXACTLY the clean DB/blob
                         # generation before releasing either OS lock.
                         self.clean_generation_receipt=(
