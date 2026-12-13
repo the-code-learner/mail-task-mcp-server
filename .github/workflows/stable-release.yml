@@ -48,6 +48,10 @@ jobs:
 
       - name: Prepare release metadata
         run: |
+          # Installed v9 YAMLs cannot be retroactively patched. Never
+          # publish a numeric v10 tag in this repository's legacy feed.
+          python scripts/v9_legacy_release_feed_major_guard.py \
+            --channel stable --version "$(cat VERSION)"
           python - <<'PY'
           import os
           import re
