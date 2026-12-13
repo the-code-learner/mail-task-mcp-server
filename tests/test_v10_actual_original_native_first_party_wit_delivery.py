@@ -912,7 +912,7 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             })
             self.assertTrue(self.supervisor._runner.healthy_by_host())
         asyncio.run(self.live(first))
-        original_supervisor=self.outer.gated_first.supervisor
+        original_supervisor=self.outer.gated_first.host.supervisor
         witness=original_supervisor.clean_host_witness_receipt
         self.assertIsNotNone(witness)
         self.assertEqual(
