@@ -1,0 +1,217 @@
+"""True FIRST install native v10 Core, NOT a renamed synthetic v9 upgrade.
+
+Real original first-party FileStore/KnowledgeStore/SchedulerEngine and original
+signed Access JWT FastMCP/ASGI on fresh-only private databases. Exact genuine
+Ed25519 developer archive + no-v9 offline install gate precedes each write.
+No Runner, deployment, provider, SMTP/IMAP or production cutover.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+import httpx
+
+from postmaster.system_settings_v10 import SystemSettingsV10
+from test_v10_actual_original_signed_install_bridge import (
+    ActualOriginalOfflineInstallSignedSourceBridgeTests,
+)
+from test_v10_core_mcp_asgi_real_sdk import RealSDKCoreFileASGIAssemblyTests,HOST,ORIGIN
+from v10_original_complete_offline_install_workflow import (
+    complete_original_v10_offline_install,
+    verify_original_v10_complete_offline_install,
+)
+from v10_fresh_first_party_signed_core import (
+    V10FirstFreshNativeCoreDenied,
+    assemble_original_v10_first_fresh_signed_core_by_host,
+)
+
+
+class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        RealSDKCoreFileASGIAssemblyTests.setUpClass()
+
+    def setUp(self):
+        if (
+            os.name!="posix" or os.geteuid()!=65532
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        ):
+            self.fail("source-free signed fresh Core requires networkless nonroot OCI")
+        signed=ActualOriginalOfflineInstallSignedSourceBridgeTests(
+            "test_real_first_install_no_old_volumes_and_no_phantom_mail"
+        )
+        signed.setUp()
+        self.addCleanup(signed.doCleanups)
+        self.signed=signed
+        self.original_snapshot=signed.base.original_data
+        self.install=signed.stage("fresh")
+        self.preview=signed.inputs("fresh")
+        record=complete_original_v10_offline_install(**self.install)
+        self.assertTrue(record["fresh_has_zero_phantom_v9_mail"])
+        self.assertEqual(record["original_pending_mail_in_core_full_wal_held"],0)
+        self.assertFalse(record["original_full_v9_data_code_restore_verified"])
+        self.assertFalse(record["full_v10_daemon_operational"])
+        sdk=RealSDKCoreFileASGIAssemblyTests(
+            "test_real_sdk_jsonrpc_authenticates_and_isolates_principals"
+        )
+        sdk.setUp()
+        self.addCleanup(sdk.doCleanups)
+        self.sdk=sdk
+        self.settings=SystemSettingsV10(
+            str(signed.base.workspace/"fresh-native-settings.db"),
+            environment={
+                "FILE_STORE_MAX_BYTES":"16777216",
+                "FILE_STORE_MAX_TOTAL_BYTES":"33554432",
+            },
+        )
+        self.assertEqual(
+            self.original_snapshot,signed.base.original_data,
+        )
+
+    def build(self,**changes):
+        args={
+            "preview_parameters":self.preview,
+            "offline_install_parameters":self.install,
+            "expected_source_commit":"a"*40,
+            "settings":self.settings,
+            "access_bridge":self.sdk.fixture.bridge,
+            "original_signed_gateway_factory":
+                lambda store:self.sdk.fixture.new_gateway(
+                    settings=self.settings,file_store_status=store.status,
+                    file_upload=store,
+                ),
+            "public_host":HOST,
+            "explicit_development_opt_in":True,
+        }
+        args.update(changes)
+        return assemble_original_v10_first_fresh_signed_core_by_host(**args)
+
+    @staticmethod
+    async def rpc(client,name,args,headers,ident):
+        return await client.post("/mcp",headers=headers,json={
+            "jsonrpc":"2.0","id":ident,"method":"tools/call",
+            "params":{"name":name,"arguments":args},
+        })
+
+    def test_signed_native_first_boot_three_domains_without_ANY_v9_mount(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        status=host.recheck_by_host()
+        self.assertFalse(status["installed_v9_source_required"])
+        self.assertTrue(status["original_first_party_FileStore_Knowledge_Scheduler_bound"])
+        self.assertFalse(status["real_Rust_Runner_attached_to_fresh_Core"])
+        self.assertFalse(status["legacy_SMTP_IMAP_or_mail_worker_enabled"])
+        self.assertFalse(host.projects.scheduler.status()["autonomous_execution"])
+        self.assertFalse(host.projects.scheduler.list_owners())
+        self.assertIsNone(host.mailbox)
+        signed_owner=self.sdk.fixture.admin_principal
+        self.assertNotIn(signed_owner,["default","davide","legacy-v9-owner"])
+        saved=host.files.store.save_bytes(
+            owner_id=signed_owner,project_id="tenant-a",
+            filename="fresh-first-party-signed-source-free.txt",
+            data=b"first signed native v10 Core has NO legacy data",
+        )
+        headers={**self.sdk.headers,"Host":HOST}
+
+        async def run():
+            async with host.original_app.router.lifespan_context(
+                host.original_app
+            ):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    listed=await client.post("/mcp",headers=headers,json={
+                        "jsonrpc":"2.0","id":7000,"method":"tools/list",
+                    })
+                    self.assertEqual(listed.status_code,200,listed.text[:200])
+                    names={entry["name"] for entry in listed.json()["result"]["tools"]}
+                    self.assertEqual(names,{
+                        "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
+                    })
+                    projects=await self.rpc(client,"v10_core_projects_tasks",{
+                        "action":"create_project","name":"First fresh signed project",
+                    },headers,7001)
+                    self.assertEqual(projects.status_code,200,projects.text[:240])
+                    jobs=await self.rpc(client,"v10_core_projects_tasks",{
+                        "action":"create_reminder",
+                        "title":"First fresh native reminder",
+                        "when_utc":"2035-01-01T10:00:00+00:00",
+                    },headers,7002)
+                    self.assertEqual(jobs.status_code,200,jobs.text[:240])
+                    self.assertIn("First fresh native reminder",jobs.text)
+                    knowledge=await self.rpc(client,"v10_core_knowledge",{
+                        "action":"create","kind":"memory",
+                        "title":"First fresh native Knowledge",
+                        "content":"Original first-party empty v10 directly initialized.",
+                    },headers,7003)
+                    self.assertEqual(knowledge.status_code,200,knowledge.text[:240])
+                    self.assertIn("First fresh native Knowledge",knowledge.text)
+                    listing=await self.rpc(client,"v10_core_files",{
+                        "action":"list",
+                    },headers,7004)
+                    self.assertEqual(listing.status_code,200,listing.text[:240])
+                    self.assertIn(saved["id"],listing.text)
+                    found=await self.rpc(client,"v10_core_knowledge",{
+                        "action":"search","query":"first-party empty",
+                    },headers,7005)
+                    self.assertEqual(found.status_code,200,found.text[:240])
+                    self.assertIn("First fresh native Knowledge",found.text)
+                    spoof=await self.rpc(client,"v10_core_projects_tasks",{
+                        "action":"projects","owner_id":"foreign",
+                    },headers,7006)
+                    self.assertEqual(spoof.status_code,403,spoof.text[:150])
+                    forbidden=await self.rpc(client,"v10_core_plugin_invoke",{
+                        "tool_id":"fake","arguments":{},
+                    },headers,7007)
+                    self.assertEqual(forbidden.status_code,403,forbidden.text[:150])
+                    mailbox=await self.rpc(client,"v10_core_mailbox",{
+                        "action":"folders",
+                    },headers,7008)
+                    self.assertEqual(mailbox.status_code,403,mailbox.text[:150])
+        asyncio.run(run())
+        self.assertEqual(
+            host.knowledge.knowledge.list_items(
+                owner_id=signed_owner,project_id="tenant-a",
+                include_global=False,limit=20,
+            )[0]["title"],"First fresh native Knowledge",
+        )
+        self.assertEqual(
+            host.projects.scheduler.list_jobs(
+                owner_id=signed_owner,project_id="tenant-a",limit=20,
+            )[0]["approval_mode"],"manual_only",
+        )
+        self.assertEqual(
+            verify_original_v10_complete_offline_install(**self.install)[
+                "original_pending_mail_in_core_full_wal_held"
+            ],0,
+        )
+        self.signed.base.assert_original_untouched()
+        host.close()
+
+    def test_wrong_archive_source_or_upgrade_cannot_initialize_new_fresh_core(self):
+        target=self.install["workspace"]/(
+            "fresh-first-party-native-core-"+self.install["job_id"]
+        )
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(expected_source_commit="b"*40)
+        self.assertFalse(target.exists())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(offline_install_parameters={
+                **self.install,"job_id":"unrelated-signed-fresh",
+            })
+        self.assertFalse(target.exists())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(preview_parameters={**self.preview,"mode":"upgrade"})
+        self.assertFalse(target.exists())
+        self.signed.base.assert_original_untouched()
+
+
+if __name__=="__main__":
+    unittest.main()
