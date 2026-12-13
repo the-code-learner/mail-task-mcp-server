@@ -56,6 +56,9 @@ class CoreOriginalScheduledMailOwnerWSGI:
         allowed_origin:str,csrf_host_key:bytes,
         trusted_source_inventory:SourcePinnedOriginalScheduledMailInventoryV10|None=None,
         review_only_mode:bool=False,
+        trusted_signed_cross_wal_recovery:Callable[
+            [Mapping[str,str]],Mapping[str,object],
+        ]|None=None,
         explicit_development_opt_in:bool=False,
     ):
         if (
@@ -71,6 +74,9 @@ class CoreOriginalScheduledMailOwnerWSGI:
             or len(csrf_host_key)!=32
             or explicit_development_opt_in is not True
             or type(review_only_mode) is not bool
+            or (trusted_signed_cross_wal_recovery is not None
+                and (review_only_mode is not True
+                     or not callable(trusted_signed_cross_wal_recovery)))
             or (trusted_source_inventory is not None
                 and (not isinstance(
                     trusted_source_inventory,SourcePinnedOriginalScheduledMailInventoryV10
@@ -86,6 +92,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
         self._csrf_key=csrf_host_key
         self._source=trusted_source_inventory
         self._review_only_mode=review_only_mode
+        self._trusted_recovery=trusted_signed_cross_wal_recovery
 
     def _seal(self,domain:str,ctx:CoreRequestIdentity,*values:str)->str:
         data=json.dumps(
@@ -236,6 +243,67 @@ class CoreOriginalScheduledMailOwnerWSGI:
             if method=="GET" and path==_MAIL:
                 fields=[]
                 csrf=self._seal("csrf",ctx)
+                if self._trusted_recovery is not None:
+                    # Only the existing HTTPS/RS256 JWT protected owner
+                    # page receives these exact aggregate states. The host
+                    # callback independently re-verifies the same signed
+                    # header, full original v9 V3 source and native WAL.
+                    summary=self._trusted_recovery({
+                        "Cf-Access-Jwt-Assertion":
+                            environ["HTTP_CF_ACCESS_JWT_ASSERTION"],
+                    })
+                    if (
+                        type(summary) is not dict
+                        or set(summary)!={
+                            "held_without_transport",
+                            "uncertain_manual_review_only",
+                            "accepted_observation_only",
+                            "source_owned_job_count",
+                            "automatic_replay_allowed",
+                            "smtp_or_mail_worker_started",
+                            "production_ready",
+                            "live_cutover_authorized",
+                        }
+                        or any(
+                            type(summary[k]) is not int or
+                            not 0<=summary[k]<=len(grants)
+                            for k in (
+                                "held_without_transport",
+                                "uncertain_manual_review_only",
+                                "accepted_observation_only",
+                                "source_owned_job_count",
+                            )
+                        )
+                        or summary["source_owned_job_count"]!=len(grants)
+                        or (
+                            summary["held_without_transport"]+
+                            summary["uncertain_manual_review_only"]+
+                            summary["accepted_observation_only"]
+                            !=len(grants)
+                        )
+                        or any(summary[k] is not False for k in (
+                            "automatic_replay_allowed",
+                            "smtp_or_mail_worker_started",
+                            "production_ready",
+                            "live_cutover_authorized",
+                        ))
+                    ):
+                        raise V10ScheduledMailPageDenied(
+                            "original signed recovery source status unavailable"
+                        )
+                    fields.append(
+                        '<section><h2>Original crash recovery, read-only</h2>'
+                        '<p>Held original jobs: '
+                        +str(summary["held_without_transport"])+'</p>'
+                        '<p>Uncertain jobs for manual review: '
+                        +str(summary["uncertain_manual_review_only"])+'</p>'
+                        '<p>Recorded SMTP acknowledgements, observation only: '
+                        +str(summary["accepted_observation_only"])+'</p>'
+                        '<p>Automatic delivery and replay are disabled. '
+                        'A prior attempt may have reached the provider. '
+                        'Never resend an original uncertain operation.</p>'
+                        '</section>'
+                    )
                 for i,g in enumerate(grants,1):
                     claim=self._claim(ctx,g)
                     state=self._authority.status_for_grant(grant=g)
