@@ -1,0 +1,108 @@
+name: v10 original signed OCI leaf to one inert Core/offline YAML (nonroot, no publish)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-signed-runtime-single-yaml-source-ci.yml'
+      - 'operator/v10_signed_runtime_compose_materializer.py'
+      - 'operator/tests/test_v10_signed_runtime_compose_materializer.py'
+      - 'scripts/v10_operator_signed_staging_preview.py'
+      - 'scripts/v10_operator_volume_map_preview.py'
+      - 'ci/v10_signed_image_archive_binding.py'
+      - 'ci/v10_offline_image_archive_gate.py'
+      - 'tests/test_v10_signed_image_archive_binding.py'
+      - 'tests/test_v10_ci_offline_image_archive_gate.py'
+      - 'src/postmaster/core_v10_signed_release_feed.py'
+      - 'ci/v10-python-runtime-candidate.Dockerfile'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-signed-runtime-compose-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-one-yaml-source-verified:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: SHA256-verified original signing wheel bytes only
+        run: |
+          set -euo pipefail
+          grep -E '^(cryptography|cffi|pycparser)==' ci/v10-python-linux-cp312.lock \
+            > /tmp/v10-signed-compose-crypto.lock
+          test "$(wc -l < /tmp/v10-signed-compose-crypto.lock)" -eq 3
+          python -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -d /tmp -r /tmp/v10-signed-compose-crypto.lock
+          python -m pip install --no-index --no-deps --require-hashes \
+            --find-links=/tmp -r /tmp/v10-signed-compose-crypto.lock
+      - name: Syntax compile and stage only public Ed25519/TAR/OCI and Compose sources
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            operator/v10_signed_runtime_compose_materializer.py \
+            operator/tests/test_v10_signed_runtime_compose_materializer.py \
+            src/postmaster/core_v10_signed_release_feed.py \
+            ci/v10_signed_image_archive_binding.py \
+            ci/v10_offline_image_archive_gate.py \
+            scripts/v10_operator_signed_staging_preview.py \
+            scripts/v10_operator_volume_map_preview.py \
+            tests/test_v10_signed_image_archive_binding.py \
+            tests/test_v10_ci_offline_image_archive_gate.py
+          stage="$(mktemp -d /tmp/v10-real-signed-image-compose.XXXXXX)"
+          sudo --non-interactive chown 65532:65532 "$stage"
+          sudo --non-interactive install -d -o 65532 -g 65532 -m 0700 \
+            "$stage/src/postmaster" "$stage/scripts" "$stage/ci" \
+            "$stage/tests" "$stage/operator" "$stage/operator/tests"
+          for source in \
+            src/postmaster/core_v10_signed_release_feed.py \
+            ci/v10_signed_image_archive_binding.py \
+            ci/v10_offline_image_archive_gate.py \
+            scripts/v10_operator_signed_staging_preview.py \
+            scripts/v10_operator_volume_map_preview.py \
+            tests/test_v10_signed_image_archive_binding.py \
+            tests/test_v10_ci_offline_image_archive_gate.py \
+            operator/v10_signed_runtime_compose_materializer.py \
+            operator/tests/test_v10_signed_runtime_compose_materializer.py; do
+            sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+              "$source" "$stage/$source"
+          done
+          echo "SAFE_STAGE=$stage" >> "$GITHUB_ENV"
+          echo "PINNED_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - name: REAL nonroot 15 signed OCI archive + v9 inventory + Docker Compose CLI YAML parser tests
+        run: |
+          set -euo pipefail
+          docker compose version
+          sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
+            env PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$SAFE_STAGE" \
+                PINNED_PYTHON="$PINNED_PYTHON" \
+                PYTHONPATH="$SAFE_STAGE/src:$SAFE_STAGE/scripts:$SAFE_STAGE/ci:$SAFE_STAGE/tests:$SAFE_STAGE/operator:$SAFE_STAGE/operator/tests" \
+            bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -m unittest discover \
+              -s "$SAFE_STAGE/operator/tests" \
+              -p test_v10_signed_runtime_compose_materializer.py -v'
+      - name: Inspect immutable release candidate denial after materialization
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('operator/v10_signed_runtime_compose_materializer.py').read_text()
+          for value in ('verify_original_v10_signed_archive_pair',
+                        'verify_original_v10_independent_signed_release',
+                        'audit_original_v9_compose_volume_mapping',
+                        '"--core" if name=="core" else "--offline-migration"',
+                        '"network_mode"','"restart"','"pull_policy"',
+                        '"production_ready":False',
+                        '"live_cutover_authorized":False',
+                        '"docker_compose_create_or_start_called":False',
+                        'os.O_EXCL','os.fsync'):
+              assert value in code, value
+          assert 'os.system(' not in code
+          assert 'requests.' not in code
+          assert 'subprocess.' not in code
+          PY
