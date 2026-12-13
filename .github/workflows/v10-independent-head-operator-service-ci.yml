@@ -39,7 +39,9 @@ jobs:
           set -euo pipefail
           python -m py_compile \
             operator/v10_remote_head_service.py \
-            operator/tests/test_v10_operator_remote_head_service.py
+            operator/v10_remote_head_trust_bootstrap.py \
+            operator/tests/test_v10_operator_remote_head_service.py \
+            operator/tests/test_v10_operator_trust_bootstrap.py
           stage="$(mktemp -d /tmp/v10-independent-operator-head.XXXXXX)"
           sudo --non-interactive chown 65532:65532 "$stage"
           sudo --non-interactive install -d -o 65532 -g 65532 -m 0700 \
@@ -62,6 +64,12 @@ jobs:
           sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
             operator/tests/test_v10_operator_remote_head_service.py \
             "$stage/operator/tests/test_v10_operator_remote_head_service.py"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            operator/v10_remote_head_trust_bootstrap.py \
+            "$stage/operator/v10_remote_head_trust_bootstrap.py"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            operator/tests/test_v10_operator_trust_bootstrap.py \
+            "$stage/operator/tests/test_v10_operator_trust_bootstrap.py"
           echo "SAFE_STAGE=$stage" >> "$GITHUB_ENV"
           echo "PINNED_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
       - name: Execute actual separate operator TLS subprocess and SIGTERM tests as UID65532
@@ -73,7 +81,7 @@ jobs:
                 PINNED_PYTHON="$PINNED_PYTHON" \
                 PYTHONPATH="$SAFE_STAGE/scripts:$SAFE_STAGE/tests:$SAFE_STAGE/operator:$SAFE_STAGE/operator/tests" \
             bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -m unittest discover \
-              -s "$SAFE_STAGE/operator/tests" -p test_v10_operator_remote_head_service.py -v'
+              -s "$SAFE_STAGE/operator/tests" -p 'test_v10_operator_*.py' -v'
       - name: Assert absolutely no Core, Portainer, release or mail runtime entrypoints
         run: |
           python - <<'PY'
