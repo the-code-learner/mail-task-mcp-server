@@ -63,12 +63,21 @@ automatic retry or live v9 replacement.
 ### Mandatory integration evidence
 
 The original **source-built UID65532 read-only networkless OCI** runs
-five new cases using the original nine-service DATA+CODE first-party
+six new cases using the original nine-service DATA+CODE first-party
 completed upgrade, actually signed OCI TAR and YAML/HMAC receipt, real
 Starlette/Access JWT FastMCP over private TLS, and the compiled parent-pinned
 Rust Runner: no-repeat attestation, live HTTPS/MCP clean stop, Compose
 mutation refusal before listener, wrong HMAC or Ed25519 signer refusal,
 and foreign job / deleted receipt refusal.
+
+A distinct **canonical constructor** acceptance demonstrates that the
+same genuine original signed HMAC and OCI bytes are physically reopened
+BEFORE first-party writable Core creation, followed by actual private TLS,
+signed MCP and compiled Rust child clean stop. The full source-built OCI
+export also runs a **sixth real physical image TAR case**: the exported
+source-commit/whole-TAR/OCI-leaf signer is used for the SAME original v9
+migration receipt AND the actively serving first-party Core/Rust instance,
+not two independent success dictionaries.
 
 The separate fast workflow requires the exact source verifier calls and
 no mutating installer in the read-only attestation path.
