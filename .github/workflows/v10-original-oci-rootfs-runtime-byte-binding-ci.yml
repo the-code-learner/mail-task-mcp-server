@@ -58,9 +58,9 @@ jobs:
           assert 'socket.create_connection' not in code
           integration=Path('tests/test_v10_actual_exported_oci_original_operator.py').read_text()
           workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
-          assert integration.count('    def test_')==5
+          assert integration.count('    def test_')==6
           assert 'test_real_signed_oci_rootfs_bytes_equal_original_executing_Core_and_Rust' in integration
-          assert 'Ran 5 tests in ' in workflow
+          assert 'Ran 6 tests in ' in workflow
           assert '/mnt/v10-reviewed-ci-source' in workflow
           assert 'POSTMASTER_V10_REAL_IMAGE_LEAF' in workflow
           assert 'postmaster-v10-local-ci-only:smoke' in workflow
