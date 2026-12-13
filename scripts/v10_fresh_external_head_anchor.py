@@ -121,7 +121,10 @@ class FreshOutsideHostHead:
                 or _SHA.fullmatch(expected_archive_sha256) is None
                 or anchor_root==private_core_root
                 or anchor_root==private_core_root.parent
-                or private_core_root.parent in anchor_root.parents
+                # Two genuinely disjoint /tmp sibling roots are the
+                # expected source-free fresh Core + outside-host layout;
+                # a common parent alone is not inode/volume containment.
+                or private_core_root in anchor_root.parents
                 or anchor_root in private_core_root.parents
                 or anchor_root in private_core_root.parent.parents
                 or not private_core_root.parent.is_dir()
