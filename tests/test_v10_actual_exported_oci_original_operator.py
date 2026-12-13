@@ -200,6 +200,9 @@ class RealExportedSourceImageOriginalV9OperatorTests(unittest.TestCase):
         cli.root = self.fixture.root / "real-exported-oci-private-cli"
         cli.root.mkdir(mode=0o700)
         cli.intent = cli.root / "source-built-image-operator-intent.json"
+        cli.trust_root = self.fixture.root / "original-real-image-trust-root"
+        cli.trust_root.mkdir(mode=0o700)
+        cli.trusted_key = cli.trust_root / "independent-ed25519-owner-pubkey"
         intent = cli.construct("upgrade")
         intent["source"]["commit"] = self.source
         cli.write_intent(intent)
