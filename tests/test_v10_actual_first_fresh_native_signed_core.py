@@ -194,11 +194,28 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     forbidden=await self.rpc(client,"v10_core_plugin_invoke",{
                         "tool_id":"fake","arguments":{},
                     },headers,7007)
-                    self.assertEqual(forbidden.status_code,403,forbidden.text[:150])
+                    # The official MCP SDK returns a JSON-RPC tool
+                    # error inside HTTP 200 for an UNKNOWN tool name.
+                    # HTTP 403 is reserved for recognized host routes
+                    # with denied Access/JWT authority. Assert the real
+                    # protocol outcome AND zero execution, not a fictional
+                    # transport status for unregistered tools.
+                    self.assertEqual(forbidden.status_code,200,forbidden.text[:150])
+                    bad=forbidden.json()
+                    self.assertTrue(
+                        "error" in bad or bad.get("result",{}).get("isError") is True,
+                        forbidden.text[:150],
+                    )
                     mailbox=await self.rpc(client,"v10_core_mailbox",{
                         "action":"folders",
                     },headers,7008)
-                    self.assertEqual(mailbox.status_code,403,mailbox.text[:150])
+                    self.assertEqual(mailbox.status_code,200,mailbox.text[:150])
+                    no_mail=mailbox.json()
+                    self.assertTrue(
+                        "error" in no_mail
+                        or no_mail.get("result",{}).get("isError") is True,
+                        mailbox.text[:150],
+                    )
         asyncio.run(run())
         self.assertEqual(
             host.knowledge.knowledge.list_items(
@@ -306,7 +323,13 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                 unknown=await self.rpc(client,"v10_core_plugin_invoke",{
                     "tool_id":"untrusted","arguments":{},
                 },headers,8015)
-                self.assertEqual(unknown.status_code,403,unknown.text[:120])
+                self.assertEqual(unknown.status_code,200,unknown.text[:120])
+                denied=unknown.json()
+                self.assertTrue(
+                    "error" in denied
+                    or denied.get("result",{}).get("isError") is True,
+                    unknown.text[:120],
+                )
                 runtime.request_shutdown_by_host("operator")
             return await asyncio.wait_for(task,timeout=22)
 
