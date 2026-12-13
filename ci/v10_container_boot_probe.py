@@ -771,6 +771,32 @@ def main():
         _require(catalog_source_run.wasSuccessful() and catalog_source_run.testsRun==2
                  and not catalog_source_run.skipped and not catalog_source_run.expectedFailures,
                  "two real original signed Core progressive plugin catalog metadata JWT/MCP tenant/revocation/no-execute source cases unproven")
+        composite_boot_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_single_host_core_runner_boot."
+            "RealOriginalSingleHostCompositeCoreRunnerBootTests"
+        )
+        composite_boot_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(composite_boot_suite)
+        if not composite_boot_run.wasSuccessful() or composite_boot_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in composite_boot_run.failures+composite_boot_run.errors})
+            print("original one-host source Core+Rust service boot denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in composite_boot_run.failures+composite_boot_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original one-host composite refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(composite_boot_run.wasSuccessful() and composite_boot_run.testsRun==2
+                 and not composite_boot_run.skipped and not composite_boot_run.expectedFailures,
+                 "two true original one-host source factory to signed Core+Rust TLS persistent HEAD second boot and provider/key fail-closed cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -793,6 +819,13 @@ def main():
             "real_original_knowledge_signed_same_sqlite_atomic_event_cases":knowledge_event_run.testsRun,
             "real_original_scheduler_signed_same_sqlite_manual_job_event_cases":scheduler_event_run.testsRun,
             "real_original_signed_progressive_plugin_catalog_cases":catalog_source_run.testsRun,
+            "real_original_single_host_composite_core_runner_boot_cases":composite_boot_run.testsRun,
+            "original_full_nine_service_source_to_signed_Core_Rust_lifetime_ONE_factory":True,
+            "original_host_factory_first_TLS_JWT_WIT_and_two_independent_HMAC_HEADs":True,
+            "original_host_factory_exact_external_SHA_witness_before_recovery":True,
+            "original_host_factory_no_environment_SMTP_IMAP_or_network":True,
+            "original_host_factory_no_v9_operator_or_rollback_writes":True,
+            "original_full_service_still_requires_signed_installer_and_external_monotonic_HEAD":True,
             "original_real_JWT_progressive_MCP_search_and_describe_two_fixed_tools":True,
             "original_dynamic_plugin_metadata_only_not_exposed_in_tools_list":True,
             "original_progressive_catalog_signed_tenant_and_principal_visibility_enforced":True,
