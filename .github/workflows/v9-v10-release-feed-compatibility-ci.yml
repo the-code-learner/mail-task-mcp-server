@@ -1,0 +1,47 @@
+name: v9 legacy release feed isolation from v10 OCI (no publish)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/stable-release.yml'
+      - '.github/workflows/beta-release.yml'
+      - '.github/workflows/beta-trunk-dispatch.yml'
+      - '.github/workflows/v9-v10-release-feed-compatibility-ci.yml'
+      - 'scripts/v9_legacy_release_feed_major_guard.py'
+      - 'tests/test_v9_legacy_release_feed_major_guard.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v9-v10-release-feed-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  legacy-no-v10-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prove all v9 stable/beta publishers fail closed against any v10 tags
+        run: |
+          set -euo pipefail
+          PYTHONPATH=src:scripts python -m unittest discover -s tests \
+            -p test_v9_legacy_release_feed_major_guard.py -v
+      - name: Negative check of actual offline v10 release attempts
+        run: |
+          set -euo pipefail
+          for channel in stable beta; do
+            for attempted in 10.0.0 10.0.0-beta.1 11.0.0; do
+              if python scripts/v9_legacy_release_feed_major_guard.py \
+                  --channel "$channel" --version "$attempted" 2>/dev/null; then
+                echo "Unsafe v10 tag escaped the original v9 feed!" >&2
+                exit 1
+              fi
+            done
+          done
+          echo "No legacy GitHub v10 release possible via guarded publisher."
