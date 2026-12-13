@@ -1360,7 +1360,7 @@ jobs:
           assert row["original_fresh_FirstParty_FileStore_Knowledge_Scheduler_real_signed_JWT_FastMCP"] is True
           assert row["fresh_native_Core_NO_legacy_data_or_old_volumes_mounted"] is True
           assert row["fresh_native_actual_Rust_Wasmtime_parent_pidfd_TLS_one_lifetime"] is True
-          assert row["original_both_modes_ONE_verified_Corp_Runner_factory"] is True
+          assert row["original_both_modes_ONE_verified_Core_Runner_factory"] is True
           assert row["fresh_native_Core_mutable_signed_HEAD_still_release_blocked"] is True
           assert row["original_full_nine_service_source_to_signed_Core_Rust_lifetime_ONE_factory"] is True
           assert row["original_host_factory_first_TLS_JWT_WIT_and_two_independent_HMAC_HEADs"] is True
