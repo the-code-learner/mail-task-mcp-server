@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import os
 from pathlib import Path
 import socket
@@ -143,6 +144,22 @@ class OriginalV10MutableCoreRunnerSupervisor:
                 or self._phase!="live" or not self._runner_ready_by_host()
                 or self._owner_pid!=os.getpid()
                 or self._native_event_state is not None
+                or self._tls._native_event_snapshot_by_host is not None
+                or self._tls._host_head_witness is None
+                or type(trusted_host_keys) is not tuple
+                or len(trusted_host_keys)!=4
+                or any(
+                    type(k) is not bytes or len(k)!=32
+                    for k in trusted_host_keys
+                )
+                or any(
+                    hmac.compare_digest(key,host_key)
+                    for key in trusted_host_keys
+                    for host_key in (
+                        self._tls._host_head_witness["witness_host_key"],
+                        self._tls._generation_seal["host_key"],
+                    )
+                )
                 or not isinstance(dispatcher,CoreWitExtensionDispatcher)
                 or not isinstance(surfaces,SurfaceRegistry)
                 or dispatcher._surfaces is not surfaces
@@ -165,6 +182,28 @@ class OriginalV10MutableCoreRunnerSupervisor:
                 explicit_development_opt_in=True,
             )
             state.audit_by_host()
+            native_snapshot=state.snapshot_sha256_by_host()
+            if type(native_snapshot) is not str or len(native_snapshot)!=64:
+                _deny()
+            # A fully HMAC-valid whole SQLite sidecar can still be an
+            # OLD signed snapshot. Bind this restored state to the exact
+            # native digest in the independently witnessed predecessor HEAD
+            # BEFORE publishing attachment or admitting ANY MCP request.
+            # Later legitimate Core events may advance the snapshot, so
+            # this is a one-time trusted generation reattach barrier.
+            recovered=self.core.files.recovered_clean_generation
+            guard=getattr(recovered,"host_head_guard",None)
+            pinned=getattr(
+                guard,"expected_native_extension_snapshot_sha256",None,
+            )
+            if pinned is not None and (
+                type(pinned) is not str or len(pinned)!=64
+                or not hmac.compare_digest(native_snapshot,pinned)
+            ):
+                _deny()
+            self._tls._native_event_snapshot_by_host=(
+                state.snapshot_sha256_by_host
+            )
             self._native_event_state=state
             return state
         except BaseException:

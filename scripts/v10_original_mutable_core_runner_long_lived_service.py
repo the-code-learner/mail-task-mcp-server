@@ -221,6 +221,17 @@ class OriginalV10MutableCoreRunnerServiceLifetime:
             or sup.clean_generation_receipt["generation"]
                 !=sup.clean_host_witness_receipt["generation"]
             or sup.core.files.lease.active
+            or (
+                sup._tls._native_event_snapshot_by_host is not None
+                and (
+                    type(sup.clean_host_witness_receipt.get(
+                        "original_native_extension_snapshot_sha256",
+                    )) is not str
+                    or len(sup.clean_host_witness_receipt[
+                        "original_native_extension_snapshot_sha256"
+                    ])!=64
+                )
+            )
         ):
             _deny()
         return {
@@ -236,6 +247,13 @@ class OriginalV10MutableCoreRunnerServiceLifetime:
             "clean_signed_original_generation_sha256":sup.clean_generation_receipt["sha256"],
             "trusted_independent_host_generation_head_sha256":
                 sup.clean_host_witness_receipt["host_witness_sha256"],
+            # Operator/controller MUST pin this along with the independent
+            # original host SHA outside the Core's mutable data volume.
+            # No value means that generation never attached native events.
+            "trusted_native_extension_snapshot_sha256":
+                sup.clean_host_witness_receipt.get(
+                    "original_native_extension_snapshot_sha256",
+                ),
             "source_v9_and_independent_rollback_preserved":True,
             "automatic_restart_or_mail_replay_allowed":False,
             "arbitrary_plugin_ZIP_or_provider_network_enabled":False,

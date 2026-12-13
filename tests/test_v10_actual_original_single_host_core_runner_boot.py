@@ -146,7 +146,9 @@ class RealOriginalSingleHostCompositeCoreRunnerBootTests(unittest.TestCase):
             "params":{"name":name,"arguments":args},
         })
 
-    def load(self,generation,head):
+    def load(
+        self,generation,head,*,expected_native_extension_snapshot_sha256=None,
+    ):
         f=self.fixture
         return load_original_v10_host_witness_bound_generation_by_host(
             source=f.original.file_store,
@@ -158,6 +160,8 @@ class RealOriginalSingleHostCompositeCoreRunnerBootTests(unittest.TestCase):
             generation_host_key=self.gen["host_key"],
             expected_generation=generation,
             expected_host_witness_sha256=head,
+            expected_native_extension_snapshot_sha256=
+                expected_native_extension_snapshot_sha256,
             explicit_development_opt_in=True,
         )
 

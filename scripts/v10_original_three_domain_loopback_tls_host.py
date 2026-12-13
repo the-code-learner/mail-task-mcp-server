@@ -134,6 +134,11 @@ class OriginalV10MutableCoreLoopbackTLS:
         self._additional_admission=additional_host_only_admission
         self.clean_generation_receipt:dict[str,Any]|None=None
         self.clean_host_witness_receipt:dict[str,Any]|None=None
+        # The original Core+kernel Runner supervisor may attach ONE reviewed
+        # private native event WAL witness callback BEFORE clean shutdown.
+        # It is invoked ONLY after real TLS/SDK requests completely drain,
+        # while the original immutable source and DB/blob flocks remain held.
+        self._native_event_snapshot_by_host:Callable[[],str]|None=None
         self._started=False
         self._cert=tls_cert_file
         self._key=tls_key_file
@@ -342,6 +347,23 @@ class OriginalV10MutableCoreLoopbackTLS:
                     ):
                         # Uvicorn has fully drained all SDK workers. The
                         # original private Linux flocks remain held here.
+                        # First freeze the FOUR signed extension WAL ledgers
+                        # and bind their logical tail/counts to the SAME
+                        # independently HMAC-signed original generation HEAD.
+                        # No callback is allowed during a failed/revoked
+                        # stop; no event may be rearmed or replayed here.
+                        native_snapshot=None
+                        if self._native_event_snapshot_by_host is not None:
+                            if self._host_head_witness is None:
+                                _deny()
+                            native_snapshot=self._native_event_snapshot_by_host()
+                            if (
+                                type(native_snapshot) is not str
+                                or len(native_snapshot)!=64
+                                or any(x not in "0123456789abcdef"
+                                       for x in native_snapshot)
+                            ):
+                                _deny()
                         # Atomic one-use HMAC seals EXACTLY the clean DB/blob
                         # generation before releasing either OS lock.
                         self.clean_generation_receipt=(
@@ -368,6 +390,7 @@ class OriginalV10MutableCoreLoopbackTLS:
                                     generation_host_key=params["host_key"],
                                     generation=self.clean_generation_receipt["generation"],
                                     generation_sha256=self.clean_generation_receipt["sha256"],
+                                    native_extension_snapshot_sha256=native_snapshot,
                                     explicit_development_opt_in=True,
                                     **self._host_head_witness,
                                 )
