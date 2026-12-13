@@ -73,13 +73,16 @@ jobs:
           # multiprocessing.spawn restores the parent's CWD in the new
           # process. GitHub checkout is non-traversable by UID65532;
           # use the private staged suite, not a chmod of repository.
-          cd "$SAFE_STAGE"
+          # The temp root is 0700 owned by 65532; the checkout owner
+          # must NOT chdir into it before dropping privileges.
           sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
             env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
-                PYTHONDONTWRITEBYTECODE=1 \
+                PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$SAFE_STAGE" \
+                PINNED_PYTHON="$PINNED_PYTHON" \
                 PYTHONPATH="$SAFE_STAGE/scripts:$SAFE_STAGE/tests" \
-            "$PINNED_PYTHON" -m unittest discover -s "$SAFE_STAGE/tests" \
-              -p 'test_v10_ci_remote_monotonic_head_authority.py' -v
+            bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -m unittest discover \
+              -s "$SAFE_STAGE/tests" \
+              -p test_v10_ci_remote_monotonic_head_authority.py -v'
       - name: Refuse publication or a new Core/container effect
         run: |
           set -euo pipefail
