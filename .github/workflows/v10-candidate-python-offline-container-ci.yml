@@ -771,6 +771,10 @@ jobs:
                   print(re.sub(r"\\([^\\s]*\\)",r"<redacted>",line[:180]))
               elif re.match(r"^\\w+(?:Error|Denied|Exception):",line):
                   print(line.partition(":")[0]+": <synthetic-only details redacted>")
+              elif 'File "' in line:
+                  m=re.search(r'File "/opt/postmaster/(operator/v10_single_offline_handoff_bundle.py|operator/v10_signed_runtime_compose_materializer.py|scripts/v10_operator_signed_staging_preview.py|scripts/v10_original_complete_offline_install_workflow.py|ci/v10_signed_image_archive_binding.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',line)
+                  if m:
+                      print("SYNTHETIC BUNDLE SOURCE COMPONENT "+m.group(1).rsplit("/",1)[-1]+":"+m.group(2)+" "+m.group(3))
           PY
             exit "$code"
           fi
