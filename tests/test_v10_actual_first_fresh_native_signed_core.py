@@ -1596,6 +1596,63 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
         self.signed.base.assert_original_untouched()
 
+
+    def test_native_signed_MCP_events_cursor_scoped_one_page_no_dispatch(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        headers={**self.sdk.headers,"Host":HOST}
+        async def live():
+            async with host.original_app.router.lifespan_context(host.original_app):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    for n in (1,2):
+                        created=await self.rpc(client,"v10_core_knowledge",{
+                            "action":"create","kind":"memory",
+                            "title":f"Private cursor event {n}",
+                            "content":f"Never transmit original body {n}",
+                        },headers,8720+n)
+                        self.assertEqual(created.status_code,200)
+                    first=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge","limit":1,
+                    },headers,8723)
+                    self.assertEqual(first.status_code,200,first.text[:230])
+                    self.assertIn("has_more",first.text)
+                    self.assertIn("knowledge.create",first.text)
+                    matches=re.findall(
+                        r"v1\.[1-9][0-9]{0,5}\.[a-f0-9]{64}",first.text,
+                    )
+                    self.assertTrue(matches,first.text[:450])
+                    follow=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge","limit":1,"cursor":matches[0],
+                    },headers,8724)
+                    self.assertEqual(follow.status_code,200)
+                    self.assertIn("knowledge.create",follow.text)
+                    self.assertNotEqual(first.text,follow.text)
+                    foreign={**headers,"Cf-Access-Jwt-Assertion":
+                             self.sdk.fixture.sign(subject="person-2")}
+                    rejected=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge","cursor":matches[0],
+                    },foreign,8725)
+                    self.assertNotIn("knowledge.create",rejected.text)
+                    forged=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge","cursor":"v1.1."+"0"*64,
+                    },headers,8726)
+                    self.assertNotIn("knowledge.create",forged.text)
+                    overflow=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge","limit":1000,
+                    },headers,8727)
+                    self.assertEqual(overflow.status_code,403)
+                    extraneous=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge","dispatch":True,
+                    },headers,8728)
+                    self.assertEqual(extraneous.status_code,403)
+        asyncio.run(live())
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.signed.base.assert_original_untouched()
+
     def test_fresh_actual_ninth_original_reliability_first_party_schema_shares_analytics_and_is_empty(self):
         host=self.build()
         self.addCleanup(host.close)
