@@ -710,8 +710,12 @@ def _bind_authenticated_multi_domain_tools(
                     subject=subject or "",text=text or "",
                     unread_only=unread_only,since_days=-1,
                 )
+                # The original MailboxCacheStore's "snippet" is derived
+                # directly from full body_text. A lightweight folder
+                # listing must not leak cached message-body bytes; the
+                # separately authorized "message" action returns body.
                 safe=("mailbox","uid","message_id","date","from","to",
-                      "subject","snippet","seen","size_bytes","body_cached")
+                      "subject","seen","size_bytes","body_cached")
                 return {
                     "messages":[
                         {k:value[k] for k in safe if k in value}
