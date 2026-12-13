@@ -50,6 +50,13 @@ from v10_original_native_owner_event_subscriptions import (
     OriginalOwnerNativeEventSubscriptionLedger,
     OriginalNativeEventSubscriptionDenied,
 )
+from v10_original_core_native_event_persistent_reattach import (
+    OriginalNativeEventPersistentCoreDenied,
+    attach_original_native_event_persistent_core_by_host,
+)
+from postmaster.plugin_core_event_handoff_v10 import (
+    CoreV10EventHandoffDenied,
+)
 from test_v10_actual_original_whole_system_host_boot import (
     RealOriginalWholeSystemOneHostAcceptanceTests,
 )
@@ -690,6 +697,136 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                     "actual_signed_manual_only_job_events"
                 ],1,
             )
+        asyncio.run(self.live(run))
+
+
+    def test_native_core_actual_private_persistent_WAL_reopen_keeps_in_doubt_no_replay(self):
+        """Actual original signed Core private host root, not /tmp test outbox.
+
+        Two separate host-opened HMAC object generations reattach the SAME
+        actual Core private extension SQLite WAL while the nine-service
+        original JWT + source-mounted first-party Core stays live. This
+        does NOT impersonate a Linux SIGKILL or authorize a crash restart;
+        external signed generation-witness integration remains blocked.
+        """
+        self.assertEqual(self.native_domain,"knowledge")
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            # Build the real reviewed runner/authority/selected-resource
+            # dispatcher, but do NOT invoke the guest in this test.
+            # The source ID is first-party, NEVER caller-supplied.
+            first=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            ).forwarded[0]
+            original=first["original_native_event_id"]
+            source_id=first["generic_queued_event_id"]
+            first_proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,domain="knowledge",
+                original_native_event_id=original,
+                generic_queued_event_id=source_id,
+            )
+            self.grant(first_proof.resource_handle)
+            dispatch=self.dispatcher(first_proof.resource_handle)
+            keys=(b"R"*32,b"S"*32,b"T"*32,b"U"*32)
+            open_args=dict(
+                host=self.core,dispatcher=dispatch,surfaces=self.registry,
+                trusted_host_keys=keys,explicit_development_opt_in=True,
+            )
+            state=attach_original_native_event_persistent_core_by_host(
+                **open_args,initialize_new_private_state=True,
+            )
+            self.assertFalse(state.root.is_relative_to(
+                self.core.source._mount._stage,
+            ))
+            self.assertFalse(state.root.is_relative_to(
+                self.core.source._mount._backup,
+            ))
+            self.assertTrue(state.root.is_relative_to(
+                Path(self.core.files.settings.db_path).parent,
+            ))
+            forwarded=state.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            )
+            self.assertEqual(len(forwarded.forwarded),1)
+            real=forwarded.forwarded[0]
+            generic=real["generic_queued_event_id"]
+            proof=state.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,domain="knowledge",
+                original_native_event_id=real["original_native_event_id"],
+                generic_queued_event_id=generic,
+            )
+            self.assertEqual(proof.resource_handle,first_proof.resource_handle)
+            consent=state.subscriptions.approve_selected_by_host(
+                identity=self.identity,contribution=self.contribution,
+                domain="knowledge",
+                original_native_event_id=original,
+                generic_queued_event_id=generic,
+                explicit_owner_approval=True,
+            )
+            self.assertTrue(consent.approved_for_selected_resource)
+            prepared=state.handoff.prepare_once_by_host(
+                caller=self.caller,contribution=self.contribution,
+                generation=3,event_id=generic,
+                explicit_owner_approval=True,
+            )
+            self.assertEqual(prepared.status,"prepared")
+            burned=state.handoff.arm_before_any_guest_ipc_by_host(
+                caller=self.caller,contribution=self.contribution,
+                generation=3,event_id=generic,
+                claim_hash=prepared.claim_hash,
+                explicit_core_dispatch=True,
+            )
+            self.assertEqual(burned.status,"in_doubt")
+            before=state.audit_by_host()
+            self.assertEqual(before["generic_sqlite_FULL_WAL_event_count"],1)
+            self.assertEqual(before["attempt_in_doubt_no_auto_replay_count"],1)
+            self.assertFalse(before["guest_started_by_recovery"])
+            self.assertFalse(before["auto_rearm_or_dispatch_allowed"])
+            self.assertFalse(before["original_external_rollback_witness_integrated"])
+            self.assertEqual(state.root.joinpath(
+                "v10-core-extensions.sqlite"
+            ).stat().st_nlink,1)
+            reopened=attach_original_native_event_persistent_core_by_host(
+                **open_args,initialize_new_private_state=False,
+            )
+            after=reopened.audit_by_host()
+            self.assertEqual(after,before)
+            self.assertTrue(
+                reopened.subscriptions.authorize_original_native_event_by_host(
+                    identity=self.identity,contribution=self.contribution,
+                    domain="knowledge",original_native_event_id=original,
+                    generic_queued_event_id=generic,
+                )
+            )
+            with self.assertRaises(CoreV10EventHandoffDenied):
+                reopened.handoff.prepare_once_by_host(
+                    caller=self.caller,contribution=self.contribution,
+                    generation=3,event_id=generic,
+                    explicit_owner_approval=True,
+                )
+            with self.assertRaises(CoreV10EventHandoffDenied):
+                reopened.handoff.arm_before_any_guest_ipc_by_host(
+                    caller=self.caller,contribution=self.contribution,
+                    generation=3,event_id=generic,
+                    claim_hash=prepared.claim_hash,
+                    explicit_core_dispatch=True,
+                )
+            # No implicit create-on-missing or same-name directory reset.
+            with self.assertRaises(OriginalNativeEventPersistentCoreDenied):
+                attach_original_native_event_persistent_core_by_host(
+                    **open_args,initialize_new_private_state=True,
+                )
+            with self.assertRaises(OriginalNativeEventPersistentCoreDenied):
+                attach_original_native_event_persistent_core_by_host(
+                    **{**open_args,"trusted_host_keys":
+                       (b"V"*32,keys[1],keys[2],keys[3])},
+                    initialize_new_private_state=False,
+                )
+            self.assertEqual(reopened.audit_by_host(),before)
+            self.assertTrue(self.supervisor._runner.healthy_by_host())
+            self.assertTrue(self.original.untouched() is None)
         asyncio.run(self.live(run))
 
 
