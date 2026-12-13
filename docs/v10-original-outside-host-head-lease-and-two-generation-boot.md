@@ -49,9 +49,9 @@ HMAC domain, root prefix, source binding and key** for original upgrades.
 
 ## Acceptance and limits
 
-- Fast mandatory Linux source + **8 actual UID65532** tests: flock exclusivity,
+- Fast mandatory Linux source + **9 actual UID65532** tests: flock exclusivity,
   valid two-generation HMAC chain, stale predecessor, wrong signer/source/
-  archive, extra files, file mode/hardlink/symlink, and missing private stage.
+  archive, extra files, file mode/hardlink/symlink, and missing private stage, including the actual two disjoint `/tmp` sibling roots used by the original installer (while nested anchor roots remain denied).
 - Mandatory source-compiled OCI exercises **the real independently signed
   nine-service v9 → one source-migrated Core/Rust host** with two signed
   TLS/Runner generations and an outside host-owned journal. It denies a
