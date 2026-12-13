@@ -1617,6 +1617,31 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
+      - name: REAL one-image OCI runtime CLI executes original nine-service upgrade DATA+CODE rollback and source-free fresh install, 4 nonmocked subprocess tests
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          # Identical immutable signed original Core+Rust source-built image.
+          # The CLI consumes only a disjoint synthetic original nine-service
+          # fixture under /tmp, never actual installed v9 or Portainer data.
+          LOG="/tmp/v10-original-real-entry-cli-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_original_runtime_cli_full_install.RealOriginalSourceCompleteInstallViaRuntimeCLI \
+            > "$LOG" 2>&1
+          grep -Eq '^Ran 4 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Four ACTUAL original nine-service v9→v10 source DATA+CODE rollback and fresh first-install one-use CLI acceptance tests passed; not a deployable service'
+
       - name: REAL original migrated nine-service signed owner Core mail runtime, private SchedulerEngine, exact RS256 owner approve/revoke, first-party same-WAL fake SMTP and suppression; after SIGKILL signed TLS query-only recovery without SchedulerEngine (37 zero-skip)
         run: |
           set -euo pipefail
