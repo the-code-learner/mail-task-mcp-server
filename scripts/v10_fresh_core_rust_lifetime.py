@@ -5,9 +5,10 @@ FileStore/Knowledge/Scheduler with original JWT/ASGI host, original
 source-compiled SHA-pinned Wasmtime Rust Runner child, pidfd/SO_PEERCRED,
 single real loopback TLS/SDK lifetime and ordered shutdown.
 
-PROOF ONLY. A newly initialized v10 Core still lacks durable source-free
-signed generation+HEAD, native HMAC events, audited mail and production image.
-A clean stop does NOT imply safe automatic reboot or actual deployment.
+PROOF ONLY. Clean source-free generations now produce an independent HMAC
+witness HEAD and require an independently pinned exact SHA on next startup.
+A crash is NOT a clean generation. Native event HMAC, mail, trusted real
+external anchor publication, packaged production image are still absent.
 """
 from __future__ import annotations
 
@@ -27,6 +28,9 @@ from postmaster.plugin_runner_process_host_v10 import (
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from v10_original_core_no_live_fork_gate import OriginalV10CoreNoLiveForkGuard
 from v10_fresh_first_party_signed_core import FreshFirstPartyCore
+from v10_fresh_generation_witness import (
+    seal_fresh_clean_host_head_under_core_lock_by_host,
+)
 from v10_operator_signed_staging_preview import (
     verify_original_v10_complete_install_bound_to_signed_preview,
 )
@@ -188,6 +192,7 @@ class FreshNativeCoreRustLifetime:
         clean=False
         drained=False
         fault=False
+        sealed=None
         try:
             self._signed_source_check()
             receipt=await self._runner.start()
@@ -278,14 +283,35 @@ class FreshNativeCoreRustLifetime:
                     fault=True
             if self._listener is not None:
                 self._listener.close()
-            # Core may release its private lock only AFTER SDK fully drained.
+            # The fresh Core STILL HOLDS the exclusive kernel root lock.
+            # Seal all first-party SQLite/WAL/blobs only AFTER SDK drain,
+            # while the original signed Rust child is still healthy.
+            if clean and drained and not fault:
+                try:
+                    self._signed_source_check()
+                    sealed=seal_fresh_clean_host_head_under_core_lock_by_host(
+                        core=self.core,
+                        host_key=self.core.witness_host_key,
+                        expected_source_commit=self._source_commit,
+                        expected_archive_sha256=
+                            self.core.signed_archive_sha256,
+                        verified_no_further_sdk_writes=True,
+                        verified_runner_still_healthy=
+                            self._runner.healthy_by_host(),
+                    )
+                except BaseException:
+                    fault=True
+            # SDK writers fully drained BEFORE any lock release. Failure
+            # is never sealed; later explicit restart must present the
+            # independently pinned prior HEAD, which no longer matches.
             if drained:
                 self.core.close()
             self._fork_guard.disarm_by_host()
             await self._runner.stop()
             self._bound_port=None
             self._phase="stopped"
-        if fault or not clean or not drained or self.runner_pid is not None:
+        if (fault or not clean or not drained or sealed is None
+            or self.runner_pid is not None):
             _deny()
         self._signed_install_only_after_stop()
         return {
@@ -298,7 +324,12 @@ class FreshNativeCoreRustLifetime:
             "source_v9_rollback_or_mail_imported":False,
             "unsealed_restart_automatic_or_safe":False,
             "original_smtp_imap_network_plugin_guest_execution_allowed":False,
-            "durable_fresh_independent_signed_generation_HEAD_completed":False,
+            "durable_fresh_independent_signed_generation_HEAD_completed":True,
+            "clean_signed_fresh_generation":
+                sealed["clean_signed_fresh_generation"],
+            "trusted_independent_host_generation_head_sha256":
+                sealed["trusted_external_head_sha256_for_next_process"],
+            "fresh_external_anchor_must_be_independently_pinned":True,
             "production_ready":False,
             "live_cutover_authorized":False,
         }
