@@ -527,6 +527,19 @@ def _bind_authenticated_multi_domain_tools(
             knowledge._v10_signed_event_guard(identity,(owner,project)),
         ):
             host.recheck_thread_safe_by_host()
+            signed_event_before=(
+                host.knowledge.event_journal.audit_all()[
+                    "original_first_party_atomic_signed_event_count"
+                ] if host.knowledge.event_journal is not None
+                and action in ("create","update","delete") else None
+            )
+            def verify_committed_knowledge_event()->None:
+                if signed_event_before is not None and (
+                    host.knowledge.event_journal.audit_all()[
+                        "original_first_party_atomic_signed_event_count"
+                    ] != signed_event_before+1
+                ):
+                    _deny()
             if action=="list":
                 if any(x is not None for x in (item_id,query,title,content,expected_revision)):
                     _deny()
@@ -556,6 +569,7 @@ def _bind_authenticated_multi_domain_tools(
                     title=title,content=content,actor="signed-core-mcp",
                 )
                 _owned(created,(owner,project))
+                verify_committed_knowledge_event()
                 return {"item":created}
             if kind is not None or query is not None or not item_id:
                 _deny()
@@ -577,13 +591,16 @@ def _bind_authenticated_multi_domain_tools(
                     item_id,title=title,content=content,actor="signed-core-mcp",
                 )
                 _owned(updated,(owner,project))
+                verify_committed_knowledge_event()
                 return {"item":updated}
             if action=="delete":
                 if title is not None or content is not None:
                     _deny()
-                return knowledge.delete_item(
+                deleted=knowledge.delete_item(
                     item_id,actor="signed-core-mcp",
                 )
+                verify_committed_knowledge_event()
+                return deleted
             _deny()
 
     def v10_core_projects_tasks(
