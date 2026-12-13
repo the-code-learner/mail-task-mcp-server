@@ -812,7 +812,7 @@ def main():
             for _,trace in whole_system_run.failures+whole_system_run.errors:
                 for line in trace.splitlines():
                     matched=__import__("re").search(
-                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
                         line,
                     )
                     if matched:
@@ -820,6 +820,15 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+matched.group(3),
                               file=sys.stderr,flush=True)
+                # Report only redacted exception TYPE; never reveal a
+                # private mailbox row, tenant, JWT, source path or message.
+                tail=trace.strip().splitlines()[-1].split(":",1)[0].strip()
+                if __import__("re").fullmatch(
+                    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Denied|Exception|Failure)",
+                    tail,
+                ):
+                    print("original whole-system failure type "+tail.rsplit(".",1)[-1],
+                          file=sys.stderr,flush=True)
         _require(whole_system_run.wasSuccessful() and whole_system_run.testsRun==1
                  and not whole_system_run.skipped and not whole_system_run.expectedFailures,
                  "one real original source Core/Rust signed MCP native event WAL catalog restart not proven")
