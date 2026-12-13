@@ -244,9 +244,13 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
         )
         mounts=normalized["services"]["offline-migration"]["volumes"]
         by_source={v["source"]:v for v in mounts}
-        self.assertEqual(by_source[self.sources["mcp_data"]]["read_only"],True)
-        self.assertEqual(by_source[self.sources["mcp_code"]]["read_only"],True)
-        self.assertNotIn(self.sources["mcp_venv"],by_source)
+        self.assertEqual(normalized["volumes"]["original-v9-data"]["name"],
+                         self.sources["mcp_data"])
+        self.assertEqual(normalized["volumes"]["original-v9-code"]["name"],
+                         self.sources["mcp_code"])
+        self.assertTrue(by_source["original-v9-data"]["read_only"])
+        self.assertTrue(by_source["original-v9-code"]["read_only"])
+        self.assertNotIn("mcp_venv",by_source)
         self.assertEqual(
             normalized["services"]["offline-migration"]["entrypoint"][-1],
             "--offline-migration",
