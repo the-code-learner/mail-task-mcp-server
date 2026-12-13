@@ -169,6 +169,21 @@ def _check_exact_original_mcp_jsonrpc(
                and not fresh_mail_account_enabled
         ):
             _deny()
+        if name==_FRESH_MAIL_ACCOUNT_TOOL:
+            fields=rpc["params"]["arguments"]
+            action=fields.get("action")
+            if (
+                action not in ("list","inspect")
+                or (action=="list" and set(fields)!={"action"})
+                or (action=="inspect" and (
+                    set(fields)!={"action","account_id"}
+                    or type(fields.get("account_id")) is not str
+                    or re.fullmatch(
+                        r"fresh_[0-9a-f]{32}",fields["account_id"],
+                    ) is None
+                ))
+            ):
+                _deny()
         if name in {
             _ORIGINAL_PLUGIN_SEARCH_TOOL,_ORIGINAL_PLUGIN_DESCRIBE_TOOL,
         }:
