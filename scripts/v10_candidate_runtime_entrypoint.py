@@ -34,7 +34,6 @@ _DIGEST=re.compile(r"[0-9a-f]{64}\Z")
 _JOB=re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 _SHA1=re.compile(r"[0-9a-f]{40}\Z")
 _PUBLIC_DENY="v10 isolated runtime entrypoint denied"
-_REQUIRED_KEYS=("admission", "no_send", "adoption")
 
 
 class V10CandidateRuntimeEntrypointDenied(PermissionError):
@@ -291,13 +290,16 @@ def main(argv:list[str]|None=None)->int:
         if len(value)==1 and value[0].startswith("--ci-"):
             # OCI CI entrypoint remains **exactly** the proven original
             # module. Source build, test routes and receipts unchanged.
-            if argv is None:
-                os.execv(
-                    "/opt/venv/bin/python",
-                    ["/opt/venv/bin/python",str(_CI_PROBE),value[0]],
-                )
+            if value[0] not in _CI_ALLOWED:
                 _deny()
-            return 0 if value[0] in _CI_ALLOWED else 71
+            # Exec into the already proven original CI lifecycle; PID and
+            # Docker image identity remain the same for every existing
+            # source-built Core/Rust/SMTP/rollback gate.
+            os.execv(
+                "/opt/venv/bin/python",
+                ["/opt/venv/bin/python",str(_CI_PROBE),value[0]],
+            )
+            _deny()
         if value==["--core"] or value==["--offline-migration"]:
             # The signed operator controller must provision the exact
             # immutable image and acquire the live v9 writer/restart
