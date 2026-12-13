@@ -46,6 +46,7 @@ _MANDATORY_SOURCE = (
     "scripts/v10_original_signed_install_live_host_admission.py",
     "scripts/v10_fresh_first_party_signed_core.py",
     "scripts/v10_fresh_core_rust_lifetime.py",
+    "scripts/v10_fresh_generation_witness.py",
     "scripts/v10_both_modes_original_host_boot.py",
     "scripts/v10_original_knowledge_atomic_event_journal.py",
     "scripts/v10_original_scheduler_manual_job_atomic_events.py",
