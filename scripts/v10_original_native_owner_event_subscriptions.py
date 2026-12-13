@@ -380,6 +380,8 @@ class OriginalOwnerNativeEventSubscriptionLedger:
                     and row["owner_mac"]==principal_hash
                     and row["resource_mac"]==queued["resource_hash"]
                     and row["source_domain"]==source["source_domain"]
+                    and row["source_event_id"]==source["native_event_id"]
+                    and row["generic_event_id"]==queued_event_id
                     and row["event_name"]==queued["event_name"]
                     and row["schema_digest"]==queued["schema_digest"]
                     and row["plugin_id"]==contribution.identity.plugin_id
