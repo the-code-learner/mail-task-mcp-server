@@ -18,6 +18,7 @@ import ssl
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import httpx
 
@@ -497,6 +498,91 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             )
             self.assertEqual(self.source.audit_all()["event_count"],1)
             self.assertFalse(self.supervisor.failed_closed)
+        asyncio.run(self.live(run))
+
+
+    def test_native_signed_owner_revoke_race_atomic_with_generic_WAL_in_doubt_arm(self):
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            forwarded=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            )
+            event=forwarded.forwarded[0]
+            original=event["original_native_event_id"]
+            generic=event["generic_queued_event_id"]
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,domain="knowledge",
+                original_native_event_id=original,
+                generic_queued_event_id=generic,
+            )
+            self.grant(proof.resource_handle)
+            dispatch=self.dispatcher(proof.resource_handle)
+            consent=self.subscriptions.approve_selected_by_host(
+                identity=self.identity,contribution=self.contribution,
+                domain="knowledge",original_native_event_id=original,
+                generic_queued_event_id=generic,explicit_owner_approval=True,
+            )
+            self.assertTrue(consent.approved_for_selected_resource)
+            self.assertEqual(self.handoff.audit_all()[
+                "distinct_target_count"
+            ],0)
+            original_arm=self.handoff.arm_before_any_guest_ipc_by_host
+            called=0
+            def race_revoke_after_broker_but_before_generic_arm(**kwargs):
+                nonlocal called
+                called+=1
+                self.subscriptions.revoke_selected_by_host(
+                    identity=self.identity,contribution=self.contribution,
+                    domain="knowledge",
+                    original_native_event_id=original,
+                    generic_queued_event_id=generic,
+                    subscription_id=consent.subscription_id,
+                    explicit_owner_approval=True,
+                )
+                return original_arm(**kwargs)
+            with patch.object(
+                self.handoff,"arm_before_any_guest_ipc_by_host",
+                side_effect=race_revoke_after_broker_but_before_generic_arm,
+            ):
+                with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                    await dispatch_original_native_first_party_wit_once_by_host(
+                        supervisor=self.supervisor,
+                        materializer=self.materializer,
+                        handoff=self.handoff,dispatcher=dispatch,
+                        subscription_ledger=self.subscriptions,
+                        signed_access_headers=self.headers,
+                        contribution=self.contribution,
+                        domain="knowledge",
+                        original_native_event_id=original,
+                        generic_queued_event_id=generic,
+                        explicit_owner_approval=True,
+                    )
+            self.assertEqual(called,1)
+            self.assertEqual(self.handoff.audit_all()["prepared"],1)
+            self.assertEqual(self.handoff.audit_all()["in_doubt"],0)
+            self.assertEqual(self.handoff.audit_all()["accepted"],0)
+            self.assertEqual(self.subscriptions.audit_by_host()[
+                "revoked_selected_subscriptions"
+            ],1)
+            self.assertEqual(self.source.audit_all()["event_count"],1)
+            self.assertTrue(self.supervisor._runner.healthy_by_host())
+            # No guest ran, nor can a stale preflight rearm it:
+            # signed owner revocation is terminal and same-WAL verified.
+            with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                await dispatch_original_native_first_party_wit_once_by_host(
+                    supervisor=self.supervisor,
+                    materializer=self.materializer,
+                    handoff=self.handoff,dispatcher=dispatch,
+                    subscription_ledger=self.subscriptions,
+                    signed_access_headers=self.headers,
+                    contribution=self.contribution,
+                    domain="knowledge",
+                    original_native_event_id=original,
+                    generic_queued_event_id=generic,
+                    explicit_owner_approval=True,
+                )
+            self.assertEqual(self.handoff.audit_all()["in_doubt"],0)
         asyncio.run(self.live(run))
 
 
