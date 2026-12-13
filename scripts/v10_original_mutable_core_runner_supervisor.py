@@ -143,6 +143,8 @@ class OriginalV10MutableCoreRunnerSupervisor:
                 or self._phase!="live" or not self._runner_ready_by_host()
                 or self._owner_pid!=os.getpid()
                 or self._native_event_state is not None
+                or self._tls._native_event_snapshot_by_host is not None
+                or self._tls._host_head_witness is None
                 or not isinstance(dispatcher,CoreWitExtensionDispatcher)
                 or not isinstance(surfaces,SurfaceRegistry)
                 or dispatcher._surfaces is not surfaces
@@ -165,6 +167,12 @@ class OriginalV10MutableCoreRunnerSupervisor:
                 explicit_development_opt_in=True,
             )
             state.audit_by_host()
+            native_snapshot=state.snapshot_sha256_by_host()
+            if type(native_snapshot) is not str or len(native_snapshot)!=64:
+                _deny()
+            self._tls._native_event_snapshot_by_host=(
+                state.snapshot_sha256_by_host
+            )
             self._native_event_state=state
             return state
         except BaseException:
