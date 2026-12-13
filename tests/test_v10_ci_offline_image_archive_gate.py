@@ -24,7 +24,7 @@ from v10_offline_image_archive_gate import (
 _SOURCE="a"*40
 _TAG="postmaster-v10-local-ci-only:smoke"
 _LAYER="b"*64+"/layer.tar"
-_ENTRY=["/opt/venv/bin/python","/opt/postmaster/ci/v10_container_boot_probe.py"]
+_ENTRY=["/opt/venv/bin/python","/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py"]
 
 
 def _encoded(obj):
