@@ -25,6 +25,10 @@ from test_v10_core_mcp_asgi_real_sdk import HOST
 from v10_container_real_loopback_tls_core import _make_ephemeral_tls
 from v10_original_knowledge_atomic_event_journal import (
     OriginalV10KnowledgeEventDenied,
+    OriginalV10KnowledgeAtomicEventJournal,
+)
+from v10_original_first_working_knowledge_runtime import (
+    OriginalV10WorkingKnowledgeDenied,
 )
 from v10_original_mutable_generation_recovery import (
     load_original_clean_mutable_generation_by_host,
@@ -125,7 +129,8 @@ class RealOriginalKnowledgeAtomicEventJournalTests(unittest.TestCase):
                     payload=json.loads(row["details_json"])
                     envelope=payload["_v10_signed_source_event"]
                     self.assertEqual(envelope["seq"],seq)
-                    self.assertEqual(envelope["audit_id"],envelope["audit_id"])
+                    self.assertEqual(envelope["schema"],
+                                     "postmaster.v10.original-private-knowledge-atomic-event-journal.v1")
                     self.assertNotIn("title",envelope)
                     self.assertNotIn("content",envelope)
                     self.assertNotIn("MUST-NOT",json.dumps(envelope))
@@ -139,7 +144,7 @@ class RealOriginalKnowledgeAtomicEventJournalTests(unittest.TestCase):
         f=self.fixture
         old=self.status()
         store=f.runtime.knowledge.knowledge
-        with self.assertRaises((OriginalV10KnowledgeEventDenied,Exception)):
+        with self.assertRaises(OriginalV10WorkingKnowledgeDenied):
             store.create_item(
                 kind="memory",owner_id=f.sdk.fixture.admin_principal,
                 project_id="tenant-a",
@@ -231,30 +236,25 @@ class RealOriginalKnowledgeAtomicEventJournalTests(unittest.TestCase):
         self.assertEqual(sealed["generation"],1)
         self.assertFalse(f.runtime.files.lease.active)
         f.untouched()
-        # Missing host-only HMAC signing secret CANNOT reopen the sealed
-        # private candidate even with correct original HMAC generation.
-        missing=load_original_clean_mutable_generation_by_host(
-            **gen,expected_sha256=sealed["sha256"],
-        )
-        with self.assertRaises(OriginalV10ThreeDomainCoreDenied):
-            f.open_core(
-                recovered_clean_generation_by_host=missing,
-                approved_original_knowledge_event_host_key=None,
-            )
-        wrong=load_original_clean_mutable_generation_by_host(
-            **gen,expected_sha256=sealed["sha256"],
-        )
-        with self.assertRaises(OriginalV10ThreeDomainCoreDenied):
-            f.open_core(
-                recovered_clean_generation_by_host=wrong,
-                approved_original_knowledge_event_host_key=os.urandom(32),
-            )
+        # Reopen the original clean generation FIRST. A failed trial
+        # Core constructor may alter its private SQL WAL before returning,
+        # so a signed clean generation cannot be reused after a failed
+        # attempt without new independent rollback proof.
         recovered=load_original_clean_mutable_generation_by_host(
             **gen,expected_sha256=sealed["sha256"],
         )
         resumed=f.open_core(recovered_clean_generation_by_host=recovered)
         self.addCleanup(resumed.close)
         self.assertTrue(recovered.spent)
+        with self.assertRaises(OriginalV10KnowledgeEventDenied):
+            OriginalV10KnowledgeAtomicEventJournal(
+                store=resumed.knowledge.knowledge,
+                source_knowledge_sha256=
+                    f.original.file_store._mount._stores["knowledge"].physical_sha256,
+                host_event_key=os.urandom(32),
+                initialize_new_journal=False,
+                explicit_development_opt_in=True,
+            )
         self.assertEqual(resumed.knowledge.event_journal.audit_all()[
             "original_first_party_atomic_signed_event_count"
         ],1)
