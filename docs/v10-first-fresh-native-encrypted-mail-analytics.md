@@ -50,11 +50,11 @@ never removed, reinstalled or reported as a successful clean generation.
 ## Mandatory acceptance
 
 The real nonroot UID65532 `--network=none --read-only` OCI original
-first-install acceptance suite grows **8 → 12 zero-skip cases**. New
+first-install acceptance suite grows **8 → 13 zero-skip cases**. New
 tests exercise original first-party native DB/key initialization, 0600
 permissions, denied unapproved account/tracker writes, two independently
 verified HMAC generations with the **same actual** encrypted keys,
-tampered Fernet key refusal before SQLite opens, and refusal to absorb
+tampered Fernet key refusal before SQLite opens, live Core refusal of valid same-size key substitution, and refusal to absorb
 unapproved inherited legacy mail/analytics environment variables.
 The same unmodified v9 nine-service upgrade/rollback and original
 Core+compiled Rust TLS acceptance remain mandatory.
