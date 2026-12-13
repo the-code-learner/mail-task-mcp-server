@@ -16,8 +16,8 @@ import unittest
 from v10_original_external_head_anchor import (
     OriginalOutsideHostHead,V10OutsideOriginalHeadDenied,
 )
-from v10_original_signed_install_live_host_admission import (
-    OriginalV10SignedInstalledHostDenied,
+from v10_both_modes_original_host_boot import (
+    V10BothModesOriginalHostDenied,
 )
 from test_v10_actual_original_whole_system_host_boot import (
     RealOriginalWholeSystemOneHostAcceptanceTests,
@@ -105,7 +105,7 @@ class RealOriginalExternalHeadOneHostTests(unittest.TestCase):
         # The outside monotonic chain, NOT a prior guest or model response,
         # is re-opened and checked BEFORE constructing next mutable Core.
         proof=self.outer.base.load(1,head_one)
-        with self.assertRaises(OriginalV10SignedInstalledHostDenied):
+        with self.assertRaises(V10BothModesOriginalHostDenied):
             self.outer.base.build(
                 previous_head="0"*64,
                 recovered_clean_generation_by_host=proof,
