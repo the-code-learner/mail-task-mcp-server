@@ -519,6 +519,87 @@ class OriginalV10KnowledgeAtomicEventJournal:
             _deny()
 
 
+    def own_signed_events_by_host(
+        self,*,identity:CoreRequestIdentity,scope:tuple[str,str],
+        after_seq:int,limit:int,
+    )->tuple[dict[str,str|int],...]:
+        """Source-bound signed Knowledge events in the original PRIVATE WAL.
+
+        No original legacy owner auto-adoption, unsanitized Knowledge body,
+        provider egress, guest handler or new authorization authority.
+        """
+        try:
+            if (
+                not isinstance(identity,CoreRequestIdentity)
+                or not identity.host_session_id
+                or type(scope) is not tuple or len(scope)!=2
+                or not all(type(v) is str and v for v in scope)
+                or identity.caller.principal_id.startswith("plugin:")
+                or type(after_seq) is not int or not 0<=after_seq<=_LIMIT
+                or type(limit) is not int or not 1<=limit<=30
+            ):
+                _deny()
+            self._check_path()
+            principal_mac=self._seal(
+                "principal",[
+                    identity.caller.tenant_id,identity.caller.principal_id,
+                ],
+            )
+            tenant_mac=self._seal("tenant",identity.caller.tenant_id)
+            with self.store._lock,self.store._conn(read_only=True) as db:
+                if (
+                    db.execute("PRAGMA query_only").fetchone()[0]!=1
+                    or db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok"
+                ):
+                    _deny()
+                _,_,anchor=self._audit_locked(db)
+                out=[]
+                for row in db.execute(
+                    "SELECT id,item_id,owner_id,project_id,action,actor,"
+                    "details_json,created_at FROM knowledge_audit "
+                    "WHERE id>? ORDER BY id",(anchor,),
+                ):
+                    envelope=_json_obj(row["details_json"]).get(_EVENT_KEY)
+                    if (
+                        type(envelope) is not dict
+                        or type(envelope.get("seq")) is not int
+                    ):
+                        _deny()
+                    if envelope["seq"]<=after_seq:
+                        continue
+                    if (
+                        envelope["principal_mac"]!=principal_mac
+                        or envelope["tenant_mac"]!=tenant_mac
+                    ):
+                        continue
+                    if (
+                        (row["owner_id"],row["project_id"])!=scope
+                        or row["actor"]!=_SIGNED_ACTOR
+                        or row["action"] not in _ALLOWED
+                        or not hmac.compare_digest(
+                            envelope["resource_mac"],
+                            self._seal(
+                                "resource",[
+                                    scope[0],scope[1],row["item_id"],
+                                ],
+                            ),
+                        )
+                    ):
+                        _deny()
+                    out.append({
+                        "seq":envelope["seq"],
+                        "event_id":envelope["event_id"],
+                        "event_name":"knowledge."+row["action"],
+                        "resource_id":row["item_id"],
+                        "occurred_utc":row["created_at"],
+                    })
+                    if len(out)>limit:
+                        break
+                return tuple(out)
+        except BaseException:
+            _deny()
+
+
 __all__=(
     "OriginalV10KnowledgeEventDenied",
     "OriginalV10KnowledgeAtomicEventJournal",
