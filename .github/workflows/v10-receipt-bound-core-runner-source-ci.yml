@@ -1,0 +1,81 @@
+name: v10 signed original install HMAC receipt -> Core Rust host source contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-receipt-bound-core-runner-source-ci.yml'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'operator/v10_single_offline_handoff_bundle.py'
+      - 'operator/v10_original_receipt_bound_core_runner_host.py'
+      - 'tests/test_v10_actual_original_receipt_bound_core_runner.py'
+      - 'scripts/v10_original_signed_install_live_host_admission.py'
+      - 'docs/v10-first-original-receipt-to-core-rust-boot.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-receipt-bound-actual-core-rust-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-correctness-before-real-receipt-and-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require actual first-party completed stage, signed OCI, HMAC and REAL HTTPS service one-trust-chain
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            operator/v10_single_offline_handoff_bundle.py \
+            operator/v10_original_receipt_bound_core_runner_host.py \
+            tests/test_v10_actual_original_receipt_bound_core_runner.py
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          path=Path('operator/v10_single_offline_handoff_bundle.py')
+          source=path.read_text()
+          tree=ast.parse(source)
+          funcs={n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
+          target='attest_v10_preexisting_completed_original_offline_install_by_host'
+          assert target in funcs
+          attest=ast.get_source_segment(source,funcs[target])
+          assert attest is not None
+          assert 'verify_original_v10_complete_offline_install(' in attest
+          assert 'complete_original_v10_offline_install(' not in attest
+          assert 'verify_original_v10_signed_archive_pair(' in attest
+          assert 'preview_signed_v10_operator_staging(' in attest
+          assert '_signed_original_readback(' in attest
+          assert '_write_once(' in attest
+          assert 'verify_v10_one_use_signed_offline_handoff_bundle(' in attest
+          gate=Path('operator/v10_original_receipt_bound_core_runner_host.py').read_text()
+          parsed=ast.parse(gate)
+          names={n.name for n in parsed.body if isinstance(n,(ast.FunctionDef,ast.ClassDef))}
+          assert {'OriginalV10ReceiptBoundCoreRunnerHost',
+                  'admit_preexisting_original_v10_receipt_bound_core_runner_by_host',
+                  'assemble_original_v10_receipt_bound_core_runner_by_host'}<=names
+          for required in ('verify_v10_one_use_signed_offline_handoff_bundle(',
+                           'assemble_original_v10_signed_installed_live_host_by_host(',
+                           'host._reverify_signed_source()',
+                           'original_v9_global_writers_fenced',
+                           'live_cutover_authorized'):
+              assert required in gate,required
+          assert 'docker compose' not in gate
+          assert 'subprocess' not in gate
+          assert 'requests' not in gate
+          tests=Path('tests/test_v10_actual_original_receipt_bound_core_runner.py').read_text()
+          assert tests.count('    def test_')==5
+          assert 'test_real_signed_hmac_bound_live_core_rust_mcp_tls_and_clean_stop' in tests
+          assert 'test_composed_bytes_tampered_after_hmac_refuse_without_https' in tests
+          assert 'test_hmac_or_detached_signed_manifest_change_refuses_before_service' in tests
+          workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert 'test_v10_actual_original_receipt_bound_core_runner.RealOriginalReceiptBoundLiveCoreRustTests' in workflow
+          assert 'Ran 5 tests in ' in workflow
+          assert '--network=none --read-only --cap-drop=ALL' in workflow
+          assert '--env POSTMASTER_V10_OPERATOR_CI_ONLY=1' in workflow
+          PY
