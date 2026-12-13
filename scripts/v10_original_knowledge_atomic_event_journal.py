@@ -199,7 +199,7 @@ class OriginalV10KnowledgeAtomicEventJournal:
         ).hexdigest()
 
     def _audit_locked(
-        self,db:sqlite3.Connection,
+        self,db:sqlite3.Connection,*,pending_audit_id:int|None=None,
     )->tuple[int,str,int]:
         anchors=db.execute(
             "SELECT id,item_id,owner_id,project_id,action,actor,"
@@ -247,6 +247,12 @@ class OriginalV10KnowledgeAtomicEventJournal:
             "details_json,created_at FROM knowledge_audit "
             "WHERE id>? ORDER BY id",(anchor["id"],),
         ):
+            if row["id"]==pending_audit_id:
+                # The canonical original KnowledgeStore._audit just
+                # inserted this row in the SAME uncommitted transaction.
+                # It is signed only AFTER all already committed HMAC
+                # predecessors are verified; never skip any other row.
+                continue
             seq+=1
             if seq>_LIMIT:
                 _deny()
@@ -367,10 +373,14 @@ class OriginalV10KnowledgeAtomicEventJournal:
                 or db.execute("PRAGMA synchronous").fetchone()[0]!=2
             ):
                 _deny()
-            count,prev,anchor=self._audit_locked(db)
+            audit_id=db.execute("SELECT last_insert_rowid()").fetchone()[0]
+            if type(audit_id) is not int or audit_id<=0:
+                _deny()
+            count,prev,anchor=self._audit_locked(
+                db,pending_audit_id=audit_id,
+            )
             if count>=_LIMIT:
                 _deny()
-            audit_id=db.execute("SELECT last_insert_rowid()").fetchone()[0]
             row=db.execute(
                 "SELECT id,item_id,owner_id,project_id,action,actor,"
                 "details_json,created_at FROM knowledge_audit WHERE id=?",
@@ -378,6 +388,8 @@ class OriginalV10KnowledgeAtomicEventJournal:
             ).fetchone()
             if (
                 row is None or row["id"]<=anchor
+                or db.execute("SELECT MAX(id) FROM knowledge_audit").fetchone()[0]
+                   !=audit_id
                 or row["item_id"]!=item_id
                 or row["owner_id"]!=owner_id
                 or row["project_id"]!=project_id
