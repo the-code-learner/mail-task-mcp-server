@@ -2163,12 +2163,14 @@ def main():
             ))
         sink=StringIO()
         run=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
-        _require(run.wasSuccessful() and run.testsRun==24
+        _require(run.wasSuccessful() and run.testsRun==30
                  and not run.skipped and not run.expectedFailures,
-                 "original v9 ScheduledEmailService runtime durable handoff tests refused")
+                 "original original-source SMTP worker plus six cross-WAL startup triage tests refused")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-original-scheduled-smtp-transport-fence.v1",
             "original_real_scheduler_and_smtp_adapter_test_cases":run.testsRun,
+            "original_real_cross_wal_startup_review_cases":6,
+            "original_ambiguous_smtp_auto_replay_allowed":False,
             "original_real_scheduler_and_smtp_adapter_skips":len(run.skipped),
             "actual_v9_scheduled_email_service_process_once_exercised":True,
             "real_v10_full_wal_handoff_before_fake_smtp_verified":True,
