@@ -57,6 +57,7 @@ class _HostRevocableASGI:
             # The original private three-domain app separately rechecks
             # immutable SHA and owner permissions before JWT/MCP parsing.
             self.owner.core.recheck_by_host()
+            self.owner._assert_outside_head_predecessor_by_host()
             if (
                 self.owner._additional_admission is not None
                 and self.owner._additional_admission() is not True
@@ -235,18 +236,29 @@ class OriginalV10MutableCoreLoopbackTLS:
             _deny()
         return snapshot
 
+    def _assert_outside_head_predecessor_by_host(self)->None:
+        """Fail closed on a replaced/revoked outside HEAD during live MCP.
+
+        This runs not only at startup but for every authenticated request,
+        periodic watchdog audit, and before the original clean seal.
+        No guest may replace the trusted predecessor by a local "latest".
+        """
+        anchor=self._outside_head
+        if anchor is None:
+            return
+        anchor._active()
+        prior=anchor.prior()
+        expected_previous=self._host_head_witness[
+            "previous_witness_sha256"
+        ]
+        if (
+            (prior is None and expected_previous is not None)
+            or (prior is not None and prior[1]!=expected_previous)
+        ):
+            _deny()
+
     def _preflight(self)->None:
-        if self._outside_head is not None:
-            self._outside_head._active()
-            prior=self._outside_head.prior()
-            expected_previous=self._host_head_witness[
-                "previous_witness_sha256"
-            ]
-            if (
-                (prior is None and expected_previous is not None)
-                or (prior is not None and prior[1]!=expected_previous)
-            ):
-                _deny()
+        self._assert_outside_head_predecessor_by_host()
         if (
             self._revoked or self._owner_pid!=os.getpid()
             or os.name!="posix" or os.geteuid()==0
@@ -293,6 +305,7 @@ class OriginalV10MutableCoreLoopbackTLS:
                     return
                 try:
                     self.core.recheck_by_host()
+                    self._assert_outside_head_predecessor_by_host()
                     if (
                         self._additional_admission is not None
                         and self._additional_admission() is not True
@@ -440,6 +453,9 @@ class OriginalV10MutableCoreLoopbackTLS:
                     ):
                         # Uvicorn has fully drained all SDK workers. The
                         # original private Linux flocks remain held here.
+                        # Outside host custody must still contain the exact
+                        # predecessor at seal time, not merely at boot.
+                        self._assert_outside_head_predecessor_by_host()
                         # First freeze the FOUR signed extension WAL ledgers
                         # and bind their logical tail/counts to the SAME
                         # independently HMAC-signed original generation HEAD.
