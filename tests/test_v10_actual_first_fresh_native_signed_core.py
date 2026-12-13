@@ -1528,6 +1528,74 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertFalse(host.mail_native.public_tracking_allowed)
         self.signed.base.assert_original_untouched()
 
+
+    def test_native_signed_MCP_events_are_real_first_party_WAL_and_scoped(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        headers={**self.sdk.headers,"Host":HOST}
+        async def live():
+            async with host.original_app.router.lifespan_context(host.original_app):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=host.app),
+                    base_url=ORIGIN,trust_env=False,
+                    timeout=httpx.Timeout(30.0),
+                ) as client:
+                    p=await self.rpc(client,"v10_core_projects_tasks",{
+                        "action":"create_project","name":"Real event project",
+                    },headers,8710)
+                    self.assertEqual(p.status_code,200)
+                    k=await self.rpc(client,"v10_core_knowledge",{
+                        "action":"create","kind":"memory",
+                        "title":"PRIVATE-KNOWLEDGE-NO-EVENT-TEXT",
+                        "content":"MUST-NOT-BE-IN-EVENT-RESULT",
+                    },headers,8711)
+                    self.assertEqual(k.status_code,200)
+                    j=await self.rpc(client,"v10_core_projects_tasks",{
+                        "action":"create_reminder",
+                        "title":"PRIVATE-JOB-NO-EVENT-TEXT",
+                        "when_utc":"2035-02-01T10:00:00+00:00",
+                    },headers,8712)
+                    self.assertEqual(j.status_code,200)
+                    ke=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge",
+                    },headers,8713)
+                    self.assertEqual(ke.status_code,200,ke.text[:250])
+                    self.assertIn("knowledge.create",ke.text)
+                    self.assertIn("source_first_party_HMAC_audited",ke.text)
+                    self.assertNotIn("PRIVATE-KNOWLEDGE-NO-EVENT-TEXT",ke.text)
+                    self.assertNotIn("MUST-NOT-BE-IN-EVENT-RESULT",ke.text)
+                    se=await self.rpc(client,"v10_core_events",{
+                        "domain":"scheduler",
+                    },headers,8714)
+                    self.assertEqual(se.status_code,200,se.text[:250])
+                    self.assertIn("scheduler.reminder.created",se.text)
+                    self.assertNotIn("PRIVATE-JOB-NO-EVENT-TEXT",se.text)
+                    foreign={**headers,"Cf-Access-Jwt-Assertion":
+                             self.sdk.fixture.sign(subject="person-2")}
+                    other=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge",
+                    },foreign,8715)
+                    self.assertEqual(other.status_code,200)
+                    self.assertNotIn("knowledge.create",other.text)
+                    other_job=await self.rpc(client,"v10_core_events",{
+                        "domain":"scheduler",
+                    },foreign,8716)
+                    self.assertEqual(other_job.status_code,200)
+                    self.assertNotIn("scheduler.reminder.created",other_job.text)
+                    spoof=await self.rpc(client,"v10_core_events",{
+                        "domain":"knowledge","principal_id":"forged",
+                    },headers,8717)
+                    self.assertEqual(spoof.status_code,403)
+        asyncio.run(live())
+        self.assertEqual(host.knowledge.event_journal.audit_all()[
+            "fresh_native_atomic_signed_event_count"
+        ],1)
+        self.assertEqual(host.projects.event_journal.audit_all()[
+            "fresh_native_atomic_signed_event_count"
+        ],1)
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.signed.base.assert_original_untouched()
+
     def test_fresh_actual_ninth_original_reliability_first_party_schema_shares_analytics_and_is_empty(self):
         host=self.build()
         self.addCleanup(host.close)
