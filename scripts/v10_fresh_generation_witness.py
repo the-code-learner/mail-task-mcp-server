@@ -83,8 +83,8 @@ def _root_guard(root:Path,witness:Path,key:bytes)->None:
             or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
             or os.path.exists("/data") or os.path.exists("/var/run/docker.sock")
-            or type(root) is not Path or not root.is_absolute()
-            or type(witness) is not Path or not witness.is_absolute()
+            or not isinstance(root,Path) or not root.is_absolute()
+            or not isinstance(witness,Path) or not witness.is_absolute()
             or not root.name.startswith(_ROOT_PREFIX)
             or not _JOB.fullmatch(root.name[len(_ROOT_PREFIX):])
             or witness!=root.parent/(
@@ -155,7 +155,7 @@ def _tree(root:Path)->list[list[str|int]]:
     """
     try:
         names=sorted(x.name for x in root.iterdir())
-        if names[:3]!=["files","files.db","knowledge.db"] and set(names)-{
+        if set(names)-{
             "files","files.db","knowledge.db","scheduler.db",
             "files.db-wal","files.db-shm",
             "knowledge.db-wal","knowledge.db-shm",
