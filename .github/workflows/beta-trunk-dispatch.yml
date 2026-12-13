@@ -31,6 +31,8 @@ jobs:
             echo 'is_beta=true' >> "$GITHUB_OUTPUT"
             echo "version=$VERSION" >> "$GITHUB_OUTPUT"
             grep -q "^## $VERSION - " CHANGELOG.md
+            python scripts/v9_legacy_release_feed_major_guard.py \
+              --channel beta --version "$VERSION"
           elif [[ "$VERSION" =~ ^9\.[0-9]+\.[0-9]+$ ]]; then
             echo 'is_beta=false' >> "$GITHUB_OUTPUT"
             echo "v9 stable VERSION; v9 stable release workflow handles it."
