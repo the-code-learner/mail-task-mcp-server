@@ -84,6 +84,7 @@ class RealOriginalReceiptBoundLiveCoreRustTests(unittest.TestCase):
         self.assertNotEqual(
             self.preview["host_evidence_key"],self.stage["admission_host_key"],
         )
+        self.source_sha="a"*40
         self.planned=self.preview["proposed_new_volume_names"]
         tmp=tempfile.TemporaryDirectory(
             dir="/tmp",prefix="v10-original-receipt-bound-live-",
@@ -130,7 +131,7 @@ class RealOriginalReceiptBoundLiveCoreRustTests(unittest.TestCase):
             host=self.base.first,
             preview_parameters=self.preview if signed_preview is None else signed_preview,
             offline_install_parameters=self.stage,
-            expected_source_commit="a"*40,
+            expected_source_commit=self.source_sha,
             explicit_development_opt_in=True,
         )
         return admit_preexisting_original_v10_receipt_bound_core_runner_by_host(
@@ -138,7 +139,7 @@ class RealOriginalReceiptBoundLiveCoreRustTests(unittest.TestCase):
             offline_install_parameters=stage,
             planned_new_volume_names=self.planned,
             output_compose=self.compose,output_receipt=self.receipt,
-            expected_source_commit="a"*40,
+            expected_source_commit=self.source_sha,
             explicit_preproduction_only=True,
         )
 
