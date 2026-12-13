@@ -23,6 +23,9 @@ a partially recovered generation.
   snapshot SHA, **all HTTP and WebSocket requests are refused** until the
   trusted host reattaches the existing (never recreated) Core-owned private
   extension WAL with all four independent keys and its exact expected snapshot.
+- A direct original Core HTTPS host cannot be constructed for an
+  extension-bound recovered generation without the supervisor's trusted
+  request-only admission callback; otherwise this gate could be bypassed.
 - HTTP returns generic **503**, WebSocket closes with code **1013**. A pending
   attach is **not** mistaken for source tamper: the TLS and original Rust child
   continue so the host can complete recovery. This check is not used as a
