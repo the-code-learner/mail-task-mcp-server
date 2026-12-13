@@ -36,6 +36,10 @@ from v10_operator_signed_staging_preview import (
 )
 from v10_offline_transactional_candidate_controller import _verify_workspace
 from v10_fresh_native_atomic_event_journal import FreshNativeAtomicEventJournal
+from v10_fresh_native_mail_analytics import (
+    FreshNativeMailAnalytics,
+    assemble_fresh_first_party_mail_analytics_by_host,
+)
 from v10_fresh_generation_witness import (
     FreshCleanHostHead,
     verify_fresh_clean_host_head_before_any_sql_by_host,
@@ -50,7 +54,9 @@ _REJECTED_ENV=(
     "SMTP_HOST","IMAP_HOST","MAIL_EMAIL","MAIL_PASSWORD",
     "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
 )
-_MANDATORY_PRIVATE=("files.db","knowledge.db","scheduler.db")
+_MANDATORY_PRIVATE=("files.db","knowledge.db","scheduler.db",
+                    "mail_accounts.db","email_analytics.db")
+_MANDATORY_PRIVATE_KEYS=("mail_accounts.key","email_analytics.key")
 
 
 class V10FirstFreshNativeCoreDenied(PermissionError):
@@ -292,6 +298,7 @@ class FreshFirstPartyCore:
     files:_FileDomain
     knowledge:_KnowledgeDomain
     projects:_SchedulerDomain
+    mail_native:FreshNativeMailAnalytics
     signed_gateway:CoreSignedWitAccessGateway
     access_bridge:CoreAccessSessionBridge
     original_app:Any
@@ -331,6 +338,15 @@ class FreshFirstPartyCore:
             for name in _MANDATORY_PRIVATE:
                 _owner_db(self.private_root/name)
             if (
+                not isinstance(self.mail_native,FreshNativeMailAnalytics)
+                or self.mail_native.private_root!=self.private_root
+                or self.mail_native.owner_pid!=self.owner_pid
+                or self.mail_native.production_ready is not False
+                or self.mail_native.smtp_imap_transport_allowed is not False
+                or self.mail_native.public_tracking_allowed is not False
+            ):
+                _deny()
+            if (
                 self.original_app.state.v10_core_files._store is not self.files.store
                 or self.signed_gateway._files._store is not self.files.store
                 or self.signed_gateway._bridge is not self.access_bridge
@@ -354,6 +370,13 @@ class FreshFirstPartyCore:
             with self.files.store._conn(read_only=True) as db:
                 if db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok":
                     _deny()
+            mail=self.mail_native.audit_empty_source_free_by_host()
+            if (
+                mail["actual_first_party_encrypted_MailAccountStore_bound"] is not True
+                or mail["actual_first_party_EmailAnalyticsStore_bound"] is not True
+                or mail["real_IMAP_SMTP_provider_or_public_tracking_started"] is not False
+            ):
+                _deny()
             if (
                 self.catalog is not None and (
                     not isinstance(self.catalog,ToolCatalog)
@@ -368,6 +391,10 @@ class FreshFirstPartyCore:
             "installed_v9_source_required":False,
             "fresh_original_offline_install_and_signed_archive_verified":True,
             "original_first_party_FileStore_Knowledge_Scheduler_bound":True,
+            "original_first_party_MailAccountStore_EmailAnalyticsStore_bound":True,
+            "fresh_encrypted_mail_accounts":0,
+            "fresh_tracking_campaigns_or_events":0,
+            "native_email_account_owner_provisioning_enabled":False,
             "real_signed_JWT_ASGI_FastMCP_access_enabled":True,
             "original_v9_data_and_code_mounted":False,
             "legacy_scheduler_owner_seeded":False,
@@ -575,6 +602,10 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
                 allow_automatic_email_jobs=False,
             ),event_host_key=fresh_scheduler_event_host_key,
         )
+        mail_native=assemble_fresh_first_party_mail_analytics_by_host(
+            private_root=root,exclusive_host_root_fd=fd,
+            explicit_development_opt_in=True,
+        )
         for folder in (root/"files",root/"files"/"blobs",
                        root/"files"/"blobs"/".incoming"):
             if folder.exists():
@@ -600,6 +631,7 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             files=_FileDomain(filestore),
             knowledge=_KnowledgeDomain(knowledge,knowledge.event_journal),
             projects=_SchedulerDomain(scheduler,scheduler.event_journal),
+            mail_native=mail_native,
             signed_gateway=gateway,access_bridge=access_bridge,
             original_app=app,app=None,private_root=root,
             owner_pid=os.getpid(),lock_fd=fd,
