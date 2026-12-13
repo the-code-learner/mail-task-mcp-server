@@ -438,9 +438,18 @@ class OriginalOwnerNativeEventSubscriptionLedger:
                     _deny()
                 if meta["count"]>=_MAX:
                     _deny()
-                point=self.dispatcher._surfaces.surface(
-                    identity.caller,proof.event_name,
-                )
+                # Owner must be able to REVOKE prior consent even after
+                # plugin uninstall or a scoped grant was already revoked.
+                # Never re-open a disabled installation just to clean up
+                # a stale approved subscription; the prior HMAC row pins
+                # its exact signed WIT contract digest.
+                if transition=="revoke":
+                    schema_digest=old["schema_digest"]
+                else:
+                    point=self.dispatcher._surfaces.surface(
+                        identity.caller,proof.event_name,
+                    )
+                    schema_digest=point.schema_digest
                 seq=meta["count"]+1
                 stamp=datetime.now(timezone.utc).isoformat()
                 values=(
@@ -450,7 +459,7 @@ class OriginalOwnerNativeEventSubscriptionLedger:
                     contribution.identity.plugin_id,
                     contribution.identity.installation_id,
                     contribution.identity.artifact_sha256,
-                    self.dispatcher._generation,point.schema_digest,
+                    self.dispatcher._generation,schema_digest,
                     stamp,meta["tail_mac"],
                 )
                 mac=self._seal(
@@ -522,11 +531,36 @@ class OriginalOwnerNativeEventSubscriptionLedger:
                 or self._pid!=os.getpid()
             ):
                 _deny()
-            proof,scope=self._approved_source(
-                identity=identity,contribution=contribution,domain=domain,
-                source_event_id=original_native_event_id,
-                generic_event_id=generic_queued_event_id,
+            # Deliberately do NOT require current plugin installation
+            # or a live scoped grant merely to REVOKE an earlier owner
+            # approval. Only original signed source/tenant/owner proof and
+            # the already HMAC-recorded exact prior grant ID are needed.
+            if (
+                not isinstance(identity,CoreRequestIdentity)
+                or not identity.host_session_id
+                or identity.caller.principal_id.startswith("plugin:")
+                or not isinstance(contribution,ActiveContribution)
+                or contribution.tenant_id!=identity.caller.tenant_id
+                or domain not in ("knowledge","scheduler")
+                or type(original_native_event_id) is not str
+                or _EVT.fullmatch(original_native_event_id) is None
+                or type(generic_queued_event_id) is not str
+                or _EVT.fullmatch(generic_queued_event_id) is None
+            ):
+                _deny()
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=identity,domain=domain,
+                original_native_event_id=original_native_event_id,
+                generic_queued_event_id=generic_queued_event_id,
             )
+            if proof.event_name!=contribution.declaration.surface_name:
+                _deny()
+            scope=self.materializer.host.effective_scope_by_host(identity)
+            if (
+                type(scope) is not tuple or len(scope)!=2
+                or not all(type(v) is str and v for v in scope)
+            ):
+                _deny()
             self._write_transition(
                 subscription_id=subscription_id,transition="revoke",
                 identity=identity,contribution=contribution,
