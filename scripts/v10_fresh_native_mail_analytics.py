@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from contextlib import closing
 import fcntl
+import hashlib
+import hmac
 import os
 from pathlib import Path
 import sqlite3
@@ -149,7 +151,12 @@ class _FreshOriginalAccountStore(MailAccountStore):
     """Original first-party encrypted store, no inherited v7 auto-import."""
 
     def _load_or_create_key(self)->bytes:
-        return _pinned_private_file(Path(self.key_path),db=False).strip()
+        raw=_pinned_private_file(Path(self.key_path),db=False)
+        # Pin the actual in-memory original Fernet key at construction.
+        # Another syntactically valid 0600 key cannot silently replace
+        # it while the Core is serving authenticated MCP requests.
+        self._fresh_original_key_sha256=hashlib.sha256(raw).digest()
+        return raw.strip()
 
     def _migrate_legacy_env(self)->None:
         # Legacy single-account env migration would grant source-v9
@@ -187,7 +194,9 @@ class _FreshOriginalAnalyticsStore(EmailAnalyticsStore):
     """Original analytics tables/secret with all remote tracking disabled."""
 
     def _load_key(self)->bytes:
-        return _pinned_private_file(Path(self.key_path),db=False)
+        raw=_pinned_private_file(Path(self.key_path),db=False)
+        self._fresh_original_key_sha256=hashlib.sha256(raw).digest()
+        return raw
 
     def _connect(self,*,read_only:bool=False):
         db=super()._connect(read_only=read_only)
@@ -238,8 +247,26 @@ class FreshNativeMailAnalytics:
         _owner_dir(self.private_root)
         for name in _DB:
             _pinned_private_file(self.private_root/name,db=True)
-        for name in _KEYS:
-            _pinned_private_file(self.private_root/name,db=False)
+        account_key=_pinned_private_file(
+            self.private_root/"mail_accounts.key",db=False,
+        )
+        analytics_key=_pinned_private_file(
+            self.private_root/"email_analytics.key",db=False,
+        )
+        if (
+            not hmac.compare_digest(
+                hashlib.sha256(account_key).digest(),
+                self.accounts._fresh_original_key_sha256,
+            )
+            or not hmac.compare_digest(
+                hashlib.sha256(analytics_key).digest(),
+                self.analytics._fresh_original_key_sha256,
+            )
+            or not hmac.compare_digest(
+                analytics_key,self.analytics._fingerprint_key,
+            )
+        ):
+            _deny()
         try:
             with closing(self.accounts._connect(read_only=True)) as db:
                 if (
