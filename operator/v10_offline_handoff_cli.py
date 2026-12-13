@@ -325,7 +325,7 @@ def operator_from_private_intent(
         _require_ci()
         if explicit_preproduction_only is not True or action not in ("assemble", "verify"):
             _deny()
-        intent = _values(intent_file, size=8192)
+        intent = _values(str(intent_file), size=8192)
         preview, stage, planned, compose, receipt = _mode_intent(intent)
         if intent_file in (compose, receipt) or intent_file.is_relative_to(
             stage["workspace"]
