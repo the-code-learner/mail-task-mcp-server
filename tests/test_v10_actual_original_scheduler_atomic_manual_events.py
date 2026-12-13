@@ -90,10 +90,14 @@ class RealOriginalSchedulerAtomicManualEventTests(unittest.TestCase):
         scheduler.create_owner(principal,"Original signed Core Scheduler owner")
         return principal
 
-    async def create_project(self,client):
+    async def create_project(self,client,*,tls:bool=False):
+        headers=(
+            {**self.fixture.headers,"Host":HOST}
+            if tls else self.fixture.headers
+        )
         result=await self.rpc(client,"v10_core_projects_tasks",{
             "action":"create_project","name":"Real original signed Scheduler group",
-        },self.fixture.headers,1700)
+        },headers,1700)
         self.assertEqual(result.status_code,200,result.text[:220])
 
     def test_signed_Scheduler_manual_reminder_in_same_original_SQL_WAL_as_HMAC_job_history(self):
@@ -229,7 +233,7 @@ class RealOriginalSchedulerAtomicManualEventTests(unittest.TestCase):
                     base_url=f"https://127.0.0.1:{host.bound_port}",
                     timeout=httpx.Timeout(30.0),http2=False,
                 ) as client:
-                    await self.create_project(client)
+                    await self.create_project(client,tls=True)
                     result=await self.rpc(client,"v10_core_projects_tasks",{
                         "action":"create_reminder",
                         "title":"Recover original private Scheduler HMAC event",
