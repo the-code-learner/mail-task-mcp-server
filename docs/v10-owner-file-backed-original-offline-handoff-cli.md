@@ -13,8 +13,8 @@ Inside the original source-built Core/Rust OCI image, as UID65532 with
 network=none, root filesystem read-only, cap-drop=ALL, no Docker socket,
 no live /data, and the operator/ source directory bind-mounted read-only:
 
-    python /opt/postmaster/operator/v10_offline_handoff_cli.py --intent-file /tmp/owner-private/intent.json --action assemble --explicit-preproduction-only
-    python /opt/postmaster/operator/v10_offline_handoff_cli.py --intent-file /tmp/owner-private/intent.json --action verify --explicit-preproduction-only
+    python /opt/postmaster/operator/v10_offline_handoff_cli.py --intent-file /tmp/owner-private/intent.json --trusted-release-public-key-file /tmp/owner-release-root/pinned.pub --action assemble --explicit-preproduction-only
+    python /opt/postmaster/operator/v10_offline_handoff_cli.py --intent-file /tmp/owner-private/intent.json --trusted-release-public-key-file /tmp/owner-release-root/pinned.pub --action verify --explicit-preproduction-only
 
 The process also requires POSTMASTER_V10_DEV_ONLY=1,
 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 and
