@@ -78,4 +78,4 @@ WORKDIR /opt/postmaster
 USER 65532:65532
 # No network ports exposed. Without explicit developer opt-in entrypoint
 # refuses start; this candidate is NOT a production service or installer.
-ENTRYPOINT ["/opt/venv/bin/python","/opt/postmaster/ci/v10_container_boot_probe.py"]
+ENTRYPOINT ["/opt/venv/bin/python","/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py"]
