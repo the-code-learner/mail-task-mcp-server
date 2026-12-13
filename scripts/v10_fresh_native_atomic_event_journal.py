@@ -372,4 +372,82 @@ class FreshNativeAtomicEventJournal:
             _deny()
 
 
+    def own_signed_events_by_host(
+        self,*,identity:CoreRequestIdentity,scope:tuple[str,str],
+        after_seq:int,limit:int,
+    )->tuple[dict[str,str|int],...]:
+        """Actual native WAL-backed first-party source events, no guest grant.
+
+        Called ONLY under the already validated signed Core SDK session
+        fence; it never binds an Access JWT or opens any provider transport.
+        Entire original source row/event HMAC chain is independently audited
+        on the SAME read-only SQLite connection before selecting own events.
+        """
+        try:
+            if (
+                not isinstance(identity,CoreRequestIdentity)
+                or not identity.host_session_id
+                or type(scope) is not tuple or len(scope)!=2
+                or scope!=(identity.caller.principal_id,identity.caller.tenant_id)
+                or identity.caller.principal_id.startswith("plugin:")
+                or type(after_seq) is not int or not 0<=after_seq<=_MAX
+                or type(limit) is not int or not 1<=limit<=30
+                or self._pid!=os.getpid()
+            ):
+                _deny()
+            principal_hash=hashlib.sha256(
+                identity.caller.principal_id.encode("utf-8")
+            ).hexdigest()
+            tenant_hash=hashlib.sha256(
+                identity.caller.tenant_id.encode("utf-8")
+            ).hexdigest()
+            with self.store._lock,self._db(read_only=True) as db:
+                if (
+                    not self._owns(db)
+                    or db.execute("PRAGMA query_only").fetchone()[0]!=1
+                    or db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok"
+                ):
+                    _deny()
+                self._audit(db)
+                out=[]
+                for event in db.execute(
+                    "SELECT seq,source_row_id,event_id,event_name,"
+                    "principal_sha256,tenant_sha256,resource_sha256,"
+                    "occurred_utc FROM v10_fresh_atomic_events "
+                    "WHERE seq>? ORDER BY seq",(after_seq,),
+                ):
+                    if (
+                        event["principal_sha256"]!=principal_hash
+                        or event["tenant_sha256"]!=tenant_hash
+                    ):
+                        continue
+                    source=self._source(db,event["source_row_id"])
+                    if self.domain=="knowledge":
+                        owner=(source["owner_id"],source["project_id"])
+                        resource=source["item_id"]
+                    else:
+                        result=json.loads(source["result_json"])
+                        if type(result) is not dict:
+                            _deny()
+                        owner=(result.get("owner_id"),result.get("project_id"))
+                        resource=source["job_id"]
+                    if (
+                        owner!=scope or type(resource) is not str
+                        or hashlib.sha256(resource.encode("utf-8")).hexdigest()
+                           !=event["resource_sha256"]
+                    ):
+                        _deny()
+                    out.append({
+                        "seq":event["seq"],"event_id":event["event_id"],
+                        "event_name":event["event_name"],
+                        "resource_id":resource,
+                        "occurred_utc":event["occurred_utc"],
+                    })
+                    if len(out)>limit:
+                        break
+                return tuple(out)
+        except BaseException:
+            _deny()
+
+
 __all__=("FreshNativeAtomicEventJournal","V10FreshAtomicEventDenied")

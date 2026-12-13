@@ -299,6 +299,7 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                     "v10_core_files", "v10_core_knowledge",
                     "v10_core_projects_tasks", "v10_core_plugins_search",
                     "v10_core_plugins_describe", "v10_core_mailbox",
+                    "v10_core_events",
                 })
                 project = await base.rpc(client, "v10_core_projects_tasks", {
                     "action": "create_project", "name": "Whole-system group",
@@ -316,6 +317,34 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                     "content": "One real signed Core and Rust host source proof",
                 }, headers, 3103)
                 self.assertEqual(knowledge.status_code, 200, knowledge.text[:250])
+                owned_knowledge_events = await base.rpc(
+                    client,"v10_core_events",{"domain":"knowledge"},
+                    headers,3112,
+                )
+                self.assertEqual(
+                    owned_knowledge_events.status_code,200,
+                    owned_knowledge_events.text[:240],
+                )
+                self.assertIn("knowledge.create",owned_knowledge_events.text)
+                self.assertNotIn(
+                    "One real signed Core and Rust host source proof",
+                    owned_knowledge_events.text,
+                )
+                owned_scheduler_events = await base.rpc(
+                    client,"v10_core_events",{"domain":"scheduler"},
+                    headers,3113,
+                )
+                self.assertEqual(
+                    owned_scheduler_events.status_code,200,
+                    owned_scheduler_events.text[:240],
+                )
+                self.assertIn(
+                    "scheduler.reminder.created",owned_scheduler_events.text,
+                )
+                self.assertNotIn(
+                    "Whole-system safe manual reminder",
+                    owned_scheduler_events.text,
+                )
                 found = await base.rpc(client, "v10_core_plugins_search", {
                     "query": "tasks", "limit": 8,
                 }, headers, 3104)

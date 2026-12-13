@@ -445,6 +445,93 @@ class OriginalV10SchedulerManualJobEventJournal:
             _deny()
 
 
+    def own_signed_events_by_host(
+        self,*,identity:CoreRequestIdentity,scope:tuple[str,str],
+        after_seq:int,limit:int,
+    )->tuple[dict[str,str|int],...]:
+        """Actual original manual reminder events; authenticated, no send."""
+        try:
+            if (
+                not isinstance(identity,CoreRequestIdentity)
+                or not identity.host_session_id
+                or type(scope) is not tuple or len(scope)!=2
+                or not all(type(v) is str and v for v in scope)
+                or identity.caller.principal_id.startswith("plugin:")
+                or type(after_seq) is not int or not 0<=after_seq<=_MAX
+                or type(limit) is not int or not 1<=limit<=30
+            ):
+                _deny()
+            self._check_path()
+            tenant_mac=self._seal("tenant",identity.caller.tenant_id)
+            principal_mac=self._seal(
+                "principal",[
+                    identity.caller.tenant_id,identity.caller.principal_id,
+                ],
+            )
+            with self.scheduler._lock,self.scheduler._connect(
+                read_only=True
+            ) as db:
+                if (
+                    db.execute("PRAGMA query_only").fetchone()[0]!=1
+                    or db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok"
+                ):
+                    _deny()
+                _,_,anchor=self._audit_locked(db)
+                out=[]
+                for row in db.execute(
+                    "SELECT id,job_id,occurred_at_utc,event_type,"
+                    "result_json FROM job_history WHERE id>? ORDER BY id",
+                    (anchor,),
+                ):
+                    envelope=_parse(row["result_json"]).get(_EVENT_KEY)
+                    if (
+                        type(envelope) is not dict
+                        or type(envelope.get("seq")) is not int
+                    ):
+                        _deny()
+                    if envelope["seq"]<=after_seq:
+                        continue
+                    if (
+                        envelope["principal_mac"]!=principal_mac
+                        or envelope["tenant_mac"]!=tenant_mac
+                    ):
+                        continue
+                    job=db.execute(
+                        "SELECT owner_id,project_id,action_type,"
+                        "approval_mode,execution_profile_id "
+                        "FROM jobs WHERE id=?",(row["job_id"],),
+                    ).fetchone()
+                    if (
+                        job is None
+                        or (job["owner_id"],job["project_id"])!=scope
+                        or job["action_type"] not in ("reminder","action_required")
+                        or job["approval_mode"]!="manual_only"
+                        or job["execution_profile_id"] is not None
+                        or row["event_type"]!="created"
+                        or not hmac.compare_digest(
+                            envelope["resource_mac"],
+                            self._seal(
+                                "resource",[
+                                    scope[0],scope[1],row["job_id"],
+                                ],
+                            ),
+                        )
+                    ):
+                        _deny()
+                    out.append({
+                        "seq":envelope["seq"],
+                        "event_id":envelope["event_id"],
+                        "event_name":"scheduler.reminder.created",
+                        "resource_id":row["job_id"],
+                        "occurred_utc":row["occurred_at_utc"],
+                    })
+                    if len(out)>limit:
+                        break
+                return tuple(out)
+        except BaseException:
+            _deny()
+
+
 __all__=(
     "OriginalV10SchedulerEventDenied",
     "OriginalV10SchedulerManualJobEventJournal",
