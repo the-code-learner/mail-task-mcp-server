@@ -49,6 +49,13 @@ class RealOwnerPrivateOriginalInstallCLITests(unittest.TestCase):
         self.root = Path(d.name)
         self.root.chmod(0o700)
         self.intent = self.root / "private-original-cli-intent.json"
+        trust = tempfile.TemporaryDirectory(
+            prefix="v10-pinned-external-owner-release-root-",dir="/tmp",
+        )
+        self.addCleanup(trust.cleanup)
+        self.trust_root = Path(trust.name)
+        self.trust_root.chmod(0o700)
+        self.trusted_key = self.trust_root / "independent-ed25519-owner-pubkey"
 
     def file(self, name: str, data: bytes) -> str:
         path = self.root / name
@@ -66,6 +73,8 @@ class RealOwnerPrivateOriginalInstallCLITests(unittest.TestCase):
         preview = self.fixture.preview(mode)
         stage = self.fixture.stage(mode)
         policy = preview["owner_release_policy"]
+        self.trusted_key.write_bytes(policy.public_ed25519_key)
+        self.trusted_key.chmod(0o600)
         source = {
             "commit":preview["expected_source_commit"],
             "archive":str(preview["archive_path"]),
@@ -144,6 +153,7 @@ class RealOwnerPrivateOriginalInstallCLITests(unittest.TestCase):
     def call(self, action: str, *, optin: bool = True, ci_env: bool = True) -> subprocess.CompletedProcess:
         argv = [
             sys.executable, str(_SCRIPT), "--intent-file", str(self.intent),
+            "--trusted-release-public-key-file", str(self.trusted_key),
             "--action", action,
         ]
         if optin:
@@ -222,6 +232,17 @@ class RealOwnerPrivateOriginalInstallCLITests(unittest.TestCase):
         self.assertFalse(self.fixture.compose.exists())
         self.assertFalse(self.fixture.receipt.exists())
         self.assertFalse((self.fixture.base.workspace/"one-handoff-upgrade").exists())
+        self.fixture.base.assert_original_untouched()
+
+    def test_external_release_trust_root_replacement_refused_before_stage(self):
+        self.write_intent(self.construct("upgrade"))
+        self.trusted_key.write_bytes(b"R"*32)
+        self.assert_denied()
+        self.assertFalse(self.fixture.compose.exists())
+        self.assertFalse(self.fixture.receipt.exists())
+        self.assertFalse(
+            (self.fixture.base.workspace/"one-handoff-upgrade").exists()
+        )
         self.fixture.base.assert_original_untouched()
 
     def test_missing_operator_optin_or_ci_context_never_stages_original(self):
