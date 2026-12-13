@@ -155,6 +155,13 @@ def _current_rootfs_digests(
                     for i,member in enumerate(nested):
                         if i>=_MAX_LAYER_ENTRIES:
                             _deny()
+                        # A harmless root-directory tar record is common
+                        # in older Docker layer writers; never treat it as
+                        # a writable alias or a file identity.
+                        if member.name in (".","./"):
+                            if not member.isdir():
+                                _deny()
+                            continue
                         path=_normal_member(member.name)
                         # Avoid accepting a hardlink/symlink for any component
                         # of a selected path. In particular a malicious
@@ -259,9 +266,10 @@ def prove_actual_signed_image_matches_running_core_and_rust(
                 or stat.S_IMODE(current.lstat().st_mode)!=state[path][4]
             ):
                 _deny()
-            digest,length=_digest_stream(
-                current.open("rb"),_MAX_TARGET_BYTES,
-            )
+            with current.open("rb") as runtime_stream:
+                digest,length=_digest_stream(
+                    runtime_stream,_MAX_TARGET_BYTES,
+                )
             if (
                 not hmac.compare_digest(digest,state[path][0])
                 or length!=state[path][1]
