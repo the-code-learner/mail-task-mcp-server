@@ -10,6 +10,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -198,6 +200,57 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
             },
         )
         self.assertFalse(report["original_v9_writer_and_Portainer_restart_fence_proved"])
+
+    def test_actual_docker_compose_cli_normalizes_exact_signed_fresh_YAML(self):
+        if shutil.which("docker") is None:
+            self.fail("GitHub Actions Docker Compose v2 executable required")
+        render(**self.inputs())
+        # Docker Compose ONLY reads and parses this byte-verified review
+        # artifact. No daemon call, image pull, create/start or Portainer.
+        done=subprocess.run(
+            ["docker","compose","-f",str(self.output),
+             "config","--format","json"],
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+            text=True,timeout=12,check=False,
+        )
+        self.assertEqual(done.returncode,0,
+                         "exact signed fresh YAML rejected by Docker Compose")
+        normalized=json.loads(done.stdout)
+        self.assertEqual(set(normalized["services"]),{"core"})
+        self.assertEqual(normalized["services"]["core"]["network_mode"],"none")
+        self.assertEqual(
+            normalized["services"]["core"]["image"],
+            self.signed.policy.image_repository+"@sha256:"+self.signed.oci_digest,
+        )
+        self.assertEqual(normalized["services"]["core"]["entrypoint"][-1],
+                         "--core")
+        self.assertEqual(normalized["services"]["core"]["command"],[])
+
+    def test_actual_docker_compose_cli_keeps_v9_upgrade_source_mounts_readonly(self):
+        if shutil.which("docker") is None:
+            self.fail("GitHub Actions Docker Compose v2 executable required")
+        render(**self.inputs(mode="upgrade"))
+        done=subprocess.run(
+            ["docker","compose","-f",str(self.output),
+             "config","--format","json"],
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+            text=True,timeout=12,check=False,
+        )
+        self.assertEqual(done.returncode,0,
+                         "exact signed upgrade YAML rejected by Docker Compose")
+        normalized=json.loads(done.stdout)
+        self.assertEqual(
+            set(normalized["services"]),{"core","offline-migration"},
+        )
+        mounts=normalized["services"]["offline-migration"]["volumes"]
+        by_source={v["source"]:v for v in mounts}
+        self.assertEqual(by_source[self.sources["mcp_data"]]["read_only"],True)
+        self.assertEqual(by_source[self.sources["mcp_code"]]["read_only"],True)
+        self.assertNotIn(self.sources["mcp_venv"],by_source)
+        self.assertEqual(
+            normalized["services"]["offline-migration"]["entrypoint"][-1],
+            "--offline-migration",
+        )
 
     def test_signing_private_key_or_manifest_revision_cannot_be_substituted(self):
         wrong=Ed25519PrivateKey.generate().sign(self.signed.manifest)
