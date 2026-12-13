@@ -58,14 +58,14 @@ def _deny()->None:
     )
 
 
-def _owner_dir(path:Path)->tuple[int,int]:
+def _owner_dir(path:Path,*,strict_root:bool=True)->tuple[int,int]:
     try:
         info=path.lstat()
         if (
             not stat.S_ISDIR(info.st_mode)
             or info.st_uid!=os.geteuid()
             or stat.S_IMODE(info.st_mode)!=0o700
-            or info.st_nlink!=2
+            or (info.st_nlink!=2 if strict_root else info.st_nlink<2)
             or path.is_symlink()
         ):
             _deny()
@@ -123,7 +123,7 @@ class OriginalNativeEventPersistentCore:
             attempts=self.handoff.audit_all()
             if (
                 source["event_count"]<0
-                or link["native_event_links_hmac_verified"] is not True
+                or link["source_to_generic_link_HMAC_chain_verified"] is not True
                 or consent["original_native_source_independently_verified"] is not True
                 or attempts["source_event_hmac_chain_verified"] is not True
                 or attempts["handoff_transition_hmac_chain_verified"] is not True
@@ -212,7 +212,7 @@ def attach_original_native_event_persistent_core_by_host(
             or parent.is_relative_to(host.files.store.db_path)
         ):
             _deny()
-        _owner_dir(parent)
+        _owner_dir(parent,strict_root=False)
         root=parent/_NAME
         if initialize_new_private_state:
             # NEVER create a generic event DB when reopening an existing
@@ -246,7 +246,11 @@ def attach_original_native_event_persistent_core_by_host(
                 ),
             owner_scoped_event_access=lambda caller,entry,point:
                 caller.tenant_id==entry.tenant_id
-                and entry.identity==entry.identity
+                and entry in surfaces.discover(caller,point.name)
+                and host.access_bridge._authority.is_active_installation(
+                    entry.identity,tenant_id=caller.tenant_id,
+                    generation=dispatcher._generation,
+                )
                 and point.phase=="after_commit"
                 and point.kind=="event"
                 and surfaces.surface(caller,point.name)==point,
