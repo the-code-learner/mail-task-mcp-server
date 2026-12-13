@@ -28,6 +28,7 @@ from postmaster.plugin_runner_process_host_v10 import (
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from v10_original_core_no_live_fork_gate import OriginalV10CoreNoLiveForkGuard
 from v10_fresh_first_party_signed_core import FreshFirstPartyCore
+from v10_fresh_external_head_anchor import FreshOutsideHostHead
 from v10_fresh_generation_witness import (
     seal_fresh_clean_host_head_under_core_lock_by_host,
 )
@@ -89,6 +90,7 @@ class FreshNativeCoreRustLifetime:
         preview_parameters:dict[str,Any],
         offline_install_parameters:dict[str,Any],
         expected_source_commit:str,
+        external_anchor_by_host:FreshOutsideHostHead|None=None,
         explicit_development_opt_in:bool=False,
     )->None:
         if (
@@ -109,6 +111,20 @@ class FreshNativeCoreRustLifetime:
             or not isinstance(offline_install_parameters,dict)
             or preview_parameters.get("mode")!="fresh"
             or offline_install_parameters.get("mode")!="fresh"
+            or (
+                external_anchor_by_host is not None and (
+                    not isinstance(external_anchor_by_host,FreshOutsideHostHead)
+                    or external_anchor_by_host.private_root!=core.private_root
+                    or external_anchor_by_host.source_commit!=expected_source_commit
+                    or external_anchor_by_host.archive_sha256!=
+                        core.signed_archive_sha256
+                    or external_anchor_by_host.prior()!=(
+                        (core.recovered_head.generation,
+                         core.recovered_head.head_sha256)
+                        if core.recovered_head is not None else None
+                    )
+                )
+            )
         ):
             _deny()
         _private_tls_file(tls_cert_file)
@@ -119,6 +135,7 @@ class FreshNativeCoreRustLifetime:
         self._preview=dict(preview_parameters)
         self._offline=dict(offline_install_parameters)
         self._source_commit=expected_source_commit
+        self._outside_anchor=external_anchor_by_host
         self._owner_pid=os.getpid()
         self._identity=startup_signed_wit_identity
         self._runner=OriginalV10CoreRunnerProcessHost(
@@ -193,6 +210,7 @@ class FreshNativeCoreRustLifetime:
         drained=False
         fault=False
         sealed=None
+        published=None
         try:
             self._signed_source_check()
             receipt=await self._runner.start()
@@ -299,6 +317,22 @@ class FreshNativeCoreRustLifetime:
                         verified_runner_still_healthy=
                             self._runner.healthy_by_host(),
                     )
+                    # Genuine host-outside monotonic CONTINUITY journal:
+                    # append the independently HMACed accepted SHA while
+                    # the original first-party root flock is STILL held.
+                    # If the process crashes between local seal and append,
+                    # the next Core cannot silently recover or replay.
+                    if self._outside_anchor is not None:
+                        prior=self.core.recovered_head
+                        published=self._outside_anchor.publish(
+                            generation=sealed["clean_signed_fresh_generation"],
+                            head_sha256=sealed[
+                                "trusted_external_head_sha256_for_next_process"
+                            ],
+                            expected_previous_head_sha256=(
+                                prior.head_sha256 if prior else None
+                            ),
+                        )
                 except BaseException:
                     fault=True
             # SDK writers fully drained BEFORE any lock release. Failure
@@ -306,6 +340,8 @@ class FreshNativeCoreRustLifetime:
             # independently pinned prior HEAD, which no longer matches.
             if drained:
                 self.core.close()
+            if self._outside_anchor is not None:
+                self._outside_anchor.close()
             self._fork_guard.disarm_by_host()
             await self._runner.stop()
             self._bound_port=None
@@ -329,7 +365,15 @@ class FreshNativeCoreRustLifetime:
                 sealed["clean_signed_fresh_generation"],
             "trusted_independent_host_generation_head_sha256":
                 sealed["trusted_external_head_sha256_for_next_process"],
-            "fresh_external_anchor_must_be_independently_pinned":True,
+            "fresh_external_anchor_must_be_independently_pinned":(
+                self._outside_anchor is None
+            ),
+            "fresh_host_outside_durable_head_published":(
+                published is not None
+                and published.get("external_host_append_only_head_published")
+                    is True
+            ),
+            "production_external_monotonic_publisher_still_required":True,
             "production_ready":False,
             "live_cutover_authorized":False,
         }
