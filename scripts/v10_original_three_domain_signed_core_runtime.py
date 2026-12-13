@@ -187,7 +187,7 @@ def _check_exact_original_mcp_jsonrpc(
                     and (
                         type(fields["cursor"]) is not str
                         or re.fullmatch(
-                            r"v1\\.[1-9][0-9]{0,5}\\.[a-f0-9]{64}",
+                            r"v1\.[1-9][0-9]{0,5}\.[a-f0-9]{64}",
                             fields["cursor"],
                         ) is None
                     ))
