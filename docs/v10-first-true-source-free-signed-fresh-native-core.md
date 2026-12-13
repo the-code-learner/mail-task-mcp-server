@@ -43,22 +43,31 @@ introduces assemble_original_v10_first_fresh_signed_core_by_host(...).
    real SQLite initialization and rejects a changed signed source/archive.
    A failed partial initialization leaves its dedicated directory
    quarantined; it is never deleted, reused or auto-promoted.
-7. Reports explicitly that fresh Core has **no attached Rust Runner, native
-   HMAC event journal, signed persistence generation HEAD, provider mail
-   services or production deployment**. This prevents an operational
-   three-domain Core from being misrepresented as a complete release.
+7. Reports explicitly that the initial fresh assembly has NO native HMAC
+   event journal, signed persistence generation HEAD, provider mail services
+   or production deployment. The **separate fresh service lifetime** now
+   attaches the compiled original Rust Runner as an exact Linux child with
+   pidfd/SO_PEERCRED and serves signed HTTPS/FastMCP in the SAME lifetime.
 
 ## Mandatory true first-install end-to-end OCI acceptance
 
 tests/test_v10_actual_first_fresh_native_signed_core.py is added to the
 nonroot networkless ORIGINAL complete-install GitHub Actions acceptance. Its
-two zero-skip cases run the same real offline fresh transaction and signed
+three zero-skip cases run the same real offline fresh transaction and signed
 archive verifier used by upgrades. An actual signed JWT/ASGI/MCP SDK call
 then creates a project, a manual-only reminder and a Knowledge memory on
 the actual original first-party databases, and reads back the committed
 state together with a FileStore byte object. Unknown owner, arbitrary
 plugin invoke and forbidden mailbox actions are rejected at the original
 source-neutral strict Core ingress.
+
+The third acceptance launches the ACTUAL source-built SHA-pinned Rust/Wasmtime
+Runner under the fresh Core PID before its no-fork guard, binds a real
+127.0.0.1 TLS listener and performs authenticated tools/list, project,
+Knowledge and manual reminder writes through HTTPS. The trusted host stops
+Uvicorn/SDK first, then releases the private Core lock, then reaps the
+exact Rust child; it re-verifies the same signed fresh archive/installation.
+No automatic restart or clean-generation SHA/HEAD is claimed.
 
 The acceptance also tests that incorrect source commit and unrelated
 signed fresh installation receipt cannot create any private Core root.
@@ -71,11 +80,11 @@ source readiness manifest and the CI Python compile/changed-path contract.
 ## Remaining release-blockers — do not hide them
 
 The original source-migrated v9→v10 host now runs real Core+Rust under two
-signed independent HEAD generations. The new **fresh** host does not yet
-attach that Rust lifecycle; the existing migrated-only supervisor checks
-original v9 source and must NOT be tricked by a fake v9 source object.
-Fresh HMAC Knowledge/Scheduler event journals and externally monotonic
-HEAD still need a native fresh counterpart. Fresh-installed mail accounts,
+signed independent HEAD generations. The new fresh Core now has a **distinct real original Rust pidfd child and
+bounded loopback TLS/SDK lifetime** rather than a fake v9 source wrapper.
+It still lacks native fresh HMAC Knowledge/Scheduler event journals and a
+durable independent monotonic clean-generation HEAD; these must be implemented
+before any safe automated or operator-approved restart. Fresh-installed mail accounts,
 credential vault, tracking and analytics are not initialized or approved.
 The signed developer OCI archive in these tests is NOT the published
 rootfs nor official publisher-signed production release. The deployment
