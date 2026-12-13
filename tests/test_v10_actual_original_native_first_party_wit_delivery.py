@@ -101,6 +101,22 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             actual["plugin_id"],actual["installation_id"],
             actual["artifact_sha256"],
         )
+        self.native_domain=(
+            "scheduler" if self._testMethodName.startswith("test_scheduler_")
+            else "knowledge"
+        )
+        self.native_event_name=(
+            "scheduler.reminder.created"
+            if self.native_domain=="scheduler" else "knowledge.create"
+        )
+        self.native_capability=(
+            "scheduler.tasks.read_payload"
+            if self.native_domain=="scheduler" else "knowledge.memories.read"
+        )
+        self.native_permission=(
+            ("scheduler.tasks","read_payload")
+            if self.native_domain=="scheduler" else ("knowledge.memories","read")
+        )
         owner=self.caller.principal_id
         self.authority.activate_installation_by_host(
             self.artifact,tenant_id="tenant-a",generation=3,
@@ -108,8 +124,8 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         )
         self.registry=SurfaceRegistry(
             [Surface(
-                "knowledge.create","event",1,"after_commit",
-                "a"*64,"knowledge.memories.read",
+                self.native_event_name,"event",1,"after_commit",
+                "a"*64,self.native_capability,
             )],
             can_publish=lambda art,point:art==self.artifact,
             can_publish_tenant=lambda tenant,art,point:
@@ -123,11 +139,11 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         )
         self.registry.install(
             self.artifact,
-            [Contribution("on_event","knowledge.create",1)],
+            [Contribution("on_event",self.native_event_name,1)],
             tenant_id="tenant-a",
         )
         self.contribution=self.registry.discover(
-            self.caller,"knowledge.create",
+            self.caller,self.native_event_name,
         )[0]
         tmp=tempfile.TemporaryDirectory(
             dir="/tmp",prefix="v10-real-native-first-party-to-wit-",
@@ -156,12 +172,12 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         actor=self.caller.principal_id
         self.authority.set_actor_access_by_host(
             self.caller,resource_id=handle,
-            capability="knowledge.memories.read",allowed=True,
+            capability=self.native_capability,allowed=True,
             authorized_actor=actor,user_confirmed=True,
         )
         self.scoped.grant_by_host(
             ScopedInstallation.from_host("tenant-a",self.artifact,3),
-            PermissionRequest("knowledge.memories","read"),
+            PermissionRequest(*self.native_permission),
             scope="selected",allowed_resources=(handle,),
             authorized_actor=actor,user_confirmed=True,approver=self.caller,
         )
@@ -181,7 +197,7 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             actor_may_consume=lambda caller,entry,point,resource:
                 caller==self.caller
                 and entry.identity==self.artifact
-                and point.name=="knowledge.create"
+                and point.name==self.native_event_name
                 and resource==handle,
         )
         self.subscriptions=OriginalOwnerNativeEventSubscriptionLedger(
@@ -199,7 +215,7 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             owner_scoped_event_access=lambda caller,entry,point:
                 caller==self.caller
                 and entry.identity==self.artifact
-                and point.name=="knowledge.create",
+                and point.name==self.native_event_name,
             owner_subscription_arm_guard=(
                 self.subscriptions.assert_live_under_generic_arm_transaction_by_host
             ),
@@ -215,21 +231,31 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             },self.headers,9100,
         )
         self.assertEqual(result.status_code,200,result.text[:180])
-        created=await self.outer.base.rpc(
-            client,"v10_core_knowledge",{
-                "action":"create","kind":"memory",
-                "title":"PRIVATE-ORIGINAL-NATIVE-WIT-TITLE",
-                "content":"MUST-NOT-BE-SENT-TO-RUST",
-            },self.headers,9101,
-        )
+        if self.native_domain=="scheduler":
+            created=await self.outer.base.rpc(
+                client,"v10_core_projects_tasks",{
+                    "action":"create_reminder",
+                    "title":"PRIVATE-ORIGINAL-SCHEDULER-WIT-TITLE",
+                    "when_utc":"2035-01-01T10:00:00+00:00",
+                },self.headers,9101,
+            )
+        else:
+            created=await self.outer.base.rpc(
+                client,"v10_core_knowledge",{
+                    "action":"create","kind":"memory",
+                    "title":"PRIVATE-ORIGINAL-NATIVE-WIT-TITLE",
+                    "content":"MUST-NOT-BE-SENT-TO-RUST",
+                },self.headers,9101,
+            )
         self.assertEqual(created.status_code,200,created.text[:180])
         source=await self.outer.base.rpc(
-            client,"v10_core_events",{"domain":"knowledge"},
+            client,"v10_core_events",{"domain":self.native_domain},
             self.headers,9102,
         )
         self.assertEqual(source.status_code,200,source.text[:200])
-        self.assertIn("knowledge.create",source.text)
+        self.assertIn(self.native_event_name,source.text)
         self.assertNotIn("MUST-NOT-BE-SENT-TO-RUST",source.text)
+        self.assertNotIn("PRIVATE-ORIGINAL-SCHEDULER-WIT-TITLE",source.text)
 
     async def live(self,callback):
         service=asyncio.create_task(self.outer.gated_first.serve())
@@ -583,6 +609,87 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                     explicit_owner_approval=True,
                 )
             self.assertEqual(self.handoff.audit_all()["in_doubt"],0)
+        asyncio.run(self.live(run))
+
+
+    def test_scheduler_original_private_reminder_real_rust_WIT_one_use(self):
+        """Actual original SchedulerEngine._record SQLite job+history+HMAC.
+
+        The exact same signed Core authority, actor, selected resource
+        grant, owner subscription, generic outbox and parent-pinned Rust
+        Wasmtime WIT that worked for Knowledge must work for Scheduler,
+        without starting an automatic job worker, transport or provider.
+        """
+        self.assertEqual(self.native_domain,"scheduler")
+        self.assertEqual(self.native_event_name,"scheduler.reminder.created")
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            self.assertEqual(
+                self.core.projects.event_journal.audit_all()[
+                    "actual_signed_manual_only_job_events"
+                ],1,
+            )
+            forwarded=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="scheduler",
+                explicit_owner_approval=True,
+            )
+            self.assertEqual(len(forwarded.forwarded),1)
+            event=forwarded.forwarded[0]
+            original=event["original_native_event_id"]
+            generic=event["generic_queued_event_id"]
+            source=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,domain="scheduler",
+                original_native_event_id=original,
+                generic_queued_event_id=generic,
+            )
+            self.assertEqual(source.event_name,"scheduler.reminder.created")
+            self.assertEqual(source.deterministic_source_scalar,int(original[4:6],16)&7)
+            self.assertFalse(source.external_effects_authorized)
+            self.grant(source.resource_handle)
+            dispatch=self.dispatcher(source.resource_handle)
+            subscribed=self.subscriptions.approve_selected_by_host(
+                identity=self.identity,contribution=self.contribution,
+                domain="scheduler",original_native_event_id=original,
+                generic_queued_event_id=generic,
+                explicit_owner_approval=True,
+            )
+            self.assertTrue(subscribed.approved_for_selected_resource)
+            self.assertFalse(subscribed.plugin_execution_or_replay_authorized)
+            accepted=await dispatch_original_native_first_party_wit_once_by_host(
+                supervisor=self.supervisor,materializer=self.materializer,
+                handoff=self.handoff,dispatcher=dispatch,
+                subscription_ledger=self.subscriptions,
+                signed_access_headers=self.headers,
+                contribution=self.contribution,domain="scheduler",
+                original_native_event_id=original,
+                generic_queued_event_id=generic,
+                explicit_owner_approval=True,
+            )
+            self.assertEqual(accepted.status,"accepted")
+            self.assertEqual(accepted.source_event_id,generic)
+            self.assertFalse(accepted.external_effects_authorized)
+            self.assertFalse(accepted.auto_replay_allowed)
+            self.assertFalse(accepted.production_ready)
+            self.assertEqual(self.handoff.audit_all()["accepted"],1)
+            self.assertEqual(self.handoff.audit_all()["in_doubt"],0)
+            with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                await dispatch_original_native_first_party_wit_once_by_host(
+                    supervisor=self.supervisor,materializer=self.materializer,
+                    handoff=self.handoff,dispatcher=dispatch,
+                    subscription_ledger=self.subscriptions,
+                    signed_access_headers=self.headers,
+                    contribution=self.contribution,domain="scheduler",
+                    original_native_event_id=original,
+                    generic_queued_event_id=generic,
+                    explicit_owner_approval=True,
+                )
+            self.assertEqual(self.handoff.audit_all()["accepted"],1)
+            self.assertEqual(self.source.audit_all()["event_count"],1)
+            self.assertEqual(
+                self.core.projects.event_journal.audit_all()[
+                    "actual_signed_manual_only_job_events"
+                ],1,
+            )
         asyncio.run(self.live(run))
 
 

@@ -845,7 +845,7 @@ def main():
         native_wit_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(native_wit_suite)
-        if not native_wit_run.wasSuccessful() or native_wit_run.testsRun!=4:
+        if not native_wit_run.wasSuccessful() or native_wit_run.testsRun!=5:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in native_wit_run.failures+native_wit_run.errors})
             print("original native source to REAL Rust WIT denied: "+
@@ -869,7 +869,7 @@ def main():
                     print("original native real WIT refusal type "+
                           tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
         _require(
-            native_wit_run.wasSuccessful() and native_wit_run.testsRun==4
+            native_wit_run.wasSuccessful() and native_wit_run.testsRun==5
             and not native_wit_run.skipped and not native_wit_run.expectedFailures,
             "original source-atomic first-party Knowledge->generic outbox->real kernel Rust WIT one-use+revocation unproven",
         )

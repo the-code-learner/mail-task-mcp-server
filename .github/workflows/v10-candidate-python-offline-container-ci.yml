@@ -1420,7 +1420,7 @@ jobs:
           assert row["real_original_signed_progressive_plugin_catalog_cases"]==2
           assert row["real_original_single_host_composite_core_runner_boot_cases"]==2
           assert row["real_original_whole_system_one_host_integrated_case"]==1
-          assert row["real_original_first_party_native_WIT_same_host_cases"]==4
+          assert row["real_original_first_party_native_WIT_same_host_cases"]==5
           assert row["original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound"] is True
           assert row["original_live_host_never_activates_unpublished_signed_image"] is True
           assert row["real_first_source_free_signed_fresh_native_core_cases"]==35
