@@ -581,6 +581,32 @@ def main():
         _require(mailbox_run.wasSuccessful() and mailbox_run.testsRun==2
                  and not mailbox_run.skipped and not mailbox_run.expectedFailures,
                  "two original source-migrated signed cached mailbox account ACL/whole-Core 503 cases unproven")
+        head_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_host_generation_head_witness."
+            "RealOriginalHostGenerationHeadWitnessTests"
+        )
+        head_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(head_suite)
+        if not head_run.wasSuccessful() or head_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in head_run.failures+head_run.errors})
+            print("original persistent host-head generation denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in head_run.failures+head_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("host-head persisted refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(head_run.wasSuccessful() and head_run.testsRun==2
+                 and not head_run.skipped and not head_run.expectedFailures,
+                 "two original second-domain host HMAC HEAD journal, multi-boot and torn-seal quarantine cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -596,6 +622,12 @@ def main():
             "real_original_three_domain_core_live_tls_host_cases":tls_run.testsRun,
             "real_original_hmac_clean_generation_recovery_cases":recovery_run.testsRun,
             "real_original_source_signed_mailbox_cache_core_cases":mailbox_run.testsRun,
+            "real_original_independent_host_generation_head_cases":head_run.testsRun,
+            "original_persistent_independent_host_head_HMAC_source_pinned":True,
+            "original_host_HEAD_receipt_durable_before_exclusive_kernel_unlock":True,
+            "original_host_witness_SQLite_generation_cross_chain_checked":True,
+            "original_host_witness_ancestor_tamper_revokes_live_MCP_503":True,
+            "original_clean_generation_without_host_HEAD_quarantined":True,
             "original_first_party_mailbox_cache_readonly_mcp_available_with_host_approval":True,
             "original_signed_account_to_JWT_principal_mapping_required":True,
             "original_mailbox_cache_hmac_tamper_revokes_every_core_domain":True,

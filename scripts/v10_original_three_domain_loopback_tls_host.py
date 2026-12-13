@@ -21,6 +21,9 @@ from v10_original_core_no_live_fork_gate import OriginalV10CoreNoLiveForkGuard
 from v10_original_mutable_generation_recovery import (
     seal_original_clean_mutable_generation_by_host,
 )
+from v10_original_host_generation_head_witness import (
+    append_original_v10_host_generation_head_by_host,
+)
 from v10_original_three_domain_signed_core_runtime import (
     OriginalV10ThreeDomainCore,
 )
@@ -78,6 +81,7 @@ class OriginalV10MutableCoreLoopbackTLS:
         tls_cert_file:Path,
         tls_key_file:Path,
         generation_seal_host_parameters:dict[str,Any]|None=None,
+        host_head_witness_parameters:dict[str,Any]|None=None,
         explicit_development_opt_in:bool=False,
     )->None:
         if (
@@ -95,6 +99,17 @@ class OriginalV10MutableCoreLoopbackTLS:
                     }
                 )
             )
+            or (
+                host_head_witness_parameters is not None and (
+                    type(host_head_witness_parameters) is not dict
+                    or set(host_head_witness_parameters)!={
+                        "root","witness_host_key","previous_witness_sha256"
+                    }
+                    or generation_seal_host_parameters is None
+                    or host_head_witness_parameters["witness_host_key"]==
+                       generation_seal_host_parameters["host_key"]
+                )
+            )
         ):
             _deny()
         self.core=core
@@ -102,7 +117,12 @@ class OriginalV10MutableCoreLoopbackTLS:
             dict(generation_seal_host_parameters)
             if generation_seal_host_parameters is not None else None
         )
+        self._host_head_witness=(
+            dict(host_head_witness_parameters)
+            if host_head_witness_parameters is not None else None
+        )
         self.clean_generation_receipt:dict[str,Any]|None=None
+        self.clean_host_witness_receipt:dict[str,Any]|None=None
         self._started=False
         self._cert=tls_cert_file
         self._key=tls_key_file
@@ -289,6 +309,27 @@ class OriginalV10MutableCoreLoopbackTLS:
                                 **self._generation_seal,
                             )
                         )
+                        if self._host_head_witness is not None:
+                            # Actual original private SQL/blob generation
+                            # was durably sealed with both Linux locks held.
+                            # Only NOW append the separately keyed host HEAD.
+                            # A crash BETWEEN seals is a quarantine, not
+                            # permission to silently resume/sent/replay.
+                            params=self._generation_seal
+                            self.clean_host_witness_receipt=(
+                                append_original_v10_host_generation_head_by_host(
+                                    source=self.core.source,
+                                    generation_root_db=params["root_db"],
+                                    generation_root_blobs=params["root_blobs"],
+                                    generation_journal=params["journal"],
+                                    candidate=params["candidate"],
+                                    generation_host_key=params["host_key"],
+                                    generation=self.clean_generation_receipt["generation"],
+                                    generation_sha256=self.clean_generation_receipt["sha256"],
+                                    explicit_development_opt_in=True,
+                                    **self._host_head_witness,
+                                )
+                            )
                 except BaseException:
                     signed_generation_failed=True
                 finally:
