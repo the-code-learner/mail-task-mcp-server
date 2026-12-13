@@ -23,6 +23,10 @@ from v10_operator_signed_staging_preview import (
 )
 from v10_original_single_host_core_runner_boot import (
     OriginalV10CompositeHostBoot,
+    assemble_original_v10_complete_one_host_core_runner_by_host,
+)
+from v10_original_migrated_file_store_core_binding import (
+    OriginalV10MigratedCoreReadOnlyFileStore,
 )
 
 _SHA1 = re.compile(r"[a-f0-9]{40}\Z")
@@ -253,8 +257,103 @@ def admit_original_v10_signed_installed_host_by_host(
         _deny()
 
 
+def assemble_original_v10_signed_installed_live_host_by_host(
+    *, original_host_parameters: dict[str, Any],
+    preview_parameters: dict[str, Any],
+    offline_install_parameters: dict[str, Any],
+    expected_source_commit: str,
+    explicit_development_opt_in: bool = False,
+) -> OriginalV10SignedInstalledHost:
+    """Canonical fail-closed construction: sign/verify BEFORE writable Core.
+
+    Unlike binding an already constructed Core, this entrypoint refuses
+    a bad original signed archive or mismatched v9 DATA+CODE stage *before*
+    any new private SQLite/FileStore/Knowledge/Scheduler constructor or
+    Core/Runner TLS service is created. The returned host is still
+    development-only; never publish an OCI image or cut over Portainer.
+    """
+    host = None
+    try:
+        if (
+            explicit_development_opt_in is not True
+            or os.name != "posix" or os.geteuid() == 0
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY") != "1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY") != "1"
+            or type(expected_source_commit) is not str
+            or _SHA1.fullmatch(expected_source_commit) is None
+            or not isinstance(original_host_parameters, dict)
+            or not isinstance(preview_parameters, dict)
+            or not isinstance(offline_install_parameters, dict)
+            or preview_parameters.get("mode") != "upgrade"
+            or offline_install_parameters.get("mode") != "upgrade"
+            or original_host_parameters.get("explicit_development_opt_in")
+               is not True
+        ):
+            _deny()
+        source = original_host_parameters.get("source")
+        if not isinstance(source, OriginalV10MigratedCoreReadOnlyFileStore):
+            _deny()
+        mount = source._mount
+        workspace = offline_install_parameters["workspace"]
+        job = offline_install_parameters["job_id"]
+        backup = offline_install_parameters["original_backup"]
+        if (
+            not isinstance(workspace, Path) or not workspace.is_absolute()
+            or type(job) is not str
+            or not isinstance(backup, Path)
+            or not mount.open or mount._owner_pid != os.getpid()
+            or mount._stage != workspace / job / "candidate-v10"
+            or mount._backup != backup
+        ):
+            _deny()
+        source.prove_migrated_original_source()
+        initial = verify_original_v10_complete_install_bound_to_signed_preview(
+            preview_parameters=preview_parameters,
+            offline_install_parameters=offline_install_parameters,
+        )
+        if (
+            initial.get("pinned_source_commit") != expected_source_commit
+            or initial.get("original_v9_data_code_rollback_verified") is not True
+            or initial.get("signed_oci_archive_and_compose_verified") is not True
+            or initial.get("new_signed_image_deployed") is not False
+            or initial.get("production_ready") is not False
+            or initial.get("live_cutover_authorized") is not False
+        ):
+            _deny()
+        # First private writable constructors become reachable only now.
+        host = assemble_original_v10_complete_one_host_core_runner_by_host(
+            **original_host_parameters
+        )
+        bound = OriginalV10SignedInstalledHost(
+            host=host, preview_parameters=preview_parameters,
+            offline_install_parameters=offline_install_parameters,
+            expected_source_commit=expected_source_commit,
+            explicit_development_opt_in=True,
+        )
+        if (
+            bound._archive_sha256 != initial["signed_archive_sha256"]
+            or bound._first_witness != initial[
+                "full_stage_signed_preview_hmac_sha256"
+            ]
+        ):
+            _deny()
+        return bound
+    except BaseException:
+        # Never leave half-constructed first-party Core-owned writable
+        # kernel leases or TLS candidates alive after a signed gate error.
+        # This is NOT a rollback of legitimate, committed user writes.
+        if host is not None:
+            try:
+                if host.service.phase == "unstarted":
+                    host.close_unstarted_by_host()
+            except BaseException:
+                pass
+        _deny()
+
+
 __all__ = [
     "OriginalV10SignedInstalledHostDenied",
     "OriginalV10SignedInstalledHost",
     "admit_original_v10_signed_installed_host_by_host",
+    "assemble_original_v10_signed_installed_live_host_by_host",
 ]
