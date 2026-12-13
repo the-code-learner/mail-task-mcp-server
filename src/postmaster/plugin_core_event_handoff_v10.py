@@ -70,6 +70,9 @@ class CoreGenericEventHandoffV10:
         ],
         explicit_development_opt_in:bool=False,
         initialize_mode:bool=False,
+        owner_subscription_arm_guard:Callable[
+            [sqlite3.Connection,TrustedCaller,ActiveContribution,int,str],None
+        ]|None=None,
     )->None:
         if (
             os.name!="posix" or os.geteuid()==0
@@ -82,12 +85,19 @@ class CoreGenericEventHandoffV10:
             or not callable(original_installation_active)
             or not callable(owner_scoped_event_access)
             or type(initialize_mode) is not bool
+            or owner_subscription_arm_guard is not None
+               and not callable(owner_subscription_arm_guard)
         ):
             _deny()
         self.source=source
         self._key=host_hmac_key
         self._installation_active=original_installation_active
         self._owner_grant=owner_scoped_event_access
+        # The optional TRUSTED Core owner subscription guard runs ONLY
+        # inside the SAME generic outbox FULL WAL BEGIN IMMEDIATE that
+        # writes the irreversible in_doubt transition, before guest IPC.
+        # Legacy fixture-only handoffs remain unchanged by default.
+        self._owner_subscription_arm_guard=owner_subscription_arm_guard
         source.audit_all()
         if initialize_mode:
             try:
@@ -423,6 +433,18 @@ class CoreGenericEventHandoffV10:
                     "prepared" if new_state=="in_doubt" else "in_doubt"
                 ):
                     _deny()
+                if (
+                    new_state=="in_doubt"
+                    and self._owner_subscription_arm_guard is not None
+                ):
+                    # A concurrent owner revoke on this SAME generic Core
+                    # SQLite WAL either commits BEFORE this BEGIN IMMEDIATE
+                    # (and the HMAC guard DENIES arming) or blocks until the
+                    # in_doubt commit is durable. No TOCTOU gap between
+                    # subscription approval and the one-use arm claim.
+                    self._owner_subscription_arm_guard(
+                        db,caller,contribution,generation,event_id,
+                    )
                 result=self._append_locked(
                     db,meta,target=target,event_id=event_id,
                     caller=caller,contribution=contribution,
