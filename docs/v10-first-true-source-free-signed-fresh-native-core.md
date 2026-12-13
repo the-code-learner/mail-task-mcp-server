@@ -48,15 +48,17 @@ introduces assemble_original_v10_first_fresh_signed_core_by_host(...).
    supplied head SHA required BEFORE any second-generation SQLite open.
    The separate fresh service lifetime attaches the compiled original
    Rust Runner, drains SDK before sealing HEAD under a live exclusive lock,
-   then reaps the kernel-pidfd child. Native per-domain atomic WIT event
-   journals, real external monotonic HEAD publishing, SMTP/IMAP, production
-   image and deployment remain separate release blockers.
+   then reaps the kernel-pidfd child. Fresh native KnowledgeStore and
+   SchedulerEngine now append separately HMAC-signed events INSIDE the
+   exact original per-domain SQLite WAL mutation transaction. Generic
+   after-commit plugin WIT delivery, real external monotonic HEAD
+   publishing, SMTP/IMAP, production image and deployment remain blockers.
 
 ## Mandatory true first-install end-to-end OCI acceptance
 
 tests/test_v10_actual_first_fresh_native_signed_core.py is added to the
 nonroot networkless ORIGINAL complete-install GitHub Actions acceptance. Its
-five zero-skip cases run the same real offline fresh transaction and signed
+six zero-skip cases run the same real offline fresh transaction and signed
 archive verifier used by upgrades. An actual signed JWT/ASGI/MCP SDK call
 then creates a project, a manual-only reminder and a Knowledge memory on
 the actual original first-party databases, and reads back the committed
@@ -82,6 +84,13 @@ HEAD, an altered real SQLite byte or a mismatched Ed25519 archive prevents
 Core construction BEFORE any first-party DB is opened. Neither negative
 test erases or rewrites user data, and no mail is ever replayed.
 
+A sixth test now forces both first-party event appenders to fail AFTER
+original KnowledgeStore FTS5+revision and SchedulerEngine job+history
+mutations but BEFORE SQLite COMMIT; both domains roll back atomically.
+Genuine signed JWT/MCP operations then commit exactly one independent
+HMAC event per domain, preserved across HEAD 1 and HEAD 2. Generic WIT
+plugin subscriber delivery is NOT enabled.
+
 The acceptance also tests that incorrect source commit and unrelated
 signed fresh installation receipt cannot create any private Core root.
 Every source-free installation test keeps all disjoint synthetic original
@@ -97,8 +106,8 @@ signed independent HEAD generations. The new fresh Core now has a **distinct rea
 bounded loopback TLS/SDK lifetime** rather than a fake v9 source wrapper.
 It now has an independent per-generation HMAC HEAD with a separate
 witness root and explicit externally pinned SHA input. The external
-monotonic HOST head publisher, host-level crash recovery controller, native
-same-WAL Knowledge/Scheduler event delivery and complete plugin/mail domains
+monotonic HOST head publisher, host-level crash recovery controller, generic
+after-commit native HMAC event-to-WIT delivery/ack and complete plugin/mail domains
 still have to be integrated before any real operator deployment. Fresh-installed mail accounts,
 credential vault, tracking and analytics are not initialized or approved.
 The signed developer OCI archive in these tests is NOT the published
