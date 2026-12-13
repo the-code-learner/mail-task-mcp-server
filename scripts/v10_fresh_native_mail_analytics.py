@@ -29,6 +29,10 @@ from postmaster.mailbox_cache_v963 import MailboxCacheStore
 from postmaster.contacts_v984 import ContactBook
 from postmaster.tracking_policy_v984 import TrackingApprovalStore
 from postmaster.sqlite_owned_connection_v10 import OwnedSQLiteConnection
+from postmaster.plugin_access_jwt_v10 import CoreAccessSessionBridge
+from v10_fresh_signed_owner_dormant_accounts import (
+    SignedFreshDormantAccountEnrollment,
+)
 
 _DB=(
     "mail_accounts.db","email_analytics.db",
@@ -171,12 +175,19 @@ class _FreshOriginalAccountStore(MailAccountStore):
         # credential authority to a genuinely new v10 deployment.
         with closing(self._connect(read_only=True)) as db:
             if (
-                db.execute("SELECT COUNT(*) FROM mail_accounts").fetchone()[0]!=0
-                or db.execute(
+                db.execute(
                     "SELECT COUNT(*) FROM mail_accounts_meta "
                     "WHERE key='legacy_env_import'"
                 ).fetchone()[0]!=0
             ):
+                _deny()
+            # A signed v10 owner may have previously enrolled DISABLED
+            # first-party credentials after a clean signed generation.
+            # Their complete same-WAL HMAC/tenant audit runs before the
+            # Core ASGI opens; never treat them as v7 environment state.
+            if db.execute(
+                "SELECT COUNT(*) FROM mail_accounts WHERE enabled!=0"
+            ).fetchone()[0]!=0:
                 _deny()
 
     def _connect(self,*,read_only:bool=False):
@@ -190,6 +201,22 @@ class _FreshOriginalAccountStore(MailAccountStore):
         except BaseException:
             db.close()
             raise
+
+    def list_accounts(self,*args,**kwargs):
+        # The original v9 API is INSTANCE-GLOBAL, without tenant ACL.
+        # It may only be used to see a genuinely empty NEW installation;
+        # after a signed owner enrolls, the sole permitted list endpoint
+        # is the JWT-scoped enrollment.list_own() path.
+        with closing(self._connect(read_only=True)) as db:
+            if db.execute(
+                "SELECT COUNT(*) FROM mail_accounts"
+            ).fetchone()[0]!=0:
+                _deny()
+        return super().list_accounts(*args,**kwargs)
+
+    def resolve_id(self,*args,**kwargs): _deny()
+    def get_account(self,*args,**kwargs): _deny()
+    def _dec(self,*args,**kwargs): _deny()
 
     def save_account(self,*args,**kwargs): _deny()
     def delete_account(self,*args,**kwargs): _deny()
@@ -328,6 +355,7 @@ class FreshNativeMailAnalytics:
     mailbox:MailboxCacheStore
     contacts:ContactBook
     tracking_approvals:TrackingApprovalStore
+    enrollment:SignedFreshDormantAccountEnrollment
     private_root:Path
     owner_pid:int
     production_ready:bool=False
@@ -345,6 +373,8 @@ class FreshNativeMailAnalytics:
             or type(self.mailbox) is not _FreshOriginalMailboxCacheStore
             or type(self.contacts) is not _FreshOriginalContactBook
             or type(self.tracking_approvals) is not _FreshOriginalTrackingApprovals
+            or not isinstance(self.enrollment,SignedFreshDormantAccountEnrollment)
+            or self.enrollment._accounts is not self.accounts
             or self.mailbox.db_path!=str(self.private_root/"mailbox_cache.db")
             or self.contacts.db_path!=str(self.private_root/"contacts.db")
             or self.tracking_approvals.db_path!=str(
@@ -381,14 +411,22 @@ class FreshNativeMailAnalytics:
         ):
             _deny()
         try:
+            signed_enrolled=self.enrollment.audit_by_host()
             with closing(self.accounts._connect(read_only=True)) as db:
                 if (
                     db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok"
-                    or db.execute("SELECT COUNT(*) FROM mail_accounts").fetchone()[0]!=0
+                    or db.execute("SELECT COUNT(*) FROM mail_accounts").fetchone()[0]
+                       !=signed_enrolled["signed_original_owner_dormant_accounts"]
                     or db.execute(
                         "SELECT COUNT(*) FROM mail_accounts_meta "
                         "WHERE key='legacy_env_import'"
                     ).fetchone()[0]!=0
+                    or signed_enrolled[
+                        "every_account_owner_tenant_bound_same_WAL_HMAC"
+                    ] is not True
+                    or signed_enrolled[
+                        "every_account_disabled_without_SMTP_or_IMAP"
+                    ] is not True
                 ):
                     _deny()
             with closing(self.analytics._connect(read_only=True)) as db:
@@ -444,7 +482,11 @@ class FreshNativeMailAnalytics:
             "actual_first_party_EmailAnalyticsStore_bound":True,
             "original_v9_mail_accounts_or_credentials_imported":False,
             "real_IMAP_SMTP_provider_or_public_tracking_started":False,
-            "native_email_accounts":0,
+            "native_email_accounts":signed_enrolled[
+                "signed_original_owner_dormant_accounts"
+            ],
+            "fresh_signed_owner_dormant_only":True,
+            "fresh_signed_owner_accounts_approved_without_transport":True,
             "native_email_campaigns":0,
             "native_email_deliveries":0,
             "native_email_tracking_events":0,
@@ -455,6 +497,8 @@ class FreshNativeMailAnalytics:
 
 def assemble_fresh_first_party_mail_analytics_by_host(
     *,private_root:Path,exclusive_host_root_fd:int,
+    access_bridge:CoreAccessSessionBridge,
+    original_mail_owner_hmac_key:bytes,
     explicit_development_opt_in:bool=False,
 )->FreshNativeMailAnalytics:
     """One trusted fresh source-free host, before any provider account exists."""
@@ -474,6 +518,9 @@ def assemble_fresh_first_party_mail_analytics_by_host(
             or private_root!=private_root.resolve(strict=True)
             or type(exclusive_host_root_fd) is not int
             or exclusive_host_root_fd<0
+            or not isinstance(access_bridge,CoreAccessSessionBridge)
+            or type(original_mail_owner_hmac_key) is not bytes
+            or len(original_mail_owner_hmac_key)!=32
         ):
             _deny()
         _owner_dir(private_root)
@@ -499,11 +546,17 @@ def assemble_fresh_first_party_mail_analytics_by_host(
                 _new_or_existing(path,data=None)
             elif path.is_symlink():
                 _deny()
+        account_store=_FreshOriginalAccountStore(
+            db_path=str(private_root/"mail_accounts.db"),
+            key_path=str(private_root/"mail_accounts.key"),
+        )
+        enrollment=SignedFreshDormantAccountEnrollment(
+            accounts=account_store,access_bridge=access_bridge,
+            original_host_hmac_key=original_mail_owner_hmac_key,
+        )
         result=FreshNativeMailAnalytics(
-            accounts=_FreshOriginalAccountStore(
-                db_path=str(private_root/"mail_accounts.db"),
-                key_path=str(private_root/"mail_accounts.key"),
-            ),
+            accounts=account_store,
+            enrollment=enrollment,
             analytics=_FreshOriginalAnalyticsStore(
                 db_path=str(private_root/"email_analytics.db"),
                 key_path=str(private_root/"email_analytics.key"),

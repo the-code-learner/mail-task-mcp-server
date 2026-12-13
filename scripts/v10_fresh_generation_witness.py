@@ -431,7 +431,12 @@ def _recheck_no_pending_first_party_uploads(core:Any)->None:
             _deny()
         account_status=core.mail_native.audit_empty_source_free_by_host()
         if (
-            account_status["native_email_accounts"]!=0
+            type(account_status["native_email_accounts"]) is not int
+            or not 0<=account_status["native_email_accounts"]<=128
+            or account_status["fresh_signed_owner_dormant_only"] is not True
+            or account_status[
+                "fresh_signed_owner_accounts_approved_without_transport"
+            ] is not True
             or account_status["native_email_campaigns"]!=0
             or account_status["native_email_deliveries"]!=0
             or account_status["native_email_tracking_events"]!=0

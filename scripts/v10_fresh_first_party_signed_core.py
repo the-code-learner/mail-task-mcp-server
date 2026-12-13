@@ -16,6 +16,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+import hashlib
+import hmac
 import fcntl
 import os
 from pathlib import Path
@@ -39,6 +41,9 @@ from v10_fresh_native_atomic_event_journal import FreshNativeAtomicEventJournal
 from v10_fresh_native_mail_analytics import (
     FreshNativeMailAnalytics,
     assemble_fresh_first_party_mail_analytics_by_host,
+)
+from v10_fresh_dormant_mail_account_owner_web import (
+    install_fresh_original_owner_account_web_by_host,
 )
 from v10_fresh_generation_witness import (
     FreshCleanHostHead,
@@ -413,7 +418,9 @@ class FreshFirstPartyCore:
             "fresh_native_mailbox_cache_messages":0,
             "fresh_native_contacts":0,
             "fresh_native_tracking_approvals":0,
-            "fresh_encrypted_mail_accounts":0,
+            "fresh_encrypted_mail_accounts":mail["native_email_accounts"],
+            "fresh_signed_dormant_owner_accounts_HMAC_bound":True,
+            "fresh_owner_account_web_enrollment_no_provider_enabled":True,
             "fresh_tracking_campaigns_or_events":0,
             "native_email_account_owner_provisioning_enabled":False,
             "real_signed_JWT_ASGI_FastMCP_access_enabled":True,
@@ -625,6 +632,12 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
         )
         mail_native=assemble_fresh_first_party_mail_analytics_by_host(
             private_root=root,exclusive_host_root_fd=fd,
+            access_bridge=access_bridge,
+            original_mail_owner_hmac_key=hmac.new(
+                fresh_witness_host_key,
+                b"postmaster.v10.first-party.fresh.account-owner-event.v1",
+                hashlib.sha256,
+            ).digest(),
             explicit_development_opt_in=True,
         )
         for folder in (root/"files",root/"files"/"blobs",
@@ -665,6 +678,9 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
         )
         _bind_authenticated_multi_domain_tools(host)
         host.app=_PrivateSignedThreeDomainIngress(app,host)
+        install_fresh_original_owner_account_web_by_host(
+            host=host,public_host=public_host,
+        )
         host.recheck_by_host()
         # Validate signed fresh receipt again AFTER first-party SQLite
         # initialization. The fresh stage remains separate and pristine.
