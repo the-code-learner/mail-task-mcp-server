@@ -21,7 +21,17 @@ import hashlib
 import os
 from pathlib import Path
 import socket
-from typing import Any
+from typing import Any,Mapping
+
+from postmaster.plugin_access_jwt_v10 import (
+    CoreRequestIdentity,AccessAuthenticationDenied,
+)
+from postmaster.plugin_core_original_wit_event_bridge_v10 import (
+    OriginalCorePureWitEventBridgeV10,OriginalPureWitEventReceiptV10,
+)
+from postmaster.plugin_extension_surfaces_v10 import ActiveContribution
+from postmaster.plugin_tool_catalog_v10 import TrustedCaller
+from postmaster.plugin_runner_ipc_v10 import RunnerProbeClient
 
 from postmaster.plugin_runner_process_host_v10 import (
     OriginalV10CoreRunnerProcessHost,
@@ -247,6 +257,117 @@ class OriginalV10MutableCoreRunnerSupervisor:
         self._phase="stopped"
         self._stopped.set()
         if failed:
+            _deny()
+
+    async def dispatch_pure_original_wit_event_by_host(
+        self,*,bridge:OriginalCorePureWitEventBridgeV10,
+        signed_access_headers:Mapping[str,str],
+        contribution:ActiveContribution,event_id:str,
+        original_host_resource_id:str,original_source_resource_handle:str,
+        pure_scalar_input:int,explicit_owner_approval:bool=False,
+    )->OriginalPureWitEventReceiptV10:
+        """One real source-committed event through SAME signed Core and Runner.
+
+        This HOST-ONLY method is intentionally NOT registered in FastMCP,
+        WebGUI, task scheduler or guest WIT; no plugin may invoke it.
+        All real Core access session, original source owner/project scope,
+        active plugin generation, scoped grant and source-data HMAC are
+        independently checked. The existing generic bridge commits a
+        one-attempt in_doubt WAL BEFORE any pure numeric WIT IPC; a crash
+        never automatically retries that event or replays SMTP.
+        """
+        if (
+            self._phase!="live" or not self._runner_ready_by_host()
+            or not isinstance(bridge,OriginalCorePureWitEventBridgeV10)
+            or not isinstance(signed_access_headers,Mapping)
+            or not isinstance(contribution,ActiveContribution)
+            or contribution.identity.plugin_id!="com.postmaster.extensions"
+            or contribution.identity.installation_id!="inst_extensions123"
+            or contribution.declaration.export_name!="on_event"
+            or not isinstance(event_id,str)
+            or type(original_host_resource_id) is not str
+            or type(original_source_resource_handle) is not str
+            or type(pure_scalar_input) is not int
+            or not 0<=pure_scalar_input<=7
+            or explicit_owner_approval is not True
+            or bridge._dispatcher._authority
+                is not self.core.access_bridge._authority
+            or bridge._dispatcher._scoped._broker
+                is not self.core.access_bridge._authority._broker
+            or bridge._dispatcher._generation!=3
+            or bridge._dispatcher._runner.path!=self._runner._socket
+            or bridge._dispatcher._runner.expected_runner_uid!=os.geteuid()
+            or bridge._dispatcher._runner.expected_runner_pid
+                !=self._runner.pinned_child_pid
+            or not self.core.files.lease.active
+        ):
+            _deny()
+        try:
+            self.core.recheck_by_host()
+            identity=self.core.access_bridge.authenticate_headers(
+                signed_access_headers,
+            )
+            if (
+                not isinstance(identity,CoreRequestIdentity)
+                or not isinstance(identity.caller,TrustedCaller)
+                or identity.caller.tenant_id!=contribution.tenant_id
+                or bridge._dispatcher._session_for(identity.caller)
+                    !=identity.host_session_id
+            ):
+                _deny()
+            # Exact JWT → Core owner/project resolution: neither a guest
+            # event nor the model's payload can supply a historical owner.
+            owner,project=self.core.effective_scope_by_host(identity)
+            if not owner or not project:
+                _deny()
+            source=bridge._handoff.source
+            source.audit_all()
+            with source._connect(readonly=True) as db:
+                row=db.execute(
+                    "SELECT tenant,principal_hash,resource_hash "
+                    "FROM v10_extension_events WHERE event_id=?",
+                    (event_id,),
+                ).fetchone()
+            if (
+                row is None or row["tenant"]!=identity.caller.tenant_id
+                or row["principal_hash"]!=source._seal(
+                    "principal",identity.caller.tenant_id,
+                    identity.caller.principal_id,
+                )
+                or row["resource_hash"]!=source._seal(
+                    "resource",identity.caller.tenant_id,
+                    original_source_resource_handle,
+                )
+            ):
+                _deny()
+            # Runner carries multiple fixed Wasmtime fixture identities.
+            # Preflight the ACTUAL source-built extension, not the smoke
+            # identity that opened the HTTPS listener.
+            if self._runner.probe(contribution.identity,generation=3)!=3:
+                _deny()
+            if not self._runner_ready_by_host():
+                _deny()
+            value=await bridge.evaluate_original_after_commit_once(
+                caller=identity.caller,contribution=contribution,
+                event_id=event_id,
+                original_host_resource_id=original_host_resource_id,
+                pure_scalar_input=pure_scalar_input,
+                explicit_owner_approval=True,
+            )
+            if (
+                not isinstance(value,OriginalPureWitEventReceiptV10)
+                or value.source_event_id!=event_id
+                or value.external_effects_authorized is not False
+                or value.auto_replay_allowed is not False
+                or value.production_ready is not False
+                or not self._runner_ready_by_host()
+            ):
+                _deny()
+            self.core.recheck_by_host()
+            return value
+        except BaseException:
+            if not self._runner_ready_by_host():
+                self._fence()
             _deny()
 
     async def wait_for_failure(self)->None:
