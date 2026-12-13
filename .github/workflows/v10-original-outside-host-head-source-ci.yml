@@ -12,6 +12,7 @@ on:
       - 'scripts/v10_original_three_domain_loopback_tls_host.py'
       - 'tests/test_v10_ci_original_outside_head_anchor.py'
       - 'tests/test_v10_actual_original_outside_head_anchor.py'
+      - 'docs/v10-original-outside-host-head-lease-and-two-generation-boot.md'
       - 'ci/v10_container_boot_probe.py'
   workflow_dispatch:
 
