@@ -693,6 +693,32 @@ def main():
         _require(lifetime_run.wasSuccessful() and lifetime_run.testsRun==3
                  and not lifetime_run.skipped and not lifetime_run.expectedFailures,
                  "three original long-lived signed writable Core+Rust service trusted generation/host HEAD stop, Runner SIGKILL and cancellation no-seal cases unproven")
+        knowledge_event_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_knowledge_atomic_event_journal."
+            "RealOriginalKnowledgeAtomicEventJournalTests"
+        )
+        knowledge_event_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(knowledge_event_suite)
+        if not knowledge_event_run.wasSuccessful() or knowledge_event_run.testsRun!=3:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in knowledge_event_run.failures+knowledge_event_run.errors})
+            print("original first-party Knowledge same-SQLite signed event denied: "+
+                  ",".join(bad[:3]),file=sys.stderr,flush=True)
+            for _,trace in knowledge_event_run.failures+knowledge_event_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original first-party Knowledge event refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(knowledge_event_run.wasSuccessful() and knowledge_event_run.testsRun==3
+                 and not knowledge_event_run.skipped and not knowledge_event_run.expectedFailures,
+                 "three real signed JWT original KnowledgeStore same-WAL HMAC event create/update/delete, authenticated bypass rollback, 503 tamper and new Core clean generation cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -712,6 +738,13 @@ def main():
             "real_original_mutable_core_compiled_rust_single_lifetime_cases":runner_core_run.testsRun,
             "real_original_source_signed_core_runner_WIT_event_cases":event_wit_run.testsRun,
             "real_original_signed_writable_core_runner_active_service_cases":lifetime_run.testsRun,
+            "real_original_knowledge_signed_same_sqlite_atomic_event_cases":knowledge_event_run.testsRun,
+            "original_first_party_KnowledgeStore_event_uses_exact_existing_SQLite_WAL_transaction":True,
+            "original_knowledge_same_SQLite_event_no_schema_additions":True,
+            "original_knowledge_signed_JWT_owner_and_HMAC_actor_scope_verified":True,
+            "original_knowledge_nonjwt_write_rolls_back_first_party_audit_event":True,
+            "original_knowledge_event_tamper_revokes_all_core_MCP_domains":True,
+            "original_knowledge_event_HMAC_key_rechecked_after_new_core_reboot":True,
             "original_nine_service_signed_mutable_Core_and_Rust_long_lived":True,
             "original_active_service_trusted_SIGTERM_stop_seals_independent_host_HEAD":True,
             "original_active_service_runner_SIGKILL_does_not_seal_or_restart":True,
