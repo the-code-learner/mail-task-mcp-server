@@ -58,11 +58,17 @@ V10BothModesOriginalHost. This SINGLE entrypoint handles either mode:
   real ephemeral loopback TLS/SDK port is admitted. On host shutdown, SDK
   drains before releasing fresh private SQLite flock, then reaps the Rust
   child. The original signed fresh archive/transaction is verified again.
-- **Fresh native event HMAC and independently witnessed durable generation
-  HEAD are NOT YET implemented.** A clean first service shutdown is NOT
-  proof of safe resume after a power-loss or approval for auto-restart.
-  The fresh storage remains preserved but must not be re-used without a
-  separate trustworthy generation verification and recovery controller.
+- Fresh now emits native KnowledgeStore and SchedulerEngine source events in
+  the SAME first-party SQLite WAL mutation transaction, separately HMAC
+  protected with actor/tenant/resource/source proof and no plaintext.
+- A clean stop HMAC-signs the full first-party SQLite/WAL/blob snapshot
+  under the still-held exclusive kernel lease. A next-generation host
+  MUST supply an independently pinned HEAD SHA and pass exact physical
+  before-SQL verification. Unsealed crashes and changed source bytes are
+  refused with no automatic restart or mail replay.
+- The independent *external monotonic host HEAD publisher* and real
+  after-commit authorized WIT subscription/delivery remain blocked; they
+  are not implied by the local signed HEAD or the source event journal.
 
 ## Unified host interface and release policy
 
@@ -104,8 +110,9 @@ forensics tests remain mandatory. NO skipped offline OCI source case passes.
    image and genuine Core/Runner entrypoint; neither synthetic developer
    archive nor CI-only OCI probe is an actual deployable image.
 2. Complete installed runtime mail/analytics/account provisioning, durable
-   Settings and plugin package state. Fresh generation and external
-   monotonic host HEAD + recoverable signed restart not implemented.
+   Settings and plugin package state. Fresh clean signed HEAD1→HEAD2 and
+   source-atomic native events are implemented offline; trusted external
+   monotonic HEAD publishing and operator-approved recovery still missing.
 3. Real original v9 host-global stopping of ALL writers and permanent
    old-auto-restart fence before any physical source snapshot. Especially
    explain live analytics.db physical SQLite drift / FD fork issue #405.
