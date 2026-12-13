@@ -320,7 +320,8 @@ class OriginalOwnerNativeEventSubscriptionLedger:
             or contribution.identity.plugin_id!="com.postmaster.extensions"
             or contribution.identity.installation_id!="inst_extensions123"
             or contribution.declaration.export_name!="on_event"
-            or contribution.generation!=self.dispatcher._generation
+            or type(contribution.generation) is not int
+            or contribution.generation<1
             or domain not in ("knowledge","scheduler")
         ):
             _deny()
