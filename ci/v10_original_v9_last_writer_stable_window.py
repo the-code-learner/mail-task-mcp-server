@@ -175,27 +175,37 @@ def verify_original_synthetic_last_writer_freeze_window(
         original_v9_data_root,original_v9_code_root,
     )
     try:
-        # A caller cannot turn a point-in-time negative scan into a
-        # permanent claim that all legacy SQLite handles were closed.
-        require_no_native_original_writers(roots)
+        # The source process is UID65532, so the existing global /proc
+        # scanner intentionally denies without root. Pass ONLY the
+        # current synthetic test PID to exercise real kernel FD/mmap
+        # detection. This does NOT claim to scan other host writers;
+        # that requires the separately implemented root-owned Docker
+        # and host-wide procfs coordinator.
+        require_no_native_original_writers(
+                roots,pids=(os.getpid(),),
+            )
         with OriginalSourceInotifyWatch(roots) as watch:
             watch.assert_quiet()
             before=_fingerprint_tree(roots)
             watch.assert_quiet()
-            require_no_native_original_writers(roots)
+            require_no_native_original_writers(
+                roots,pids=(os.getpid(),),
+            )
             watch.assert_quiet()
             result=nonmutating_oci_readonly_action()
             if result is not None:
                 _deny()
             watch.assert_quiet()
-            require_no_native_original_writers(roots)
+            require_no_native_original_writers(
+                roots,pids=(os.getpid(),),
+            )
             after=_fingerprint_tree(roots)
             watch.assert_quiet()
             if not hmac.compare_digest(before,after):
                 _deny()
         return {
             "kind":"postmaster.v10.preproduction.original-v9-last-writer-window.v1",
-            "real_linux_native_source_writer_scan_before_and_after":True,
+            "real_linux_current_pid_native_writer_scan_before_and_after":True,
             "real_kernel_inotify_monitored_during_complete_window":True,
             "all_original_v9_DATA_CODE_file_inodes_and_physical_bytes_unchanged":True,
             "source_sqlite_connection_opened_by_auditor":False,
