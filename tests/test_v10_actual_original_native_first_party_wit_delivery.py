@@ -57,6 +57,9 @@ from v10_original_core_native_event_persistent_reattach import (
 from v10_original_host_generation_head_witness import (
     OriginalV10HostGenerationWitnessDenied,
 )
+from v10_original_three_domain_loopback_tls_host import (
+    OriginalV10MutableCoreTLSDenied,
+)
 from postmaster.plugin_core_event_handoff_v10 import (
     CoreV10EventHandoffDenied,
 )
@@ -971,6 +974,11 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                     )
                     self.assertEqual(denied.status_code,503)
                 self.assertFalse(second.supervisor._tls._revoked)
+                # The host must also reject an INCOMPLETE recovery
+                # before writing a misleading second clean-generation
+                # receipt (not merely fail its later signed HEAD).
+                with self.assertRaises(OriginalV10MutableCoreTLSDenied):
+                    second.supervisor._tls._sealed_extension_snapshot_by_host()
                 self.assertEqual(
                     second.core.knowledge.event_journal.audit_all()[
                         "original_first_party_atomic_signed_event_count"
@@ -999,6 +1007,10 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     state.snapshot_sha256_by_host(),captured["snapshot"],
+                )
+                self.assertEqual(
+                    second.supervisor._tls._sealed_extension_snapshot_by_host(),
+                    captured["snapshot"],
                 )
                 # Only a *verified* native HEAD/WAL reattach opens
                 # authenticated MCP. It may now read the original event.
