@@ -8,7 +8,7 @@ over an already admitted source can acknowledge *uncertain* delivery.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass,field
 import hashlib
 import hmac
 import os
@@ -28,6 +28,10 @@ from postmaster.core_v10_scheduled_mail_source_inventory import (
 )
 from v10_original_migrated_mail_restart_audit import (
     audit_original_migrated_mail_restart,
+)
+from v10_original_smtp_cross_wal_startup_review import (
+    OriginalReadOnlyWorkingSchedulerV10,
+    review_original_scheduled_mail_cross_wal_by_host,
 )
 from v10_original_scheduled_mail_no_send_adapter import _input
 from v10_original_smtp_replay_fence import (
@@ -56,12 +60,102 @@ class OriginalMailReviewOnlyReopenV10:
     consent:AuthenticatedOriginalMailOwnerConsentV10
     inventory:SourcePinnedOriginalScheduledMailInventoryV10
     verification:Mapping[str,Any]
+    working_scheduler_snapshot:Path
+    review_host_key:bytes=field(repr=False)
     automatic_delivery_allowed:bool=False
     actual_worker_started:bool=False
     original_smtp_sender_available:bool=False
     owner_only_uncertain_review_available:bool=True
     production_ready:bool=False
     live_cutover_authorized:bool=False
+
+    def signed_original_cross_wal_recovery_counts(
+        self,*,headers:Mapping[str,str],
+    )->dict[str,Any]:
+        """Signed owner-only, strictly observational post-SIGKILL recovery.
+
+        Never instantiate SchedulerEngine or ScheduledEmailService, start a
+        worker, return recipient/source identifiers, create a send ticket,
+        alter the original scheduler or retry an uncertain SMTP operation.
+        """
+        try:
+            if (
+                not isinstance(headers,Mapping)
+                or type(headers.get("Cf-Access-Jwt-Assertion")) is not str
+                or self.actual_worker_started is not False
+                or self.automatic_delivery_allowed is not False
+                or self.live_cutover_authorized is not False
+                or self.verification.get("automatic_restart_or_smtp_replay_allowed")
+                    is not False
+                or not isinstance(self.working_scheduler_snapshot,Path)
+                or type(self.review_host_key) is not bytes
+                or len(self.review_host_key)!=32
+            ):
+                _deny()
+            ctx=self.consent._bridge.authenticate_headers(headers)
+            if not isinstance(ctx,CoreRequestIdentity):
+                _deny()
+            grants=self.inventory(ctx)
+            if type(grants) is not tuple or len(grants)>32:
+                _deny()
+            # A signed owner may see counts only for their own exact
+            # original SHA-pinned V3 jobs, NEVER another tenant's jobs.
+            if grants:
+                selected={g.original_job_id:g for g in grants}
+                if len(selected)!=len(grants):
+                    _deny()
+                report=review_original_scheduled_mail_cross_wal_by_host(
+                    scheduler=OriginalReadOnlyWorkingSchedulerV10(
+                        self.working_scheduler_snapshot,
+                    ),
+                    journal=self.consent.journal,
+                    original_scheduler_snapshot=self.inventory.snapshot,
+                    expected_original_scheduler_sha256=
+                        self.inventory.expected_scheduler_sha,
+                    expected_original_manifest_sha256=
+                        self.inventory.original_manifest_sha,
+                    expected_original_replay_sha256=
+                        self.inventory.original_replay_sha,
+                    expected_original_generation_sha256=self.inventory.generation,
+                    verified_original_grants=selected,
+                    independent_review_hmac_key=self.review_host_key,
+                    explicit_development_opt_in=True,
+                )
+                held=report.held_without_transport
+                uncertain=report.ambiguous_manual_quarantine
+                accepted=report.acknowledged_read_only
+                if (
+                    not report.no_cross_sqlite_atomicity_claimed
+                    or not report.no_mail_or_provider_contact
+                    or report.automatic_replay_allowed
+                    or held+uncertain+accepted!=len(grants)
+                ):
+                    _deny()
+            else:
+                held=uncertain=accepted=0
+            if (
+                self.consent.audit_all(
+                    expected_source_manifest_sha256=
+                        self.inventory.original_manifest_sha,
+                )["host_hmac_owner_authority_checked"] is not True
+                or self.consent._bridge.authenticate_headers(headers)!=ctx
+                or self.inventory(ctx)!=grants
+            ):
+                _deny()
+            # Never include the private HMAC digest, original job identity,
+            # source URI, sender, credential or all-other-owner counters.
+            return {
+                "held_without_transport":held,
+                "uncertain_manual_review_only":uncertain,
+                "accepted_observation_only":accepted,
+                "source_owned_job_count":len(grants),
+                "automatic_replay_allowed":False,
+                "smtp_or_mail_worker_started":False,
+                "production_ready":False,
+                "live_cutover_authorized":False,
+            }
+        except BaseException:
+            _deny()
 
 
 def reopen_original_migrated_mail_owner_review_only(
@@ -162,9 +256,23 @@ def reopen_original_migrated_mail_owner_review_only(
             )["host_hmac_owner_authority_checked"] is not True
         ):
             _deny()
+        # Derived from the operator-held independent owner key, NOT from
+        # a request, guest or persisted key in the original v9 backup.
+        # The actual working DB is opened only via query_only when a
+        # signed owner requests recovery; no SchedulerEngine constructor.
+        read_only_work=stage/"v10-migrated-mail-owner-runtime"/"original-working-scheduler.sqlite3"
+        if not read_only_work.is_absolute():
+            _deny()
+        review_key=hmac.new(
+            owner_host_hmac_key,
+            b"postmaster.v10.original-crash-owner-cross-wal-view.v1",
+            hashlib.sha256,
+        ).digest()
         return OriginalMailReviewOnlyReopenV10(
             consent=consent,inventory=inventory,
             verification=MappingProxyType(dict(verified)),
+            working_scheduler_snapshot=read_only_work,
+            review_host_key=review_key,
         )
     except Exception:
         _deny()
