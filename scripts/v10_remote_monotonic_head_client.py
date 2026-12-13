@@ -34,6 +34,26 @@ def _deny()->None:
     raise V10RemoteHeadClientDenied("trusted remote v10 HEAD receipt denied")
 
 
+def expected_remote_head_stream_for_host(*,mode:str,private_core_root:Path)->str:
+    """Stable mode + private Core installation identity, not a release SHA.
+
+    A future independent operator controller must provision the same root
+    identity over every source/image update of this one installation. It is
+    never an MCP or guest-chosen tenant, project or plugin handle.
+    """
+    if (
+        mode not in ("fresh","upgrade")
+        or not isinstance(private_core_root,Path)
+        or not private_core_root.is_absolute()
+        or private_core_root.is_symlink()
+    ):
+        _deny()
+    return hashlib.sha256(_bytes({
+        "kind":"postmaster.v10.remote.installation-stream.v1",
+        "mode":mode,"private_core_root":str(private_core_root),
+    })).hexdigest()
+
+
 class V10TrustedRemoteHeadClient:
     """Remote monotonic CAS is an additional independent host commitment."""
 
@@ -226,4 +246,4 @@ class V10TrustedRemoteHeadClient:
         }
 
 
-__all__=("V10TrustedRemoteHeadClient","V10RemoteHeadClientDenied")
+__all__=("V10TrustedRemoteHeadClient","V10RemoteHeadClientDenied","expected_remote_head_stream_for_host")
