@@ -301,8 +301,14 @@ class OriginalV10KnowledgeAtomicEventJournal:
             if not hmac.compare_digest(envelope["mac"],expected):
                 _deny()
             prev=expected
-        if seq<self._count or seq==self._count and not hmac.compare_digest(
-            prev,self._tail,
+        # The FIRST verified scan establishes the in-memory tail at the
+        # independently HMAC-verified adoption anchor. Subsequent scans
+        # reject same-count tail replacement and any truncated suffix.
+        if self._anchor_id is not None and (
+            seq<self._count or (
+                seq==self._count
+                and not hmac.compare_digest(prev,self._tail)
+            )
         ):
             _deny()
         return seq,prev,anchor["id"]
