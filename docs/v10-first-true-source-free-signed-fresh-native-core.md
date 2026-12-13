@@ -51,14 +51,14 @@ introduces assemble_original_v10_first_fresh_signed_core_by_host(...).
    then reaps the kernel-pidfd child. Fresh native KnowledgeStore and
    SchedulerEngine now append separately HMAC-signed events INSIDE the
    exact original per-domain SQLite WAL mutation transaction. Generic
-   after-commit plugin WIT delivery, real external monotonic HEAD
+   after-commit plugin WIT delivery, **production-trusted** external monotonic
    publishing, SMTP/IMAP, production image and deployment remain blockers.
 
 ## Mandatory true first-install end-to-end OCI acceptance
 
 tests/test_v10_actual_first_fresh_native_signed_core.py is added to the
 nonroot networkless ORIGINAL complete-install GitHub Actions acceptance. Its
-six zero-skip cases run the same real offline fresh transaction and signed
+eight zero-skip cases run the same real offline fresh transaction and signed
 archive verifier used by upgrades. An actual signed JWT/ASGI/MCP SDK call
 then creates a project, a manual-only reminder and a Knowledge memory on
 the actual original first-party databases, and reads back the committed
@@ -74,9 +74,15 @@ Uvicorn/SDK first, then releases the private Core lock, then reaps the
 exact Rust child; it re-verifies the same signed fresh archive/installation.
 The first clean TLS stop signs an independent HMAC physical HEAD over
 files.db/knowledge.db/scheduler.db, all exact WAL/SHM sidecars and blob
-directory membership. An explicitly externally pinned SHA permits one
-trusted second fresh Core+Rust TLS boot; a second clean stop advances HEAD
-from generation 1 to 2 with different SHA. No automatic restart is claimed.
+directory membership. For the combined host, a **separate trusted host journal**, held under its
+own Linux directory flock outside the first-party workspace, publishes the
+exact independently HMAC-signed generation HEAD *while the original first-party
+root lock is still held*. The next same-host factory derives the SHA and
+generation ONLY from that independently keyed append-only journal, never from
+MCP/HTTP or from a highest local witness file, BEFORE opening any SQLite.
+The second clean stop advances the head from generation 1 to 2. A crash
+between local seal and external journal append is quarantined, not replayed.
+No automatic restart is claimed.
 
 Two additional source-free negative cases verify that an unsealed stop can
 NEVER reopen the working databases and that a forged independently pinned
@@ -90,6 +96,14 @@ mutations but BEFORE SQLite COMMIT; both domains roll back atomically.
 Genuine signed JWT/MCP operations then commit exactly one independent
 HMAC event per domain, preserved across HEAD 1 and HEAD 2. Generic WIT
 plugin subscriber delivery is NOT enabled.
+
+The seventh source-free case checks new SQLite WAL/SHM and StoredFile blob
+file permissions 0600 throughout the full signed Core lifetime, even under
+an initially permissive process umask, and restores the original mask on close.
+The eighth tests independent host journal anti-duplication, exclusive Linux
+lock, HMAC append-only chain and corruption refusal. The REAL signed
+Core+compiled Rust TLS restart case now derives its previous HEAD from
+that verified outside journal with no manually supplied head SHA.
 
 The acceptance also tests that incorrect source commit and unrelated
 signed fresh installation receipt cannot create any private Core root.
@@ -105,8 +119,12 @@ The original source-migrated v9→v10 host now runs real Core+Rust under two
 signed independent HEAD generations. The new fresh Core now has a **distinct real original Rust pidfd child and
 bounded loopback TLS/SDK lifetime** rather than a fake v9 source wrapper.
 It now has an independent per-generation HMAC HEAD with a separate
-witness root and explicit externally pinned SHA input. The external
-monotonic HOST head publisher, host-level crash recovery controller, generic
+witness root, a trusted **durable host-outside HMAC journal** and an optional
+manual pin for diagnostic tests. The host journal proves bounded on-host
+chain continuity only: a privileged host administrator restoring the entire
+journal AND its HMAC key can still roll back both. A **truly independent
+production monotonic authority/publisher**, host-level crash recovery
+controller, generic
 after-commit native HMAC event-to-WIT delivery/ack and complete plugin/mail domains
 still have to be integrated before any real operator deployment. Fresh-installed mail accounts,
 credential vault, tracking and analytics are not initialized or approved.
