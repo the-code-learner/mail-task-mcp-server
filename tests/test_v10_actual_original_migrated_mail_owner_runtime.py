@@ -969,6 +969,155 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         self.assertEqual(self.client.sent,[])
         self.unchanged()
 
+    def test_signed_owner_cross_wal_reopen_queries_original_scheduler_without_new_writer(self):
+        runtime=self.build()
+        review=self.review_only_reopen()
+        self.assertFalse(hasattr(review,"scheduler"))
+        summary=review.signed_original_cross_wal_recovery_counts(
+            headers=self.core.headers,
+        )
+        self.assertEqual(summary["held_without_transport"],1)
+        self.assertEqual(summary["uncertain_manual_review_only"],0)
+        self.assertEqual(summary["accepted_observation_only"],0)
+        self.assertEqual(summary["source_owned_job_count"],1)
+        self.assertFalse(summary["automatic_replay_allowed"])
+        self.assertFalse(summary["smtp_or_mail_worker_started"])
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+        self.assertEqual(runtime.journal.read_original(
+            original_job_id=self.job,
+        ).state,"held")
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_signed_owner_cross_wal_reopen_rejects_forged_session_before_private_source(self):
+        self.build()
+        review=self.review_only_reopen()
+        with self.assertRaises(V10OriginalMailReviewReopenDenied):
+            review.signed_original_cross_wal_recovery_counts(
+                headers={"Cf-Access-Jwt-Assertion":"forged-jwt-source"},
+            )
+        good=review.signed_original_cross_wal_recovery_counts(
+            headers=self.core.headers,
+        )
+        self.assertEqual(good["source_owned_job_count"],1)
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_real_https_owner_cross_wal_reopen_shows_sending_held_as_uncertain(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        def claim_then_die():
+            claimed=runtime.worker._claim()
+            if claimed is None or claimed["id"]!=self.job:
+                os._exit(94)
+            os.kill(os.getpid(),signal.SIGKILL)
+        self.killed_child(claim_then_die)
+        review=self.review_only_reopen()
+        summary=review.signed_original_cross_wal_recovery_counts(
+            headers=self.core.headers,
+        )
+        self.assertEqual(summary["uncertain_manual_review_only"],1)
+        self.assertEqual(summary["held_without_transport"],0)
+        host,ca,_=self.real_review_tls_host(review)
+        async def live():
+            await host.start()
+            try:
+                page,_=await self.request_real_review_tls(host,ca)
+                self.assertEqual(page.status_code,200,page.text[:300])
+                self.assertIn("Uncertain jobs for manual review: 1",page.text)
+                self.assertIn("Automatic delivery and replay are disabled",page.text)
+                self.assertNotIn(self.job,page.text)
+            finally:
+                await host.stop()
+        asyncio.run(live())
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_real_https_owner_cross_wal_reopen_in_doubt_then_review_never_rearms(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        def kill_provider(**kwargs):
+            if runtime.journal.read_original(
+                original_job_id=self.job,
+            ).state!="in_doubt":
+                os._exit(95)
+            os.kill(os.getpid(),signal.SIGKILL)
+        self.client.send_email=kill_provider
+        self.killed_child(lambda:runtime.worker.process_once())
+        review=self.review_only_reopen()
+        self.assertEqual(review.signed_original_cross_wal_recovery_counts(
+            headers=self.core.headers,
+        )["uncertain_manual_review_only"],1)
+        host,ca,_=self.real_review_tls_host(review)
+        async def live():
+            await host.start()
+            try:
+                page,posted=await self.request_real_review_tls(
+                    host,ca,post_review=True,
+                )
+                self.assertEqual(page.status_code,200,page.text[:300])
+                self.assertIn("Uncertain jobs for manual review: 1",page.text)
+                self.assertEqual(posted.status_code,200,posted.text[:300])
+                after,_=await self.request_real_review_tls(host,ca)
+                self.assertEqual(after.status_code,200,after.text[:300])
+                self.assertIn("Uncertain jobs for manual review: 1",after.text)
+                self.assertNotIn('action="/owner/v10/mail/approve"',after.text)
+            finally:
+                await host.stop()
+        asyncio.run(live())
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_cross_wal_server_accepted_before_local_finish_is_not_presented_as_delivered(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        def accepted_then_die():
+            def kill_finish(*args,**kwargs):
+                if runtime.journal.read_original(
+                    original_job_id=self.job,
+                ).state!="accepted":
+                    os._exit(96)
+                os.kill(os.getpid(),signal.SIGKILL)
+            runtime.worker._finish=kill_finish
+            runtime.worker.process_once()
+        self.killed_child(accepted_then_die)
+        review=self.review_only_reopen()
+        counts=review.signed_original_cross_wal_recovery_counts(
+            headers=self.core.headers,
+        )
+        self.assertEqual(counts["uncertain_manual_review_only"],1)
+        self.assertEqual(counts["accepted_observation_only"],0)
+        self.assertFalse(counts["automatic_replay_allowed"])
+        self.assertFalse(runtime.worker.process_once())
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
+    def test_signed_owner_cross_wal_reopen_rejects_changed_working_payload_without_sending(self):
+        runtime=self.build()
+        review=self.review_only_reopen()
+        with runtime.scheduler._connect() as db:
+            db.execute(
+                "UPDATE jobs SET payload_json='{}' WHERE id=?",
+                (self.job,),
+            )
+        with self.assertRaises(V10OriginalMailReviewReopenDenied):
+            review.signed_original_cross_wal_recovery_counts(
+                headers=self.core.headers,
+            )
+        self.assertEqual(runtime.journal.read_original(
+            original_job_id=self.job,
+        ).state,"held")
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
     def test_partial_original_runtime_constructor_failure_is_quarantined_without_smtp(self):
         root=self.source.workspace/self.source.job/"candidate-v10"/"v10-migrated-mail-owner-runtime"
         with patch("v10_original_migrated_mail_owner_runtime.SchedulerEngine",
