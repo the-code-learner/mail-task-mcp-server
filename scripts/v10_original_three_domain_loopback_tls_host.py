@@ -179,6 +179,35 @@ class OriginalV10MutableCoreLoopbackTLS:
         self._sock:socket.socket|None=None
         self._port:int|None=None
 
+    def _sealed_extension_snapshot_by_host(self)->str|None:
+        """Never seal a new Core generation before bound native WAL recovery.
+
+        For a predecessor HEAD with a signed extension snapshot, a trusted
+        host shutdown without a successful native WAL reattach must NOT
+        write a new SQL/blob generation seal and then fail to append the
+        independent host HEAD. Leave the old signed HEAD authoritative
+        and quarantine the incomplete recovery instead.
+        """
+        recovered=self.core.files.recovered_clean_generation
+        guard=getattr(recovered,"host_head_guard",None)
+        required=getattr(
+            guard,"expected_native_extension_snapshot_sha256",None,
+        )
+        callback=self._native_event_snapshot_by_host
+        if required is not None and callback is None:
+            _deny()
+        if callback is None:
+            return None
+        if self._host_head_witness is None:
+            _deny()
+        snapshot=callback()
+        if (
+            type(snapshot) is not str or len(snapshot)!=64
+            or any(c not in "0123456789abcdef" for c in snapshot)
+        ):
+            _deny()
+        return snapshot
+
     def _preflight(self)->None:
         if (
             self._revoked or self._owner_pid!=os.getpid()
@@ -378,18 +407,9 @@ class OriginalV10MutableCoreLoopbackTLS:
                         # independently HMAC-signed original generation HEAD.
                         # No callback is allowed during a failed/revoked
                         # stop; no event may be rearmed or replayed here.
-                        native_snapshot=None
-                        if self._native_event_snapshot_by_host is not None:
-                            if self._host_head_witness is None:
-                                _deny()
-                            native_snapshot=self._native_event_snapshot_by_host()
-                            if (
-                                type(native_snapshot) is not str
-                                or len(native_snapshot)!=64
-                                or any(x not in "0123456789abcdef"
-                                       for x in native_snapshot)
-                            ):
-                                _deny()
+                        native_snapshot=(
+                            self._sealed_extension_snapshot_by_host()
+                        )
                         # Atomic one-use HMAC seals EXACTLY the clean DB/blob
                         # generation before releasing either OS lock.
                         self.clean_generation_receipt=(
