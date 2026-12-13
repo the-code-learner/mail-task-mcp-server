@@ -1,0 +1,274 @@
+"""ONE trusted v10 install-mode router to actual Core+compiled Rust service.
+
+The original v9 upgrade path and the truly source-free first install now
+converge on ONE host-only entrypoint, serving the same first-party signed
+JWT/ASGI/FastMCP+Rust Wasmtime child. No unrelated independent sub-proofs
+can be presented as a completed system: the exact signed OCI/staged install
+is verified BEFORE mode-specific native Core construction.
+
+OFFLINE, NETWORKLESS, PREPRODUCTION. Fresh generation HEAD/event journals
+and whole operator/publisher/SMTP/plugin lifecycle are not yet completed.
+This is never an MCP/HTTP/guest/CLI command or a release cutover switch.
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from v10_operator_signed_staging_preview import (
+    verify_original_v10_complete_install_bound_to_signed_preview,
+)
+from v10_original_signed_install_live_host_admission import (
+    OriginalV10SignedInstalledHost,
+    assemble_original_v10_signed_installed_live_host_by_host,
+)
+from v10_fresh_first_party_signed_core import (
+    FreshFirstPartyCore,
+    assemble_original_v10_first_fresh_signed_core_by_host,
+)
+from v10_fresh_core_rust_lifetime import FreshNativeCoreRustLifetime
+
+
+class V10BothModesOriginalHostDenied(PermissionError):
+    """Fixed refusal with neither v9 account nor host secret information."""
+
+
+def _deny()->None:
+    raise V10BothModesOriginalHostDenied(
+        "v10 original complete signed fresh-or-upgrade Core+Rust host denied"
+    )
+
+
+class V10BothModesOriginalHost:
+    """One-use signed Core+Rust owner (upgrade OR true first install)."""
+
+    def __init__(
+        self,*,mode:str,
+        runtime:OriginalV10SignedInstalledHost|FreshNativeCoreRustLifetime,
+    )->None:
+        if (
+            mode not in ("fresh","upgrade")
+            or not isinstance(
+                runtime,(OriginalV10SignedInstalledHost,FreshNativeCoreRustLifetime)
+            )
+            or (mode=="upgrade")!=isinstance(runtime,OriginalV10SignedInstalledHost)
+        ):
+            _deny()
+        self.mode=mode
+        self.runtime=runtime
+        self.host=runtime.host if mode=="upgrade" else None
+        self.core=(runtime.host.core if mode=="upgrade" else runtime.core)
+        self._owner_pid=os.getpid()
+        self._served=False
+
+    def preflight_by_host(self)->dict[str,Any]:
+        if os.getpid()!=self._owner_pid or self._served:
+            _deny()
+        if self.mode=="upgrade":
+            result=self.runtime.preflight_by_host()
+            if result.get("host_release_manifest_and_installation_bound") is not True:
+                _deny()
+        else:
+            result=self.core.recheck_by_host()
+            if (
+                result.get("installed_v9_source_required") is not False
+                or result.get("original_first_party_FileStore_Knowledge_Scheduler_bound")
+                   is not True
+                or result.get("production_ready") is not False
+            ):
+                _deny()
+            self.runtime._signed_source_check()
+        return {
+            "kind":"postmaster.v10.preproduction.both-install-modes-host.v1",
+            "install_mode":self.mode,
+            "actual_signed_source_bound_first_party_Core_plus_Rust":True,
+            "host_release_manifest_and_installation_bound":True,
+            "real_signed_JWT_ASGI_FastMCP_TLS_service_source_available":True,
+            "source_free_fresh_or_original_v9_full_DATA_CODE_migration":True,
+            "upgrade_has_legacy_original_v9_DATA":self.mode=="upgrade",
+            "fresh_has_zero_original_v9_DATA":self.mode=="fresh",
+            "plugin_guest_execution_or_smtp_mail_enabled":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+
+    async def serve(self)->dict[str,Any]:
+        self.preflight_by_host()
+        self._served=True
+        receipt=await self.runtime.serve()
+        if (
+            receipt.get("production_ready") is not False
+            or receipt.get("live_cutover_authorized") is not False
+            or (
+                self.mode=="upgrade" and (
+                    receipt.get("trusted_independent_host_generation_head_sha256")
+                       is None
+                    or receipt.get("clean_signed_original_generation") is None
+                )
+            )
+            or (
+                self.mode=="fresh" and (
+                    receipt.get("durable_fresh_independent_signed_generation_HEAD_completed")
+                       is not True
+                    or type(receipt.get("clean_signed_fresh_generation")) is not int
+                    or receipt.get("trusted_independent_host_generation_head_sha256")
+                       is None
+                )
+            )
+        ):
+            _deny()
+        return {
+            **receipt,
+            "install_mode":self.mode,
+            "real_original_first_party_signed_Core_Rust_TLS_same_lifetime":True,
+            "fresh_clean_signed_generation_HEAD_still_required":False,
+            "fresh_independent_EXTERNAL_head_anchor_publication_required":
+                self.mode=="fresh",
+            "operator_host_cutover_authorized":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+
+    @property
+    def runner_pid(self)->int|None:
+        if os.getpid()!=self._owner_pid:
+            _deny()
+        return (
+            self.runtime.host.supervisor.runner_pid
+            if self.mode=="upgrade" else self.runtime.runner_pid
+        )
+
+    async def wait_until_ready(self)->int:
+        if os.getpid()!=self._owner_pid:
+            _deny()
+        return await self.runtime.wait_until_ready()
+
+    def request_shutdown_by_host(self,reason:str="operator")->None:
+        if os.getpid()!=self._owner_pid:
+            _deny()
+        self.runtime.request_shutdown_by_host(reason)
+
+
+def assemble_original_v10_both_modes_core_runner_by_host(
+    *,mode:str,
+    preview_parameters:dict[str,Any],
+    offline_install_parameters:dict[str,Any],
+    expected_source_commit:str,
+    upgrade_host_parameters:dict[str,Any]|None=None,
+    fresh_core_parameters:dict[str,Any]|None=None,
+    fresh_runner_parameters:dict[str,Any]|None=None,
+    explicit_development_opt_in:bool=False,
+)->V10BothModesOriginalHost:
+    """Single host factory, actual signed OCI/install FIRST, no fake v9.
+
+    The caller is the original trusted Core HOST, never an MCP model,
+    browser, WIT plugin or operator-controlled HTTP request. Exactly ONE
+    installation mode is valid. Every unused mode's arguments MUST be absent.
+    """
+    fresh_core=None
+    upgrade=None
+    try:
+        if (
+            explicit_development_opt_in is not True
+            or os.name!="posix" or os.geteuid()==0
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+            or type(mode) is not str
+            or mode not in ("fresh","upgrade")
+            or not isinstance(preview_parameters,dict)
+            or not isinstance(offline_install_parameters,dict)
+            or preview_parameters.get("mode")!=mode
+            or offline_install_parameters.get("mode")!=mode
+            or (
+                mode=="upgrade" and (
+                    not isinstance(upgrade_host_parameters,dict)
+                    or fresh_core_parameters is not None
+                    or fresh_runner_parameters is not None
+                )
+            )
+            or (
+                mode=="fresh" and (
+                    upgrade_host_parameters is not None
+                    or not isinstance(fresh_core_parameters,dict)
+                    or not isinstance(fresh_runner_parameters,dict)
+                )
+            )
+        ):
+            _deny()
+        signed=verify_original_v10_complete_install_bound_to_signed_preview(
+            preview_parameters=preview_parameters,
+            offline_install_parameters=offline_install_parameters,
+        )
+        if (
+            signed.get("install_mode")!=mode
+            or signed.get("pinned_source_commit")!=expected_source_commit
+            or signed.get("signed_oci_archive_and_compose_verified") is not True
+            or signed.get("production_ready") is not False
+            or signed.get("live_cutover_authorized") is not False
+            or (
+                mode=="fresh" and (
+                    signed.get("fresh_has_zero_phantom_v9_mail") is not True
+                    or signed.get("original_smtp_core_wal_jobs_held")!=0
+                    or signed.get("original_v9_data_code_rollback_verified")
+                       is not False
+                )
+            )
+            or (
+                mode=="upgrade" and (
+                    signed.get("original_v9_data_code_rollback_verified") is not True
+                    or signed.get("original_nine_service_and_secret_admission_verified")
+                       is not True
+                    or signed.get("legacy_volume_source_identity_verified")
+                       is not True
+                )
+            )
+        ):
+            _deny()
+        if mode=="upgrade":
+            upgrade=assemble_original_v10_signed_installed_live_host_by_host(
+                original_host_parameters=upgrade_host_parameters,
+                preview_parameters=preview_parameters,
+                offline_install_parameters=offline_install_parameters,
+                expected_source_commit=expected_source_commit,
+                explicit_development_opt_in=True,
+            )
+            result=V10BothModesOriginalHost(mode=mode,runtime=upgrade)
+        else:
+            fresh_core=assemble_original_v10_first_fresh_signed_core_by_host(
+                preview_parameters=preview_parameters,
+                offline_install_parameters=offline_install_parameters,
+                expected_source_commit=expected_source_commit,
+                **fresh_core_parameters,
+            )
+            lifetime=FreshNativeCoreRustLifetime(
+                core=fresh_core,preview_parameters=preview_parameters,
+                offline_install_parameters=offline_install_parameters,
+                expected_source_commit=expected_source_commit,
+                **fresh_runner_parameters,
+            )
+            result=V10BothModesOriginalHost(mode=mode,runtime=lifetime)
+        result.preflight_by_host()
+        return result
+    except BaseException:
+        # A late signed-source/preflight revocation must not leave the
+        # already-built original Core retaining a never-started kernel
+        # lease and no host owner. Never close a started, uncertain writer.
+        if upgrade is not None:
+            try:
+                if upgrade.host.service.phase=="unstarted":
+                    upgrade.host.close_unstarted_by_host()
+            except BaseException:
+                pass
+        if fresh_core is not None:
+            try:
+                fresh_core.close()
+            except BaseException:
+                pass
+        _deny()
+
+
+__all__=(
+    "V10BothModesOriginalHostDenied",
+    "V10BothModesOriginalHost",
+    "assemble_original_v10_both_modes_core_runner_by_host",
+)
