@@ -314,6 +314,8 @@ class OriginalV10ThreeDomainCore:
             "original_knowledge_same_SQLite_signed_after_commit_events":
                 self.knowledge.event_journal is not None,
             "writable_original_scheduler_owner_project_registry":True,
+            "original_scheduler_same_SQLite_signed_manual_job_events":
+                self.projects.event_journal is not None,
             "actual_one_mcp_sdk_and_jwt_browser_app":True,
             "original_signed_owner_session_reverified_each_domain_call":True,
             "kernel_directory_lock_generation_shared_across_three_domains":True,
@@ -630,8 +632,18 @@ def _bind_authenticated_multi_domain_tools(
         ):
             _deny()
         scheduler=host.projects.scheduler
-        with router._original_session_guard(identity),scheduler._lock:
+        with (
+            router._original_session_guard(identity),
+            scheduler._lock,
+            scheduler._v10_signed_event_guard(identity,(owner,project)),
+        ):
             host.recheck_thread_safe_by_host()
+            signed_job_before=(
+                host.projects.event_journal.audit_all()[
+                    "actual_signed_manual_only_job_events"
+                ] if host.projects.event_journal is not None
+                and action=="create_reminder" else None
+            )
             if action=="projects":
                 if any(x is not None for x in (name,title,when_utc)):
                     _deny()
@@ -669,6 +681,12 @@ def _bind_authenticated_multi_domain_tools(
                     payload={},schedule_type="once",schedule_value=when_utc,
                     timezone="UTC",approval_mode="manual_only",
                 )
+                if signed_job_before is not None and (
+                    host.projects.event_journal.audit_all()[
+                        "actual_signed_manual_only_job_events"
+                    ] != signed_job_before+1
+                ):
+                    _deny()
                 return {"job":{"id":result["id"],"title":result["title"],
                                "status":result["status"],"action_type":result["action_type"],
                                "next_run_utc":result["next_run_utc"]}}
@@ -793,6 +811,7 @@ def assemble_first_original_three_domain_signed_core(
     approved_owner_adoption_by_host:OriginalV10ApprovedOwnerAdoption|None=None,
     approved_mailbox_accounts_by_host:OriginalV10ApprovedMailboxAccounts|None=None,
     approved_original_knowledge_event_host_key:bytes|None=None,
+    approved_original_scheduler_event_host_key:bytes|None=None,
     recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10ThreeDomainCore:
@@ -809,6 +828,13 @@ def assemble_first_original_three_domain_signed_core(
             or (approved_original_knowledge_event_host_key is not None
                 and (type(approved_original_knowledge_event_host_key) is not bytes
                      or not 32<=len(approved_original_knowledge_event_host_key)<=64))
+            or (approved_original_scheduler_event_host_key is not None
+                and (type(approved_original_scheduler_event_host_key) is not bytes
+                     or not 32<=len(approved_original_scheduler_event_host_key)<=64))
+            or (approved_original_knowledge_event_host_key is not None
+                and approved_original_scheduler_event_host_key is not None
+                and approved_original_knowledge_event_host_key==
+                    approved_original_scheduler_event_host_key)
             or type(public_host) is not str or not 3<=len(public_host)<=250
             or source._owner_pid!=os.getpid()
             or not isinstance(source._mount,OriginalV10MountedEightSQLiteSource)
@@ -869,7 +895,10 @@ def assemble_first_original_three_domain_signed_core(
             explicit_development_opt_in=True,
         )
         scheduler=attach_original_v10_private_scheduler_registry(
-            knowledge_runtime=knowledge,explicit_development_opt_in=True,
+            knowledge_runtime=knowledge,
+            approved_original_scheduler_event_host_key=
+                approved_original_scheduler_event_host_key,
+            explicit_development_opt_in=True,
         )
         mailbox=(
             attach_original_v10_readonly_mailbox_core(
