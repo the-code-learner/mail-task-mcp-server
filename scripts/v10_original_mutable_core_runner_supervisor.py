@@ -120,6 +120,9 @@ class OriginalV10MutableCoreRunnerSupervisor:
             generation_seal_host_parameters=generation_seal_host_parameters,
             host_head_witness_parameters=host_head_witness_parameters,
             additional_host_only_admission=self._runner_ready_by_host,
+            recovery_extension_request_admission=(
+                self._recovery_extension_ingress_ready_by_host
+            ),
             explicit_development_opt_in=True,
         )
 
@@ -204,6 +207,40 @@ class OriginalV10MutableCoreRunnerSupervisor:
             return self._native_event_state.audit_by_host()
         except BaseException:
             _deny()
+
+    def _recovery_extension_ingress_ready_by_host(self)->bool:
+        """No authenticated MCP traffic before extension HEAD/WAL reattach.
+
+        A real original recovered generation may boot its signed TLS and
+        pinned Rust child to permit trusted HOST-ONLY private WAL reattach.
+        Until the four independent signed ledgers match the PREVIOUS
+        signed host generation HEAD, reject *all* HTTP/WebSocket requests,
+        even read-only catalog or first-party writes. No response body may
+        disclose the old events. This gate cannot be released by a guest.
+        """
+        recovered=self.core.files.recovered_clean_generation
+        guard=getattr(recovered,"host_head_guard",None)
+        expected=getattr(
+            guard,"expected_native_extension_snapshot_sha256",None,
+        )
+        if expected is None:
+            return True
+        if (
+            self._owner_pid!=os.getpid()
+            or type(expected) is not str or len(expected)!=64
+            or any(c not in "0123456789abcdef" for c in expected)
+        ):
+            _deny()
+        state=self._native_event_state
+        if state is None:
+            return False
+        if (
+            state.host is not self.core or state.owner_pid!=os.getpid()
+            or self._tls._native_event_snapshot_by_host is None
+        ):
+            _deny()
+        state.audit_by_host()
+        return True
 
     def _runner_ready_by_host(self)->bool:
         return bool(
