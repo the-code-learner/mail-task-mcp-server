@@ -19,8 +19,9 @@ import os
 from pathlib import Path
 import re
 import stat
-from typing import Any
-from v10_remote_monotonic_head_client import V10TrustedRemoteHeadClient
+from typing import Any,TYPE_CHECKING
+if TYPE_CHECKING:
+    from v10_remote_monotonic_head_client import V10TrustedRemoteHeadClient
 
 _DOMAIN=b"postmaster.v10.fresh.host-outside-head.v1\0"
 _SCHEMA="postmaster.v10.preproduction.host-outside-fresh-head.v1"
@@ -28,6 +29,16 @@ _SHA=re.compile(r"[0-9a-f]{64}\Z")
 _COMMIT=re.compile(r"[0-9a-f]{40}\Z")
 _ENTRY=re.compile(r"host-head-([0-9]{8})\.json\Z")
 _LIMIT=128
+
+
+def _trusted_remote_type_by_host(remote:Any)->bool:
+    """Optional dependency is imported only for external trust use.
+
+    The established self-contained ORIGINAL Linux HMAC journal CI and
+    fresh-install file admission must remain fully offline/stdlib-only.
+    """
+    from v10_remote_monotonic_head_client import V10TrustedRemoteHeadClient
+    return isinstance(remote,V10TrustedRemoteHeadClient)
 
 
 class V10OutsideFreshHeadDenied(PermissionError):
@@ -100,8 +111,9 @@ class FreshOutsideHostHead:
                 or not 32<=len(host_key)<=128
                 or (
                     remote_monotonic_client_by_host is not None
-                    and not isinstance(remote_monotonic_client_by_host,
-                                       V10TrustedRemoteHeadClient)
+                    and not _trusted_remote_type_by_host(
+                        remote_monotonic_client_by_host
+                    )
                 )
                 or type(expected_source_commit) is not str
                 or _COMMIT.fullmatch(expected_source_commit) is None
