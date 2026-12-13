@@ -406,9 +406,27 @@ class SignedFreshDormantAccountEnrollment:
         except BaseException:
             _deny()
 
-    def list_own(self,*,headers:Mapping[str,str])->tuple[dict[str,str],...]:
-        identity=self.signed_owner(headers)
+    def list_own_verified_by_host(
+        self,*,signed_identity:CoreRequestIdentity,
+    )->tuple[dict[str,str],...]:
+        """Trusted Core-only read inside its already-validated session guard.
+
+        The caller MUST bind the real JWT in the original Core access
+        bridge and hold _original_session_guard(signed_identity) BEFORE
+        entering this method. Rebinding the JWT while that guard holds
+        the Core authority SQLite BEGIN IMMEDIATE would self-deadlock.
+        Guest arguments never include or construct signed_identity.
+        """
+        self._active()
         try:
+            if (
+                not isinstance(signed_identity,CoreRequestIdentity)
+                or not signed_identity.host_session_id
+                or not signed_identity.caller.principal_id
+                or not signed_identity.caller.tenant_id
+                or signed_identity.caller.principal_id.startswith("plugin:")
+            ):
+                _deny()
             with self._lock,closing(self._accounts._connect(read_only=True)) as db:
                 self._audit(db)
                 rows=db.execute("""
@@ -418,21 +436,25 @@ class SignedFreshDormantAccountEnrollment:
                     WHERE o.principal_id=? AND o.tenant_id=?
                     ORDER BY a.created_at,a.id
                 """,(
-                    identity.caller.principal_id,
-                    identity.caller.tenant_id,
+                    signed_identity.caller.principal_id,
+                    signed_identity.caller.tenant_id,
                 )).fetchall()
                 if len(rows)>_MAX:
                     _deny()
-                result=tuple({
+                return tuple({
                     "id":row["id"],"label":row["label"],
                     "email_address":row["email_address"],
                     "state":"encrypted-dormant-no-provider",
                 } for row in rows)
-            if self.signed_owner(headers)!=identity:
-                _deny()
-            return result
         except BaseException:
             _deny()
+
+    def list_own(self,*,headers:Mapping[str,str])->tuple[dict[str,str],...]:
+        identity=self.signed_owner(headers)
+        result=self.list_own_verified_by_host(signed_identity=identity)
+        if self.signed_owner(headers)!=identity:
+            _deny()
+        return result
 
     def create_dormant(
         self,*,headers:Mapping[str,str],
