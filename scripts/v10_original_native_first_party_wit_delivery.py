@@ -118,6 +118,35 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
         self.subscription_ledger=subscription_ledger
         self.contribution=contribution
 
+    def _broker_fence(
+        self,caller:TrustedCaller,contribution:ActiveContribution,
+        *,resource_id:str,
+    )->None:
+        """Recheck consent at EACH Core broker barrier, not only preflight.
+
+        The original bridge calls this before prepare, AGAIN before the
+        irreversible in_doubt WAL arm and AFTER the real Wasmtime callback.
+        Revoking the owner subscription before arm prevents guest IPC;
+        revoking it after arm leaves the attempt in_doubt, never retried.
+        """
+        super()._broker_fence(
+            caller,contribution,resource_id=resource_id,
+        )
+        try:
+            if (
+                resource_id!=self.proof.resource_handle
+                or caller!=self.identity.caller
+                or self.subscription_ledger.authorize_original_native_event_by_host(
+                    identity=self.identity,contribution=contribution,
+                    domain=self.domain,
+                    original_native_event_id=self.native_event_id,
+                    generic_queued_event_id=self.generic_queued_event_id,
+                ) is not True
+            ):
+                _deny()
+        except BaseException:
+            _deny()
+
     def _assert_original_numeric_source(
         self,*,caller:TrustedCaller,
         contribution:ActiveContribution,event_id:str,
