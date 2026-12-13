@@ -28,9 +28,18 @@ was not independently re-run **by the same host object** before launching its
 single real Core+Runner. Separate successful tests did not prove the actual
 Core's immutable source stage/rollback belonged to that exact signed upgrade.
 
-The script v10_original_signed_install_live_host_admission.py adds an
-admit_original_v10_signed_installed_host_by_host(...) factory, returning a
-single-use OriginalV10SignedInstalledHost wrapper. Its behavior:
+The script v10_original_signed_install_live_host_admission.py adds a
+**canonical constructor-first signed entrypoint**,
+assemble_original_v10_signed_installed_live_host_by_host(...), and a
+single-use OriginalV10SignedInstalledHost wrapper. The canonical factory
+verifies the actual signed OCI archive, original v9 DATA+CODE stage, secrets,
+mail hold and independent rollback **BEFORE invoking any private writable
+FileStore/Knowledge/Scheduler Core/Runner constructor**. If the second signed
+readback fails after constructing a host, it closes all never-started private
+Core locks instead of leaving an ambiguous partial candidate. The lower-level
+admit_original_v10_signed_installed_host_by_host(...) can also gate an
+already-constructed host, but must not be used to circumvent the canonical
+pre-construction operator integration. Its behavior:
 
 - Requires the verified **original** stage and rollback inode roots to match
   host.source._mount exactly, not merely matching strings in a receipt.
@@ -57,8 +66,9 @@ single-use OriginalV10SignedInstalledHost wrapper. Its behavior:
 The existing full-system mandatory original OCI test now includes the
 **real signed developer OCI archive and original nine-service offline install**
 from the same Core-migration fixture *before* opening its first TLS listener.
-It proves wrong signed source commit and unrelated installation job cannot
-authorize the otherwise healthy Core. Then it uses this wrapper for two
+It proves wrong signed source commit is refused even BEFORE a writable
+Core exists, and an unrelated installation job cannot authorize the
+otherwise healthy Core. Then it uses this wrapper for two
 distinct actual Core+Rust TLS lifetimes, authenticated MCP writes and queries,
 same-WAL original Knowledge and Scheduler HMAC events, separate host-approved
 read-only mailbox account ACL, and progressive plugin metadata with zero
