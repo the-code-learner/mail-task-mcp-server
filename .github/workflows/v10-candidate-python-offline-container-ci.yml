@@ -1415,8 +1415,11 @@ jobs:
           assert row["real_original_whole_system_one_host_integrated_case"]==1
           assert row["original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound"] is True
           assert row["original_live_host_never_activates_unpublished_signed_image"] is True
-          assert row["real_first_source_free_signed_fresh_native_core_cases"]==13
+          assert row["real_first_source_free_signed_fresh_native_core_cases"]==17
           assert row["first_party_native_mail_analytics_no_v9_credentials"] is True
+          assert row["fresh_original_eight_complete_native_state_stores"] is True
+          assert row["fresh_original_extra_mailbox_contacts_tracking_approval_zero_side_effects"] is True
+          assert row["fresh_original_all_eight_SQLite_signed_HMAC_head"] is True
           assert row["fresh_encrypted_mail_analytics_signed_two_generations"] is True
           assert row["fresh_mail_tracking_and_provider_transport_disabled"] is True
           assert row["original_fresh_FirstParty_FileStore_Knowledge_Scheduler_real_signed_JWT_FastMCP"] is True

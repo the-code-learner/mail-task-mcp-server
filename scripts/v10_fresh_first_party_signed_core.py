@@ -55,10 +55,14 @@ _REJECTED_ENV=(
     "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
     "MAIL_ACCOUNTS_DB_PATH","MAIL_ACCOUNTS_KEY_PATH",
     "EMAIL_ANALYTICS_DB_PATH","EMAIL_ANALYTICS_KEY_PATH",
-    "PUBLIC_EMAIL_BASE_URL",
+    "PUBLIC_EMAIL_BASE_URL","MAILBOX_CACHE_DB_PATH",
+    "POSTMASTER_MCP_PENDING_APPROVAL_DB_PATH",
 )
-_MANDATORY_PRIVATE=("files.db","knowledge.db","scheduler.db",
-                    "mail_accounts.db","email_analytics.db")
+_MANDATORY_PRIVATE=(
+    "files.db","knowledge.db","scheduler.db",
+    "mail_accounts.db","email_analytics.db","mailbox_cache.db",
+    "contacts.db","tracking_approvals.db",
+)
 _MANDATORY_PRIVATE_KEYS=("mail_accounts.key","email_analytics.key")
 
 
@@ -378,6 +382,16 @@ class FreshFirstPartyCore:
                 mail["actual_first_party_encrypted_MailAccountStore_bound"] is not True
                 or mail["actual_first_party_EmailAnalyticsStore_bound"] is not True
                 or mail["real_IMAP_SMTP_provider_or_public_tracking_started"] is not False
+                or mail["original_first_party_eight_native_store_schemas_bound"] is not True
+                or mail["actual_first_party_MailboxCacheStore_bound"] is not True
+                or mail["actual_first_party_ContactBook_bound"] is not True
+                or mail["actual_first_party_TrackingApprovalStore_bound"] is not True
+                or any(mail[k]!=0 for k in (
+                    "native_email_cached_mailboxes",
+                    "native_email_cached_messages",
+                    "native_contacts",
+                    "native_tracking_approvals",
+                ))
             ):
                 _deny()
             if (
@@ -395,6 +409,10 @@ class FreshFirstPartyCore:
             "fresh_original_offline_install_and_signed_archive_verified":True,
             "original_first_party_FileStore_Knowledge_Scheduler_bound":True,
             "original_first_party_MailAccountStore_EmailAnalyticsStore_bound":True,
+            "original_first_party_eight_native_store_schemas_bound":True,
+            "fresh_native_mailbox_cache_messages":0,
+            "fresh_native_contacts":0,
+            "fresh_native_tracking_approvals":0,
             "fresh_encrypted_mail_accounts":0,
             "fresh_tracking_campaigns_or_events":0,
             "native_email_account_owner_provisioning_enabled":False,

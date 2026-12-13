@@ -19,13 +19,21 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+from urllib.parse import quote
 
 from cryptography.fernet import Fernet
 
 from postmaster.account_store import MailAccountStore
 from postmaster.email_analytics import EmailAnalyticsStore
+from postmaster.mailbox_cache_v963 import MailboxCacheStore
+from postmaster.contacts_v984 import ContactBook
+from postmaster.tracking_policy_v984 import TrackingApprovalStore
+from postmaster.sqlite_owned_connection_v10 import OwnedSQLiteConnection
 
-_DB=("mail_accounts.db","email_analytics.db")
+_DB=(
+    "mail_accounts.db","email_analytics.db",
+    "mailbox_cache.db","contacts.db","tracking_approvals.db",
+)
 _KEYS=("mail_accounts.key","email_analytics.key")
 _ALLOWED=_DB+_KEYS
 _MAX_DB=512*1024*1024
@@ -219,10 +227,107 @@ class _FreshOriginalAnalyticsStore(EmailAnalyticsStore):
     def record_amp_view(self,*args,**kwargs): _deny()
 
 
+class _FreshOriginalMailboxCacheStore(MailboxCacheStore):
+    """Real original v9.6.3 header/body/resource schema, no IMAP synchronizer."""
+
+    def _connect(self,*,read_only:bool=False):
+        db=super()._connect(read_only=read_only)
+        try:
+            if not read_only:
+                db.execute("PRAGMA synchronous=FULL")
+                if db.execute("PRAGMA synchronous").fetchone()[0]!=2:
+                    _deny()
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    def replace_mailboxes(self,*args,**kwargs): _deny()
+    def reset_mailbox(self,*args,**kwargs): _deny()
+    def delete_missing_uids(self,*args,**kwargs): _deny()
+    def evict_message(self,*args,**kwargs): _deny()
+    def upsert_header(self,*args,**kwargs): _deny()
+    def update_flags(self,*args,**kwargs): _deny()
+    def finish_sync(self,*args,**kwargs): _deny()
+    def mark_sync_error(self,*args,**kwargs): _deny()
+    def store_body(self,*args,**kwargs): _deny()
+    def put_resource(self,*args,**kwargs): _deny()
+
+
+class _FreshOriginalContactBook(ContactBook):
+    """Real original v9.8.4 saved/ignored contacts; zero legacy identity."""
+
+    def _conn(self,*,read_only:bool=False):
+        db=super()._conn(read_only=read_only)
+        try:
+            if not read_only:
+                db.execute("PRAGMA synchronous=FULL")
+                if db.execute("PRAGMA synchronous").fetchone()[0]!=2:
+                    _deny()
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    def save(self,*args,**kwargs): _deny()
+    def set_ignored(self,*args,**kwargs): _deny()
+
+
+class _FreshOriginalTrackingApprovals(TrackingApprovalStore):
+    """Real original v9.9 one-use approvals; never issue or consume tokens."""
+
+    def _connect(self):
+        # The original store retains SQLite's isolation_level=None with
+        # explicit BEGIN IMMEDIATE/COMMIT/ROLLBACK. For fresh-only schema
+        # initialization, preserve that behavior and guarantee FD close.
+        db=sqlite3.connect(
+            self.db_path,timeout=10.0,isolation_level=None,
+            factory=OwnedSQLiteConnection,
+        )
+        try:
+            db.row_factory=sqlite3.Row
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            if (
+                db.execute("PRAGMA journal_mode").fetchone()[0].lower()!="wal"
+                or db.execute("PRAGMA synchronous").fetchone()[0]!=2
+            ):
+                _deny()
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    def create(self,*args,**kwargs): _deny()
+    def consume(self,*args,**kwargs): _deny()
+
+
+def _read_only_original_tracking_approvals(path:Path):
+    """Never use the original write-capable TrackingApprovalStore._connect."""
+    uri="file:"+quote(str(path),safe="/")+"?mode=ro"
+    db=sqlite3.connect(
+        uri,uri=True,timeout=5,factory=OwnedSQLiteConnection,
+    )
+    try:
+        db.row_factory=sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA foreign_keys=ON")
+        if db.execute("PRAGMA query_only").fetchone()[0]!=1:
+            _deny()
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
 @dataclass(frozen=True)
 class FreshNativeMailAnalytics:
     accounts:MailAccountStore
     analytics:EmailAnalyticsStore
+    mailbox:MailboxCacheStore
+    contacts:ContactBook
+    tracking_approvals:TrackingApprovalStore
     private_root:Path
     owner_pid:int
     production_ready:bool=False
@@ -237,6 +342,14 @@ class FreshNativeMailAnalytics:
             or os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
             or type(self.accounts) is not _FreshOriginalAccountStore
             or type(self.analytics) is not _FreshOriginalAnalyticsStore
+            or type(self.mailbox) is not _FreshOriginalMailboxCacheStore
+            or type(self.contacts) is not _FreshOriginalContactBook
+            or type(self.tracking_approvals) is not _FreshOriginalTrackingApprovals
+            or self.mailbox.db_path!=str(self.private_root/"mailbox_cache.db")
+            or self.contacts.db_path!=str(self.private_root/"contacts.db")
+            or self.tracking_approvals.db_path!=str(
+                self.private_root/"tracking_approvals.db"
+            )
             or self.accounts.db_path!=str(self.private_root/"mail_accounts.db")
             or self.accounts.key_path!=str(self.private_root/"mail_accounts.key")
             or self.analytics.db_path!=str(self.private_root/"email_analytics.db")
@@ -288,9 +401,45 @@ class FreshNativeMailAnalytics:
                         "SELECT COUNT(*) FROM "+table
                     ).fetchone()[0]!=0:
                         _deny()
+            with closing(self.mailbox._connect(read_only=True)) as db:
+                if db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok":
+                    _deny()
+                for table in (
+                    "mailbox_cache_state","mailbox_cache_mailboxes",
+                    "mailbox_cache_messages","mailbox_cache_remote_resources",
+                ):
+                    if db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0]!=0:
+                        _deny()
+            with closing(self.contacts._conn(read_only=True)) as db:
+                if (
+                    db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok"
+                    or db.execute(
+                        "SELECT COUNT(*) FROM contacts_v984"
+                    ).fetchone()[0]!=0
+                ):
+                    _deny()
+            with closing(_read_only_original_tracking_approvals(
+                self.private_root/"tracking_approvals.db",
+            )) as db:
+                if (
+                    db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok"
+                    or db.execute(
+                        "SELECT COUNT(*) FROM tracking_disable_approvals"
+                    ).fetchone()[0]!=0
+                ):
+                    _deny()
         except (sqlite3.Error,OSError,ValueError,TypeError):
             _deny()
         return {
+            "original_first_party_eight_native_store_schemas_bound":True,
+            "actual_first_party_MailboxCacheStore_bound":True,
+            "actual_first_party_ContactBook_bound":True,
+            "actual_first_party_TrackingApprovalStore_bound":True,
+            "native_email_cached_mailboxes":0,
+            "native_email_cached_messages":0,
+            "native_contacts":0,
+            "native_tracking_approvals":0,
+            "original_v9_reliability_mail_or_network_started":False,
             "actual_first_party_encrypted_MailAccountStore_bound":True,
             "actual_first_party_EmailAnalyticsStore_bound":True,
             "original_v9_mail_accounts_or_credentials_imported":False,
@@ -318,7 +467,8 @@ def assemble_fresh_first_party_mail_analytics_by_host(
             or os.path.exists("/data") or os.path.exists("/var/run/docker.sock")
             or any(os.getenv(k) for k in (
                 "MAIL_EMAIL","MAIL_PASSWORD","IMAP_HOST","SMTP_HOST",
-                "PUBLIC_EMAIL_BASE_URL",
+                "PUBLIC_EMAIL_BASE_URL","MAILBOX_CACHE_DB_PATH",
+                "POSTMASTER_MCP_PENDING_APPROVAL_DB_PATH",
             ))
             or not isinstance(private_root,Path)
             or private_root!=private_root.resolve(strict=True)
@@ -357,6 +507,15 @@ def assemble_fresh_first_party_mail_analytics_by_host(
             analytics=_FreshOriginalAnalyticsStore(
                 db_path=str(private_root/"email_analytics.db"),
                 key_path=str(private_root/"email_analytics.key"),
+            ),
+            mailbox=_FreshOriginalMailboxCacheStore(
+                db_path=str(private_root/"mailbox_cache.db"),
+            ),
+            contacts=_FreshOriginalContactBook(
+                db_path=str(private_root/"contacts.db"),
+            ),
+            tracking_approvals=_FreshOriginalTrackingApprovals(
+                db_path=str(private_root/"tracking_approvals.db"),
             ),
             private_root=private_root,
             owner_pid=os.getpid(),

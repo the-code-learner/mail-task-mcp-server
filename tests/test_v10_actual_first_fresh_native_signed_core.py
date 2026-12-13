@@ -36,6 +36,11 @@ from v10_fresh_native_mail_analytics import (
 )
 from postmaster.account_store import MailAccountStore
 from postmaster.email_analytics import EmailAnalyticsStore
+from postmaster.mailbox_cache_v963 import MailboxCacheStore
+from postmaster.contacts_v984 import ContactBook
+from postmaster.tracking_policy_v984 import TrackingApprovalStore
+from contextlib import closing
+import sqlite3
 from v10_fresh_external_head_anchor import (
     FreshOutsideHostHead,V10OutsideFreshHeadDenied,
 )
@@ -812,6 +817,124 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         with self.assertRaises(V10FirstFreshNativeCoreDenied):
             host.recheck_by_host()
         self.assertEqual(host.mail_native.accounts.list_accounts(),[])
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_complete_eight_original_store_schemas_are_empty_and_private(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        native=host.mail_native
+        self.assertIsInstance(native.mailbox,MailboxCacheStore)
+        self.assertIsInstance(native.contacts,ContactBook)
+        self.assertIsInstance(native.tracking_approvals,TrackingApprovalStore)
+        inventory=native.audit_empty_source_free_by_host()
+        self.assertTrue(inventory[
+            "original_first_party_eight_native_store_schemas_bound"
+        ])
+        self.assertTrue(inventory["actual_first_party_MailboxCacheStore_bound"])
+        self.assertTrue(inventory["actual_first_party_ContactBook_bound"])
+        self.assertTrue(inventory["actual_first_party_TrackingApprovalStore_bound"])
+        self.assertEqual(native.mailbox.list_mailboxes("not-configured"),[])
+        self.assertEqual(native.contacts.list()["count"],0)
+        self.assertTrue(host.recheck_by_host()[
+            "original_first_party_eight_native_store_schemas_bound"
+        ])
+        for name in (
+            "files.db","knowledge.db","scheduler.db",
+            "mail_accounts.db","email_analytics.db",
+            "mailbox_cache.db","contacts.db","tracking_approvals.db",
+        ):
+            target=host.private_root/name
+            self.assertTrue(target.is_file(),name)
+            self.assertFalse(target.is_symlink(),name)
+            self.assertEqual(target.lstat().st_nlink,1)
+            self.assertEqual(stat.S_IMODE(target.lstat().st_mode),0o600)
+            with closing(sqlite3.connect(
+                target.as_uri()+"?mode=ro",uri=True,
+            )) as db:
+                db.execute("PRAGMA query_only=ON")
+                self.assertEqual(db.execute(
+                    "PRAGMA quick_check(1)"
+                ).fetchone()[0],"ok")
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_eight_original_stores_refuse_mail_cache_contacts_and_tracking_side_effects(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        native=host.mail_native
+        for callback in (
+            lambda:native.mailbox.replace_mailboxes(
+                "first-source-free",[],"2035-01-01"
+            ),
+            lambda:native.mailbox.store_body(
+                "fresh","INBOX","1",b"untrusted",truncated=False,
+            ),
+            lambda:native.contacts.save(
+                email="unconsented@invalid.example",
+            ),
+            lambda:native.contacts.set_ignored(
+                email="unconsented@invalid.example",
+            ),
+            lambda:native.tracking_approvals.create(
+                operation="send",intent={"email":"unapproved"},
+            ),
+            lambda:native.tracking_approvals.consume(
+                "unapproved",operation="send",intent={"email":"unapproved"},
+            ),
+        ):
+            with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+                callback()
+        receipt=native.audit_empty_source_free_by_host()
+        for key in (
+            "native_email_cached_mailboxes",
+            "native_email_cached_messages",
+            "native_contacts","native_tracking_approvals",
+        ):
+            self.assertEqual(receipt[key],0)
+        self.assertFalse(receipt[
+            "original_v9_reliability_mail_or_network_started"
+        ])
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_original_mailbox_or_tracking_SQLite_tamper_before_reopen_refuses_signed_generation(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        first=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=host,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        expected_head=first["trusted_external_head_sha256_for_next_process"]
+        host.close()
+        target=host.private_root/"tracking_approvals.db"
+        with target.open("ab") as out:
+            out.write(b"altered-original-one-use-approvals-after-clean-head")
+            out.flush()
+            os.fsync(out.fileno())
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            self.build(
+                externally_pinned_fresh_head_sha256=expected_head,
+                expected_prior_clean_fresh_generation=1,
+            )
+        self.assertTrue(target.exists())
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_rejects_external_cache_or_approval_db_paths_before_creating_eight_native_stores(self):
+        root=self.install["workspace"]/(
+            "fresh-first-party-native-core-"+self.install["job_id"]
+        )
+        for name in (
+            "MAILBOX_CACHE_DB_PATH",
+            "POSTMASTER_MCP_PENDING_APPROVAL_DB_PATH",
+        ):
+            with self.subTest(name=name):
+                with patch.dict(os.environ,{
+                    name:"/data/old-legacy-v9-must-not-be-imported.db",
+                }):
+                    with self.assertRaises(V10FirstFreshNativeCoreDenied):
+                        self.build()
+                self.assertFalse(root.exists())
         self.signed.base.assert_original_untouched()
 
     def test_outside_host_HEAD_is_append_only_exclusive_and_tamper_fails_closed(self):
