@@ -18,6 +18,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+from cryptography.fernet import Fernet
 
 from postmaster.system_settings_v10 import SystemSettingsV10
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
@@ -773,6 +774,44 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             with self.assertRaises(V10FirstFreshNativeCoreDenied):
                 self.build()
         self.assertFalse(root.exists())
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_loaded_encryption_keys_cannot_be_replaced_with_valid_same_size_bytes_while_core_is_live(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        account_key=host.private_root/"mail_accounts.key"
+        analytic_key=host.private_root/"email_analytics.key"
+        original_account=account_key.read_bytes()
+        original_analytics=analytic_key.read_bytes()
+        replacement=Fernet.generate_key()+b"\n"
+        self.assertNotEqual(replacement,original_account)
+        self.assertEqual(len(replacement),len(original_account))
+        with account_key.open("wb") as out:
+            out.write(replacement)
+            out.flush()
+            os.fsync(out.fileno())
+        self.assertEqual(stat.S_IMODE(account_key.lstat().st_mode),0o600)
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            host.recheck_by_host()
+        # Restore ONLY the independent disposable test key in the same
+        # active Core; no auto-replay or outside authority is created.
+        with account_key.open("wb") as out:
+            out.write(original_account)
+            out.flush()
+            os.fsync(out.fileno())
+        self.assertEqual(host.mail_native.audit_empty_source_free_by_host()[
+            "native_email_accounts"
+        ],0)
+        swap=os.urandom(32)
+        self.assertNotEqual(swap,original_analytics)
+        with analytic_key.open("wb") as out:
+            out.write(swap)
+            out.flush()
+            os.fsync(out.fileno())
+        self.assertEqual(stat.S_IMODE(analytic_key.lstat().st_mode),0o600)
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            host.recheck_by_host()
+        self.assertEqual(host.mail_native.accounts.list_accounts(),[])
         self.signed.base.assert_original_untouched()
 
     def test_outside_host_HEAD_is_append_only_exclusive_and_tamper_fails_closed(self):
