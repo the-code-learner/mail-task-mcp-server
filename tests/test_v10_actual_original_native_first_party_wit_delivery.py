@@ -1002,14 +1002,22 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                     explicit_development_opt_in=True,
                 )
             runner=second.supervisor._runner
+            # This is a DISTINCT original signed Core generation. The
+            # trust boundary must use its NEW authority/session handles,
+            # never the prior Core's broker object or stale JWT session.
+            second_authority=second.core.access_bridge._authority
+            second_scoped=ScopedPermissionBroker(second_authority._broker)
+            second_identity=second.core.access_bridge.authenticate_headers(
+                self.headers,
+            )
             dispatch=CoreWitExtensionDispatcher(
                 runner=RunnerProbeClient(
                     runner._socket,expected_runner_uid=os.geteuid(),
                     expected_runner_pid=runner.pinned_child_pid,
                 ),
-                surfaces=self.registry,authority=self.authority,
-                scoped=self.scoped,runner_generation=3,
-                host_session_for=lambda caller:self.identity.host_session_id,
+                surfaces=self.registry,authority=second_authority,
+                scoped=second_scoped,runner_generation=3,
+                host_session_for=lambda caller:second_identity.host_session_id,
                 actor_may_consume=lambda caller,entry,point,resource:
                     caller==self.caller and entry.identity==self.artifact
                     and point.name=="knowledge.create"
