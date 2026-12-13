@@ -116,14 +116,14 @@ def build_original_v10_operator_trusted_remote_client_by_host(
                 )
             )
             or (
-                mode=="fresh" and
-                verified_private_core_root.exists()
+                mode=="fresh" and verified_private_core_root.exists()
+                and not verified_private_core_root.is_dir()
             )
         ):
             _deny()
-        # The source-free fresh Core directory MUST be absent until the
-        # factory has independently verified the signed OCI + complete
-        # fresh install. Its 0700 parent is already trusted and existing.
+        # A first-install fresh Core must be absent, while an explicitly
+        # recovered fresh generation already has a trusted private root.
+        # The remote signed generation discriminates before SQLite opens.
         anchor=(verified_private_core_root if mode=="upgrade"
                 else verified_private_core_root.parent)
         if (
@@ -174,6 +174,21 @@ def build_original_v10_operator_trusted_remote_client_by_host(
             trust_public_key=public,
             ca_file=pinned_tls_ca_file,
         )
+        if mode=="fresh":
+            # Never mistake an already existing source-free native Core
+            # private state for an unstarted NEW installation, and never
+            # silently create an empty Core after a non-genesis remote
+            # witness. The actual Core host still requires the separate
+            # exact signed local HEAD and recovery proof before writable
+            # SQL on generation >=2. This only enforces state shape.
+            gen,head,_=client.read()
+            if (
+                (not verified_private_core_root.exists()
+                 and (gen!=0 or head is not None))
+                or (verified_private_core_root.exists()
+                    and (gen<1 or head is None))
+            ):
+                _deny()
         return client
     except BaseException:
         _deny()
