@@ -42,11 +42,25 @@ jobs:
             ci/v10_container_boot_probe.py
       - name: Exact Linux UID65532 exclusive outside HEAD journal and real HMAC tests
         run: |
+          # GitHub checkout's home parent is not traversable by UID65532.
+          # Stage ONLY two audited, dependency-free files in a private
+          # root-owned CI scratch directory. Never chmod the repository.
+          stage="$(mktemp -d /tmp/v10-original-head-ci.XXXXXX)"
+          sudo --non-interactive chown 65532:65532 "$stage"
+          sudo --non-interactive install -d -o 65532 -g 65532 -m 0700 \
+            "$stage/scripts" "$stage/tests"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            scripts/v10_original_external_head_anchor.py \
+            "$stage/scripts/v10_original_external_head_anchor.py"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            tests/test_v10_ci_original_outside_head_anchor.py \
+            "$stage/tests/test_v10_ci_original_outside_head_anchor.py"
           sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
             env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
-                PYTHONPATH="$PWD/scripts" \
-            python3 -m unittest discover -s tests \
+                PYTHONPATH="$stage/scripts" \
+            python3 -m unittest discover -s "$stage/tests" \
               -p 'test_v10_ci_original_outside_head_anchor.py' -v
+          sudo --non-interactive rm -rf -- "$stage"
       - name: Refuse deploy or Docker/Portainer side effects
         run: |
           python3 - <<'PY'
