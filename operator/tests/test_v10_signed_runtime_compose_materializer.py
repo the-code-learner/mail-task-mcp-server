@@ -83,6 +83,16 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
         self.addCleanup(self.private.cleanup)
         self.root=Path(self.private.name)
         os.chmod(self.root,0o700)
+        # sudo/setpriv in GitHub CI inherits HOME=/root, which prevents
+        # UID65532 Docker CLI from loading its plugin and returns 125.
+        # Set an *independent owner-only* CLI HOME/config; do not broaden
+        # /root permissions, enter Docker daemon, or weaken YAML ownership.
+        self.docker_config=self.root/"docker-cli-config"
+        self.docker_config.mkdir(mode=0o700)
+        self.docker_env={**os.environ,
+                         "HOME":str(self.root),
+                         "DOCKER_CONFIG":str(self.docker_config),
+                         "XDG_CONFIG_HOME":str(self.root)}
         self.output=self.root/"preproduction-signed-runtime.yml"
         self.template=_inert_template()
         self.new={
@@ -212,6 +222,7 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
              "config","--format","json"],
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             text=True,timeout=12,check=False,
+            env=self.docker_env,
         )
         self.assertEqual(done.returncode,0,
                          "exact signed fresh YAML rejected by Docker Compose: "+
@@ -236,6 +247,7 @@ class SignedRuntimeComposeMaterializerTests(unittest.TestCase):
              "config","--format","json"],
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,
             text=True,timeout=12,check=False,
+            env=self.docker_env,
         )
         self.assertEqual(done.returncode,0,
                          "exact signed upgrade YAML rejected by Docker Compose: "+
