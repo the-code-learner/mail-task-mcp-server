@@ -51,7 +51,9 @@ def _require_synthetic_roots(data:Path,code:Path)->tuple[Path,Path]:
         # accessible sockets, not merely a socket inode owned by root.
         or os.access("/var/run/docker.sock",os.R_OK)
         or os.access("/var/run/docker.sock",os.W_OK)
-        or type(data) is not Path or type(code) is not Path
+        # Path(...) is a concrete PosixPath on Linux; exact type(Path)
+        # incorrectly rejects every valid source path.
+        or not isinstance(data,Path) or not isinstance(code,Path)
         or data==code or data.parent!=code.parent
         or data.parent.parent!=Path("/tmp")
         or not data.parent.name.startswith(_EXPECTED_ROOT)
