@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import os
 import ssl
+import stat
 from pathlib import Path
 import tempfile
 import unittest
@@ -339,13 +340,12 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                 unknown=await self.rpc(client,"v10_core_plugin_invoke",{
                     "tool_id":"untrusted","arguments":{},
                 },headers,8015)
-                self.assertEqual(unknown.status_code,200,unknown.text[:120])
-                denied=unknown.json()
-                self.assertTrue(
-                    "error" in denied
-                    or denied.get("result",{}).get("isError") is True,
-                    unknown.text[:120],
-                )
+                # The live signed TLS ingress rejects the effectful,
+                # unregistered plugin invoke route BEFORE FastMCP sees it.
+                # 403 is correct here; accepting it as a fake tool-result
+                # 200 would weaken the trusted host authorization fence.
+                self.assertEqual(unknown.status_code,403,unknown.text[:120])
+                self.assertEqual(unknown.text,"Forbidden")
                 runtime.request_shutdown_by_host("operator")
             return await asyncio.wait_for(task,timeout=22)
 
@@ -557,6 +557,35 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             ],1,
         )
         self.signed.base.assert_original_untouched()
+
+    def test_fresh_core_keeps_sqlite_sidecars_and_blobs_private_until_close(self):
+        # The ambient CI process may have a public 0022 umask. SQLite's
+        # -wal/-shm and FileStore blobs can appear AFTER constructor chmod.
+        # Core must guard their creation for its entire live lifetime.
+        before=os.umask(0o077)
+        os.umask(before)
+        host=self.build()
+        self.addCleanup(host.close)
+        live_mask=os.umask(0o077)
+        os.umask(live_mask)
+        self.assertEqual(live_mask,0o077)
+        host.files.store.save_bytes(
+            owner_id=self.sdk.fixture.admin_principal,
+            project_id="tenant-a",
+            filename="private-blob-during-signed-fresh-host.bin",
+            data=b"private and independently sealed",
+        )
+        files=[p for p in host.private_root.rglob("*") if p.is_file()]
+        self.assertGreaterEqual(len(files),4)
+        for file in files:
+            self.assertEqual(
+                stat.S_IMODE(file.lstat().st_mode),0o600,
+                "fresh Core created a group/world-readable SQLite sidecar or blob",
+            )
+        host.close()
+        restored=os.umask(0o077)
+        os.umask(restored)
+        self.assertEqual(restored,before)
 
     def test_unsealed_fresh_crash_cannot_be_restarted_or_destroyed(self):
         host=self.build()
