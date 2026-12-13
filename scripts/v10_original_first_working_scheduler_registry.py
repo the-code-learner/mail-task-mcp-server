@@ -14,11 +14,17 @@ Host-only private service, no direct MCP/HTTP guest endpoint or Portainer.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 from pathlib import Path
 import sqlite3
 
 from postmaster.scheduler_engine import SchedulerEngine,SchedulerSettings
+from postmaster.plugin_access_jwt_v10 import CoreRequestIdentity
+from v10_original_scheduler_manual_job_atomic_events import (
+    OriginalV10SchedulerManualJobEventJournal,
+)
 from v10_original_eight_db_private_derivative import (
     _file_sha256,_regular_private,_source_rows,
 )
@@ -43,11 +49,62 @@ class _PrivateOriginalScheduler(SchedulerEngine):
     def __init__(self,settings:SchedulerSettings,*,lease,old_job_ids:frozenset[str]):
         self._v10_lease=lease
         self._v10_old_job_ids=old_job_ids
+        self._v10_event_journal=None
+        self._v10_signed_ctx=ContextVar(
+            "original_v10_scheduler_signed_job_event_context",default=None,
+        )
         super().__init__(settings,mail_client=None)
 
     def _connect(self,*,read_only:bool=False)->sqlite3.Connection:
         self._v10_lease.assert_active()
-        return super()._connect(read_only=read_only)
+        db=super()._connect(read_only=read_only)
+        if not read_only:
+            try:
+                db.execute("PRAGMA synchronous=FULL")
+                if db.execute("PRAGMA synchronous").fetchone()[0]!=2:
+                    _deny()
+            except BaseException:
+                db.close()
+                _deny()
+        return db
+
+    @contextmanager
+    def _v10_signed_event_guard(
+        self,identity:CoreRequestIdentity,scope:tuple[str,str],
+    ):
+        self._v10_lease.assert_active()
+        if self._v10_event_journal is None:
+            yield
+            return
+        if (
+            not isinstance(identity,CoreRequestIdentity)
+            or not isinstance(scope,tuple)
+            or len(scope)!=2
+            or not all(type(v) is str and v for v in scope)
+            or self._v10_signed_ctx.get() is not None
+        ):
+            _deny()
+        token=self._v10_signed_ctx.set((identity,scope))
+        try:
+            yield
+        finally:
+            self._v10_signed_ctx.reset(token)
+
+    def _record(
+        self,conn:sqlite3.Connection,job_id:str,event_type:str,result,
+    )->None:
+        super()._record(conn,job_id,event_type,result)
+        if self._v10_event_journal is not None:
+            current=self._v10_signed_ctx.get()
+            if current is None or event_type!="created":
+                # Non-JWT direct jobs and any unknown autonomous operation
+                # must roll back both native jobs and job_history entries.
+                _deny()
+            identity,scope=current
+            self._v10_event_journal.append_under_original_job_history_transaction(
+                db=conn,identity=identity,scope=scope,
+                job_id=job_id,event_type=event_type,
+            )
 
     def _seed_defaults(self)->None:
         # Historical owner/project IDs and permissions must never be
@@ -92,6 +149,7 @@ class OriginalV10WorkingSchedulerRegistry:
     source_project_count:int
     source_job_count:int
     owner_pid:int
+    event_journal:OriginalV10SchedulerManualJobEventJournal|None=None
 
     def host_status(self)->dict:
         self.knowledge_runtime.file_runtime._active()
@@ -109,8 +167,17 @@ class OriginalV10WorkingSchedulerRegistry:
                 or not self.scheduler._v10_old_job_ids.issubset(historical_ids)
             ):
                 _deny()
+        event_status=(
+            self.event_journal.audit_all()
+            if self.event_journal is not None else None
+        )
         return {
             "kind":"postmaster.v10.preproduction.first-working-original-scheduler-registry.v1",
+            "original_scheduler_same_WAL_signed_manual_job_events_enabled":
+                event_status is not None,
+            "original_scheduler_signed_manual_job_event_count":
+                (event_status["actual_signed_manual_only_job_events"]
+                 if event_status else 0),
             "actual_original_scheduler_sqlite_writable_on_private_clone":True,
             "original_owner_ids_preserved":self.source_owner_count,
             "original_project_ids_preserved":self.source_project_count,
@@ -133,6 +200,7 @@ class OriginalV10WorkingSchedulerRegistry:
 
 def attach_original_v10_private_scheduler_registry(
     *,knowledge_runtime:OriginalV10FirstWorkingKnowledgeRuntime,
+    approved_original_scheduler_event_host_key:bytes|None=None,
     explicit_development_opt_in:bool=False,
 )->OriginalV10WorkingSchedulerRegistry:
     """Source-verified original first-party Scheduler, no mail execution."""
@@ -203,13 +271,34 @@ def attach_original_v10_private_scheduler_registry(
         scheduler=_PrivateOriginalScheduler(
             settings,lease=file.lease,old_job_ids=old_ids,
         )
+        event_journal=None
+        if approved_original_scheduler_event_host_key is not None:
+            event_journal=OriginalV10SchedulerManualJobEventJournal(
+                scheduler=scheduler,
+                original_scheduler_sha256=pinned.physical_sha256,
+                host_event_key=approved_original_scheduler_event_host_key,
+                initialize_new_journal=recovered is None,
+                explicit_development_opt_in=True,
+            )
+            scheduler._v10_event_journal=event_journal
+        else:
+            # NEVER shadow the long-lived immutable v9 source `db` FD
+            # with a disposable private candidate query-only handle.
+            # OwnedSQLiteConnection closes the handle at with exit;
+            # source `db` is reused below to pin old owners/projects.
+            with scheduler._connect(read_only=True) as candidate_db:
+                if candidate_db.execute(
+                    "SELECT 1 FROM job_history WHERE "
+                    "event_type='v10_manual_job_event_anchor' LIMIT 1"
+                ).fetchone() is not None:
+                    _deny()
         result=OriginalV10WorkingSchedulerRegistry(
             scheduler=scheduler,
             knowledge_runtime=knowledge_runtime,
             source_owner_count=original_owner_count,
             source_project_count=original_project_count,
             source_job_count=len(old_ids),
-            owner_pid=os.getpid(),
+            owner_pid=os.getpid(),event_journal=event_journal,
         )
         with scheduler._connect(read_only=True) as private_db:
             owners={row[0] for row in private_db.execute("SELECT id FROM owners")}

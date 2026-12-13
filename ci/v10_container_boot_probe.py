@@ -719,6 +719,119 @@ def main():
         _require(knowledge_event_run.wasSuccessful() and knowledge_event_run.testsRun==3
                  and not knowledge_event_run.skipped and not knowledge_event_run.expectedFailures,
                  "three real signed JWT original KnowledgeStore same-WAL HMAC event create/update/delete, authenticated bypass rollback, 503 tamper and new Core clean generation cases unproven")
+        scheduler_event_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_scheduler_manual_job_atomic_events."
+            "RealOriginalSchedulerManualJobAtomicEventTests"
+        )
+        scheduler_event_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(scheduler_event_suite)
+        if not scheduler_event_run.wasSuccessful() or scheduler_event_run.testsRun!=3:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in scheduler_event_run.failures+scheduler_event_run.errors})
+            print("original first-party Scheduler same-WAL signed job event denied: "+
+                  ",".join(bad[:3]),file=sys.stderr,flush=True)
+            for _,trace in scheduler_event_run.failures+scheduler_event_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original first-party Scheduler event refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(scheduler_event_run.wasSuccessful() and scheduler_event_run.testsRun==3
+                 and not scheduler_event_run.skipped and not scheduler_event_run.expectedFailures,
+                 "three source original signed manual-only SchedulerEngine create_job+job_history same WAL HMAC, unsigned rollback, tamper 503 and restart key proof cases unproven")
+        catalog_source_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_signed_progressive_plugin_catalog."
+            "RealOriginalSignedProgressivePluginCatalogTests"
+        )
+        catalog_source_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(catalog_source_suite)
+        if not catalog_source_run.wasSuccessful() or catalog_source_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in catalog_source_run.failures+catalog_source_run.errors})
+            print("original signed Core progress-only plugin tool discovery denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in catalog_source_run.failures+catalog_source_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original signed progressive catalog refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(catalog_source_run.wasSuccessful() and catalog_source_run.testsRun==2
+                 and not catalog_source_run.skipped and not catalog_source_run.expectedFailures,
+                 "two real original signed Core progressive plugin catalog metadata JWT/MCP tenant/revocation/no-execute source cases unproven")
+        composite_boot_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_single_host_core_runner_boot."
+            "RealOriginalSingleHostCompositeCoreRunnerBootTests"
+        )
+        composite_boot_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(composite_boot_suite)
+        if not composite_boot_run.wasSuccessful() or composite_boot_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in composite_boot_run.failures+composite_boot_run.errors})
+            print("original one-host source Core+Rust service boot denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in composite_boot_run.failures+composite_boot_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original one-host composite refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(composite_boot_run.wasSuccessful() and composite_boot_run.testsRun==2
+                 and not composite_boot_run.skipped and not composite_boot_run.expectedFailures,
+                 "two true original one-host source factory to signed Core+Rust TLS persistent HEAD second boot and provider/key fail-closed cases unproven")
+        whole_system_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_whole_system_host_boot."
+            "RealOriginalWholeSystemOneHostAcceptanceTests"
+        )
+        whole_system_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(whole_system_suite)
+        if not whole_system_run.wasSuccessful() or whole_system_run.testsRun!=1:
+            failed=sorted({t.id().rsplit(".",1)[-1]
+                           for t,_ in whole_system_run.failures+whole_system_run.errors})
+            print("original one-host WHOLE SYSTEM integration denied: "+
+                  ",".join(failed[:2]),file=sys.stderr,flush=True)
+            for _,trace in whole_system_run.failures+whole_system_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original whole-system refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+                # Report only redacted exception TYPE; never reveal a
+                # private mailbox row, tenant, JWT, source path or message.
+                tail=trace.strip().splitlines()[-1].split(":",1)[0].strip()
+                if __import__("re").fullmatch(
+                    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Denied|Exception|Failure)",
+                    tail,
+                ):
+                    print("original whole-system failure type "+tail.rsplit(".",1)[-1],
+                          file=sys.stderr,flush=True)
+        _require(whole_system_run.wasSuccessful() and whole_system_run.testsRun==1
+                 and not whole_system_run.skipped and not whole_system_run.expectedFailures,
+                 "one real original source Core/Rust signed MCP native event WAL catalog restart not proven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -739,6 +852,28 @@ def main():
             "real_original_source_signed_core_runner_WIT_event_cases":event_wit_run.testsRun,
             "real_original_signed_writable_core_runner_active_service_cases":lifetime_run.testsRun,
             "real_original_knowledge_signed_same_sqlite_atomic_event_cases":knowledge_event_run.testsRun,
+            "real_original_scheduler_signed_same_sqlite_manual_job_event_cases":scheduler_event_run.testsRun,
+            "real_original_signed_progressive_plugin_catalog_cases":catalog_source_run.testsRun,
+            "real_original_single_host_composite_core_runner_boot_cases":composite_boot_run.testsRun,
+            "real_original_whole_system_one_host_integrated_case":whole_system_run.testsRun,
+            "original_full_nine_service_source_to_signed_Core_Rust_lifetime_ONE_factory":True,
+            "original_host_factory_first_TLS_JWT_WIT_and_two_independent_HMAC_HEADs":True,
+            "original_host_factory_exact_external_SHA_witness_before_recovery":True,
+            "original_host_factory_no_environment_SMTP_IMAP_or_network":True,
+            "original_host_factory_no_v9_operator_or_rollback_writes":True,
+            "original_full_service_still_requires_signed_installer_and_external_monotonic_HEAD":True,
+            "original_real_JWT_progressive_MCP_search_and_describe_two_fixed_tools":True,
+            "original_dynamic_plugin_metadata_only_not_exposed_in_tools_list":True,
+            "original_progressive_catalog_signed_tenant_and_principal_visibility_enforced":True,
+            "original_catalog_retire_and_revocation_hide_descriptions":True,
+            "original_catalog_guest_invoke_install_grant_or_send_not_exposed":True,
+            "original_first_party_SchedulerEngine_job_history_event_same_WAL_COMMIT":True,
+            "original_scheduler_manual_event_no_schema_additions":True,
+            "original_scheduler_manual_event_signed_JWT_owner_resource_HMAC_verified":True,
+            "original_scheduler_direct_unapproved_job_rolls_back_both_rows":True,
+            "original_scheduler_event_tamper_revokes_all_core_MCP_domains":True,
+            "original_scheduler_manual_event_new_Core_HMAC_key_pinned_restart":True,
+            "original_scheduler_mail_worker_stays_unstarted":True,
             "original_first_party_KnowledgeStore_event_uses_exact_existing_SQLite_WAL_transaction":True,
             "original_knowledge_same_SQLite_event_no_schema_additions":True,
             "original_knowledge_signed_JWT_owner_and_HMAC_actor_scope_verified":True,
