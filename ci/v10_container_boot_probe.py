@@ -745,6 +745,32 @@ def main():
         _require(scheduler_event_run.wasSuccessful() and scheduler_event_run.testsRun==3
                  and not scheduler_event_run.skipped and not scheduler_event_run.expectedFailures,
                  "three source original signed manual-only SchedulerEngine create_job+job_history same WAL HMAC, unsigned rollback, tamper 503 and restart key proof cases unproven")
+        catalog_source_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_signed_progressive_plugin_catalog."
+            "RealOriginalSignedProgressivePluginCatalogTests"
+        )
+        catalog_source_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(catalog_source_suite)
+        if not catalog_source_run.wasSuccessful() or catalog_source_run.testsRun!=2:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in catalog_source_run.failures+catalog_source_run.errors})
+            print("original signed Core progress-only plugin tool discovery denied: "+
+                  ",".join(bad[:2]),file=sys.stderr,flush=True)
+            for _,trace in catalog_source_run.failures+catalog_source_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original signed progressive catalog refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(catalog_source_run.wasSuccessful() and catalog_source_run.testsRun==2
+                 and not catalog_source_run.skipped and not catalog_source_run.expectedFailures,
+                 "two real original signed Core progressive plugin catalog metadata JWT/MCP tenant/revocation/no-execute source cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -766,6 +792,12 @@ def main():
             "real_original_signed_writable_core_runner_active_service_cases":lifetime_run.testsRun,
             "real_original_knowledge_signed_same_sqlite_atomic_event_cases":knowledge_event_run.testsRun,
             "real_original_scheduler_signed_same_sqlite_manual_job_event_cases":scheduler_event_run.testsRun,
+            "real_original_signed_progressive_plugin_catalog_cases":catalog_source_run.testsRun,
+            "original_real_JWT_progressive_MCP_search_and_describe_two_fixed_tools":True,
+            "original_dynamic_plugin_metadata_only_not_exposed_in_tools_list":True,
+            "original_progressive_catalog_signed_tenant_and_principal_visibility_enforced":True,
+            "original_catalog_retire_and_revocation_hide_descriptions":True,
+            "original_catalog_guest_invoke_install_grant_or_send_not_exposed":True,
             "original_first_party_SchedulerEngine_job_history_event_same_WAL_COMMIT":True,
             "original_scheduler_manual_event_no_schema_additions":True,
             "original_scheduler_manual_event_signed_JWT_owner_resource_HMAC_verified":True,
