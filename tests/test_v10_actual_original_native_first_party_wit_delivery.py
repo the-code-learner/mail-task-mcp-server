@@ -58,6 +58,7 @@ from v10_original_host_generation_head_witness import (
     OriginalV10HostGenerationWitnessDenied,
 )
 from v10_original_three_domain_loopback_tls_host import (
+    OriginalV10MutableCoreLoopbackTLS,
     OriginalV10MutableCoreTLSDenied,
 )
 from postmaster.plugin_core_event_handoff_v10 import (
@@ -983,6 +984,22 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                     second.core.knowledge.event_journal.audit_all()[
                         "original_first_party_atomic_signed_event_count"
                     ],1,
+                )
+            # A different host must not bypass the recovery fence by
+            # instantiating the original HTTPS host without the trusted
+            # supervisor's request gate.
+            with self.assertRaises(OriginalV10MutableCoreTLSDenied):
+                OriginalV10MutableCoreLoopbackTLS(
+                    core=second.core,
+                    tls_cert_file=second.supervisor._tls._cert,
+                    tls_key_file=second.supervisor._tls._key,
+                    generation_seal_host_parameters=(
+                        second.supervisor._tls._generation_seal
+                    ),
+                    host_head_witness_parameters=(
+                        second.supervisor._tls._host_head_witness
+                    ),
+                    explicit_development_opt_in=True,
                 )
             runner=second.supervisor._runner
             dispatch=CoreWitExtensionDispatcher(
