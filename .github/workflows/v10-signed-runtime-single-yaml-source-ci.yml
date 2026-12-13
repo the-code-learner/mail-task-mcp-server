@@ -75,9 +75,10 @@ jobs:
           done
           echo "SAFE_STAGE=$stage" >> "$GITHUB_ENV"
           echo "PINNED_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
-      - name: REAL nonroot 13 signed OCI archive + original v9 inventory + single-file YAML tests
+      - name: REAL nonroot 15 signed OCI archive + v9 inventory + Docker Compose CLI YAML parser tests
         run: |
           set -euo pipefail
+          docker compose version
           sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
             env PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$SAFE_STAGE" \
                 PINNED_PYTHON="$PINNED_PYTHON" \
