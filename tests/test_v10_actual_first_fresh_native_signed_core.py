@@ -23,6 +23,14 @@ from cryptography.fernet import Fernet
 
 from postmaster.system_settings_v10 import SystemSettingsV10
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+from postmaster.plugin_core_transactional_event_outbox_v10 import (
+    CoreGenericTransactionalEventOutboxV10,
+)
+from postmaster.plugin_extension_surfaces_v10 import Surface,SurfaceRegistry
+from v10_original_native_event_outbox_materializer import (
+    NativeCoreSourceEventMaterializer,
+    NativeCoreOutboxMaterializationDenied,
+)
 from v10_container_real_loopback_tls_core import _make_ephemeral_tls
 from v10_both_modes_original_host_boot import (
     V10BothModesOriginalHostDenied,
