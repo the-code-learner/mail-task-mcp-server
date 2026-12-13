@@ -687,6 +687,51 @@ jobs:
             --entrypoint /opt/venv/bin/python \
             "$IMAGE" /opt/postmaster/tests/test_v10_candidate_runtime_entrypoint.py -v
 
+      - name: REAL one-image OCI runtime CLI executes original nine-service upgrade DATA+CODE rollback and source-free fresh install, 4 nonmocked subprocess tests
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          # Identical immutable signed original Core+Rust source-built image.
+          # The CLI consumes only a disjoint synthetic original nine-service
+          # fixture under /tmp, never actual installed v9 or Portainer data.
+          LOG="/tmp/v10-original-real-entry-cli-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_original_runtime_cli_full_install.RealOriginalSourceCompleteInstallViaRuntimeCLI \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # This runner contains ONLY freshly created synthetic original
+            # test email/DB, never external v9 or any provider credentials.
+            # Do NOT print full traceback, paths, mail IDs, HMAC or secrets.
+            python - "$LOG" <<'PY'
+          import re,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          print("REAL original one-entrypoint CLI test failed, redacted diagnostic:")
+          for line in lines[-350:]:
+              if line.startswith(("ERROR:","FAIL:","Ran ","FAILED ","Traceback","ImportError:","AssertionError:")):
+                  print(re.sub(r"\\([^\\s]*\\)",r"<redacted>",line[:180]))
+              elif re.match(r"^\\w+(?:Error|Denied|Exception):",line):
+                  print(line.partition(":")[0]+": <synthetic fixture details redacted>")
+          PY
+            exit "$code"
+          fi
+          grep -Eq '^Ran 4 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Four ACTUAL original nine-service v9→v10 source DATA+CODE rollback and fresh first-install one-use CLI acceptance tests passed; not a deployable service'
+
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
           set -euo pipefail
