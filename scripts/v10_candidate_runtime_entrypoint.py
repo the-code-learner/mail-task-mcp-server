@@ -29,7 +29,7 @@ _CI_PROBE=Path("/opt/postmaster/ci/v10_container_boot_probe.py")
 _SELF=Path("/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py")
 _SOURCE=Path("/opt/postmaster/ci/SOURCE_COMMIT")
 _RUNNER=Path("/opt/postmaster/bin/postmaster-plugin-runner")
-_ROOT=Path("/mnt/postmaster-v10-fixture-state")
+_ROOT=Path("/tmp")
 _DIGEST=re.compile(r"[0-9a-f]{64}\Z")
 _JOB=re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 _SHA1=re.compile(r"[0-9a-f]{40}\Z")
@@ -119,12 +119,14 @@ def _pinned_private_root(path:Path)->Path:
     if (
         not isinstance(path,Path) or not path.is_absolute()
         or path.is_symlink() or not path.is_dir()
-        or not path.is_relative_to(_ROOT)
+        or path.parent!=_ROOT
+        or not path.name.startswith("postmaster-v10-offline-ci-")
     ):
         _deny()
-    # This first shipped-image entrypoint is allowed to operate ONLY
-    # inside the CI-owned synthetic volume. A real Portainer mount is
-    # intentionally NOT a valid source of deployable DATA/CODE here.
+    # The EXISTING original verified transaction enforces precisely
+    # /tmp/postmaster-v10-offline-ci-* source staging. Do NOT invent a
+    # different workspace topology that its audited _verify_workspace
+    # refuses, and do NOT accept /data or Portainer volume roots.
     info=path.lstat()
     if (
         not stat.S_ISDIR(info.st_mode) or info.st_uid!=65532
@@ -135,6 +137,46 @@ def _pinned_private_root(path:Path)->Path:
     return path
 
 
+def _original_separate_private_host_input(
+    path:Path,workspace:Path,*,directory:bool,
+)->None:
+    """Match original signed source's out-of-workspace host inputs.
+
+    Original first-party configuration requires a private file directly
+    inside a separate owner-only /tmp subtree, NEVER in the writable
+    candidate workspace. Original DATA+CODE backup likewise must be
+    physically distinct to make both recovery and no-loss audit real.
+    """
+    if (
+        not isinstance(path,Path) or not path.is_absolute()
+        or path.parent.parent!=Path("/tmp")
+        or workspace==path or workspace in path.parents
+        or path in workspace.parents
+        or path.is_symlink() or path.parent.is_symlink()
+        or not path.parent.is_dir()
+    ):
+        _deny()
+    folder=path.parent.lstat()
+    node=path.lstat()
+    if (
+        folder.st_uid!=65532
+        or not stat.S_ISDIR(folder.st_mode)
+        or stat.S_IMODE(folder.st_mode)!=0o700
+        or node.st_uid!=65532
+        or stat.S_IMODE(node.st_mode)!=0o700 if directory
+           else stat.S_IMODE(node.st_mode)!=0o600
+    ):
+        _deny()
+    if directory:
+        if not stat.S_ISDIR(node.st_mode):
+            _deny()
+    elif (
+        not stat.S_ISREG(node.st_mode) or node.st_nlink!=1
+        or not 1<=node.st_size<=131072
+    ):
+        _deny()
+
+
 def _private_stage_parameters(args:argparse.Namespace)->dict[str,Any]:
     root=_pinned_private_root(args.workspace)
     if type(args.job_id) is not str or _JOB.fullmatch(args.job_id) is None:
@@ -142,8 +184,9 @@ def _private_stage_parameters(args:argparse.Namespace)->dict[str,Any]:
     if not isinstance(args.candidate_env,Path):
         _deny()
     candidate=args.candidate_env
-    if not candidate.is_relative_to(root):
-        _deny()
+    _original_separate_private_host_input(
+        candidate,root,directory=False,
+    )
     # No externally submitted secret file may be inside the read-only v9
     # input, inside the candidate job or under a guest's package storage.
     keys={"admission":args.admission_key_file}
@@ -178,10 +221,6 @@ def _private_stage_parameters(args:argparse.Namespace)->dict[str,Any]:
         if (
             not isinstance(args.original_backup,Path)
             or not isinstance(args.old_environment,Path)
-            or not args.original_backup.is_relative_to(root)
-            or not args.old_environment.is_relative_to(root)
-            or args.original_backup.is_relative_to(root/args.job_id)
-            or args.old_environment.is_relative_to(root/args.job_id)
             or args.original_backup==args.old_environment
             or type(args.pinned_manifest_sha256) is not str
             or _DIGEST.fullmatch(args.pinned_manifest_sha256) is None
@@ -189,6 +228,12 @@ def _private_stage_parameters(args:argparse.Namespace)->dict[str,Any]:
             or _DIGEST.fullmatch(args.runtime_generation_sha256) is None
         ):
             _deny()
+        _original_separate_private_host_input(
+            args.original_backup,root,directory=True,
+        )
+        _original_separate_private_host_input(
+            args.old_environment,root,directory=False,
+        )
         params.update({
             "original_backup":args.original_backup,
             "pinned_manifest_sha256":args.pinned_manifest_sha256,
