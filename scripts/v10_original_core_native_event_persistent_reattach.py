@@ -200,6 +200,8 @@ def attach_original_native_event_persistent_core_by_host(
         host.recheck_by_host()
         settings_path=Path(host.files.settings.db_path)
         parent=settings_path.parent
+        root=parent/_NAME
+        actual_original_clone_db=Path(host.files.store.db_path)
         source=host.source._mount
         if (
             not settings_path.is_absolute()
@@ -209,11 +211,13 @@ def attach_original_native_event_persistent_core_by_host(
             or parent.is_symlink()
             or parent.is_relative_to(source._stage)
             or parent.is_relative_to(source._backup)
-            or parent.is_relative_to(host.files.store.db_path)
+            or root.is_relative_to(source._stage)
+            or root.is_relative_to(source._backup)
+            or root.is_relative_to(actual_original_clone_db.parent)
+            or actual_original_clone_db.is_relative_to(root)
         ):
             _deny()
         _owner_dir(parent,strict_root=False)
-        root=parent/_NAME
         if initialize_new_private_state:
             # NEVER create a generic event DB when reopening an existing
             # generation. A missing, stale or partial state must fail
