@@ -12,9 +12,7 @@ from pathlib import Path
 import secrets
 import unittest
 
-from test_v10_operator_remote_head_service import (
-    RealOperatorRemoteHeadServiceCLITests,
-)
+import test_v10_operator_remote_head_service as operator_fixture_module
 from v10_remote_monotonic_head_client import V10RemoteHeadClientDenied
 from v10_original_external_head_anchor import (
     OriginalOutsideHostHead,V10OutsideOriginalHeadDenied,
@@ -37,7 +35,7 @@ class RealOperatorTrustBootstrapTests(unittest.TestCase):
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
         ):
             self.fail("real operator UID65532 isolated trust bootstrap mandatory")
-        svc=RealOperatorRemoteHeadServiceCLITests(
+        svc=operator_fixture_module.RealOperatorRemoteHeadServiceCLITests(
             "test_operator_executable_starts_signed_TLS_CAS_persists_and_gracefully_stops"
         )
         self.addCleanup(svc.doCleanups)
@@ -115,6 +113,10 @@ class RealOperatorTrustBootstrapTests(unittest.TestCase):
             expected_previous_head_sha256=None,
         )
         fresh_head.close()
+        # The real fresh first-party Core creates this root under its
+        # signed factory; the isolated trust protocol test must reflect
+        # that persistent source-free state before testing its restart.
+        (self.f.fresh_root/"first-source-free-core").mkdir(mode=0o700)
         self.assertEqual(load(**self.params()).read()[:2],(1,"a"*64))
         self.assertEqual(
             load(**self.params(mode="fresh")).read()[:2],(1,"b"*64),
