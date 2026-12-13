@@ -161,6 +161,7 @@ def assemble_original_v10_both_modes_core_runner_by_host(
     installation mode is valid. Every unused mode's arguments MUST be absent.
     """
     fresh_core=None
+    upgrade=None
     try:
         if (
             explicit_development_opt_in is not True
@@ -219,14 +220,14 @@ def assemble_original_v10_both_modes_core_runner_by_host(
         ):
             _deny()
         if mode=="upgrade":
-            original=assemble_original_v10_signed_installed_live_host_by_host(
+            upgrade=assemble_original_v10_signed_installed_live_host_by_host(
                 original_host_parameters=upgrade_host_parameters,
                 preview_parameters=preview_parameters,
                 offline_install_parameters=offline_install_parameters,
                 expected_source_commit=expected_source_commit,
                 explicit_development_opt_in=True,
             )
-            result=V10BothModesOriginalHost(mode=mode,runtime=original)
+            result=V10BothModesOriginalHost(mode=mode,runtime=upgrade)
         else:
             fresh_core=assemble_original_v10_first_fresh_signed_core_by_host(
                 preview_parameters=preview_parameters,
@@ -244,6 +245,15 @@ def assemble_original_v10_both_modes_core_runner_by_host(
         result.preflight_by_host()
         return result
     except BaseException:
+        # A late signed-source/preflight revocation must not leave the
+        # already-built original Core retaining a never-started kernel
+        # lease and no host owner. Never close a started, uncertain writer.
+        if upgrade is not None:
+            try:
+                if upgrade.host.service.phase=="unstarted":
+                    upgrade.host.close_unstarted_by_host()
+            except BaseException:
+                pass
         if fresh_core is not None:
             try:
                 fresh_core.close()
