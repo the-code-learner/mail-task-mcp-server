@@ -1989,7 +1989,7 @@ jobs:
           assert v["live_cutover_authorized"] is False
           PY
 
-      - name: ACTUALLY EXECUTE original v9 ScheduledEmailService.process_once through v10 pretransport SQLite WAL and fake SMTP, with real unchanged legacy regression, 24 zero-skip cases
+      - name: ACTUALLY EXECUTE original v9 ScheduledEmailService.process_once through v10 pretransport SQLite WAL and fake SMTP, with real unchanged legacy regression, 30 zero-skip cases incl six cross-WAL startup triage cases
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1998,6 +1998,7 @@ jobs:
             --pids-limit=256 --memory=3g --cpus=2 \
             --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777 \
             --env POSTMASTER_V10_DEV_ONLY=1 \
+            --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
             --name "v10-original-scheduled-mail-$GITHUB_RUN_ID" \
             postmaster-v10-local-ci-only:smoke --ci-original-scheduled-smtp-worker)"
           trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
