@@ -339,6 +339,26 @@ def attach_original_native_event_persistent_core_by_host(
             owner_pid=os.getpid(),
         )
         state.audit_by_host()
+        # The ORIGINAL independent host HEAD from a previously CLEAN
+        # Core generation must cryptographically pin this sidecar WAL.
+        # Otherwise a valid-but-old whole extension DB could be rolled
+        # back while reusing the same four trusted HMAC keys. Never fall
+        # back to a "latest" local extension state at restart.
+        recovered=host.files.recovered_clean_generation
+        if recovered is not None:
+            guard=getattr(recovered,"host_head_guard",None)
+            expected=getattr(
+                guard,"expected_native_extension_snapshot_sha256",None,
+            )
+            if (
+                guard is None
+                or (not initialize_new_private_state and (
+                    type(expected) is not str
+                    or state.snapshot_sha256_by_host()!=expected
+                ))
+                or (initialize_new_private_state and expected is not None)
+            ):
+                _deny()
         return state
     except BaseException:
         _deny()
