@@ -1,0 +1,69 @@
+name: v10 nested container runtime without host changes (non-publishing)
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/v10-nested-runtime-matrix.yml'
+      - 'docker/Dockerfile.nested-podman-ci'
+      - 'tests/v10_nested_runtime_probe.py'
+      - 'tests/test_v10_nested_runtime_probe.py'
+      - 'docs/v10-nested-runtime-matrix.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-nested-runtime-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nested-compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: docker-rootless
+            profile: baseline
+          - engine: docker-rootless
+            profile: hardened
+          - engine: podman-rootless
+            profile: baseline
+          - engine: podman-rootless
+            profile: hardened
+          - engine: sysbox
+            profile: unchanged-host
+    name: ${{ matrix.engine }} (${{ matrix.profile }})
+    steps:
+      - name: Checkout development proof
+        uses: actions/checkout@v4
+      - name: Verify probe safety invariant unit tests
+        run: python -m unittest discover -s tests -p test_v10_nested_runtime_probe.py -v
+      - name: Build disposable rootless Podman image inside ephemeral CI
+        if: matrix.engine == 'podman-rootless'
+        run: |
+          docker build \
+            -f docker/Dockerfile.nested-podman-ci \
+            -t postmaster-nested-podman:ci .
+      - name: Attempt actual nested containers without changing host
+        run: |
+          python tests/v10_nested_runtime_probe.py \
+            --engine "${{ matrix.engine }}" \
+            --profile "${{ matrix.profile }}"
+      - name: Verify no disposable outer test containers remain
+        if: always()
+        run: |
+          set -eu
+          for name in pm-v10-nest-docker-baseline pm-v10-nest-docker-hardened \
+                      pm-v10-nest-podman-baseline pm-v10-nest-podman-hardened \
+                      pm-v10-nest-sysbox; do
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              echo "Leaked test container: $name" >&2
+              docker rm -f "$name" >/dev/null 2>&1 || true
+              exit 1
+            fi
+          done

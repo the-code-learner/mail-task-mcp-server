@@ -1,0 +1,14 @@
+# This is an intentionally throwaway CI image. No Core source or credentials.
+# Its only purpose is to test rootless Podman within *ordinary* Docker.
+FROM quay.io/podman/stable:latest
+USER root
+RUN set -eu; \
+    (id pmprobe >/dev/null 2>&1 || useradd -m -u 10002 -s /bin/sh pmprobe); \
+    printf 'pmprobe:200000:65536\n' >> /etc/subuid; \
+    printf 'pmprobe:200000:65536\n' >> /etc/subgid; \
+    mkdir -p /run/user/10002 /home/pmprobe/.local/share/containers; \
+    chown -R 10002:10002 /run/user/10002 /home/pmprobe
+ENV HOME=/home/pmprobe XDG_RUNTIME_DIR=/run/user/10002
+USER 10002:10002
+WORKDIR /home/pmprobe
+ENTRYPOINT ["podman"]
