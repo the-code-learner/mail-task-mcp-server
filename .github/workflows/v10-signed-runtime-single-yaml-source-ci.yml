@@ -101,7 +101,7 @@ jobs:
                         '"docker_compose_create_or_start_called":False',
                         'os.O_EXCL','os.fsync'):
               assert value in code, value
-          assert 'docker compose up' not in code.lower()
+          assert 'os.system(' not in code
           assert 'requests.' not in code
           assert 'subprocess.' not in code
           PY
