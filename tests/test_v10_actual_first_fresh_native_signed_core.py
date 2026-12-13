@@ -29,6 +29,12 @@ from v10_fresh_generation_witness import (
     seal_fresh_clean_host_head_under_core_lock_by_host,
 )
 from v10_fresh_native_atomic_event_journal import V10FreshAtomicEventDenied
+from v10_fresh_external_head_anchor import (
+    FreshOutsideHostHead,V10OutsideFreshHeadDenied,
+)
+from v10_operator_signed_staging_preview import (
+    verify_original_v10_complete_install_bound_to_signed_preview,
+)
 from test_v10_actual_original_signed_install_bridge import (
     ActualOriginalOfflineInstallSignedSourceBridgeTests,
 )
@@ -270,6 +276,12 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             "com.postmaster.smoke","inst_smoke123",
             hashlib.sha256(b"\0asm\r\0\x01\0").hexdigest(),
         )
+        outside=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-outside-fresh-head-",
+        )
+        self.addCleanup(outside.cleanup)
+        outside_root=Path(outside.name)
+        outside_key=os.urandom(32)
         fresh_parameters=self.fresh_core_parameters()
         del fresh_parameters["preview_parameters"]
         del fresh_parameters["offline_install_parameters"]
@@ -287,6 +299,8 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                 "startup_signed_wit_identity":identity,
                 "tls_cert_file":cert,
                 "tls_key_file":key,
+                "external_anchor_root":outside_root,
+                "external_anchor_host_key":outside_key,
                 "explicit_development_opt_in":True,
             },
             explicit_development_opt_in=True,
@@ -363,6 +377,10 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             "durable_fresh_independent_signed_generation_HEAD_completed"
         ])
         self.assertEqual(receipt["clean_signed_fresh_generation"],1)
+        self.assertTrue(receipt["fresh_host_outside_durable_head_published"])
+        self.assertFalse(
+            receipt["fresh_independent_EXTERNAL_head_anchor_publication_required"]
+        )
         head_one=receipt["trusted_independent_host_generation_head_sha256"]
         self.assertEqual(len(head_one),64)
         self.assertFalse(receipt["production_ready"])
@@ -379,10 +397,10 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             dir="/tmp",prefix="v10-fresh-native-rust-restart-ipc-",
         )
         self.addCleanup(ipc2.cleanup)
-        params_two=self.fresh_core_parameters(
-            externally_pinned_fresh_head_sha256=head_one,
-            expected_prior_clean_fresh_generation=1,
-        )
+        # No model, operator-supplied "latest" SHA, or unsafe discovery.
+        # The trusted host reads the independent HMAC-journal under flock
+        # and supplies EXACT previous generation before opening any DB.
+        params_two=self.fresh_core_parameters()
         for field in ("preview_parameters","offline_install_parameters",
                       "expected_source_commit"):
             del params_two[field]
@@ -398,6 +416,8 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                 "runner_private_directory":Path(ipc2.name),
                 "startup_signed_wit_identity":identity,
                 "tls_cert_file":cert,"tls_key_file":key,
+                "external_anchor_root":outside_root,
+                "external_anchor_host_key":outside_key,
                 "explicit_development_opt_in":True,
             },
             explicit_development_opt_in=True,
@@ -436,6 +456,19 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             return await asyncio.wait_for(service,timeout=22)
         receipt_two=asyncio.run(live_two())
         self.assertEqual(receipt_two["clean_signed_fresh_generation"],2)
+        self.assertTrue(receipt_two["fresh_host_outside_durable_head_published"])
+        confirmed=FreshOutsideHostHead(
+            anchor_root=outside_root,private_core_root=host.private_root,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            host_key=outside_key,
+        )
+        try:
+            self.assertEqual(confirmed.prior(),(
+                2,receipt_two["trusted_independent_host_generation_head_sha256"]
+            ))
+        finally:
+            confirmed.close()
         self.assertNotEqual(
             receipt_two["trusted_independent_host_generation_head_sha256"],
             head_one,
@@ -586,6 +619,60 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         restored=os.umask(0o077)
         os.umask(restored)
         self.assertEqual(restored,before)
+
+    def test_outside_host_HEAD_is_append_only_exclusive_and_tamper_fails_closed(self):
+        outside=tempfile.TemporaryDirectory(
+            dir="/tmp",prefix="v10-outside-fresh-head-",
+        )
+        self.addCleanup(outside.cleanup)
+        root=Path(outside.name)
+        key=os.urandom(32)
+        receipt=verify_original_v10_complete_install_bound_to_signed_preview(
+            preview_parameters=self.preview,
+            offline_install_parameters=self.install,
+        )
+        def new_anchor():
+            return FreshOutsideHostHead(
+                anchor_root=root,
+                private_core_root=self.install["workspace"]/(
+                    "fresh-first-party-native-core-"+self.install["job_id"]
+                ),
+                expected_source_commit="a"*40,
+                expected_archive_sha256=receipt["signed_archive_sha256"],
+                host_key=key,
+            )
+        first=new_anchor()
+        self.assertIsNone(first.prior())
+        self.assertTrue(first.publish(
+            generation=1,head_sha256="1"*64,
+            expected_previous_head_sha256=None,
+        )["external_host_append_only_head_published"])
+        self.assertEqual(first.prior(),(1,"1"*64))
+        # Two competing host processes/leases may not publish two HEADs.
+        with self.assertRaises(V10OutsideFreshHeadDenied):
+            new_anchor()
+        with self.assertRaises(V10OutsideFreshHeadDenied):
+            first.publish(
+                generation=3,head_sha256="2"*64,
+                expected_previous_head_sha256="1"*64,
+            )
+        first.close()
+        reopened=new_anchor()
+        self.assertEqual(reopened.prior(),(1,"1"*64))
+        self.assertEqual(reopened.publish(
+            generation=2,head_sha256="2"*64,
+            expected_previous_head_sha256="1"*64,
+        )["trusted_host_anchor_generation"],2)
+        reopened.close()
+        # A local tamper or torn receipt is never silently skipped.
+        target=root/"host-head-00000001.json"
+        with target.open("ab") as out:
+            out.write(b"altered-after-fsync")
+            out.flush()
+            os.fsync(out.fileno())
+        with self.assertRaises(V10OutsideFreshHeadDenied):
+            new_anchor()
+        self.signed.base.assert_original_untouched()
 
     def test_unsealed_fresh_crash_cannot_be_restarted_or_destroyed(self):
         host=self.build()
