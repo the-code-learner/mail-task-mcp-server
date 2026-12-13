@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
 import ssl
 import stat
 from pathlib import Path
@@ -935,6 +936,202 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     with self.assertRaises(V10FirstFreshNativeCoreDenied):
                         self.build()
                 self.assertFalse(root.exists())
+        self.signed.base.assert_original_untouched()
+
+    @staticmethod
+    def dormant_fields():
+        return {
+            "label":"Native first owner mail",
+            "email_address":"source-free-new@invalid.example",
+            "imap_host":"imap.invalid.example",
+            "imap_port":"993",
+            "imap_security":"ssl",
+            "imap_username":"source-free-new@invalid.example",
+            "imap_password":"not-real-imap-secret-111",
+            "smtp_host":"smtp.invalid.example",
+            "smtp_port":"465",
+            "smtp_security":"ssl",
+            "smtp_username":"source-free-new@invalid.example",
+            "smtp_password":"not-real-smtp-secret-222",
+        }
+
+    async def signed_owner_account_flow(
+        self,host,*,attempts:tuple[str,...]=("valid",),
+    ):
+        result=[]
+        async with host.original_app.router.lifespan_context(host.original_app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=host.app),
+                base_url=ORIGIN,trust_env=False,
+                timeout=httpx.Timeout(30.0),
+            ) as client:
+                headers={"Cf-Access-Jwt-Assertion":self.sdk.fixture.token}
+                home=await client.get("/owner/v10/accounts",headers=headers)
+                self.assertEqual(home.status_code,200,home.text[:240])
+                self.assertEqual(home.headers["cache-control"].split(",")[0],"no-store")
+                self.assertNotIn(self.dormant_fields()["imap_password"],home.text)
+                token_match=re.search(
+                    r'name="csrf" value="([A-Za-z0-9_-]{43})"',home.text,
+                )
+                self.assertIsNotNone(token_match,home.text[:240])
+                csrf=token_match.group(1)
+                for attempt in attempts:
+                    payload={"csrf":csrf,**self.dormant_fields()}
+                    if attempt=="bad-csrf":
+                        payload["csrf"]="A"*43
+                    if attempt=="duplicate-parameter":
+                        payload["unknown_mail_egress"]="yes"
+                    origin=("https://another-origin.invalid"
+                            if attempt=="bad-origin" else ORIGIN)
+                    response=await client.post(
+                        "/owner/v10/accounts",
+                        headers={**headers,"Origin":origin},
+                        data=payload,
+                    )
+                    result.append((attempt,response))
+                foreign_token=self.sdk.fixture.sign(subject="person-2")
+                foreign=await client.get(
+                    "/owner/v10/accounts",
+                    headers={"Cf-Access-Jwt-Assertion":foreign_token},
+                )
+                forged=await client.get(
+                    "/owner/v10/accounts",
+                    headers={"Cf-Access-Jwt-Assertion":"forged-JWT"},
+                )
+                self.assertEqual(foreign.status_code,200,foreign.text[:200])
+                self.assertEqual(forged.status_code,403)
+                result.append(("foreign",foreign))
+                result.append(("forged",forged))
+        return result
+
+    def test_fresh_actual_signed_HTTPS_owner_enrolls_encrypted_dormant_account_same_original_SQLite_WAL(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        outcomes=asyncio.run(self.signed_owner_account_flow(
+            host,attempts=("valid",),
+        ))
+        submitted=outcomes[0][1]
+        self.assertEqual(submitted.status_code,200,submitted.text[:260])
+        self.assertIn("Encrypted dormant account saved",submitted.text)
+        self.assertIn("source-free-new@invalid.example",submitted.text)
+        for secret in (
+            self.dormant_fields()["imap_password"],
+            self.dormant_fields()["smtp_password"],
+        ):
+            self.assertNotIn(secret,submitted.text)
+            self.assertNotIn(secret,(
+                host.private_root/"mail_accounts.db"
+            ).read_bytes().decode("latin-1"))
+        self.assertNotIn("source-free-new@invalid.example",outcomes[1][1].text)
+        self.assertEqual(outcomes[2][1].status_code,403)
+        proof=host.mail_native.enrollment.audit_by_host()
+        self.assertEqual(proof["signed_original_owner_dormant_accounts"],1)
+        self.assertTrue(proof["every_account_owner_tenant_bound_same_WAL_HMAC"])
+        self.assertTrue(proof["every_account_disabled_without_SMTP_or_IMAP"])
+        self.assertEqual(host.recheck_by_host()["fresh_encrypted_mail_accounts"],1)
+        with host.mail_native.accounts._connect(read_only=True) as db:
+            row=db.execute(
+                "SELECT enabled,is_default,tracking_default,amp_enabled,"
+                "amp_registered FROM mail_accounts"
+            ).fetchone()
+            self.assertEqual(tuple(row),(0,0,0,0,0))
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM v10_fresh_account_owner_events"
+            ).fetchone()[0],1)
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.assertFalse(host.mail_native.public_tracking_allowed)
+        self.assertEqual(host.mail_native.accounts.list_accounts()[0]["enabled"],False)
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_owner_CSFR_origin_and_extra_fields_refused_without_creating_account(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        outcomes=asyncio.run(self.signed_owner_account_flow(
+            host,attempts=(
+                "bad-csrf","bad-origin","duplicate-parameter","valid","valid",
+            ),
+        ))
+        self.assertEqual(
+            [x.status_code for _,x in outcomes[:5]],
+            [403,403,403,200,403],
+        )
+        self.assertEqual(host.mail_native.enrollment.audit_by_host()[
+            "signed_original_owner_dormant_accounts"
+        ],1)
+        self.assertEqual(host.recheck_by_host()["fresh_encrypted_mail_accounts"],1)
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_signed_owner_dormant_credential_survives_two_clean_HMAC_HEAD_generations(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        result=asyncio.run(self.signed_owner_account_flow(host))
+        self.assertEqual(result[0][1].status_code,200)
+        key_before=(host.private_root/"mail_accounts.key").read_bytes()
+        first=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=host,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=host.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        prior=first["trusted_external_head_sha256_for_next_process"]
+        host.close()
+        resumed=self.build(
+            externally_pinned_fresh_head_sha256=prior,
+            expected_prior_clean_fresh_generation=1,
+        )
+        self.addCleanup(resumed.close)
+        self.assertEqual(resumed.recheck_by_host()["fresh_encrypted_mail_accounts"],1)
+        self.assertEqual(
+            resumed.mail_native.enrollment.audit_by_host()[
+                "signed_original_owner_dormant_accounts"
+            ],1,
+        )
+        self.assertEqual((resumed.private_root/"mail_accounts.key").read_bytes(),key_before)
+        second=seal_fresh_clean_host_head_under_core_lock_by_host(
+            core=resumed,host_key=self.fresh_witness_key,
+            expected_source_commit="a"*40,
+            expected_archive_sha256=resumed.signed_archive_sha256,
+            verified_no_further_sdk_writes=True,
+            verified_runner_still_healthy=True,
+        )
+        self.assertEqual(second["clean_signed_fresh_generation"],2)
+        resumed.close()
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_owner_first_party_HMAC_auth_binding_tamper_fails_closed_before_any_provider(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        result=asyncio.run(self.signed_owner_account_flow(host))
+        self.assertEqual(result[0][1].status_code,200)
+        with host.mail_native.accounts._connect() as db:
+            db.execute(
+                "UPDATE v10_fresh_account_owner_events SET event_mac=?"
+                " WHERE seq=1",("f"*64,),
+            )
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            host.recheck_by_host()
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.signed.base.assert_original_untouched()
+
+    def test_fresh_owner_cannot_promote_disabled_account_through_original_legacy_store_or_client(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        result=asyncio.run(self.signed_owner_account_flow(host))
+        self.assertEqual(result[0][1].status_code,200)
+        with self.assertRaises(V10FreshNativeMailAnalyticsDenied):
+            host.mail_native.accounts.save_account(
+                account_id="native-alias",label="forbidden",
+            )
+        with self.assertRaises(Exception):
+            host.mail_native.accounts.get_account(
+                include_secrets=True,
+            )
+        with host.mail_native.accounts._connect() as db:
+            db.execute("UPDATE mail_accounts SET enabled=1")
+        with self.assertRaises(V10FirstFreshNativeCoreDenied):
+            host.recheck_by_host()
+        self.assertEqual(self.sdk.fixture.bridge,host.access_bridge)
         self.signed.base.assert_original_untouched()
 
     def test_outside_host_HEAD_is_append_only_exclusive_and_tamper_fails_closed(self):
