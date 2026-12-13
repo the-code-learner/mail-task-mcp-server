@@ -844,7 +844,7 @@ def main():
         fresh_native_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(fresh_native_suite)
-        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=13:
+        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=17:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in fresh_native_run.failures+fresh_native_run.errors})
             print("source-free fresh signed native Core denied: "+
@@ -867,7 +867,7 @@ def main():
                 ):
                     print("fresh native Core refusal type "+
                           tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
-        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==13
+        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==17
                  and not fresh_native_run.skipped and not fresh_native_run.expectedFailures,
                  "eight TRUE fresh native signed Core+Rust dual HMAC HEAD and source-atomic Knowledge/Scheduler WAL rollback/no-replay cases unproven")
         print(json.dumps({
@@ -896,6 +896,9 @@ def main():
             "real_original_whole_system_one_host_integrated_case":whole_system_run.testsRun,
             "real_first_source_free_signed_fresh_native_core_cases":fresh_native_run.testsRun,
             "first_party_native_mail_analytics_no_v9_credentials":True,
+            "fresh_original_eight_complete_native_state_stores":True,
+            "fresh_original_extra_mailbox_contacts_tracking_approval_zero_side_effects":True,
+            "fresh_original_all_eight_SQLite_signed_HMAC_head":True,
             "fresh_encrypted_mail_analytics_signed_two_generations":True,
             "fresh_mail_tracking_and_provider_transport_disabled":True,
             "original_fresh_FirstParty_FileStore_Knowledge_Scheduler_real_signed_JWT_FastMCP":True,
