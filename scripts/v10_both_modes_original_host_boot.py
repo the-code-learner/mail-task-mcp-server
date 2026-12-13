@@ -77,6 +77,11 @@ class V10BothModesOriginalHost:
                 result.get("installed_v9_source_required") is not False
                 or result.get("original_first_party_FileStore_Knowledge_Scheduler_bound")
                    is not True
+                or result.get("original_first_party_MailAccountStore_EmailAnalyticsStore_bound")
+                   is not True
+                or result.get("fresh_encrypted_mail_accounts")!=0
+                or result.get("fresh_tracking_campaigns_or_events")!=0
+                or result.get("native_email_account_owner_provisioning_enabled") is not False
                 or result.get("production_ready") is not False
             ):
                 _deny()
