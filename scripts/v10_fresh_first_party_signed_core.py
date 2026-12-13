@@ -53,6 +53,9 @@ _NAME="fresh-first-party-native-core"
 _REJECTED_ENV=(
     "SMTP_HOST","IMAP_HOST","MAIL_EMAIL","MAIL_PASSWORD",
     "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
+    "MAIL_ACCOUNTS_DB_PATH","MAIL_ACCOUNTS_KEY_PATH",
+    "EMAIL_ANALYTICS_DB_PATH","EMAIL_ANALYTICS_KEY_PATH",
+    "PUBLIC_EMAIL_BASE_URL",
 )
 _MANDATORY_PRIVATE=("files.db","knowledge.db","scheduler.db",
                     "mail_accounts.db","email_analytics.db")
