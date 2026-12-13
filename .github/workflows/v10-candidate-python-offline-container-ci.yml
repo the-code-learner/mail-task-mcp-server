@@ -1417,8 +1417,8 @@ jobs:
           assert row["real_original_whole_system_one_host_integrated_case"]==1
           assert row["original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound"] is True
           assert row["original_live_host_never_activates_unpublished_signed_image"] is True
-          assert row["real_first_source_free_signed_fresh_native_core_cases"]==22
-          assert row["fresh_signed_HTTPS_owner_encrypted_dormant_account_cases"]==5
+          assert row["real_first_source_free_signed_fresh_native_core_cases"]==23
+          assert row["fresh_signed_HTTPS_owner_encrypted_dormant_account_cases"]==6
           assert row["original_first_party_mail_accounts_same_WAL_tenant_HMAC"] is True
           assert row["no_SMTP_IMAP_tracking_after_signed_account_enrollment"] is True
           assert row["signed_owner_dormant_account_survives_two_clean_HEADs"] is True
