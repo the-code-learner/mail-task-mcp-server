@@ -637,6 +637,36 @@ def main():
         _require(runner_core_run.wasSuccessful() and runner_core_run.testsRun==3
                  and not runner_core_run.skipped and not runner_core_run.expectedFailures,
                  "three original signed writable Core + real Rust Runner two TLS/HEAD seals and SIGKILL no-seal cases unproven")
+        # Source-authorized pure generic event handoff is now exercised
+        # through the SAME real source-migrated signed JWT Core and
+        # exact kernel child Rust/Wasmtime Runner; not a separate fake
+        # eight-service UI or independently spawned fixture.
+        event_wit_suite=unittest.TestLoader().loadTestsFromName(
+            "test_v10_actual_original_mutable_core_runner_event_bridge."
+            "RealOriginalMigratedCoreRunnerWitEventTests"
+        )
+        event_wit_run=unittest.TextTestRunner(
+            stream=StringIO(),verbosity=0,failfast=False,
+        ).run(event_wit_suite)
+        if not event_wit_run.wasSuccessful() or event_wit_run.testsRun!=3:
+            bad=sorted({t.id().rsplit(".",1)[-1]
+                        for t,_ in event_wit_run.failures+event_wit_run.errors})
+            print("original signed Core+Rust source WIT event denied: "+
+                  ",".join(bad[:3]),file=sys.stderr,flush=True)
+            for _,trace in event_wit_run.failures+event_wit_run.errors:
+                for line in trace.splitlines():
+                    matched=__import__("re").search(
+                        r'File "/opt/postmaster/((?:tests|scripts)/(?:test_)?v10_[A-Za-z0-9_]+\\.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',
+                        line,
+                    )
+                    if matched:
+                        print("original signed source event WIT refusal "+
+                              matched.group(1).rsplit("/",1)[-1]+":"+
+                              matched.group(2)+" "+matched.group(3),
+                              file=sys.stderr,flush=True)
+        _require(event_wit_run.wasSuccessful() and event_wit_run.testsRun==3
+                 and not event_wit_run.skipped and not event_wit_run.expectedFailures,
+                 "three original source Core + signed Access session+scope, real Rust event WIT HMAC and no-replay source/ACL cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-complete-offline-install.v1",
             "original_git_commit":source,
@@ -654,6 +684,13 @@ def main():
             "real_original_source_signed_mailbox_cache_core_cases":mailbox_run.testsRun,
             "real_original_independent_host_generation_head_cases":head_run.testsRun,
             "real_original_mutable_core_compiled_rust_single_lifetime_cases":runner_core_run.testsRun,
+            "real_original_source_signed_core_runner_WIT_event_cases":event_wit_run.testsRun,
+            "original_signed_JWT_session_equals_wit_authority_ticket":True,
+            "actual_parent_pinned_Wasmtime_event_fixture_invoked_under_live_TLS_Core":True,
+            "original_generic_core_event_HMAC_resource_actor_and_schema_verified":True,
+            "original_WIT_event_one_use_in_doubt_committed_before_guest_IPC":True,
+            "original_signed_broker_revocation_denies_real_WIT_event":True,
+            "original_real_core_WIT_no_external_effects_or_SMTP":True,
             "actual_one_source_migrated_writable_core_and_compiled_rust_runner":True,
             "original_rust_runner_started_before_live_signed_tls_fork_fence":True,
             "original_source_kernel_parent_uid_pidfd_and_wit_probe_verified":True,
