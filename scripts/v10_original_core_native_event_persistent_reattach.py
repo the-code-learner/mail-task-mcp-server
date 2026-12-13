@@ -148,7 +148,7 @@ class OriginalNativeEventPersistentCore:
             raw=json.dumps(
                 [
                     "postmaster.v10.preproduction.signed-original-native-sidecar-snapshot.v1",
-                    self.root_identity,list(entries),
+                    list(entries),
                 ],sort_keys=True,ensure_ascii=True,
                 separators=(",",":"),allow_nan=False,
             ).encode("ascii")
