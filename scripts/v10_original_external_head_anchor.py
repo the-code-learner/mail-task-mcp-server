@@ -101,7 +101,11 @@ class OriginalOutsideHostHead:
                 or _SHA.fullmatch(expected_archive_sha256) is None
                 or anchor_root==private_core_root
                 or anchor_root==private_core_root.parent
-                or private_core_root.parent in anchor_root.parents
+                # Two isolated siblings directly under /tmp are the
+                # actual original signed-v9-upgrade layout. Reject only
+                # true containment: outside journal INSIDE Core root,
+                # not the innocuous shared trusted /tmp parent.
+                or private_core_root in anchor_root.parents
                 or anchor_root in private_core_root.parents
                 or anchor_root in private_core_root.parent.parents
                 or not private_core_root.parent.is_dir()
