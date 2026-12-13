@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import os
 from pathlib import Path
+import re
 import socket
 from typing import Any,Callable
 
@@ -235,7 +236,8 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
         or not isinstance(runner_private_directory,Path)
         or not isinstance(startup_signed_wit_identity,VerifiedArtifact)
         or type(expected_original_runner_sha256) is not str
-        or len(expected_original_runner_sha256)!=64
+        or re.fullmatch(r"[a-f0-9]{64}",expected_original_runner_sha256)
+           is None
         or not isinstance(generation_seal_host_parameters,dict)
         or set(generation_seal_host_parameters)!={
             "root_db","root_blobs","journal","candidate","host_key",
@@ -278,6 +280,14 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
         or not 32<=len(gen["host_key"])<=64
         or type(head["witness_host_key"]) is not bytes
         or not 32<=len(head["witness_host_key"])<=64
+        or any(
+            x is not None
+            and (type(x) is not bytes or not 32<=len(x)<=64)
+            for x in (
+                approved_original_knowledge_event_host_key,
+                approved_original_scheduler_event_host_key,
+            )
+        )
         or not _distinct([gen["host_key"],head["witness_host_key"]]+[
             k for k in (
                 approved_original_knowledge_event_host_key,
