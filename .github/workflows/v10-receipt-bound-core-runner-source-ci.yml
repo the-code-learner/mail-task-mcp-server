@@ -69,8 +69,9 @@ jobs:
           assert 'subprocess' not in gate
           assert 'requests' not in gate
           tests=Path('tests/test_v10_actual_original_receipt_bound_core_runner.py').read_text()
-          assert tests.count('    def test_')==5
+          assert tests.count('    def test_')==6
           assert 'test_real_signed_hmac_bound_live_core_rust_mcp_tls_and_clean_stop' in tests
+          assert 'test_canonical_real_nine_service_HMAC_before_writable_Core_then_live_TLS' in tests
           assert 'test_composed_bytes_tampered_after_hmac_refuse_without_https' in tests
           assert 'test_hmac_or_detached_signed_manifest_change_refuses_before_service' in tests
           workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
