@@ -29,7 +29,7 @@ from typing import Any
 _SHA256=re.compile(r"[0-9a-f]{64}\Z")
 _SHA1=re.compile(r"[0-9a-f]{40}\Z")
 _TAG="postmaster-v10-local-ci-only:smoke"
-_ENTRY=["/opt/venv/bin/python","/opt/postmaster/ci/v10_container_boot_probe.py"]
+_ENTRY=["/opt/venv/bin/python","/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py"]
 _MAX_ARCHIVE_BYTES=10*1024**3
 _MAX_MEMBER_COUNT=8192
 _MAX_LAYERS=256
