@@ -76,7 +76,7 @@ jobs:
           assert 'test_hmac_or_detached_signed_manifest_change_refuses_before_service' in tests
           workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
           assert 'test_v10_actual_original_receipt_bound_core_runner.RealOriginalReceiptBoundLiveCoreRustTests' in workflow
-          assert 'Ran 5 tests in ' in workflow
+          assert 'Ran 6 tests in ' in workflow
           assert '--network=none --read-only --cap-drop=ALL' in workflow
           assert '--env POSTMASTER_V10_OPERATOR_CI_ONLY=1' in workflow
           PY
