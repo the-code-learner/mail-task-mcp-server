@@ -54,6 +54,9 @@ from v10_original_core_native_event_persistent_reattach import (
     OriginalNativeEventPersistentCoreDenied,
     attach_original_native_event_persistent_core_by_host,
 )
+from v10_original_host_generation_head_witness import (
+    OriginalV10HostGenerationWitnessDenied,
+)
 from postmaster.plugin_core_event_handoff_v10 import (
     CoreV10EventHandoffDenied,
 )
@@ -837,6 +840,192 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             self.assertTrue(self.supervisor._runner.healthy_by_host())
             self.original.untouched()
         asyncio.run(self.live(run))
+
+
+    def test_native_signed_original_host_HEAD_pins_extension_WAL_across_two_real_Core_Rust_generations(self):
+        """Actual original v9 DATA+CODE, two distinct full TLS+Rust boot generations.
+
+        The trusted operator's original independently HMAC-signed generation
+        HEAD carries an exact pre-shutdown snapshot SHA of all FOUR native
+        event HMAC WALs, computed AFTER real SDK/HTTPS drain. A later
+        explicitly signed original Core generation refuses both absent and
+        mismatched externally expected extension SHA before opening the
+        copied source. Its attached extension WAL remains in_doubt and
+        cannot run or retry any old event.
+        """
+        self.assertEqual(self.native_domain,"knowledge")
+        captured={}
+        keys=(b"J"*32,b"K"*32,b"L"*32,b"M"*32)
+        async def first(client):
+            await self.create_real_signed_first_party_source(client)
+            row=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            ).forwarded[0]
+            original=row["original_native_event_id"]
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,domain="knowledge",
+                original_native_event_id=original,
+                generic_queued_event_id=row["generic_queued_event_id"],
+            )
+            self.grant(proof.resource_handle)
+            dispatch=self.dispatcher(proof.resource_handle)
+            state=self.supervisor.attach_original_native_events_by_host(
+                dispatcher=dispatch,surfaces=self.registry,
+                trusted_host_keys=keys,initialize_new_private_state=True,
+                explicit_development_opt_in=True,
+            )
+            forwarded=state.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            ).forwarded
+            self.assertEqual(len(forwarded),1)
+            generic=forwarded[0]["generic_queued_event_id"]
+            approval=state.subscriptions.approve_selected_by_host(
+                identity=self.identity,contribution=self.contribution,
+                domain="knowledge",original_native_event_id=original,
+                generic_queued_event_id=generic,
+                explicit_owner_approval=True,
+            )
+            self.assertTrue(approval.approved_for_selected_resource)
+            prepared=state.handoff.prepare_once_by_host(
+                caller=self.caller,contribution=self.contribution,
+                generation=3,event_id=generic,
+                explicit_owner_approval=True,
+            )
+            arm=state.handoff.arm_before_any_guest_ipc_by_host(
+                caller=self.caller,contribution=self.contribution,
+                generation=3,event_id=generic,claim_hash=prepared.claim_hash,
+                explicit_core_dispatch=True,
+            )
+            self.assertEqual(arm.status,"in_doubt")
+            self.assertEqual(state.handoff.audit_all()["in_doubt"],1)
+            captured.update({
+                "event":generic,"original":original,
+                "claim":prepared.claim_hash,
+                "resource":proof.resource_handle,
+                "snapshot":state.snapshot_sha256_by_host(),
+            })
+            self.assertTrue(self.supervisor._runner.healthy_by_host())
+        asyncio.run(self.live(first))
+        original_supervisor=self.outer.gated_first.supervisor
+        witness=original_supervisor.clean_host_witness_receipt
+        self.assertIsNotNone(witness)
+        self.assertEqual(
+            witness["original_native_extension_snapshot_sha256"],
+            captured["snapshot"],
+        )
+        self.assertTrue(witness["external_monotonic_anchor_still_required"])
+        head_one=witness["host_witness_sha256"]
+        self.assertEqual(
+            len(head_one),64,
+        )
+        with self.assertRaises(OriginalV10HostGenerationWitnessDenied):
+            self.outer.base.load(1,head_one)
+        with self.assertRaises(OriginalV10HostGenerationWitnessDenied):
+            self.outer.base.load(
+                1,head_one,
+                expected_native_extension_snapshot_sha256="0"*64,
+            )
+        proof=self.outer.base.load(
+            1,head_one,
+            expected_native_extension_snapshot_sha256=captured["snapshot"],
+        )
+        self.assertEqual(
+            proof.host_head_guard.expected_native_extension_snapshot_sha256,
+            captured["snapshot"],
+        )
+        second=self.outer.base.build(
+            previous_head=head_one,recovered_clean_generation_by_host=proof,
+        )
+        self.addCleanup(second.core.close)
+        self.assertTrue(proof.spent)
+        self.assertIs(self.outer.gated_second.host,second)
+        self.assertTrue(
+            second.core.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ]==1
+        )
+        async def second_live():
+            service=asyncio.create_task(self.outer.gated_second.serve())
+            await asyncio.wait_for(
+                self.outer.gated_second.wait_until_ready(),timeout=30,
+            )
+            runner=second.supervisor._runner
+            dispatch=CoreWitExtensionDispatcher(
+                runner=RunnerProbeClient(
+                    runner._socket,expected_runner_uid=os.geteuid(),
+                    expected_runner_pid=runner.pinned_child_pid,
+                ),
+                surfaces=self.registry,authority=self.authority,
+                scoped=self.scoped,runner_generation=3,
+                host_session_for=lambda caller:self.identity.host_session_id,
+                actor_may_consume=lambda caller,entry,point,resource:
+                    caller==self.caller and entry.identity==self.artifact
+                    and point.name=="knowledge.create"
+                    and resource==captured["resource"],
+            )
+            try:
+                state=second.supervisor.attach_original_native_events_by_host(
+                    dispatcher=dispatch,surfaces=self.registry,
+                    trusted_host_keys=keys,
+                    initialize_new_private_state=False,
+                    explicit_development_opt_in=True,
+                )
+                self.assertEqual(
+                    state.snapshot_sha256_by_host(),captured["snapshot"],
+                )
+                self.assertEqual(
+                    second.supervisor.audit_attached_original_native_events_by_host()[
+                        "attempt_in_doubt_no_auto_replay_count"
+                    ],1,
+                )
+                with self.assertRaises(CoreV10EventHandoffDenied):
+                    state.handoff.prepare_once_by_host(
+                        caller=self.caller,contribution=self.contribution,
+                        generation=3,event_id=captured["event"],
+                        explicit_owner_approval=True,
+                    )
+                with self.assertRaises(CoreV10EventHandoffDenied):
+                    state.handoff.arm_before_any_guest_ipc_by_host(
+                        caller=self.caller,contribution=self.contribution,
+                        generation=3,event_id=captured["event"],
+                        claim_hash=captured["claim"],
+                        explicit_core_dispatch=True,
+                    )
+                self.assertEqual(
+                    state.handoff.audit_all()["in_doubt"],1,
+                )
+                self.assertTrue(
+                    second.supervisor._runner.healthy_by_host(),
+                )
+            finally:
+                self.outer.gated_second.request_shutdown_by_host("operator")
+                receipt=await asyncio.wait_for(service,timeout=30)
+                self.assertEqual(
+                    receipt["clean_signed_original_generation"],2,
+                )
+                self.assertTrue(
+                    receipt["original_full_host_composite_boot_and_clean_stop"]
+                )
+        asyncio.run(second_live())
+        witness_two=second.supervisor.clean_host_witness_receipt
+        self.assertIsNotNone(witness_two)
+        self.assertEqual(
+            witness_two["original_native_extension_snapshot_sha256"],
+            captured["snapshot"],
+        )
+        self.assertEqual(
+            witness_two["prior_generation_head_sha256"],head_one,
+        )
+        head_two=witness_two["host_witness_sha256"]
+        newer=self.outer.base.load(
+            2,head_two,
+            expected_native_extension_snapshot_sha256=captured["snapshot"],
+        )
+        self.assertEqual(newer.payload["generation"],2)
+        self.assertFalse(newer.spent)
+        self.original.untouched()
 
 
 if __name__=="__main__":
