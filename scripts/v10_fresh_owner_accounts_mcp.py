@@ -94,20 +94,14 @@ def install_fresh_native_mail_accounts_mcp_by_host(*,host:Any)->None:
                 # Repeat original signed session+grant fence used by all
                 # native Core tools; no fallback to global v9 account list.
                 with router._original_session_guard(signed):
-                    matches=[
-                        value for key,value in ctx.headers.items()
-                        if type(key) is str
-                        and key.lower()=="cf-access-jwt-assertion"
-                    ]
-                    if (
-                        len(matches)!=1 or type(matches[0]) is not str
-                        or not 1<=len(matches[0])<=8192
-                    ):
-                        _deny()
-                    jwt=matches[0]
-                    own=host.mail_native.enrollment.list_own(headers={
-                        "Cf-Access-Jwt-Assertion":jwt,
-                    })
+                    # JWT was authenticated once above; reauthentication
+                    # here would execute another BEGIN IMMEDIATE on the
+                    # SAME authority DB under this existing writer fence.
+                    # Fetch only through the host-only audited account
+                    # method using the original verified Core identity.
+                    own=host.mail_native.enrollment.list_own_verified_by_host(
+                        signed_identity=signed,
+                    )
                     if action=="list":
                         result={
                             "accounts":list(own),
