@@ -21,6 +21,10 @@ from postmaster.mailbox_cache_v963 import MailboxCacheStore
 from v10_original_signed_mailbox_read_core import (
     approve_original_v10_mailbox_accounts_by_host,
 )
+from v10_original_signed_install_live_host_admission import (
+    OriginalV10SignedInstalledHostDenied,
+    admit_original_v10_signed_installed_host_by_host,
+)
 from test_v10_actual_original_single_host_core_runner_boot import (
     RealOriginalSingleHostCompositeCoreRunnerBootTests,
 )
@@ -128,6 +132,37 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
         self.base.setUp()
         self.first = self.base.first
         self.f = self.base.fixture
+        self.signed = self.f.original.stage.signed
+        self.preview = self.signed.inputs("upgrade")
+        self.install = self.f.original.stage.original
+        # The exact independently signed OCI/source/Compose/v9 restore MUST
+        # be reverified against THIS source-mounted Core+Rust host before
+        # the very first loopback TLS/MCP request, not just independently.
+        with self.assertRaises(OriginalV10SignedInstalledHostDenied):
+            admit_original_v10_signed_installed_host_by_host(
+                host=self.first, preview_parameters=self.preview,
+                offline_install_parameters=self.install,
+                expected_source_commit="b" * 40,
+                explicit_development_opt_in=True,
+            )
+        with self.assertRaises(OriginalV10SignedInstalledHostDenied):
+            admit_original_v10_signed_installed_host_by_host(
+                host=self.first, preview_parameters=self.preview,
+                offline_install_parameters={
+                    **self.install, "job_id": "unrelated-signed-install",
+                },
+                expected_source_commit="a" * 40,
+                explicit_development_opt_in=True,
+            )
+        self.gated_first = admit_original_v10_signed_installed_host_by_host(
+            host=self.first, preview_parameters=self.preview,
+            offline_install_parameters=self.install,
+            expected_source_commit="a" * 40,
+            explicit_development_opt_in=True,
+        )
+        self.assertTrue(self.gated_first.preflight_by_host()[
+            "host_release_manifest_and_installation_bound"
+        ])
         self.assertIs(self.first.core.catalog, self.catalog)
         self.assertIs(self.first.core.mailbox_approval, self.mailbox_approval)
         self.assertIsNotNone(self.first.core.mailbox)
@@ -186,8 +221,10 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
         headers = {**f.headers, "Host": HOST}
 
         async def live_one():
-            service = asyncio.create_task(first.serve())
-            port = await asyncio.wait_for(first.wait_until_ready(), timeout=30)
+            service = asyncio.create_task(self.gated_first.serve())
+            port = await asyncio.wait_for(
+                self.gated_first.wait_until_ready(), timeout=30,
+            )
             tls = ssl.create_default_context(cafile=str(base.ca))
             async with httpx.AsyncClient(
                 verify=tls, trust_env=False,
@@ -279,11 +316,14 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                     ], 1,
                 )
                 self.assertEqual(self.catalog_exec_count, 0)
-                first.request_shutdown_by_host("operator")
+                self.gated_first.request_shutdown_by_host("operator")
             return await asyncio.wait_for(service, timeout=22)
 
         receipt_one = asyncio.run(live_one())
         self.assertEqual(receipt_one["clean_signed_original_generation"], 1)
+        self.assertTrue(receipt_one[
+            "signed_original_OFFLINE_install_and_archive_reverified_after_stop"
+        ])
         self.assertTrue(receipt_one["original_full_host_composite_boot_and_clean_stop"])
         head_one = receipt_one["trusted_independent_host_generation_head_sha256"]
         self.assertIsNotNone(head_one)
@@ -315,9 +355,20 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
             ], 1,
         )
 
+        # A separately verified signed installation is mandatory on the
+        # NEXT host generation too: last run's HMAC preview cannot be reused
+        # as a naked boolean bypass.
+        gated_second = admit_original_v10_signed_installed_host_by_host(
+            host=second, preview_parameters=self.preview,
+            offline_install_parameters=self.install,
+            expected_source_commit="a" * 40,
+            explicit_development_opt_in=True,
+        )
         async def live_two():
-            service = asyncio.create_task(second.serve())
-            port = await asyncio.wait_for(second.wait_until_ready(), timeout=30)
+            service = asyncio.create_task(gated_second.serve())
+            port = await asyncio.wait_for(
+                gated_second.wait_until_ready(), timeout=30,
+            )
             tls = ssl.create_default_context(cafile=str(base.ca))
             async with httpx.AsyncClient(
                 verify=tls, trust_env=False,
@@ -346,11 +397,14 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 self.assertIn("Whole-system approved mailbox", message.text)
                 self.assertNotIn("MUST-NOT-LEAK-FOREIGN-MAIL", message.text)
                 self.assertEqual(self.catalog_exec_count, 0)
-                second.request_shutdown_by_host("operator")
+                gated_second.request_shutdown_by_host("operator")
             return await asyncio.wait_for(service, timeout=22)
 
         receipt_two = asyncio.run(live_two())
         self.assertEqual(receipt_two["clean_signed_original_generation"], 2)
+        self.assertTrue(receipt_two[
+            "signed_original_OFFLINE_install_and_archive_reverified_after_stop"
+        ])
         head_two = receipt_two["trusted_independent_host_generation_head_sha256"]
         self.assertNotEqual(head_one, head_two)
         self.assertIsNotNone(base.load(2, head_two))
