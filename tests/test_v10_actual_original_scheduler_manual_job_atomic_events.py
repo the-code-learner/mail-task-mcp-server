@@ -176,6 +176,25 @@ class RealOriginalSchedulerManualJobAtomicEventTests(unittest.TestCase):
             },f.headers,1721)
             self.assertEqual(made.status_code,200,made.text[:250])
             self.assertEqual(self.count(),1)
+            # Changing original native scheduler SQL directly would bypass
+            # job_history HMAC while altering the irreversible date of a
+            # manual reminder. Reject it even when the audit MAC is intact.
+            with f.runtime.projects.scheduler._connect() as db:
+                changed=db.execute(
+                    "UPDATE jobs SET schedule_value=? WHERE title=?",
+                    ("2034-01-01T10:00:00+00:00",
+                     "Original signed before scheduler event HMAC tampering"),
+                ).rowcount
+                self.assertEqual(changed,1)
+            with self.assertRaises(OriginalV10SchedulerEventDenied):
+                self.count()
+            with f.runtime.projects.scheduler._connect() as db:
+                db.execute(
+                    "UPDATE jobs SET schedule_value=? WHERE title=?",
+                    ("2033-01-01T12:00:00+00:00",
+                     "Original signed before scheduler event HMAC tampering"),
+                )
+            self.assertEqual(self.count(),1)
             with f.runtime.projects.scheduler._connect() as db:
                 db.execute(
                     "UPDATE job_history SET result_json='{}' "
