@@ -233,8 +233,37 @@ def review_original_scheduled_mail_cross_wal_by_host(
         for job_id in sorted(original_seen):
             # lookup_original() creates NO claims, no ticket and no worker.
             receipt=journal.lookup_original(original_job_id=job_id)
+            grant=verified_original_grants[job_id]
+            # In ALL states (including in_doubt and accepted), verify the
+            # exact original composer/payload/generation, not merely the
+            # signed manifest. No public HMAC key or claim token is emitted.
+            with journal._connect() as wal:
+                salt=wal.execute(
+                    "SELECT salt FROM journal_meta WHERE id=1"
+                ).fetchone()["salt"]
+                op=journal._hash(
+                    salt,"original-v9-scheduled-job",job_id
+                )
+                binding=wal.execute(
+                    "SELECT composer_hash,approved_payload_sha,"
+                    "active_generation,source_manifest,original_replay_sha,"
+                    "state,attempt_count FROM smtp_handoffs WHERE op_hash=?",
+                    (op,),
+                ).fetchone()
             if (
-                receipt is None
+                receipt is None or binding is None
+                or binding["composer_hash"]!=journal._hash(
+                    salt,"composer-idempotency",
+                    grant.original_composer_idempotency_key,
+                )
+                or binding["approved_payload_sha"]!=
+                    grant.original_approved_payload_sha256
+                or binding["active_generation"]!=
+                    expected_original_generation_sha256
+                or binding["source_manifest"]!=expected_original_manifest_sha256
+                or binding["original_replay_sha"]!=expected_original_replay_sha256
+                or binding["state"]!=receipt.state
+                or binding["attempt_count"]!=receipt.attempt_count
                 or receipt.source_manifest_sha256!=expected_original_manifest_sha256
                 or receipt.scheduled_replay_evidence_sha256
                     !=expected_original_replay_sha256
