@@ -1,0 +1,19 @@
+# v10 original signed first-party event inventory (preproduction)
+
+**Scope:** actual first-party `KnowledgeStore` and `SchedulerEngine` transactions from **both** source-free fresh installations and independently frozen original v9 DATA+CODE upgrades, served over the **one existing signed Core JWT/HTTPS/MCP SDK**. The first-party HMAC source event is written *inside the exact original Knowledge/Scheduler SQLite WAL transaction*, not produced by a separate synthetic test database. Event insert failure rolls back the native mutation. This layer does **not** dispatch a plugin or enable mail workers.
+
+## Agent-facing interface
+
+`v10_core_events(domain="knowledge"|"scheduler", cursor?, limit=20)` returns at most 30 owner-scoped source-attested event headers: `event_id`, `event_name`, `resource_id`, `occurred_utc`, and an HMAC-bound `next_cursor`. It never exposes Knowledge bodies/titles, full scheduler job payloads, encryption keys, mail recipients, access tokens, raw SQLite rows or provider parameters.
+
+The Core authenticates the **request-local signed JWT** using its existing `CoreAccessSessionBridge`, resolves existing original v9 owner adoption (if relevant), takes the existing `_original_session_guard` on the authority SQLite broker and calls the journal's host-only `own_signed_events_by_host` method using **the already verified identity**. No second JWT transaction occurs while the broker holds `BEGIN IMMEDIATE`. All native source audit rows, active Knowledge/Job snapshots and complete per-domain HMAC chains are reverified on their respective read-only private SQLite connections before selecting events.
+
+The original v9 archival source DATA and CODE, rollback, secrets and unreleased Compose volumes remain immutable. The tool is installed only where **both** first-party signed source event journals are available; legacy Core contexts lacking those HMAC keys do not expose it. The original host pre-SDK JSON-RPC gate permits only `domain`, `cursor` and `limit`, with strict bounds, only if the host constructor enabled the event inventory. No agent can request `dispatch`, `grant`, `replay`, `ack`, `plugin_id`, `owner_id` or `tenant_id` as hidden SDK arguments.
+
+The cursor is **per-JWT principal, signed tenant, effective source owner/project scope, source-domain and sequence**. It is not a message ID, mutable position, permission grant, delivery claim or replay token. A foreign principal cannot reuse it. The native source journal returns only that principal's own events; wrong source ownership, tampered original source row or HMAC chain refuse the entire read. The separate source-committed event count is not published to other tenants.
+
+## Remaining whole-system release gate
+
+This change connects actual Core mutations to an authenticated owner/agent event **inventory**. It is **not** the generic extension dispatcher in [issue #394](https://github.com/the-code-learner/mail-task-mcp-server/issues/394). A later supervised **Core-to-Rust/Wasmtime WIT** implementation must resolve explicit reviewed subscriptions and current signed artifact, user-selected resource ACL, plugin generation and WIT contract; write durable `prepared -> in_doubt` *before guest IPC*; quarantine ambiguous crash/timeout states without automatic retry; and separately verify provider-neutral acknowledgements. Existing `v10_core_plugins_search/describe` remain metadata-only; no generic plugin invocation or community ZIP execution is enabled.
+
+**Acceptance:** two new real nonroot signed native source-free Core+Rust SDK/HTTPS tests (31→33 mandatory cases), plus signed original v9 nine-service same-host whole-system Knowledge/Scheduler event visibility and no-payload assertions. The full source-compiled Wasmtime, original archive, physical v9 no-change and crash/rollback OCI pipeline remains mandatory. This PR **cannot** authorize a v10 release, Portainer cutover, SMTP/IMAP/network or plugin worker.
