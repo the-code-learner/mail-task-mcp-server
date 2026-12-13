@@ -282,8 +282,12 @@ def attach_original_v10_private_scheduler_registry(
             )
             scheduler._v10_event_journal=event_journal
         else:
-            with scheduler._connect(read_only=True) as db:
-                if db.execute(
+            # NEVER shadow the long-lived immutable v9 source `db` FD
+            # with a disposable private candidate query-only handle.
+            # OwnedSQLiteConnection closes the handle at with exit;
+            # source `db` is reused below to pin old owners/projects.
+            with scheduler._connect(read_only=True) as candidate_db:
+                if candidate_db.execute(
                     "SELECT 1 FROM job_history WHERE "
                     "event_type='v10_manual_job_event_anchor' LIMIT 1"
                 ).fetchone() is not None:
