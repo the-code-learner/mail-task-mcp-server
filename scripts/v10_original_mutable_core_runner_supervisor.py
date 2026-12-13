@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import os
 from pathlib import Path
 import socket
@@ -145,6 +146,20 @@ class OriginalV10MutableCoreRunnerSupervisor:
                 or self._native_event_state is not None
                 or self._tls._native_event_snapshot_by_host is not None
                 or self._tls._host_head_witness is None
+                or type(trusted_host_keys) is not tuple
+                or len(trusted_host_keys)!=4
+                or any(
+                    type(k) is not bytes or len(k)!=32
+                    for k in trusted_host_keys
+                )
+                or any(
+                    hmac.compare_digest(key,host_key)
+                    for key in trusted_host_keys
+                    for host_key in (
+                        self._tls._host_head_witness["witness_host_key"],
+                        self._tls._generation_seal["host_key"],
+                    )
+                )
                 or not isinstance(dispatcher,CoreWitExtensionDispatcher)
                 or not isinstance(surfaces,SurfaceRegistry)
                 or dispatcher._surfaces is not surfaces
