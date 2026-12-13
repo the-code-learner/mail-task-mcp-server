@@ -208,9 +208,14 @@ class RealOriginalReceiptBoundLiveCoreRustTests(unittest.TestCase):
     def test_composed_bytes_tampered_after_hmac_refuse_without_https(self):
         self.attest()
         admitted=self.bind()
+        # A GOOD initial preflight is NOT an authorization token that
+        # bypasses physical HMAC and OCI verification at actual serve().
+        self.assertTrue(admitted.preflight_by_host()[
+            "original_nine_service_HMAC_receipt_reopened_before_TLS"
+        ])
         self.compose.write_bytes(self.compose.read_bytes()+b"\n")
         with self.assertRaises(V10OriginalReceiptBoundCoreRunnerDenied):
-            admitted.preflight_by_host()
+            asyncio.run(admitted.serve())
         self.assertEqual(self.base.first.service.phase,"unstarted")
         self.assertIsNone(self.base.first.supervisor.runner_pid)
         self.unchanged()
