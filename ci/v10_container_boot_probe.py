@@ -896,6 +896,7 @@ def main():
             "original_fresh_FirstParty_FileStore_Knowledge_Scheduler_real_signed_JWT_FastMCP":True,
             "fresh_native_Core_NO_legacy_data_or_old_volumes_mounted":True,
             "fresh_native_actual_Rust_Wasmtime_parent_pidfd_TLS_one_lifetime":True,
+            "original_both_modes_ONE_verified_Core_Runner_factory":True,
             "fresh_native_Core_mutable_signed_HEAD_still_release_blocked":True,
             "original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound":True,
             "original_live_host_never_activates_unpublished_signed_image":True,
