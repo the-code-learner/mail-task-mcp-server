@@ -185,6 +185,22 @@ class OriginalV10MutableCoreRunnerSupervisor:
             native_snapshot=state.snapshot_sha256_by_host()
             if type(native_snapshot) is not str or len(native_snapshot)!=64:
                 _deny()
+            # A fully HMAC-valid whole SQLite sidecar can still be an
+            # OLD signed snapshot. Bind this restored state to the exact
+            # native digest in the independently witnessed predecessor HEAD
+            # BEFORE publishing attachment or admitting ANY MCP request.
+            # Later legitimate Core events may advance the snapshot, so
+            # this is a one-time trusted generation reattach barrier.
+            recovered=self.core.files.recovered_clean_generation
+            guard=getattr(recovered,"host_head_guard",None)
+            pinned=getattr(
+                guard,"expected_native_extension_snapshot_sha256",None,
+            )
+            if pinned is not None and (
+                type(pinned) is not str or len(pinned)!=64
+                or not hmac.compare_digest(native_snapshot,pinned)
+            ):
+                _deny()
             self._tls._native_event_snapshot_by_host=(
                 state.snapshot_sha256_by_host
             )
