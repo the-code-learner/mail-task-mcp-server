@@ -191,7 +191,9 @@ class FreshNativeAtomicEventJournal:
     def _source_sha(self,row:sqlite3.Row)->str:
         return hashlib.sha256(_json([row[k] for k in self._columns])).hexdigest()
 
-    def _audit(self,db:sqlite3.Connection)->tuple[int,str]:
+    def _audit(
+        self,db:sqlite3.Connection,*,pending_source_id:int|None=None,
+    )->tuple[int,str]:
         origin=self._origin(db)
         previous=self._seal("initial",origin)
         observed=set()
@@ -242,6 +244,22 @@ class FreshNativeAtomicEventJournal:
             else "SELECT id FROM job_history WHERE event_type='created'"
         )
         expected_ids={row[0] for row in db.execute(statement)}
+        if pending_source_id is not None:
+            # At the precise original KnowledgeStore._audit or
+            # SchedulerEngine._record insertion site the source row is
+            # in-flight. Its SAME WAL transaction has not yet appended
+            # the event, so permit this ONE exact pending row only.
+            if (
+                pending_source_id in observed
+                or pending_source_id not in expected_ids
+                or db.execute(
+                    f"SELECT MAX(id) FROM {self._table}"
+                ).fetchone()[0]!=pending_source_id
+                or db.execute("SELECT last_insert_rowid()").fetchone()[0]
+                   !=pending_source_id
+            ):
+                _deny()
+            expected_ids.remove(pending_source_id)
         if expected_ids!=observed:
             _deny()
         return count,previous
@@ -321,7 +339,9 @@ class FreshNativeAtomicEventJournal:
                     or result.get("execution_profile_id") is not None
                 ):
                     _deny()
-            count,previous=self._audit(db)
+            count,previous=self._audit(
+                db,pending_source_id=original_row_id,
+            )
             if count>=_MAX:
                 _deny()
             origin=self._origin(db)
