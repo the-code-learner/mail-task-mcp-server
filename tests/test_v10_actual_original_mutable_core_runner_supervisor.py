@@ -141,12 +141,19 @@ class RealOriginalMutableCoreRustRunnerTests(unittest.TestCase):
         fixture=self.fixture
         original=fixture.runtime
         owner=fixture.sdk.fixture.admin_principal
+        original.projects.scheduler.create_owner(
+            owner,"Original signed Core+Rust parent owner",
+        )
         saved=original.files.store.save_bytes(
             owner_id=owner,project_id="tenant-a",
             filename="same-original-v9-source-rust-lifetime.txt",
             data=b"real-original-Rust-child-and-signed-Core-TLS-generation-persistence",
         )
         async def first(client):
+            project=await self.signed(client,"v10_core_projects_tasks",{
+                "action":"create_project","name":"Real source-migrated Rust Core group",
+            },800)
+            self.assertEqual(project.status_code,200,project.text[:200])
             stored=await self.signed(client,"v10_core_knowledge",{
                 "action":"create","kind":"memory",
                 "title":"First unified original source Core Rust",
