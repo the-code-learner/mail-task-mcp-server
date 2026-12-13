@@ -13,6 +13,7 @@ An uncertain timeout is NOT success or permission to replay a Core effect.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -115,7 +116,7 @@ class V10RemoteMonotonicAuthority:
             _deny()
         # This is the REMOTE service's own private DB, not v9 or any
         # Core/Runner volume. SQLite's dedicated WAL is FULL-synchronous.
-        with self._connection() as db:
+        with closing(self._connection()) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS original_v10_heads (
                   stream TEXT NOT NULL,
@@ -202,7 +203,7 @@ class V10RemoteMonotonicAuthority:
         }
 
     def read(self,*,stream:str,nonce:str)->dict[str,Any]:
-        with self._connection() as db:
+        with closing(self._connection()) as db:
             latest=self._latest(db,stream)
         return self._attest(stream,nonce,latest)
 
