@@ -70,6 +70,10 @@ jobs:
       - name: REAL UID65532 TLS and independent OS process remote signed durable CAS
         run: |
           set -euo pipefail
+          # multiprocessing.spawn restores the parent's CWD in the new
+          # process. GitHub checkout is non-traversable by UID65532;
+          # use the private staged suite, not a chmod of repository.
+          cd "$SAFE_STAGE"
           sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
             env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
                 PYTHONDONTWRITEBYTECODE=1 \
