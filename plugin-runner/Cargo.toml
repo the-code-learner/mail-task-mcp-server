@@ -1,0 +1,33 @@
+[package]
+name = "postmaster-plugin-runner"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95.0"
+license = "Apache-2.0"
+publish = false
+description = "Postmaster v10 unified, capability-deny-by-default WASM plugin runner (development)"
+
+[dependencies]
+sha2 = "0.10"
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "time"] }
+# Recent security maintenance update as of 2026-12-05; no default Wasmtime
+# features that would add unused runtimes, GC/profiling/async guest APIs.
+wasmtime = { version = "=48.0.11", default-features = false, features = [
+  "anyhow",
+  "std",
+  "runtime",
+  "cranelift",
+  "component-model",
+] }
+
+[dev-dependencies]
+wat = "1"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"
+panic = "abort"
