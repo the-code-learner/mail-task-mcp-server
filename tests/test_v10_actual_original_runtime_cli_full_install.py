@@ -20,6 +20,7 @@ from test_v10_actual_original_complete_offline_install import (
     RealOriginalCompleteOfflineInstallWorkflowTests,
 )
 import v10_candidate_runtime_entrypoint as entry
+from v10_state_transition import CODE_ARCHIVE, verify_upgrade_stage
 
 
 class RealOriginalSourceCompleteInstallViaRuntimeCLI(unittest.TestCase):
@@ -111,7 +112,17 @@ class RealOriginalSourceCompleteInstallViaRuntimeCLI(unittest.TestCase):
         self.assertFalse(stage["live_cutover_authorized"])
         job=self.workspace/"original-upgrade-cli"
         self.assertTrue((job/"candidate-v10"/"data").is_dir())
-        self.assertTrue((job/"candidate-v10"/"code").is_dir())
+        # The ORIGINAL v9 code is retained under the verified migration
+        # namespace inside staged /data, NOT as an invented top-level
+        # `candidate-v10/code` folder. This is the actual source-backed
+        # DATA+CODE schema and is audited by the original verifier.
+        archived=job/"candidate-v10"/"data"/CODE_ARCHIVE
+        self.assertTrue(archived.is_dir())
+        self.assertFalse((job/"candidate-v10"/"code").exists())
+        self.assertTrue(verify_upgrade_stage(
+            self.backup,job/"candidate-v10",
+            expected_manifest_sha256=self.source.pin,
+        )["entire_original_code_archived"])
         self.assertTrue((job/"rollback-v9"/"data").is_dir())
         self.assertTrue((job/"rollback-v9"/"code").is_dir())
         self.assertTrue(
