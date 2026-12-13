@@ -18,9 +18,12 @@ separate verified operator procedure and a signed outside-host witness.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import hmac
+import json
 import os
 from pathlib import Path
+import re
 import stat
 from typing import Any
 
@@ -88,6 +91,70 @@ class OriginalNativeEventPersistentCore:
     subscriptions:OriginalOwnerNativeEventSubscriptionLedger
     handoff:CoreGenericEventHandoffV10
     owner_pid:int
+
+    def snapshot_sha256_by_host(self)->str:
+        """One consistent FULL WAL snapshot of FOUR independently HMAC-audited chains.
+
+        Only after signed Core TLS/SDK requests have been fully drained may
+        this digest be signed into the ORIGINAL independently witnessed
+        generation HEAD. This digest NEVER authorizes a guest or a retry.
+        An externally trusted expected original host-head SHA is still
+        necessary to prevent synchronized rollback of BOTH head and WAL.
+        """
+        try:
+            before=self.audit_by_host()
+            names=(
+                ("generic","v10_extension_meta","mode_mac"),
+                ("native","v10_native_source_links_meta","meta_mac"),
+                ("consent","v10_owner_event_subscription_meta","meta_mac"),
+                ("attempts","v10_event_handoff_meta","mode_mac"),
+            )
+            with self.outbox._connect(readonly=True) as db:
+                db.execute("BEGIN")
+                if (
+                    db.execute("PRAGMA query_only").fetchone()[0]!=1
+                    or db.execute("PRAGMA journal_mode").fetchone()[0].lower()!="wal"
+                    or db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok"
+                ):
+                    _deny()
+                # Validate all four HMAC chains INSIDE the same snapshot.
+                self.outbox._meta(db)
+                self.materializer._audit_locked(db)
+                self.subscriptions._locked_audit(db)
+                self.handoff._audit_locked(db)
+                entries=[]
+                for name,table,mac_column in names:
+                    row=db.execute(
+                        "SELECT origin,count,tail_mac,"+mac_column+
+                        " FROM "+table+" WHERE id=1"
+                    ).fetchone()
+                    if row is None:
+                        _deny()
+                    origin,count,tail,mac=tuple(row)
+                    if (
+                        type(origin) is not str
+                        or re.fullmatch(r"[a-f0-9]{64}",origin) is None
+                        or type(count) is not int or count<0
+                        or type(tail) is not str
+                        or re.fullmatch(r"[a-f0-9]{64}",tail) is None
+                        or type(mac) is not str
+                        or re.fullmatch(r"[a-f0-9]{64}",mac) is None
+                    ):
+                        _deny()
+                    entries.append([name,origin,count,tail,mac])
+            after=self.audit_by_host()
+            if before!=after:
+                _deny()
+            raw=json.dumps(
+                [
+                    "postmaster.v10.preproduction.signed-original-native-sidecar-snapshot.v1",
+                    self.root_identity,list(entries),
+                ],sort_keys=True,ensure_ascii=True,
+                separators=(",",":"),allow_nan=False,
+            ).encode("ascii")
+            return hashlib.sha256(raw).hexdigest()
+        except BaseException:
+            _deny()
 
     def audit_by_host(self)->dict[str,Any]:
         try:
