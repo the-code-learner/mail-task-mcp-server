@@ -305,6 +305,10 @@ class FreshFirstPartyCore:
     recovered_head:FreshCleanHostHead|None
     source_commit:str
     signed_archive_sha256:str
+    # Saved process mask belongs to this single nonroot, kernel-locked
+    # preproduction Core host. Keep it restrictive until the final SQLite,
+    # WAL/SHM and StoredFile writes have drained and HEAD is sealed.
+    previous_process_umask:int|None=None
     catalog:ToolCatalog|None=None
     mailbox:None=None
     mailbox_approval:None=None
@@ -418,6 +422,9 @@ class FreshFirstPartyCore:
         if self.lock_fd>=0:
             os.close(self.lock_fd)
             self.lock_fd=-1
+        if self.previous_process_umask is not None:
+            os.umask(self.previous_process_umask)
+            self.previous_process_umask=None
 
 
 def assemble_original_v10_first_fresh_signed_core_by_host(
@@ -443,6 +450,7 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
     sender, provider identity, legacy user or source-derived privilege.
     """
     fd=-1
+    previous_process_umask=None
     try:
         if (
             explicit_development_opt_in is not True
@@ -530,6 +538,14 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
         fd=os.open(str(root),os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         ident=os.fstat(fd)
+        # SQLite creates new -wal/-shm files after DB initialization, and
+        # StoredFile creates blobs after startup. Merely chmod-ing the three
+        # original .db files cannot protect these later writes (CI exposed
+        # 0644 sidecars). Hold the process-wide 0077 mask for the ENTIRE
+        # single-host lifetime, not just during constructors. This host is
+        # strictly nonroot, one-process, kernel-locked and no-provider.
+        # Restore the caller mask in close() or on failed construction.
+        previous_process_umask=os.umask(0o077)
         recovered=None
         if existing:
             recovered=verify_fresh_clean_host_head_before_any_sql_by_host(
@@ -591,6 +607,7 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             witness_root=witness_root,witness_host_key=fresh_witness_host_key,
             recovered_head=recovered,source_commit=expected_source_commit,
             signed_archive_sha256=signed["signed_archive_sha256"],
+            previous_process_umask=previous_process_umask,
             catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(host)
@@ -608,6 +625,8 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
     except BaseException:
         if fd>=0:
             os.close(fd)
+        if previous_process_umask is not None:
+            os.umask(previous_process_umask)
         # A partially initialized private fresh root is NEVER reused,
         # removed or auto-promoted. It remains quarantined for host review.
         _deny()
