@@ -27,6 +27,7 @@ from v10_operator_signed_staging_preview import (
 )
 from v10_original_complete_offline_install_workflow import (
     complete_original_v10_offline_install,
+    verify_original_v10_complete_offline_install,
 )
 from v10_signed_image_archive_binding import verify_original_v10_signed_archive_pair
 from v10_signed_runtime_compose_materializer import (
@@ -516,8 +517,97 @@ def verify_v10_one_use_signed_offline_handoff_bundle(
         _deny()
 
 
+def attest_v10_preexisting_completed_original_offline_install_by_host(
+    *,preview_parameters:dict[str,Any],
+    offline_install_parameters:dict[str,Any],
+    planned_new_volume_names:dict[str,str],
+    output_compose:Path,output_receipt:Path,
+    explicit_offline_preproduction_only:bool=False,
+)->dict[str,Any]:
+    """Seal the ALREADY-completed original one-use install without replay.
+
+    The genuine original first-party install has a durable, unique one-use
+    transaction, and some callers have already completed it before the
+    trusted Core host gets constructed. DO NOT call the installer twice or
+    make a fake partial receipt. Fully re-open the existing immutable
+    original DATA+CODE stage, secrets, v9 rollback and SMTP-held Core WAL,
+    check the real signed physical OCI TAR and only then write the same
+    immutable Compose and host-owned evidence HMAC as the ordinary assembler.
+
+    This does NOT adopt an incomplete interrupted job. All source/transaction
+    and final-stage checks are exactly the same as the original one-shot
+    assembler, except the already-committed first-party result is obtained
+    via its original full readback verifier, NEVER its mutating installer.
+    """
+    try:
+        mode,key=_validate(
+            preview_parameters=preview_parameters,
+            offline_install_parameters=offline_install_parameters,
+            planned_new_volume_names=planned_new_volume_names,
+            output_compose=output_compose,output_receipt=output_receipt,
+            explicit_offline_preproduction_only=explicit_offline_preproduction_only,
+            require_existing=False,
+        )
+        # The already-installed upgrading Core is the only supported
+        # consumer of this after-install runtime-attestation seam.
+        if mode!="upgrade":
+            _deny()
+        # The original signature + OCI leaf MUST be authentic BEFORE any
+        # new Compose output exists. Never infer identity from HMAC alone.
+        preview_signed_v10_operator_staging(**preview_parameters)
+        pair=verify_original_v10_signed_archive_pair(
+            archive=preview_parameters["archive_path"],
+            manifest_bytes=preview_parameters["signed_release_manifest"],
+            detached_signature=preview_parameters["detached_release_signature"],
+            owner_policy=preview_parameters["owner_release_policy"],
+            expected_original_source_sha=preview_parameters["expected_source_commit"],
+            explicit_ci_only=True,
+        )
+        if (
+            pair.get("signed_primary_oci_manifest_digest_verified") is not True
+            or pair.get("signed_whole_archive_sha256_verified") is not True
+            or pair.get("publisher_registry_provenance_verified") is not False
+        ):
+            _deny()
+        # Critically, NO complete_original_v10_offline_install call here:
+        # check the exact persisted original one-use transaction instead.
+        completed=verify_original_v10_complete_offline_install(
+            **offline_install_parameters,
+        )
+        signed=_signed_original_readback(
+            preview_parameters,offline_install_parameters,
+        )
+        composed=materialize_v10_signed_single_yaml_runtime_preview(
+            **_compose_parameters(
+                preview_parameters,planned_new_volume_names,output_compose,
+            )
+        )
+        again=_signed_original_readback(
+            preview_parameters,offline_install_parameters,
+        )
+        if signed!=again:
+            _deny()
+        body=_unsigned_receipt(
+            mode=mode,preview=preview_parameters,stage=completed,
+            original=again,compose=composed,
+        )
+        _write_once(output_receipt,{
+            **body,"hmac_sha256":_seal(body,key),
+        })
+        return verify_v10_one_use_signed_offline_handoff_bundle(
+            preview_parameters=preview_parameters,
+            offline_install_parameters=offline_install_parameters,
+            planned_new_volume_names=planned_new_volume_names,
+            output_compose=output_compose,output_receipt=output_receipt,
+            explicit_offline_preproduction_only=True,
+        )
+    except BaseException:
+        _deny()
+
+
 __all__=(
     "V10OriginalSingleOfflineHandoffDenied",
     "assemble_v10_one_use_signed_offline_handoff_bundle",
+    "attest_v10_preexisting_completed_original_offline_install_by_host",
     "verify_v10_one_use_signed_offline_handoff_bundle",
 )
