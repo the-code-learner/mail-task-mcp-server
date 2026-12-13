@@ -657,6 +657,36 @@ jobs:
           test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
           rm -f "$ARCHIVE"
           echo 'Original v10 source-pinned Docker-save image verified, deleted and re-imported identically; all downstream networkless OCI tests now boot ONLY re-imported bytes'
+      - name: ACTUAL SOURCE-BUILT one-image Core/offline roles, 15 UID65532 negative/positive tests, CI continuity and denied premature cutover
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          # Every attempt is an actual nonroot immutable SOURCE-BUILT
+          # OCI process without Docker socket, host mounts or network.
+          # The Core and migration service roles MUST remain unavailable
+          # until operator-signed host controller is installed.
+          for role in --core --offline-migration --ci-enable-production; do
+            set +e
+            output="$(docker run --rm --init --network=none --read-only \
+              --cap-drop=ALL --security-opt=no-new-privileges:true \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              "$IMAGE" "$role" 2>&1)"
+            status=$?
+            set -e
+            test "$status" -eq 71
+            test "$output" = 'v10 isolated runtime entrypoint denied'
+          done
+          # The running OCI image now includes the REAL new entrypoint,
+          # not merely a local test copy. The original source-compiled
+          # Core+Rust migration/rollback/SMTP suite still runs below.
+          docker run --rm --init --network=none --read-only \
+            --cap-drop=ALL --security-opt=no-new-privileges:true \
+            --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+            --entrypoint /opt/venv/bin/python \
+            "$IMAGE" /opt/postmaster/tests/test_v10_candidate_runtime_entrypoint.py -v
+
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
           set -euo pipefail
