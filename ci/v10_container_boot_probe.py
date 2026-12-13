@@ -844,7 +844,7 @@ def main():
         fresh_native_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(fresh_native_suite)
-        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=23:
+        if not fresh_native_run.wasSuccessful() or fresh_native_run.testsRun!=26:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in fresh_native_run.failures+fresh_native_run.errors})
             print("source-free fresh signed native Core denied: "+
@@ -867,7 +867,7 @@ def main():
                 ):
                     print("fresh native Core refusal type "+
                           tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
-        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==23
+        _require(fresh_native_run.wasSuccessful() and fresh_native_run.testsRun==26
                  and not fresh_native_run.skipped and not fresh_native_run.expectedFailures,
                  "eight TRUE fresh native signed Core+Rust dual HMAC HEAD and source-atomic Knowledge/Scheduler WAL rollback/no-replay cases unproven")
         print(json.dumps({
@@ -898,6 +898,9 @@ def main():
             "first_party_native_mail_analytics_no_v9_credentials":True,
             "fresh_original_eight_complete_native_state_stores":True,
             "fresh_signed_HTTPS_owner_encrypted_dormant_account_cases":6,
+            "fresh_actual_ninth_ReliabilityStore_same_analytics_SQLite_cases":3,
+            "fresh_native_ninth_reliability_attempts_and_suppressions_zero":True,
+            "fresh_native_ninth_reliability_send_retry_DSN_disabled":True,
             "original_first_party_mail_accounts_same_WAL_tenant_HMAC":True,
             "no_SMTP_IMAP_tracking_after_signed_account_enrollment":True,
             "signed_owner_dormant_account_survives_two_clean_HEADs":True,
