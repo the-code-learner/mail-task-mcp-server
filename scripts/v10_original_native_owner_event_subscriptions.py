@@ -31,6 +31,7 @@ from postmaster.plugin_authority_ledger_v10 import (
 from postmaster.plugin_extension_surfaces_v10 import ActiveContribution
 from postmaster.plugin_permissions_v10 import PermissionRequest
 from postmaster.plugin_scoped_permissions_v10 import ScopedInstallation
+from postmaster.plugin_tool_catalog_v10 import TrustedCaller
 from postmaster.plugin_wit_extension_dispatch_v10 import CoreWitExtensionDispatcher
 from v10_original_native_event_outbox_materializer import (
     NativeCoreSourceEventMaterializer,
@@ -307,7 +308,7 @@ class OriginalOwnerNativeEventSubscriptionLedger:
             _deny()
 
     def assert_live_under_generic_arm_transaction_by_host(
-        self,db:sqlite3.Connection,caller:Any,
+        self,db:sqlite3.Connection,caller:TrustedCaller,
         contribution:ActiveContribution,generation:int,
         queued_event_id:str,
     )->None:
@@ -326,8 +327,7 @@ class OriginalOwnerNativeEventSubscriptionLedger:
                 or not isinstance(db,sqlite3.Connection)
                 or not db.in_transaction
                 or not isinstance(contribution,ActiveContribution)
-                or not hasattr(caller,"principal_id")
-                or not hasattr(caller,"tenant_id")
+                or not isinstance(caller,TrustedCaller)
                 or type(caller.principal_id) is not str
                 or not caller.principal_id
                 or caller.principal_id.startswith("plugin:")
