@@ -116,6 +116,42 @@ def _read_receipt(path:Path)->dict[str,Any]:
             os.close(fd)
 
 
+def _read_owner_compose(path:Path)->bytes:
+    if (
+        not isinstance(path,Path) or not path.is_absolute()
+        or path.suffix not in (".yaml",".yml")
+        or path.is_symlink() or not path.parent.is_dir()
+    ):
+        _deny()
+    before=path.lstat()
+    if (
+        not stat.S_ISREG(before.st_mode)
+        or before.st_uid!=os.geteuid()
+        or stat.S_IMODE(before.st_mode)!=0o600
+        or before.st_nlink!=1
+        or not 1<=before.st_size<=192*1024
+    ):
+        _deny()
+    fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        meta=lambda s:(
+            s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,
+            s.st_nlink,s.st_size,s.st_ctime_ns,s.st_mtime_ns,
+        )
+        if meta(os.fstat(fd))!=meta(before):
+            _deny()
+        data=os.read(fd,192*1024+1)
+        if (
+            len(data)!=before.st_size
+            or meta(os.fstat(fd))!=meta(before)
+            or meta(path.lstat())!=meta(before)
+        ):
+            _deny()
+        return data
+    finally:
+        os.close(fd)
+
+
 def _write_once(path:Path,body:dict[str,Any])->None:
     _owner_file(path)
     raw=json.dumps(
@@ -190,14 +226,26 @@ def _validate(
         and preview_parameters.get("proposed_new_volume_names")!=planned_new_volume_names
     ):
         _deny()
-    if (
-        mode=="fresh"
-        and any(preview_parameters.get(k) is not None for k in (
+    if mode=="fresh":
+        # Fail BEFORE any mutable stage is created. The first-party
+        # fresh workflow itself also enforces this, but operator source
+        # and release must not be mixed into one candidate transaction.
+        if any(preview_parameters.get(k) is not None for k in (
             "legacy_compose_project","original_volume_names",
             "proposed_new_volume_names","original_volume_inspection",
-        ))
-    ):
-        _deny()
+        )) or any(offline_install_parameters.get(k) is not None for k in (
+            "original_backup","pinned_manifest_sha256","old_environment",
+            "no_send_host_key","adoption_host_key",
+            "runtime_generation_sha256",
+        )):
+            _deny()
+    else:
+        if any(offline_install_parameters.get(k) is None for k in (
+            "original_backup","pinned_manifest_sha256","old_environment",
+            "no_send_host_key","adoption_host_key",
+            "runtime_generation_sha256",
+        )):
+            _deny()
     key=preview_parameters.get("host_evidence_key")
     if (
         type(key) is not bytes or len(key)!=32
@@ -436,7 +484,7 @@ def verify_v10_one_use_signed_offline_handoff_bundle(
         )
         # The Compose file was atomically created owner-only by the
         # signed materializer, no Docker or YAML parser is executed here.
-        raw=output_compose.read_bytes()
+        raw=_read_owner_compose(output_compose)
         body={
             **record,
             "hmac_sha256":signature,
