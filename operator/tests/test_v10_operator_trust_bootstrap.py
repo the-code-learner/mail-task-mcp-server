@@ -142,10 +142,10 @@ class RealOperatorTrustBootstrapTests(unittest.TestCase):
 
     def test_foreign_token_wrong_public_wrong_CA_and_http_denied(self):
         secret=self.f._write_private("operator-wrong-bearer",b"f"*64)
-        with self.assertRaises(V10OperatorRemoteHeadTrustDenied):
+        with self.assertRaises(V10RemoteHeadClientDenied):
             load(**self.params(token=secret)).read()
         bad_key=self.f._write_private("operator-foreign-signer",secrets.token_bytes(32))
-        with self.assertRaises(V10OperatorRemoteHeadTrustDenied):
+        with self.assertRaises(V10RemoteHeadClientDenied):
             load(**self.params(trust=bad_key)).read()
         bogus=self.f._write_private("operator-foreign-CA",b"invalid-CA")
         with self.assertRaises(V10OperatorRemoteHeadTrustDenied):
@@ -180,7 +180,10 @@ class RealOperatorTrustBootstrapTests(unittest.TestCase):
         with self.assertRaises(V10OperatorRemoteHeadTrustDenied):
             load(**{**self.params(),"explicit_development_opt_in":False})
         with self.assertRaises(V10OperatorRemoteHeadTrustDenied):
-            load(**self.params(mode="upgrade",root=self.f.fresh_root))
+            load(**self.params(
+                mode="upgrade",
+                root=self.f.fresh_root/"unverified-absent-upgrade",
+            ))
         with self.assertRaises(V10OperatorRemoteHeadTrustDenied):
             load(**self.params(mode="fresh",root=self.f.install_root))
         client=load(**self.params())
