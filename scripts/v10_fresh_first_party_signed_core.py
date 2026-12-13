@@ -388,6 +388,15 @@ class FreshFirstPartyCore:
                 or mail["actual_first_party_EmailAnalyticsStore_bound"] is not True
                 or mail["real_IMAP_SMTP_provider_or_public_tracking_started"] is not False
                 or mail["original_first_party_eight_native_store_schemas_bound"] is not True
+                or mail[
+                    "original_first_party_ninth_ReliabilityStore_shares_analytics_SQLite"
+                ] is not True
+                or mail["native_legacy_SMTP_retry_or_transport_authorized"] is not False
+                or any(mail[key]!=0 for key in (
+                    "native_delivery_reliability_attempts",
+                    "native_recipient_suppressions",
+                    "native_bounce_and_conversation_events",
+                ))
                 or mail["actual_first_party_MailboxCacheStore_bound"] is not True
                 or mail["actual_first_party_ContactBook_bound"] is not True
                 or mail["actual_first_party_TrackingApprovalStore_bound"] is not True
@@ -415,6 +424,9 @@ class FreshFirstPartyCore:
             "original_first_party_FileStore_Knowledge_Scheduler_bound":True,
             "original_first_party_MailAccountStore_EmailAnalyticsStore_bound":True,
             "original_first_party_eight_native_store_schemas_bound":True,
+            "original_first_party_ninth_ReliabilityStore_shares_analytics_SQLite":True,
+            "fresh_native_SMTP_attempts_suppression_and_DSN_events":0,
+            "fresh_native_reliability_send_retry_egress_enabled":False,
             "fresh_native_mailbox_cache_messages":0,
             "fresh_native_contacts":0,
             "fresh_native_tracking_approvals":0,
