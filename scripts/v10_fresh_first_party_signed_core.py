@@ -35,6 +35,7 @@ from v10_operator_signed_staging_preview import (
     verify_original_v10_complete_install_bound_to_signed_preview,
 )
 from v10_offline_transactional_candidate_controller import _verify_workspace
+from v10_fresh_native_atomic_event_journal import FreshNativeAtomicEventJournal
 from v10_fresh_generation_witness import (
     FreshCleanHostHead,
     verify_fresh_clean_host_head_before_any_sql_by_host,
@@ -93,12 +94,16 @@ def _owner_db(path:Path)->None:
 class _FreshKnowledge(KnowledgeStore):
     """Native KnowledgeStore writes permitted only in signed Core context."""
 
-    def __init__(self,db_path:str):
+    def __init__(self,db_path:str,*,event_host_key:bytes):
         self._v10_signed_context=ContextVar(
             "fresh_core_signed_knowledge_context",default=None,
         )
         self._v10_owner_pid=os.getpid()
         super().__init__(db_path=db_path)
+        self.event_journal=FreshNativeAtomicEventJournal(
+            store=self,domain="knowledge",host_key=event_host_key,
+            expected_db=Path(db_path),
+        )
 
     @contextmanager
     def _v10_signed_event_guard(self,identity:CoreRequestIdentity,scope:tuple[str,str]):
@@ -121,6 +126,30 @@ class _FreshKnowledge(KnowledgeStore):
         if current is None or os.getpid()!=self._v10_owner_pid:
             _deny()
         return current[1]
+
+    def _audit(self,conn:sqlite3.Connection,*,item_id:str|None,
+               owner_id:str|None,project_id:str|None,
+               action:str,actor:str,details:dict|None=None)->None:
+        current=self._v10_signed_context.get()
+        if (
+            current is None or actor!="signed-core-mcp"
+            or item_id is None or action not in ("create","update","delete")
+            or (owner_id,project_id)!=current[1]
+        ):
+            _deny()
+        # Original KnowledgeStore records the source audit row inside its
+        # own transaction. Append the HMAC before that SAME WAL COMMIT:
+        # failure atomically rolls back source, FTS5, revision and event.
+        super()._audit(
+            conn,item_id=item_id,owner_id=owner_id,
+            project_id=project_id,action=action,actor=actor,details=details,
+        )
+        source_id=conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        self.event_journal.append_under_first_party_sql_transaction(
+            db=conn,identity=current[0],scope=current[1],
+            original_row_id=source_id,
+            event_name="knowledge."+action,resource_id=item_id,
+        )
 
     def create_item(self,**kwargs):
         if (kwargs.get("owner_id"),kwargs.get("project_id"))!=self._writer_scope():
@@ -149,12 +178,16 @@ class _FreshKnowledge(KnowledgeStore):
 class _FreshScheduler(SchedulerEngine):
     """True empty SchedulerEngine; no seed, provider, worker or mail."""
 
-    def __init__(self,settings:SchedulerSettings):
+    def __init__(self,settings:SchedulerSettings,*,event_host_key:bytes):
         self._v10_signed_context=ContextVar(
             "fresh_core_signed_scheduler_context",default=None,
         )
         self._v10_owner_pid=os.getpid()
         super().__init__(settings,mail_client=None)
+        self.event_journal=FreshNativeAtomicEventJournal(
+            store=self,domain="scheduler",host_key=event_host_key,
+            expected_db=Path(settings.db_path),
+        )
 
     def _seed_defaults(self)->None:
         # A first-install has NO imported v9 accounts/default owner. Owners
@@ -220,6 +253,13 @@ class _FreshScheduler(SchedulerEngine):
         ):
             _deny()
         super()._record(conn,job_id,event_type,result)
+        current=self._v10_signed_context.get()
+        source_id=conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        self.event_journal.append_under_first_party_sql_transaction(
+            db=conn,identity=current[0],scope=current[1],
+            original_row_id=source_id,
+            event_name="scheduler.reminder.created",resource_id=job_id,
+        )
 
     def start(self)->None:
         _deny()
@@ -231,13 +271,13 @@ class _FreshScheduler(SchedulerEngine):
 @dataclass
 class _KnowledgeDomain:
     knowledge:_FreshKnowledge
-    event_journal:None=None
+    event_journal:FreshNativeAtomicEventJournal
 
 
 @dataclass
 class _SchedulerDomain:
     scheduler:_FreshScheduler
-    event_journal:None=None
+    event_journal:FreshNativeAtomicEventJournal
 
 
 @dataclass
@@ -329,7 +369,16 @@ class FreshFirstPartyCore:
             "legacy_scheduler_owner_seeded":False,
             "legacy_SMTP_IMAP_or_mail_worker_enabled":False,
             "plugin_guest_invoke_or_install_enabled":False,
-            "native_knowledge_scheduler_event_HMAC_still_required":True,
+            "fresh_native_knowledge_signed_atomic_event_count":
+                self.knowledge.event_journal.audit_all()[
+                    "original_first_party_atomic_signed_event_count"
+                ],
+            "fresh_native_scheduler_signed_atomic_event_count":
+                self.projects.event_journal.audit_all()[
+                    "actual_signed_manual_only_job_events"
+                ],
+            "native_Knowledge_Scheduler_same_SQLite_WAL_HMAC":True,
+            "generic_WIT_event_subscriptions_still_required":True,
             "real_Rust_Runner_attached_to_fresh_Core":False,
             "fresh_independent_HMAC_generation_head_enforced":True,
             "fresh_signed_prior_clean_generation":(
@@ -381,6 +430,8 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
     public_host:str,
     approved_plugin_catalog_by_host:ToolCatalog|None=None,
     fresh_witness_host_key:bytes|None=None,
+    fresh_knowledge_event_host_key:bytes|None=None,
+    fresh_scheduler_event_host_key:bytes|None=None,
     externally_pinned_fresh_head_sha256:str|None=None,
     expected_prior_clean_fresh_generation:int|None=None,
     explicit_development_opt_in:bool=False,
@@ -410,6 +461,14 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             or not isinstance(public_host,str)
             or type(fresh_witness_host_key) is not bytes
             or not 32<=len(fresh_witness_host_key)<=128
+            or type(fresh_knowledge_event_host_key) is not bytes
+            or not 32<=len(fresh_knowledge_event_host_key)<=128
+            or type(fresh_scheduler_event_host_key) is not bytes
+            or not 32<=len(fresh_scheduler_event_host_key)<=128
+            or len({
+                fresh_witness_host_key,fresh_knowledge_event_host_key,
+                fresh_scheduler_event_host_key,
+            })!=3
             or ((externally_pinned_fresh_head_sha256 is None)
                 !=(expected_prior_clean_fresh_generation is None))
             or (
@@ -489,12 +548,17 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             db_path=str(root/"files.db"),root=str(root/"files"),
             settings=settings,
         )
-        knowledge=_FreshKnowledge(str(root/"knowledge.db"))
-        scheduler=_FreshScheduler(SchedulerSettings(
-            db_path=str(root/"scheduler.db"),
-            seed_tinkerer_project=False,seed_tinkerer_profile=False,
-            allow_automatic_email_jobs=False,
-        ))
+        knowledge=_FreshKnowledge(
+            str(root/"knowledge.db"),
+            event_host_key=fresh_knowledge_event_host_key,
+        )
+        scheduler=_FreshScheduler(
+            SchedulerSettings(
+                db_path=str(root/"scheduler.db"),
+                seed_tinkerer_project=False,seed_tinkerer_profile=False,
+                allow_automatic_email_jobs=False,
+            ),event_host_key=fresh_scheduler_event_host_key,
+        )
         for folder in (root/"files",root/"files"/"blobs",
                        root/"files"/"blobs"/".incoming"):
             if folder.exists():
@@ -518,8 +582,8 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
         )
         host=FreshFirstPartyCore(
             files=_FileDomain(filestore),
-            knowledge=_KnowledgeDomain(knowledge),
-            projects=_SchedulerDomain(scheduler),
+            knowledge=_KnowledgeDomain(knowledge,knowledge.event_journal),
+            projects=_SchedulerDomain(scheduler,scheduler.event_journal),
             signed_gateway=gateway,access_bridge=access_bridge,
             original_app=app,app=None,private_root=root,
             owner_pid=os.getpid(),lock_fd=fd,
