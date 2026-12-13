@@ -35,6 +35,10 @@ from v10_operator_signed_staging_preview import (
     verify_original_v10_complete_install_bound_to_signed_preview,
 )
 from v10_offline_transactional_candidate_controller import _verify_workspace
+from v10_fresh_generation_witness import (
+    FreshCleanHostHead,
+    verify_fresh_clean_host_head_before_any_sql_by_host,
+)
 from v10_original_three_domain_signed_core_runtime import (
     _PrivateSignedThreeDomainIngress,
     _bind_authenticated_multi_domain_tools,
@@ -256,6 +260,11 @@ class FreshFirstPartyCore:
     owner_pid:int
     lock_fd:int
     root_identity:tuple[int,int]
+    witness_root:Path
+    witness_host_key:bytes
+    recovered_head:FreshCleanHostHead|None
+    source_commit:str
+    signed_archive_sha256:str
     catalog:ToolCatalog|None=None
     mailbox:None=None
     mailbox_approval:None=None
@@ -322,7 +331,14 @@ class FreshFirstPartyCore:
             "plugin_guest_invoke_or_install_enabled":False,
             "native_knowledge_scheduler_event_HMAC_still_required":True,
             "real_Rust_Runner_attached_to_fresh_Core":False,
-            "real_signed_clean_restart_HEAD_still_required":True,
+            "fresh_independent_HMAC_generation_head_enforced":True,
+            "fresh_signed_prior_clean_generation":(
+                self.recovered_head.generation if self.recovered_head else 0
+            ),
+            "fresh_external_head_anchor_was_supplied_on_recovery":(
+                self.recovered_head is not None
+            ),
+            "production_monotonic_anchor_provider_not_yet_integrated":True,
             "production_ready":False,
             "live_cutover_authorized":False,
         }
@@ -364,6 +380,9 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
     original_signed_gateway_factory:Callable[[FileStore],CoreSignedWitAccessGateway],
     public_host:str,
     approved_plugin_catalog_by_host:ToolCatalog|None=None,
+    fresh_witness_host_key:bytes|None=None,
+    externally_pinned_fresh_head_sha256:str|None=None,
+    expected_prior_clean_fresh_generation:int|None=None,
     explicit_development_opt_in:bool=False,
 )->FreshFirstPartyCore:
     """First native v10 Core for zero-v9 install. Single private owner lock.
@@ -389,6 +408,10 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             or not isinstance(access_bridge,CoreAccessSessionBridge)
             or not callable(original_signed_gateway_factory)
             or not isinstance(public_host,str)
+            or type(fresh_witness_host_key) is not bytes
+            or not 32<=len(fresh_witness_host_key)<=128
+            or ((externally_pinned_fresh_head_sha256 is None)
+                !=(expected_prior_clean_fresh_generation is None))
             or (
                 approved_plugin_catalog_by_host is not None and (
                     not isinstance(approved_plugin_catalog_by_host,ToolCatalog)
@@ -423,13 +446,43 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
         ):
             _deny()
         root=workspace/(_NAME+"-"+job)
-        if root.exists() or root.is_symlink():
-            _deny()
-        root.mkdir(mode=0o700)
+        witness_root=workspace/("candidate-fresh-independent-head-"+job)
+        existing=root.exists() or root.is_symlink()
+        if existing:
+            # NEVER create or open first-party SQLite until this exact
+            # generation was HMAC-verified against an independently pinned
+            # witness SHA supplied by the trusted HOST, not MCP/HTTP.
+            if (
+                root.is_symlink()
+                or externally_pinned_fresh_head_sha256 is None
+                or expected_prior_clean_fresh_generation is None
+            ):
+                _deny()
+            _owner_dir(root)
+        else:
+            if (
+                externally_pinned_fresh_head_sha256 is not None
+                or expected_prior_clean_fresh_generation is not None
+                or witness_root.exists() or witness_root.is_symlink()
+            ):
+                _deny()
+            root.mkdir(mode=0o700)
         _owner_dir(root)
         fd=os.open(str(root),os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         ident=os.fstat(fd)
+        recovered=None
+        if existing:
+            recovered=verify_fresh_clean_host_head_before_any_sql_by_host(
+                root=root,witness_root=witness_root,
+                host_key=fresh_witness_host_key,
+                externally_pinned_head_sha256=
+                    externally_pinned_fresh_head_sha256,
+                expected_source_commit=expected_source_commit,
+                expected_archive_sha256=signed["signed_archive_sha256"],
+                expected_generation=expected_prior_clean_fresh_generation,
+                verified_exclusive_root_fd=fd,
+            )
         # Native v10 standalone first-party services; never synthesize an
         # original v9 DATA source to fool migration-only constructors.
         filestore=FileStore(
@@ -471,6 +524,9 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             original_app=app,app=None,private_root=root,
             owner_pid=os.getpid(),lock_fd=fd,
             root_identity=(ident.st_dev,ident.st_ino),
+            witness_root=witness_root,witness_host_key=fresh_witness_host_key,
+            recovered_head=recovered,source_commit=expected_source_commit,
+            signed_archive_sha256=signed["signed_archive_sha256"],
             catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(host)
