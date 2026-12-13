@@ -34,7 +34,8 @@ and `accepted` records (not only `held`).
 
 The review is bounded (150k jobs), only allows the rootless disposable
 `uid=65532`, explicit networkless development flags, private one-link
-0600 SQLite source and private working DB, and requires the original
+original-mode-preserving, source-pinned SQLite under an owner-only
+0700 V3 backup directory, and exact 0600 NEW working DB, and requires the original
 host's separately enforced source quiescence. It rechecks original
 physical SHA and the journal transition chain, validates native SQLite
 query-only readback, and returns **only aggregate counts and an
