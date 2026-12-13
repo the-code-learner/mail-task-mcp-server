@@ -278,6 +278,26 @@ class OriginalV10SchedulerManualJobEventJournal:
             ])
             if not hmac.compare_digest(expected,event["mac"]):
                 _deny()
+            # The original private SchedulerEngine grants NO job edit,
+            # execution, status promotion or delete. Validate the REAL
+            # canonical source job row at every Core admission; a direct
+            # SQLite write after a signed reminder must not silently
+            # change its schedule, owner, payload or execution state.
+            job=db.execute(
+                "SELECT * FROM jobs WHERE id=?",(current["job_id"],),
+            ).fetchone()
+            if (
+                job is None
+                or job["action_type"] not in ("reminder","action_required")
+                or job["approval_mode"]!="manual_only"
+                or job["status"]!="scheduled"
+                or job["execution_profile_id"] is not None
+                or not hmac.compare_digest(
+                    event["job_snapshot_sha256"],
+                    hashlib.sha256(_json(dict(job))).hexdigest(),
+                )
+            ):
+                _deny()
             prev=expected
         if self._anchor_id is not None and (
             seq<self._count or (
