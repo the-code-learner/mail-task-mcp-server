@@ -20,6 +20,7 @@ from postmaster.plugin_tool_catalog_v10 import (
 from postmaster.mailbox_cache_v963 import MailboxCacheStore
 from v10_original_signed_mailbox_read_core import (
     approve_original_v10_mailbox_accounts_by_host,
+    load_original_v10_mailbox_accounts_by_host,
 )
 from test_v10_actual_original_single_host_core_runner_boot import (
     RealOriginalSingleHostCompositeCoreRunnerBootTests,
@@ -112,6 +113,20 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                         "signed_tenant": "tenant-a",
                         "account_id": self.mailbox_account,
                     }],
+                    explicit_development_opt_in=True,
+                )
+                self.addCleanup(self.mailbox_approval.close)
+            if self.mailbox_approval.closed:
+                # The ORIGINAL Core intentionally closes and revokes its
+                # pinned mailbox-account descriptor on clean shutdown.
+                # A restart must REOPEN and revalidate the SAME HMAC-signed
+                # host approval with a NEW descriptor, not reuse the closed
+                # object (which would incorrectly block generation two).
+                self.mailbox_approval = load_original_v10_mailbox_accounts_by_host(
+                    source=f.original.file_store,
+                    root=f.original.file_store._mount._stage.parents[1] /
+                         "candidate-mailbox-account-adoption",
+                    host_key=self.mailbox_approval_key,
                     explicit_development_opt_in=True,
                 )
                 self.addCleanup(self.mailbox_approval.close)
