@@ -42,7 +42,7 @@ jobs:
             ci/v10_container_boot_probe.py
       - name: Exact Linux UID65532 exclusive outside HEAD journal and real HMAC tests
         run: |
-          setpriv --reuid=65532 --regid=65532 --clear-groups -- \
+          sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
             env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
                 PYTHONPATH="$PWD/scripts" \
             python3 -m unittest discover -s tests \
