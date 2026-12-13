@@ -39,7 +39,8 @@ jobs:
             operator/v10_single_offline_handoff_bundle.py \
             tests/test_v10_actual_original_operator_single_handoff_bundle.py \
             operator/v10_offline_handoff_cli.py \
-            tests/test_v10_actual_operator_intent_cli.py
+            tests/test_v10_actual_operator_intent_cli.py \
+            tests/test_v10_actual_exported_oci_original_operator.py
           python - <<'PY'
           from pathlib import Path
           import ast
@@ -110,6 +111,8 @@ jobs:
           assert 'test_v10_actual_operator_intent_cli.RealOwnerPrivateOriginalInstallCLITests' in full
           assert 'Ran 7 tests in ' in full
           assert 'POSTMASTER_V10_REAL_IMAGE_LEAF' in full
+          assert 'Ran 4 tests in ' in full
+          assert 'test_real_built_source_image_enters_owner_private_cli_to_upgrade' in Path('tests/test_v10_actual_exported_oci_original_operator.py').read_text()
           for forbidden in ('subprocess.run','docker compose up',
                             'requests.post','httpx.post','socket.socket',
                             'os.system','mail.send','SMTP('):
