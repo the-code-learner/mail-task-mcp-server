@@ -909,7 +909,7 @@ jobs:
               --entrypoint /opt/venv/bin/python \
               "$IMAGE" -m unittest -q \
                 test_v10_actual_original_receipt_bound_core_runner.RealOriginalReceiptBoundLiveCoreRustTests \
-                test_v10_actual_original_receipt_bound_core_runner.RealOriginalCanonicalBeforeCoreConstructorTests 
+                test_v10_actual_original_receipt_bound_core_runner.RealOriginalCanonicalBeforeCoreConstructorTests \
             > "$LOG" 2>&1
           code=$?
           set -e
