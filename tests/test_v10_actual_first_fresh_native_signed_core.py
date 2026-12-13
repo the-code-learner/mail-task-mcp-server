@@ -1124,6 +1124,36 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
         self.signed.base.assert_original_untouched()
 
+    def test_fresh_owner_atomic_SQLite_account_and_tenant_HMAC_rolls_back_on_partial_error(self):
+        host=self.build()
+        self.addCleanup(host.close)
+        owner=host.mail_native.enrollment
+        with patch.object(
+            owner,"_mac",side_effect=RuntimeError("test-only HMAC event refusal"),
+        ):
+            failed=asyncio.run(self.signed_owner_account_flow(host))
+        self.assertEqual(failed[0][1].status_code,403)
+        with host.mail_native.accounts._connect(read_only=True) as db:
+            for table in (
+                "mail_accounts","v10_fresh_account_owners",
+                "v10_fresh_account_owner_events",
+            ):
+                self.assertEqual(
+                    db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0],0,
+                    table,
+                )
+        self.assertEqual(owner.audit_by_host()[
+            "signed_original_owner_dormant_accounts"
+        ],0)
+        self.assertEqual(host.recheck_by_host()["fresh_encrypted_mail_accounts"],0)
+        passed=asyncio.run(self.signed_owner_account_flow(host))
+        self.assertEqual(passed[0][1].status_code,200,passed[0][1].text[:200])
+        self.assertEqual(owner.audit_by_host()[
+            "signed_original_owner_dormant_accounts"
+        ],1)
+        self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
+        self.signed.base.assert_original_untouched()
+
     def test_fresh_owner_cannot_promote_disabled_account_through_original_legacy_store_or_client(self):
         host=self.build()
         self.addCleanup(host.close)
