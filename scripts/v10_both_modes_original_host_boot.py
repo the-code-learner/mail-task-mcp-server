@@ -56,6 +56,7 @@ class V10BothModesOriginalHost:
             _deny()
         self.mode=mode
         self.runtime=runtime
+        self.host=runtime.host if mode=="upgrade" else None
         self.core=(runtime.host.core if mode=="upgrade" else runtime.core)
         self._owner_pid=os.getpid()
         self._served=False
@@ -81,6 +82,7 @@ class V10BothModesOriginalHost:
             "kind":"postmaster.v10.preproduction.both-install-modes-host.v1",
             "install_mode":self.mode,
             "actual_signed_source_bound_first_party_Core_plus_Rust":True,
+            "host_release_manifest_and_installation_bound":True,
             "real_signed_JWT_ASGI_FastMCP_TLS_service_source_available":True,
             "source_free_fresh_or_original_v9_full_DATA_CODE_migration":True,
             "upgrade_has_legacy_original_v9_DATA":self.mode=="upgrade",
@@ -114,7 +116,7 @@ class V10BothModesOriginalHost:
         return {
             **receipt,
             "install_mode":self.mode,
-            "real_original_first_party_signed_Core_Rust_TSL_same_lifetime":True,
+            "real_original_first_party_signed_Core_Rust_TLS_same_lifetime":True,
             "fresh_clean_signed_generation_HEAD_still_required":
                 self.mode=="fresh",
             "operator_host_cutover_authorized":False,
