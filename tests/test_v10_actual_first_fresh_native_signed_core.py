@@ -32,6 +32,7 @@ from v10_fresh_generation_witness import (
     seal_fresh_clean_host_head_under_core_lock_by_host,
 )
 from v10_fresh_native_atomic_event_journal import V10FreshAtomicEventDenied
+from v10_fresh_signed_owner_dormant_accounts import FreshDormantAccountDenied
 from v10_fresh_native_mail_analytics import (
     FreshNativeMailAnalytics,V10FreshNativeMailAnalyticsDenied,
 )
