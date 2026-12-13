@@ -149,6 +149,17 @@ class RealOriginalWholeSystemOneHostAcceptanceTests(unittest.TestCase):
                 "approved_plugin_catalog_by_host": self.catalog,
             }
             parameters.update(changes)
+            # Optional ORIGINAL outside-host HMAC HEAD acceptance: the
+            # install-mode router acquires the Linux flock BEFORE any
+            # writable Core constructor, in BOTH clean generations.
+            external=getattr(self,"external_anchor_for_original",None)
+            if external is not None:
+                self.assertEqual(
+                    set(external),{
+                        "external_anchor_root","external_anchor_host_key",
+                    },
+                )
+                parameters.update(external)
             preview = f.original.stage.signed.inputs("upgrade")
             offline = f.original.stage.original
 
