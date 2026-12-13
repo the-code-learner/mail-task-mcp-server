@@ -223,5 +223,39 @@ class RealExportedSourceImageOriginalV9OperatorTests(unittest.TestCase):
         self.fixture.base.assert_original_untouched()
 
 
+    def test_real_signed_oci_rootfs_bytes_equal_original_executing_Core_and_Rust(self):
+        # The already audited and signed full original Docker-save OCI TAR
+        # must contain EXACTLY the native Wasmtime binary and all selected
+        # Python admission modules loaded by this real source-built guest.
+        # Neither the immutable tag nor a separately built "same-version"
+        # probe counts as executable provenance.
+        from v10_original_oci_rootfs_runtime_binding import (
+            prove_actual_signed_image_matches_running_core_and_rust,
+        )
+        result = prove_actual_signed_image_matches_running_core_and_rust(
+            archive=_ARCHIVE,
+            expected_archive_sha256=self.sha,
+            expected_source_sha=self.source,
+            expected_runnable_oci_manifest_sha256=self.leaf,
+            explicit_preproduction_only=True,
+        )
+        self.assertEqual(result["source_commit"], self.source)
+        self.assertEqual(result["signed_archive_sha256"], self.sha)
+        self.assertEqual(result["verified_runnable_oci_leaf_sha256"], self.leaf)
+        for key in (
+            "original_real_rust_wasmtime_binary_matches_signed_image",
+            "linux_fence_binary_matches_signed_image",
+            "runtime_entrypoint_and_source_commit_match_signed_image",
+            "original_signed_core_and_both_install_modes_source_match_signed_image",
+            "rootfs_link_whiteout_and_overlay_aliases_refused",
+        ):
+            self.assertIs(result[key],True,key)
+        self.assertEqual(result["runtime_identical_file_count"],8)
+        self.assertFalse(result["publisher_registry_provenance_verified"])
+        self.assertFalse(result["real_v9_global_writer_fence_proved"])
+        self.assertFalse(result["production_ready"])
+        self.assertFalse(result["live_cutover_authorized"])
+
+
 if __name__ == "__main__":
     unittest.main()
