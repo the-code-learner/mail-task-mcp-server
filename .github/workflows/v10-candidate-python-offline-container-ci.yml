@@ -543,7 +543,7 @@ jobs:
                   "rootfs_diff_count":len((config.get("rootfs") or {}).get("diff_ids") or []),
                   "user_ok":runtime.get("User")=="65532:65532",
                   "entrypoint_ok":runtime.get("Entrypoint")==[
-                      "/opt/venv/bin/python","/opt/postmaster/ci/v10_container_boot_probe.py"],
+                      "/opt/venv/bin/python","/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py"],
                   "cmd_default_python3":runtime.get("Cmd")==["python3"],
                   "workingdir_ok":runtime.get("WorkingDir")=="/opt/postmaster",
                   "releasestatus_ok":(runtime.get("Labels") or {}).get("com.postmaster.runtime.status")=="PREPRODUCTION-NOT-DEPLOYABLE",
