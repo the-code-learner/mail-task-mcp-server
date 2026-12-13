@@ -1,0 +1,43 @@
+# DEVELOPMENT PROTOTYPE ONLY — NOT THE FINAL POSTMASTER v10 RELEASE IMAGE.
+# This intentionally packages current core source to validate that the
+# runtime can start WITHOUT the v9 GitHub-source-fetch bootstrap.
+# Before release: pin base by digest, lock dependencies with hashes, verify
+# provenance/SBOM, and pass complete v10 plugin/data migration acceptance.
+FROM python:3.12-slim-bookworm
+
+ARG POSTMASTER_BUILD_VERSION=development
+LABEL org.opencontainers.image.title="Postmaster Core v10 prototype"
+LABEL org.opencontainers.image.version="${POSTMASTER_BUILD_VERSION}"
+LABEL org.opencontainers.image.description="Development image; must not replace a live v9 Portainer stack"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src \
+    MCP_HOST=0.0.0.0 \
+    MCP_PORT=8000
+
+WORKDIR /app
+COPY requirements.txt ./requirements.txt
+RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
+
+COPY src/ ./src/
+COPY scripts/ ./scripts/
+COPY VERSION ./VERSION
+COPY CHANGELOG.md ./CHANGELOG.md
+
+RUN python -m compileall -q src scripts \
+    && groupadd --system --gid 10001 postmaster \
+    && useradd --system --uid 10001 --gid 10001 --home-dir /app --no-create-home postmaster \
+    && mkdir -p /data \
+    && chown -R 10001:10001 /data
+
+# IMPORTANT: /data in a real legacy deployment contains pre-existing root-owned
+# volumes. A *copy-based* migration must resolve UID/file rights and preserve
+# keys; never chmod a live v9 volume just to start this image.
+USER 10001:10001
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+    CMD python -c "import socket; s=socket.create_connection(('127.0.0.1',8000),3); s.close()" || exit 1
+
+CMD ["python", "-m", "postmaster.runtime"]

@@ -1,0 +1,22 @@
+# Keep the development image build context minimal.
+.git
+.github
+tests
+docs
+assets
+extras
+*.zip
+*.tar
+*.tar.gz
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.key
+*.pem
+.env
+.env.*
+__pycache__
+*.pyc
+postmaster-mcp*.yml
