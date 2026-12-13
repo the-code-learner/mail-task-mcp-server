@@ -1514,7 +1514,8 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     bad=await self.rpc(client,"v10_core_mail_accounts",{
                         "action":"inspect","account_id":"../../mail_accounts.db",
                     },headers,8602)
-                    self.assertEqual(bad.status_code,200)
+                    self.assertEqual(bad.status_code,403)
+                    self.assertEqual(bad.text,"Forbidden")
                     self.assertNotIn("mail_accounts.db",bad.text)
                     unsigned=await self.rpc(client,"v10_core_mail_accounts",{
                         "action":"list",
