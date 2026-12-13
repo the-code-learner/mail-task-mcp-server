@@ -35,6 +35,7 @@ from v10_single_offline_handoff_bundle import (
     verify_v10_one_use_signed_offline_handoff_bundle,
 )
 from v10_original_signed_install_live_host_admission import (
+    OriginalV10SignedInstalledHostDenied,
     admit_original_v10_signed_installed_host_by_host,
 )
 from v10_original_receipt_bound_core_runner_host import (
@@ -122,12 +123,12 @@ class RealOriginalReceiptBoundLiveCoreRustTests(unittest.TestCase):
         self.assertFalse(result["production_ready"])
         return result
 
-    def bind(self,*,preview=None,stage=None):
+    def bind(self,*,preview=None,stage=None,signed_preview=None):
         preview=self.preview if preview is None else preview
         stage=self.stage if stage is None else stage
         signed=admit_original_v10_signed_installed_host_by_host(
             host=self.base.first,
-            preview_parameters=self.preview,
+            preview_parameters=self.preview if signed_preview is None else signed_preview,
             offline_install_parameters=self.stage,
             expected_source_commit="a"*40,
             explicit_development_opt_in=True,
@@ -217,13 +218,16 @@ class RealOriginalReceiptBoundLiveCoreRustTests(unittest.TestCase):
         self.attest()
         wrong={**self.preview,"host_evidence_key":os.urandom(32)}
         with self.assertRaises(V10OriginalReceiptBoundCoreRunnerDenied):
-            self.bind(preview=wrong)
+            # The signed Core host is deliberately also bound to the
+            # wrong claimed key, so denial MUST happen at actual HMAC
+            # receipt revalidation, not just at a differing dict.
+            self.bind(preview=wrong,signed_preview=wrong)
         signed_change={
             **self.preview,
             "detached_release_signature":b"0"*64,
         }
-        with self.assertRaises(V10OriginalReceiptBoundCoreRunnerDenied):
-            self.bind(preview=signed_change)
+        with self.assertRaises(OriginalV10SignedInstalledHostDenied):
+            self.bind(preview=signed_change,signed_preview=signed_change)
         self.assertEqual(self.base.first.service.phase,"unstarted")
         self.assertIsNone(self.base.first.supervisor.runner_pid)
         self.unchanged()
