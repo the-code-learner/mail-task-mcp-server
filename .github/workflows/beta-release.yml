@@ -77,6 +77,11 @@ jobs:
               fh.write(f"TRANSPORT_TAG={transport}\n")
           PY
 
+      - name: Block any v10 artifact in the legacy GitHub beta feed
+        run: |
+          python scripts/v9_legacy_release_feed_major_guard.py \
+            --channel beta --version "$(cat VERSION)"
+
       - name: Require green v9 runtime tests for this exact beta commit
         env:
           GH_TOKEN: ${{ github.token }}
