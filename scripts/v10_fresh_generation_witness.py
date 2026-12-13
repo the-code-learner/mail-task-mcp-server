@@ -38,6 +38,7 @@ _MAX_GENERATION=128
 _REQUIRED_DB={
     "files.db","knowledge.db","scheduler.db",
     "mail_accounts.db","email_analytics.db",
+    "mailbox_cache.db","contacts.db","tracking_approvals.db",
 }
 _REQUIRED_KEYS={"mail_accounts.key","email_analytics.key"}
 
@@ -434,6 +435,14 @@ def _recheck_no_pending_first_party_uploads(core:Any)->None:
             or account_status["native_email_campaigns"]!=0
             or account_status["native_email_deliveries"]!=0
             or account_status["native_email_tracking_events"]!=0
+            or account_status["original_first_party_eight_native_store_schemas_bound"]
+                is not True
+            or any(account_status[k]!=0 for k in (
+                "native_email_cached_mailboxes",
+                "native_email_cached_messages",
+                "native_contacts",
+                "native_tracking_approvals",
+            ))
         ):
             _deny()
         for store in (
