@@ -60,6 +60,8 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.signed=signed
         self.original_snapshot=signed.base.original_data
         self.fresh_witness_key=os.urandom(32)
+        self.fresh_knowledge_key=os.urandom(32)
+        self.fresh_scheduler_key=os.urandom(32)
         self.install=signed.stage("fresh")
         self.preview=signed.inputs("fresh")
         record=complete_original_v10_offline_install(**self.install)
@@ -98,6 +100,8 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                 ),
             "public_host":HOST,
             "fresh_witness_host_key":self.fresh_witness_key,
+            "fresh_knowledge_event_host_key":self.fresh_knowledge_key,
+            "fresh_scheduler_event_host_key":self.fresh_scheduler_key,
             "explicit_development_opt_in":True,
         }
         args.update(changes)
@@ -200,6 +204,16 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     },headers,7008)
                     self.assertEqual(mailbox.status_code,403,mailbox.text[:150])
         asyncio.run(run())
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],1,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],1,
+        )
         self.assertEqual(
             host.knowledge.knowledge.list_items(
                 owner_id=signed_owner,project_id="tenant-a",
@@ -329,6 +343,18 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertFalse(receipt["production_ready"])
         self.assertIsNone(runtime.runner_pid)
         self.assertTrue(host._closed)
+        # Both event chains are committed in the SAME WAL as each original
+        # Knowledge audit and original Scheduler job_history source row.
+        self.assertEqual(
+            host.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],1,
+        )
+        self.assertEqual(
+            host.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],1,
+        )
         # Reboot the SAME truly source-free first-party SQLite/blobs ONLY
         # after an EXTERNALLY PINNED signed head has been verified before
         # any new FileStore/Knowledge/Scheduler constructor opens SQLite.
@@ -363,6 +389,12 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         self.assertEqual(
             second.core.recheck_by_host()["fresh_signed_prior_clean_generation"],1,
         )
+        self.assertEqual(
+            second.core.recheck_by_host()["fresh_native_knowledge_signed_atomic_event_count"],1,
+        )
+        self.assertEqual(
+            second.core.recheck_by_host()["fresh_native_scheduler_signed_atomic_event_count"],1,
+        )
         async def live_two():
             service=asyncio.create_task(second.serve())
             port=await asyncio.wait_for(second.wait_until_ready(),timeout=30)
@@ -393,6 +425,16 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         )
         self.assertTrue(second.core._closed)
         self.assertIsNone(second.runner_pid)
+        self.assertEqual(
+            second.core.knowledge.event_journal.audit_all()[
+                "original_first_party_atomic_signed_event_count"
+            ],1,
+        )
+        self.assertEqual(
+            second.core.projects.event_journal.audit_all()[
+                "actual_signed_manual_only_job_events"
+            ],1,
+        )
         self.assertFalse(receipt_two["production_ready"])
         self.assertEqual(
             verify_original_v10_complete_offline_install(**self.install)[
