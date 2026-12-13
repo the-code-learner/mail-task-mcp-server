@@ -416,5 +416,70 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         asyncio.run(self.live(run))
 
 
+    def test_native_signed_owner_subscription_foreign_and_HMAC_tamper_refuse_WIT(self):
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            forwarded=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            )
+            event=forwarded.forwarded[0]
+            original=event["original_native_event_id"]
+            generic=event["generic_queued_event_id"]
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,domain="knowledge",
+                original_native_event_id=original,
+                generic_queued_event_id=generic,
+            )
+            self.grant(proof.resource_handle)
+            dispatch=self.dispatcher(proof.resource_handle)
+            grant=self.subscriptions.approve_selected_by_host(
+                identity=self.identity,contribution=self.contribution,
+                domain="knowledge",original_native_event_id=original,
+                generic_queued_event_id=generic,explicit_owner_approval=True,
+            )
+            self.assertTrue(grant.subscription_id.startswith("sub_"))
+            foreign=self.core.access_bridge.authenticate_headers({
+                "Cf-Access-Jwt-Assertion":
+                    self.original.sdk.fixture.sign(subject="person-2"),
+            })
+            with self.assertRaises(OriginalNativeEventSubscriptionDenied):
+                self.subscriptions.authorize_original_native_event_by_host(
+                    identity=foreign,contribution=self.contribution,
+                    domain="knowledge",original_native_event_id=original,
+                    generic_queued_event_id=generic,
+                )
+            self.assertEqual(self.subscriptions.audit_by_host()[
+                "approved_selected_subscriptions"
+            ],1)
+            with self.source._connect() as db:
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "UPDATE v10_owner_event_subscription_transitions "
+                    "SET resource_mac=? WHERE seq=1",("0"*64,),
+                )
+            with self.assertRaises(OriginalNativeEventSubscriptionDenied):
+                self.subscriptions.audit_by_host()
+            with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                await dispatch_original_native_first_party_wit_once_by_host(
+                    supervisor=self.supervisor,
+                    materializer=self.materializer,
+                    handoff=self.handoff,dispatcher=dispatch,
+                    subscription_ledger=self.subscriptions,
+                    signed_access_headers=self.headers,
+                    contribution=self.contribution,domain="knowledge",
+                    original_native_event_id=original,
+                    generic_queued_event_id=generic,
+                    explicit_owner_approval=True,
+                )
+            self.assertEqual(
+                self.handoff.audit_all()["distinct_target_count"],0,
+            )
+            self.assertEqual(self.source.audit_all()["event_count"],1)
+            self.assertFalse(self.supervisor.failed_closed)
+        asyncio.run(self.live(run))
+
+
 if __name__=="__main__":
     unittest.main()
