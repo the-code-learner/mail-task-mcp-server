@@ -142,9 +142,11 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
             role._private_stage_parameters(self.params(
                 admission_key_file=jobkey,
             ))
+        other=self.root/"unrelated-workspace"
+        other.mkdir(mode=0o700)
         with self.assertRaises(role.V10CandidateRuntimeEntrypointDenied):
             role._private_stage_parameters(self.params(
-                workspace=self.root,
+                workspace=other,
             ))
 
     def test_full_nonroot_offline_stage_routes_real_original_handler_once(self):
