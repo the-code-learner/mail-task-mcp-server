@@ -12,8 +12,11 @@ from io import StringIO
 import os
 from pathlib import Path
 import tempfile
+import types
+import sys
+import re
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch,Mock
 
 import v10_candidate_runtime_entrypoint as role
 
@@ -149,11 +152,17 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
                 workspace=other,
             ))
 
-    def test_full_nonroot_offline_stage_routes_real_original_handler_once(self):
-        from v10_original_complete_offline_install_workflow import (
-            complete_original_v10_offline_install,
-        )
-        expected={
+    def _stubbed_original(self,stage=None,verify=None):
+        """Fast wrapper contract only. Real DATA+CODE SQL and rollback
+        stay mandatory in independent source-built full-OCI acceptance.
+        """
+        mod=types.ModuleType("v10_original_complete_offline_install_workflow")
+        mod.complete_original_v10_offline_install=Mock(return_value=stage)
+        mod.verify_original_v10_complete_offline_install=Mock(return_value=verify)
+        return mod
+
+    def _clean_fresh_receipt(self):
+        return {
             "install_mode":"fresh",
             "production_ready":False,
             "live_cutover_authorized":False,
@@ -161,52 +170,38 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
             "automatic_delivery_allowed":False,
             "fresh_has_zero_phantom_v9_mail":True,
         }
-        # The real original one-use SQLite DATA+CODE complete workflow is
-        # independently exercised with ALL source-migrated stores in the
-        # mandatory OCI end-to-end suite. Here verify the CLI invokes the
-        # SAME function with correctly loaded owner-only key bytes.
-        with patch.object(role,"_require_context"),patch(
-            "v10_original_complete_offline_install_workflow."
-            "complete_original_v10_offline_install",return_value=expected
-        ) as actual:
+
+    def test_full_nonroot_offline_stage_routes_original_handler_symbol_once(self):
+        stub=self._stubbed_original(stage=self._clean_fresh_receipt())
+        with patch.object(role,"_require_context"),patch.dict(
+            sys.modules,{stub.__name__:stub}
+        ):
             result=role.run_offline_role(self._full_args())
         self.assertTrue(result["real_original_one_use_offline_transaction_verified"])
         self.assertFalse(result["runtime_Core_Rust_started"])
         self.assertFalse(result["original_smtp_effects_replayed"])
-        self.assertEqual(actual.call_count,1)
-        self.assertEqual(actual.call_args.kwargs["admission_host_key"],b"A"*32)
+        self.assertEqual(stub.complete_original_v10_offline_install.call_count,1)
+        self.assertEqual(
+            stub.complete_original_v10_offline_install.call_args.kwargs[
+                "admission_host_key"
+            ],b"A"*32,
+        )
 
     def test_offline_verify_does_not_reenter_mutating_one_use_stage(self):
-        expected={
-            "install_mode":"fresh",
-            "production_ready":False,
-            "live_cutover_authorized":False,
-            "all_original_data_immutable_and_v9_operational":True,
-            "automatic_delivery_allowed":False,
-            "fresh_has_zero_phantom_v9_mail":True,
-        }
-        with patch.object(role,"_require_context"),patch(
-            "v10_original_complete_offline_install_workflow."
-            "verify_original_v10_complete_offline_install",return_value=expected
-        ) as verifier,patch(
-            "v10_original_complete_offline_install_workflow."
-            "complete_original_v10_offline_install"
-        ) as mutator:
+        stub=self._stubbed_original(verify=self._clean_fresh_receipt())
+        with patch.object(role,"_require_context"),patch.dict(
+            sys.modules,{stub.__name__:stub}
+        ):
             row=role.run_offline_role(self._full_args(action="verify"))
         self.assertEqual(row["role"],"offline-verify")
-        self.assertEqual(verifier.call_count,1)
-        mutator.assert_not_called()
+        stub.verify_original_v10_complete_offline_install.assert_called_once()
+        stub.complete_original_v10_offline_install.assert_not_called()
 
     def test_offline_mutable_mail_replay_or_false_rollback_receipt_denied(self):
-        with patch.object(role,"_require_context"),patch(
-            "v10_original_complete_offline_install_workflow."
-            "complete_original_v10_offline_install",return_value={
-                "install_mode":"fresh","production_ready":False,
-                "live_cutover_authorized":False,
-                "all_original_data_immutable_and_v9_operational":True,
-                "automatic_delivery_allowed":True,
-                "fresh_has_zero_phantom_v9_mail":True,
-            }
+        wrong={**self._clean_fresh_receipt(),"automatic_delivery_allowed":True}
+        stub=self._stubbed_original(stage=wrong)
+        with patch.object(role,"_require_context"),patch.dict(
+            sys.modules,{stub.__name__:stub}
         ):
             with self.assertRaises(role.V10CandidateRuntimeEntrypointDenied):
                 role.run_offline_role(self._full_args())
@@ -235,6 +230,14 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
                  "/opt/postmaster/ci/v10_container_boot_probe.py",
                  "--ci-synthetic-smoke"],
             )
+
+    def test_all_42_ci_routes_match_original_existing_probe_exactly(self):
+        text=role._CI_PROBE.read_text()
+        start=text.index('sys.argv[1:] in (')
+        end=text.index(',"unsupported start arguments"',start)
+        modes=set(re.findall(r"--ci-[a-z0-9-]+",text[start:end]))
+        self.assertEqual(modes,role._CI_ALLOWED)
+        self.assertEqual(len(modes),42)
 
     def test_unknown_ci_mode_cannot_skip_original_original_probe(self):
         with patch.object(role.os,"execv") as execv,redirect_stderr(StringIO()):
