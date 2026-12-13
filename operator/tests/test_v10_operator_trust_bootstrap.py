@@ -120,6 +120,48 @@ class RealOperatorTrustBootstrapTests(unittest.TestCase):
             load(**self.params(mode="fresh")).read()[:2],(1,"b"*64),
         )
 
+    def test_fresh_restart_exact_remote_signed_HEAD_and_no_phantom_new_state(self):
+        target=self.f.fresh_root/"first-source-free-core"
+        first=load(**self.params(mode="fresh"))
+        outside=self.fresh(first)
+        outside.publish(
+            generation=1,head_sha256="e"*64,
+            expected_previous_head_sha256=None,
+        )
+        outside.close()
+        # A local generation was genuinely created by the original Core
+        # while remote HEAD signed generation 1; simulate its private
+        # root existence, NOT its SQL rows or first-party dispatcher.
+        target.mkdir(mode=0o700)
+        recovered=load(**self.params(mode="fresh"))
+        second=self.fresh(recovered)
+        verdict=audit(
+            client=recovered,original_or_fresh_outside_head=second,
+            expected_private_root=target,mode="fresh",
+        )
+        self.assertEqual(verdict["trusted_external_generation"],1)
+        self.assertEqual(verdict["trusted_external_head_sha256"],"e"*64)
+        second.publish(
+            generation=2,head_sha256="f"*64,
+            expected_previous_head_sha256="e"*64,
+        )
+        second.close()
+        self.assertEqual(
+            load(**self.params(mode="fresh")).read()[:2],(2,"f"*64),
+        )
+        # A restored/deleted whole fresh private Core root can never be
+        # treated as a brand-new zero-generation source-free install.
+        target.rmdir()
+        with self.assertRaises(V10OperatorRemoteHeadTrustDenied):
+            load(**self.params(mode="fresh"))
+
+    def test_fresh_preexisting_private_state_with_remote_genesis_denied(self):
+        target=self.f.fresh_root/"first-source-free-core"
+        target.mkdir(mode=0o700)
+        with self.assertRaises(V10OperatorRemoteHeadTrustDenied):
+            load(**self.params(mode="fresh"))
+        self.assertEqual(self.f.client("fresh",root=target).read()[:2],(0,None))
+
     def test_server_restart_keeps_same_operator_file_signer_and_signed_HEAD(self):
         client=load(**self.params())
         journal=self.original(client)
