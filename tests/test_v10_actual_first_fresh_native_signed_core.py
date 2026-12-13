@@ -201,28 +201,17 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     forbidden=await self.rpc(client,"v10_core_plugin_invoke",{
                         "tool_id":"fake","arguments":{},
                     },headers,7007)
-                    # The official MCP SDK returns a JSON-RPC tool
-                    # error inside HTTP 200 for an UNKNOWN tool name.
-                    # HTTP 403 is reserved for recognized host routes
-                    # with denied Access/JWT authority. Assert the real
-                    # protocol outcome AND zero execution, not a fictional
-                    # transport status for unregistered tools.
-                    self.assertEqual(forbidden.status_code,200,forbidden.text[:150])
-                    bad=forbidden.json()
-                    self.assertTrue(
-                        "error" in bad or bad.get("result",{}).get("isError") is True,
-                        forbidden.text[:150],
-                    )
+                    # The trusted host ASGI ingress explicitly rejects
+                    # unregistered effectful plugin/mail routes BEFORE the
+                    # official FastMCP SDK. Actual original nonroot OCI
+                    # returns HTTP 403 rather than JSON-RPC HTTP 200.
+                    self.assertEqual(forbidden.status_code,403,forbidden.text[:150])
+                    self.assertEqual(forbidden.text,"Forbidden")
                     mailbox=await self.rpc(client,"v10_core_mailbox",{
                         "action":"folders",
                     },headers,7008)
-                    self.assertEqual(mailbox.status_code,200,mailbox.text[:150])
-                    no_mail=mailbox.json()
-                    self.assertTrue(
-                        "error" in no_mail
-                        or no_mail.get("result",{}).get("isError") is True,
-                        mailbox.text[:150],
-                    )
+                    self.assertEqual(mailbox.status_code,403,mailbox.text[:150])
+                    self.assertEqual(mailbox.text,"Forbidden")
         asyncio.run(run())
         self.assertEqual(
             host.knowledge.event_journal.audit_all()[
