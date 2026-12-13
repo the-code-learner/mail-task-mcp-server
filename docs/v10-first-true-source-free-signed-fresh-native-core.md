@@ -1,0 +1,90 @@
+# v10 true first install: real native signed Core, NO migrated v9 source
+
+**PREPRODUCTION / DRAFT ONLY. Not an installable release and NOT safe for the
+operator's existing v9/Portainer machine.**
+
+## First real native fresh application runtime
+
+A clean v10 install must NOT manufacture an original v9 backup, pretend to
+have old email records, attach a legacy account or reuse migrated Data/Code
+to make migration-only factories pass. The original source-verified 9-service
+v9 upgrade constructor cannot correctly start a brand-new installation.
+
+The new host-only module scripts/v10_fresh_first_party_signed_core.py
+introduces assemble_original_v10_first_fresh_signed_core_by_host(...).
+
+1. Verifies the **ACTUAL** original source-free offline fresh transaction,
+   exact signed developer Ed25519 OCI archive and original inert normalized
+   Compose candidate, then checks zero legacy held SMTP jobs, no original
+   rollback/source volumes, no production authority.
+2. Before any fresh database creation, validates the trusted private
+   nonroot UID 65532 workspace, denies preexisting/symlinked first-install
+   working roots, forbids /data and Docker socket access, active SMTP/IMAP
+   secrets and external provider access. Kernel flock(LOCK_EX|LOCK_NB)
+   keeps the entire Core generation exclusively owned by one original PID.
+3. Constructs ORIGINAL first-party FileStore, KnowledgeStore and
+   SchedulerEngine against genuinely NEW private SQLite databases and
+   content-addressed file blobs; not renamed source-v9 databases and not
+   fake implementation classes. Seeds **zero** v9 owners/projects, has no
+   mailbox/account credential or SMTP/IMAP provider.
+4. Adapts the existing signed Source Core's actual one-JWT/one-FastMCP
+   SDK/ASGI tool attachment, strict JSON-RPC whitelist, per-action broker
+   session fence and progressive catalog metadata (optional) to this fresh
+   native Core. The same three grouped first-party MCP tools implement
+   FileStore, Knowledge/FTS5 and Scheduler manual-only task registry.
+   No plugin installs, WIT dispatch, mail sending, automatic scheduler
+   worker or foreign source data are exposed.
+5. The first authenticated principal creates their own fresh owner row
+   *only on the JWT-signed Core create_project action*. Knowledge and
+   manually created reminder mutations reject direct calls without
+   authenticated Core signed-context guards; the agent cannot pick an
+   owner ID or project group or directly execute a mail/provider job.
+6. Reopens the actual complete signed fresh install/OCI verification AFTER
+   real SQLite initialization and rejects a changed signed source/archive.
+   A failed partial initialization leaves its dedicated directory
+   quarantined; it is never deleted, reused or auto-promoted.
+7. Reports explicitly that fresh Core has **no attached Rust Runner, native
+   HMAC event journal, signed persistence generation HEAD, provider mail
+   services or production deployment**. This prevents an operational
+   three-domain Core from being misrepresented as a complete release.
+
+## Mandatory true first-install end-to-end OCI acceptance
+
+tests/test_v10_actual_first_fresh_native_signed_core.py is added to the
+nonroot networkless ORIGINAL complete-install GitHub Actions acceptance. Its
+two zero-skip cases run the same real offline fresh transaction and signed
+archive verifier used by upgrades. An actual signed JWT/ASGI/MCP SDK call
+then creates a project, a manual-only reminder and a Knowledge memory on
+the actual original first-party databases, and reads back the committed
+state together with a FileStore byte object. Unknown owner, arbitrary
+plugin invoke and forbidden mailbox actions are rejected at the original
+source-neutral strict Core ingress.
+
+The acceptance also tests that incorrect source commit and unrelated
+signed fresh installation receipt cannot create any private Core root.
+Every source-free installation test keeps all disjoint synthetic original
+v9 fixture bytes unchanged; the production machine is never accessed.
+
+This is integrated into the full source-backed container probe, explicit
+source readiness manifest and the CI Python compile/changed-path contract.
+
+## Remaining release-blockers — do not hide them
+
+The original source-migrated v9→v10 host now runs real Core+Rust under two
+signed independent HEAD generations. The new **fresh** host does not yet
+attach that Rust lifecycle; the existing migrated-only supervisor checks
+original v9 source and must NOT be tricked by a fake v9 source object.
+Fresh HMAC Knowledge/Scheduler event journals and externally monotonic
+HEAD still need a native fresh counterpart. Fresh-installed mail accounts,
+credential vault, tracking and analytics are not initialized or approved.
+The signed developer OCI archive in these tests is NOT the published
+rootfs nor official publisher-signed production release. The deployment
+single-YAML still has a deliberate nonexistent entrypoint and digest.
+
+The migration path still requires actual original v9 global writer-stop
+and no-restart fence (#405), cross-SQLite crash-ambiguous scheduled mail
+review before any sending (#381), effectful plugin grants and isolation
+(#128/#136/#394), immutable release + rollback/Portainer operator cutover
+(#130/#133), and separately retained monotonic host HEAD.
+
+Both modes stay production_ready=false, live_cutover_authorized=false.
