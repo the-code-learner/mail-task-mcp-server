@@ -335,7 +335,7 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
         or (
             outside_original_head_anchor_by_host is not None and (
                 outside_original_head_anchor_by_host.private_root
-                    !=workspace/source._mount._stage.parent.name
+                    !=workspace
                 or outside_original_head_anchor_by_host._key in (
                     gen["host_key"],head["witness_host_key"],
                 )
