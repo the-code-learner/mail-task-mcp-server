@@ -1,0 +1,89 @@
+name: v10 separate operator authority executable TLS+Ed25519 CI (draft)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-independent-head-operator-service-ci.yml'
+      - 'operator/**'
+      - 'docs/v10-independent-remote-monotonic-head-cas.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-operator-head-signer-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  operator-process-real-nonroot-tls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install only original independently SHA256-locked signer wheels
+        run: |
+          set -euo pipefail
+          grep -E '^(cryptography|cffi|pycparser)==' ci/v10-python-linux-cp312.lock \
+            > /tmp/v10-operator-trust-crypto.lock
+          test "$(wc -l < /tmp/v10-operator-trust-crypto.lock)" -eq 3
+          python -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -d /tmp -r /tmp/v10-operator-trust-crypto.lock
+          python -m pip install --no-index --no-deps --require-hashes \
+            --find-links=/tmp -r /tmp/v10-operator-trust-crypto.lock
+      - name: Stage read-only original source and independent operator entrypoint
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            operator/v10_remote_head_service.py \
+            operator/tests/test_v10_operator_remote_head_service.py
+          stage="$(mktemp -d /tmp/v10-independent-operator-head.XXXXXX)"
+          sudo --non-interactive chown 65532:65532 "$stage"
+          sudo --non-interactive install -d -o 65532 -g 65532 -m 0700 \
+            "$stage/scripts" "$stage/tests" \
+            "$stage/operator" "$stage/operator/tests"
+          for name in \
+            v10_remote_monotonic_head_authority.py \
+            v10_remote_monotonic_head_client.py \
+            v10_original_external_head_anchor.py \
+            v10_fresh_external_head_anchor.py; do
+            sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+              "scripts/$name" "$stage/scripts/$name"
+          done
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            tests/test_v10_ci_remote_monotonic_head_authority.py \
+            "$stage/tests/test_v10_ci_remote_monotonic_head_authority.py"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            operator/v10_remote_head_service.py \
+            "$stage/operator/v10_remote_head_service.py"
+          sudo --non-interactive install -o 65532 -g 65532 -m 0600 \
+            operator/tests/test_v10_operator_remote_head_service.py \
+            "$stage/operator/tests/test_v10_operator_remote_head_service.py"
+          echo "SAFE_STAGE=$stage" >> "$GITHUB_ENV"
+          echo "PINNED_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - name: Execute actual separate operator TLS subprocess and SIGTERM tests as UID65532
+        run: |
+          set -euo pipefail
+          sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
+            env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+                PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$SAFE_STAGE" \
+                PINNED_PYTHON="$PINNED_PYTHON" \
+                PYTHONPATH="$SAFE_STAGE/scripts:$SAFE_STAGE/tests:$SAFE_STAGE/operator:$SAFE_STAGE/operator/tests" \
+            bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -m unittest discover \
+              -s "$SAFE_STAGE/operator/tests" -p test_v10_operator_remote_head_service.py -v'
+      - name: Assert absolutely no Core, Portainer, release or mail runtime entrypoints
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('operator/v10_remote_head_service.py').read_text()
+          for value in ('--operator-token-file','--signer-private-key',
+                        '--pinned-public-key','--explicit-development-opt-in',
+                        'TLSv1_3','0o600','original_v9_data_code_access_enabled'):
+              assert value in code, value
+          assert 'production_ready":False' in code
+          assert 'live_cutover_authorized":False' in code
+          assert 'POSTMASTER_V10_DEV_ONLY' in code
+          PY
