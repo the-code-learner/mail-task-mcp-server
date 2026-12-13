@@ -846,6 +846,41 @@ jobs:
           grep -Eq '^Ran 7 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
           echo 'Seven real original nine-service first-install/upgrade + HMAC signed image/Compose handoff source OCI cases completed (no real deployment)'
+      - name: OWNER-PRIVATE FILE-BACKED CLI, actual original nine-service v9 upgrade and fresh offline OCI operator handoff, seven subprocess tests
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          python -m py_compile \
+            operator/v10_offline_handoff_cli.py \
+            tests/test_v10_actual_operator_intent_cli.py
+          LOG="/tmp/v10-real-original-owner-cli-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_operator_intent_cli.RealOwnerPrivateOriginalInstallCLITests \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # Synthetic data only. Do not print original paths, identifiers,
+            # provider secrets, SQLite bytes or full Python traceback.
+            grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
+            exit "$code"
+          fi
+          grep -Eq '^Ran 7 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Seven actual one-use owner-private CLI subprocess cases PASS with original v9 DATA+CODE, held SMTP WAL, source-free fresh, and signed OCI/Compose HMAC (no deployment)'
 
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
