@@ -1417,7 +1417,7 @@ jobs:
           assert row["real_original_whole_system_one_host_integrated_case"]==1
           assert row["original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound"] is True
           assert row["original_live_host_never_activates_unpublished_signed_image"] is True
-          assert row["real_first_source_free_signed_fresh_native_core_cases"]==31
+          assert row["real_first_source_free_signed_fresh_native_core_cases"]==33
           assert row["fresh_signed_HTTPS_owner_encrypted_dormant_account_cases"]==6
           assert row["fresh_actual_ninth_ReliabilityStore_same_analytics_SQLite_cases"]==3
           assert row["fresh_native_ninth_reliability_attempts_and_suppressions_zero"] is True
