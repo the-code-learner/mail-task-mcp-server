@@ -228,6 +228,9 @@ class RealOriginalSignedIsolatedPortainerLifecycleTests(unittest.TestCase):
         args=self.make_installed_original("upgrade")
         receipt=self.rehearse(args)
         self.assertTrue(receipt["actual_TLS_portainer_create_readback_then_delete_executed"])
+        self.assertTrue(receipt["independent_external_operator_ed25519_approval_verified"])
+        self.assertTrue(receipt["approval_binds_original_v9_stack_candidate_tls_and_one_use_job"])
+        self.assertFalse(receipt["external_approval_real_human_identity_verified"])
         self.assertTrue(receipt["original_v9_stack_metadata_and_compose_unchanged"])
         self.assertTrue(receipt["rollback_completed_for_disposable_new_stack"])
         self.assertEqual(receipt["new_v10_stack_id_deleted"],58)
@@ -358,6 +361,76 @@ class RealOriginalSignedIsolatedPortainerLifecycleTests(unittest.TestCase):
         self.assertFalse(audited["resume_create_or_delete_automatically_authorized"])
         self.assertTrue(audited["candidate_creation_might_have_occurred"])
         self.assertNotIn("DELETE",[x[0] for x in self.server.requests])
+        self.assert_v9_original()
+
+
+    def test_REAL_UPGRADE_no_explicit_owner_Ed25519_approval_refused_before_new_stack(self):
+        args=self.make_installed_original("upgrade")
+        with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+            self.rehearse(args,sign_approval=False)
+        self.assertNotIn("POST",[x[0] for x in self.server.requests])
+        self.assertFalse((self.root/"one-use-portainer").exists())
+        self.assert_v9_original()
+
+    def test_REAL_UPGRADE_foreign_external_signer_cannot_approve_original_release(self):
+        args=self.make_installed_original("upgrade")
+        self.independent_operator_approval(signer=Ed25519PrivateKey.generate())
+        with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+            self.rehearse(args,sign_approval=False)
+        self.assertFalse((self.root/"one-use-portainer").exists())
+        self.assertNotIn("POST",[x[0] for x in self.server.requests])
+        self.assert_v9_original()
+
+    def test_REAL_UPGRADE_operator_consent_for_different_TLS_CA_denied_before_creation(self):
+        args=self.make_installed_original("upgrade")
+        different_ca,_=_issue_server_cert(self.root,"-unapproved-CA")
+        self.independent_operator_approval(cert=different_ca)
+        with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+            self.rehearse(args,sign_approval=False)
+        self.assertNotIn("POST",[x[0] for x in self.server.requests])
+        self.assertFalse((self.root/"one-use-portainer").exists())
+        self.assert_v9_original()
+
+    def test_REAL_UPGRADE_operator_consent_to_different_source_signed_candidate_denied(self):
+        args=self.make_installed_original("upgrade")
+        self.independent_operator_approval(
+            modified_claim={"candidate_immutable_compose_sha256":"b"*64},
+        )
+        with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+            self.rehearse(args,sign_approval=False)
+        self.assertNotIn("POST",[x[0] for x in self.server.requests])
+        self.assert_v9_original()
+
+    def test_REAL_UPGRADE_operator_consent_signed_for_another_one_use_job_denied(self):
+        args=self.make_installed_original("upgrade")
+        elsewhere=self.root.parent/"postmaster-v10-portainer-ci-unrelated"
+        self.independent_operator_approval(
+            modified_claim={"one_use_job_name":elsewhere.name},
+        )
+        with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+            self.rehearse(args,sign_approval=False)
+        self.assertNotIn("POST",[x[0] for x in self.server.requests])
+        self.assert_v9_original()
+
+    def test_REAL_UPGRADE_operator_public_key_pin_replacement_is_denied(self):
+        args=self.make_installed_original("upgrade")
+        self.operator_pin="0"*64
+        with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+            self.rehearse(args)
+        self.assertNotIn("POST",[x[0] for x in self.server.requests])
+        self.assert_v9_original()
+
+    def test_REAL_UPGRADE_original_Portainer_v9_env_changed_after_operator_signed_preview_refused(self):
+        args=self.make_installed_original("upgrade")
+        self.independent_operator_approval()
+        previous=self.server.legacy["Env"][0]["value"]
+        try:
+            self.server.legacy["Env"][0]["value"]="simulated-external-drift"
+            with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+                self.rehearse(args,sign_approval=False)
+            self.assertNotIn("POST",[x[0] for x in self.server.requests])
+        finally:
+            self.server.legacy["Env"][0]["value"]=previous
         self.assert_v9_original()
 
 
