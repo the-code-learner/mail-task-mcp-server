@@ -29,10 +29,6 @@ import ssl
 import stat
 from typing import Any
 
-from v10_single_offline_handoff_bundle import (
-    verify_v10_one_use_signed_offline_handoff_bundle,
-)
-
 _DENIAL="v10 isolated original Portainer stack lifecycle refused; no live cutover"
 _SCHEMA="postmaster.v10.preproduction.disposable-portainer-rest-lifecycle.v1"
 _SHA=re.compile(r"[a-f0-9]{64}\Z")
@@ -431,6 +427,9 @@ def rehearse_original_signed_v10_disposable_Portainer_stack(
         # exact Ed25519 OCI archive and original one-use HMAC before PORTAINER.
         # A caller-supplied "verified":true or fabricated receipt cannot
         # bypass this invocation.
+        from v10_single_offline_handoff_bundle import (
+            verify_v10_one_use_signed_offline_handoff_bundle,
+        )
         receipt=verify_v10_one_use_signed_offline_handoff_bundle(
             **handoff_arguments,
         )
