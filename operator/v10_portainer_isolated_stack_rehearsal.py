@@ -394,6 +394,9 @@ def rehearse_original_signed_v10_disposable_Portainer_stack(
     owner_private_api_key_file:Path,
     exclusive_journal_root:Path,
     journal_hmac_key:bytes,
+    operator_public_key_file:Path,
+    signed_operator_approval_file:Path,
+    independently_pinned_operator_public_key_sha256:str,
     localhost_portainer_port:int,
     endpoint_id:int,
     original_v9_stack_id:int,
@@ -416,6 +419,11 @@ def rehearse_original_signed_v10_disposable_Portainer_stack(
             or not exclusive_journal_root.name.startswith("postmaster-v10-portainer-ci-")
             or not isinstance(journal_hmac_key,bytes)
             or len(journal_hmac_key)!=32
+            or not isinstance(operator_public_key_file,Path)
+            or not isinstance(signed_operator_approval_file,Path)
+            or operator_public_key_file==signed_operator_approval_file
+            or type(independently_pinned_operator_public_key_sha256) is not str
+            or _SHA.fullmatch(independently_pinned_operator_public_key_sha256) is None
             or type(original_v9_stack_id) is not int
             or not 1<=original_v9_stack_id<=2**31-1
             or type(original_v9_stack_name) is not str
@@ -465,6 +473,41 @@ def rehearse_original_signed_v10_disposable_Portainer_stack(
             for x in all_stacks
         ):
             _deny()
+        # The signed release manifest and owner-HMAC staging receipt
+        # are integrity proofs, NOT consent to mutate a Portainer stack.
+        # Require a THIRD, independent Ed25519 operator authorization
+        # bound to EXACT observed old v9 metadata/Compose, isolated TLS CA,
+        # endpoint, operator job nonce, and one immutable NEW stack name.
+        from v10_portainer_operator_approval import (
+            original_v10_operator_approval_claim,
+            verify_original_v10_external_operator_approval,
+        )
+        ca_digest=hashlib.sha256(
+            _private_bytes(owner_private_tls_CA,max_bytes=16*1024)
+        ).hexdigest()
+        claim=original_v10_operator_approval_claim(
+            receipt=receipt,existing_v9_sha256=before,
+            original_v9_stack_id=original_v9_stack_id,
+            endpoint_id=endpoint_id,
+            local_tls_CA_sha256=ca_digest,
+            local_tls_port=localhost_portainer_port,
+            candidate_name=name,
+            one_use_job_name=exclusive_journal_root.name,
+        )
+        approval=verify_original_v10_external_operator_approval(
+            expected_claim=claim,
+            operator_public_key_file=operator_public_key_file,
+            signed_operator_approval_file=signed_operator_approval_file,
+            independently_pinned_operator_public_key_sha256=
+                independently_pinned_operator_public_key_sha256,
+        )
+        if (
+            approval.get("external_operator_detached_ed25519_signature_verified")
+                is not True
+            or approval.get("live_cutover_authorized") is not False
+            or approval.get("production_ready") is not False
+        ):
+            _deny()
         journal=exclusive_journal_root/"one-use-portainer"
         journal.mkdir(mode=0o700,exist_ok=False)
         _mode_0700(journal)
@@ -473,7 +516,8 @@ def rehearse_original_signed_v10_disposable_Portainer_stack(
                   "v9_compose_sha256":before[1],
                   "candidate_sha256":hashlib.sha256(compose).hexdigest(),
                   "v9_stack_id":original_v9_stack_id,"endpoint_id":endpoint_id,
-                  "candidate_stack_name":name}
+                  "candidate_stack_name":name,
+                  "operator_approval_sha256":approval["operator_approval_record_sha256"]}
         previous=_write_once(
             journal,_FILES[0],original,journal_hmac_key,previous,
         )
@@ -551,6 +595,9 @@ def rehearse_original_signed_v10_disposable_Portainer_stack(
             "original_v9_stack_updated_or_deleted":False,
             "original_v9_stack_id":original_v9_stack_id,
             "independently_signed_original_handoff_reverified":True,
+            "independent_external_operator_ed25519_approval_verified":True,
+            "approval_binds_original_v9_stack_candidate_tls_and_one_use_job":True,
+            "external_approval_real_human_identity_verified":False,
             "actual_TLS_portainer_create_readback_then_delete_executed":True,
             "new_v10_stack_id_deleted":new_id,
             "new_v10_compose_source_sha256_matches_signed_owner_handoff":True,
