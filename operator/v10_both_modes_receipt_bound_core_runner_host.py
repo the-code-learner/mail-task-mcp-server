@@ -192,7 +192,7 @@ class OriginalV10BothModesReceiptBoundHost:
                 ):
                     _deny()
                 host.runtime._reverify_signed_source()
-                host.host._bound_source()
+                host.runtime._bound_source()
             else:
                 if (
                     host.host is not None
