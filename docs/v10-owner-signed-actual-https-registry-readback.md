@@ -21,10 +21,10 @@ verified owner policy selects the exact immutable registry repository.
 A supplied v1/v2 manifest cannot change the approved registry host, path
 or digest to a different namespace. The source-owned method itself
 constructs each Registry v2 URL and cannot accept caller-supplied URLs,
-mutable tags, HTTP downgrade, URL redirects, proxy settings or auth tokens.
+mutable tags, HTTP downgrade, URL redirects, proxy settings or operator auth tokens.
 
 Real network transport uses Python's stdlib direct HTTPSConnection and
-system CA validation for **only ghcr.io:443**. It requires hostname
+system CA validation for **only ghcr.io:443**. For public GHCR images, it acquires a short-lived anonymous `pull` token through the fixed same-origin `ghcr.io:443/token` endpoint (exact repository scope, no username, PAT, user credentials or redirect). It never accepts a challenge-supplied token-service URL. It requires hostname
 verification, a verified TLS certificate chain, TLS >= 1.2, exact 200
 responses, a valid OCI media type, identity content encoding, bounded byte
 counts and strict sha256 digest parity. The top-level immutable manifest
@@ -42,11 +42,11 @@ Only a special opt-in CI mode may connect to an ephemeral
 nonroot execution and explicit development-only environment fencing.
 There is no arbitrary external registry or SSH proxy fallback.
 
-The dedicated GitHub Actions suite uses **21 actual TLS/X509 tests**:
+The dedicated GitHub Actions suite uses **21 actual TLS/X509 tests** plus **11 isolated anonymous GHCR token-contract tests** (no GHCR contact):
 generated short-lived certificate, real TLS socket, real Ed25519
 signatures, signed OCI index and direct-leaf success, wrong signing key,
 source pin and CA, returned bytes and digest substitution, redirect,
-401 Bearer challenge without credentials, HTML/gzip/206 responses,
+401 Bearer challenge without credentials on the test-only loopback host, HTML/gzip/206 responses,
 missing top digest and unauthorized origin. The test only uses ephemeral
 local images as JSON and does not send anything to GHCR or Docker.
 
