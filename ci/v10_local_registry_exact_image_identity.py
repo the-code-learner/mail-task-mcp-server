@@ -62,6 +62,7 @@ _FORBIDDEN_ENV=frozenset((
 _DENIED="v10 synthetic loopback registry identity verification refused"
 _MAX_MANIFEST=1024*1024
 _MAX_CONFIG=1024*1024
+_REGISTRY_PHASE="no-registry-readback"
 
 
 class V10RealRegistryIdentityDenied(PermissionError):
@@ -299,6 +300,8 @@ def run_only_ephemeral_local_registry_readback(
     docker_inspect_repository_digest:str,
     explicit_ci_only:bool=False,
 )->dict[str,Any]:
+    global _REGISTRY_PHASE
+    _REGISTRY_PHASE="context-preflight"
     if (
         explicit_ci_only is not True
         or os.environ.get("GITHUB_ACTIONS")!="true"
@@ -315,6 +318,7 @@ def run_only_ephemeral_local_registry_readback(
         _deny()
     base=f"http://{_HOST}:{_PORT}/v2/{_REPO}"
     try:
+        _REGISTRY_PHASE="root-tag-read"
         manifest,headers=_read_local(
             base+f"/manifests/{_TAG}",_MAX_MANIFEST,
         )
@@ -324,6 +328,7 @@ def run_only_ephemeral_local_registry_readback(
             _deny()
         # Independently re-GET the EXACT top-level immutable digest
         # whether or not the registry supplied the optional SHA header.
+        _REGISTRY_PHASE="immutable-top-root-read"
         pinned,pinned_headers=_read_local(
             base+"/manifests/"+root_digest,_MAX_MANIFEST,
         )
@@ -364,11 +369,13 @@ def run_only_ephemeral_local_registry_readback(
             ):
                 _deny()
             return body
+        _REGISTRY_PHASE="select-single-runnable-and-attestation"
         selected=select_original_v10_runnable_from_remote_index(
             root_bytes=manifest,root_digest=root_digest,
             expected_original_docker_image_id=original_image_id,
             fetch_manifest=get_manifest,fetch_blob=get_blob,
         )
+        _REGISTRY_PHASE="bind-single-runnable-config-SHA"
         runnable=_obj(selected.runnable_manifest_bytes,_MAX_MANIFEST)
         config_ref=runnable.get("config")
         if (
@@ -378,7 +385,9 @@ def run_only_ephemeral_local_registry_readback(
             or _SHA256.fullmatch(config_ref["digest"]) is None
         ):
             _deny()
+        _REGISTRY_PHASE="remote-config-blob"
         config=get_blob(config_ref["digest"])
+        _REGISTRY_PHASE="compare-original-runnable-config-and-runtime"
         return audit_original_v10_exact_remote_registry_manifest(
             manifest_bytes=selected.runnable_manifest_bytes,
             config_bytes=config,
