@@ -308,6 +308,36 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
             or reviewed.get("live_cutover_authorized") is not False
         ):
             _deny()
+        # Real temporary OCI registry readback of ORIGINAL reimported
+        # source-built Core+Rust now enters ONE independently dual-signed
+        # v10 owner-release byte authority boundary. Ephemeral CI signer only.
+        _PHASE="actual-registry-root-to-original-two-owner-signatures"
+        from v10_local_registry_dual_signature_actual_bytes import (
+            verify_original_source_built_dual_signed_registry_push,
+        )
+        dual_signed=verify_original_source_built_dual_signed_registry_push(
+            source_commit=source,
+            original_docker_image_id=image_id,
+            original_ordered_rootfs_diffids=local_rootfs,
+            original_full_runtime_config=local_runtime,
+            real_registry_review=reviewed,
+            explicit_ephemeral_ci_only=True,
+        )
+        for field in (
+            "actual_ephemeral_loopback_registry_OCI_bytes_verified_against_both_owner_test_signatures",
+            "original_verified_Docker_save_archive_and_leaf_retained_in_signed_release",
+            "private_atomic_four_file_dual_signature_release_reopened",
+            "requested_immutable_image_ref_matches_real_local_registry_namespace_port",
+        ):
+            if dual_signed.get(field) is not True:
+                _deny()
+        for field in (
+            "actual_external_registry_or_GHCR_publisher_verified",
+            "real_operator_signing_key_used",
+            "production_ready","live_cutover_authorized",
+        ):
+            if dual_signed.get(field) is not False:
+                _deny()
         # The mutable tag is deliberately removed before a real Docker
         # pull of the exact REMOTE, not locally invented, manifest digest.
         _call("docker","image","rm",_TAG)
@@ -371,6 +401,7 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
         return {
             **reviewed,
             "actual_disposable_docker_registry_push_get_and_digest_pull":True,
+            **dual_signed,
             "original_pulled_index_config_id_semantics_verified":True,
             "original_pulled_RepoDigest_equals_verified_index_root":True,
             "original_complete_Docker_save_archive_verified_before_registry":True,
