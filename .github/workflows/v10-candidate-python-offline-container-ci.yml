@@ -947,6 +947,7 @@ jobs:
           IMAGE=postmaster-v10-local-ci-only:smoke
           python -m py_compile \
             operator/v10_portainer_isolated_stack_rehearsal.py \
+            ci/v10_isolated_portainer_tls_simulator.py \
             tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py
           LOG="/tmp/v10-real-original-portainer-isolated-$GITHUB_RUN_ID.log"
           trap 'rm -f "$LOG"' EXIT
@@ -958,6 +959,8 @@ jobs:
               --pids-limit=256 --memory=3g --cpus=2 \
               --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
               --mount "type=bind,source=$GITHUB_WORKSPACE/operator,target=/opt/postmaster/operator,readonly" \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/tests,target=/opt/postmaster/tests,readonly" \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/ci,target=/opt/postmaster/ci,readonly" \
               --env POSTMASTER_V10_DEV_ONLY=1 \
               --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
               --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
