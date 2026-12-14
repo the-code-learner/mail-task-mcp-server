@@ -49,7 +49,7 @@ jobs:
           assert 'operator_real_portainer_instance_or_user_v9_contacted' in code
           assert 'live_cutover_authorized' in code and 'production_ready' in code
           assert 'http.client.HTTPSConnection(' in client
-          assert 'ptr_[A-Za-z0-9_-]{28,156}={1,2}' in client
+          assert 'ptr_[A-Za-z0-9+/_-]{28,156}={0,2}' in client
           assert 'api_key.decode("ascii","strict")' in client
           assert 'self._create_attempted=True' in client
           assert 'self._delete_attempted=True' in client
@@ -60,7 +60,7 @@ jobs:
                             'https://ghcr.io','POSTMASTER_V10_OPERATOR_CI_ONLY=0'):
               assert forbidden not in code,forbidden
           PY
-      - name: Six actual Portainer ptr_ X-API-Key Base64-padding and header-injection refusal regressions
+      - name: Seven actual Portainer ptr_ X-API-Key Base64-padding and header-injection refusal regressions
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -69,7 +69,7 @@ jobs:
           name='test_v10_real_portainer_api_token_wire_safety.RealPortainerAPITokenWireFormatSafetyTests'
           suite=unittest.defaultTestLoader.loadTestsFromName(name)
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==6
+          assert result.wasSuccessful() and result.testsRun==7
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Install pinned Ed25519/X509 library and pull ONLY disposable non-mail application images
