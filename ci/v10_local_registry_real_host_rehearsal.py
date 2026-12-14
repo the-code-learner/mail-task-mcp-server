@@ -67,23 +67,44 @@ def _try_call(*args:str)->None:
 
 
 def _head_remote()->str:
-    request=urllib.request.Request(
-        "http://127.0.0.1:50417/v2/postmaster-v10-local-ci-only/"
-        "manifests/oci-rehearsal",method="HEAD",
-        headers={"Accept":(
-            "application/vnd.docker.distribution.manifest.v2+json, "
-            "application/vnd.oci.image.manifest.v1+json"
-        )},
-    )
-    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(request,timeout=15) as result:
-        if result.status!=200:
+    """GET tag, hash raw remote manifest, GET by THAT digest, compare bytes.
+
+    Do not trust an optional registry HEAD digest header or infer a Docker
+    distribution digest from the original signed Docker-save OCI leaf.
+    """
+    base=("http://127.0.0.1:50417/v2/postmaster-v10-local-ci-only/"
+          "manifests/")
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):
             _deny()
-        digest=result.headers.get("Docker-Content-Digest")
-    if type(digest) is not str or _SHA.fullmatch(digest) is None:
+    opener=urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),_NoRedirect(),
+    )
+    def get(ref:str)->tuple[bytes,str|None]:
+        req=urllib.request.Request(
+            base+ref,headers={"Accept":(
+                "application/vnd.docker.distribution.manifest.v2+json, "
+                "application/vnd.oci.image.manifest.v1+json"
+            )},
+        )
+        with opener.open(req,timeout=15) as result:
+            if result.status!=200:
+                _deny()
+            body=result.read(1048577)
+            header=result.headers.get("Docker-Content-Digest")
+        if not 1<=len(body)<=1048576:
+            _deny()
+        return body,header
+    body,optional_header=get("oci-rehearsal")
+    digest="sha256:"+hashlib.sha256(body).hexdigest()
+    if optional_header is not None and optional_header!=digest:
+        _deny()
+    pinned,independent_header=get(digest)
+    if pinned!=body or (
+        independent_header is not None and independent_header!=digest
+    ):
         _deny()
     return digest
-
 
 def _ready()->None:
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
