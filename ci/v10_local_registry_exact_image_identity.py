@@ -35,6 +35,10 @@ _MIMES=frozenset((
     "application/vnd.docker.distribution.manifest.v2+json",
     "application/vnd.oci.image.manifest.v1+json",
 ))
+_INDEX_MIMES=frozenset((
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+))
 _CONFIG_MIMES=frozenset((
     "application/vnd.docker.container.image.v1+json",
     "application/vnd.oci.image.config.v1+json",
@@ -94,6 +98,9 @@ def audit_original_v10_exact_remote_registry_manifest(
     *,manifest_bytes:bytes,config_bytes:bytes,
     remote_docker_content_digest:str,expected_original_image_id:str,
     expected_source_commit:str,docker_inspect_repository_digest:str,
+    remote_root_manifest_sha256:str|None=None,
+    remote_index_authenticated:bool=False,
+    remote_in_toto_attestation_verified:bool=False,
     explicit_preproduction_ci_only:bool=False,
 )->dict[str,Any]:
     """Pure fail-closed verification; requires full real raw registry bytes.
@@ -111,8 +118,31 @@ def audit_original_v10_exact_remote_registry_manifest(
         or type(expected_source_commit) is not str
         or _SHA1.fullmatch(expected_source_commit) is None
         or type(docker_inspect_repository_digest) is not str
+        or (
+            remote_root_manifest_sha256 is not None
+            and (
+                type(remote_root_manifest_sha256) is not str
+                or _SHA256.fullmatch(remote_root_manifest_sha256) is None
+            )
+        )
+        or type(remote_index_authenticated) is not bool
+        or type(remote_in_toto_attestation_verified) is not bool
+        or (
+            remote_root_manifest_sha256 is None
+            and remote_index_authenticated
+        )
+        or (
+            remote_root_manifest_sha256 is not None
+            and remote_root_manifest_sha256!=remote_docker_content_digest
+            and not remote_index_authenticated
+        )
+        or (remote_in_toto_attestation_verified
+            and not remote_index_authenticated)
         or docker_inspect_repository_digest!=(
-            f"{_HOST}:{_PORT}/{_REPO}@{remote_docker_content_digest}"
+            f"{_HOST}:{_PORT}/{_REPO}@"
+            + (remote_root_manifest_sha256
+               if remote_root_manifest_sha256 is not None
+               else remote_docker_content_digest)
         )
     ):
         _deny()
@@ -215,7 +245,15 @@ def audit_original_v10_exact_remote_registry_manifest(
     return {
         "kind":"postmaster.v10.preproduction.real-loopback-registry-manifest.v1",
         "original_git_commit_sha":expected_source_commit,
-        "remote_repository_manifest_sha256":remote_docker_content_digest,
+        "remote_repository_manifest_sha256":(
+            remote_root_manifest_sha256
+            if remote_root_manifest_sha256 is not None
+            else remote_docker_content_digest
+        ),
+        "remote_runnable_child_manifest_sha256":remote_docker_content_digest,
+        "remote_top_manifest_index_authenticated":remote_index_authenticated,
+        "remote_nonrunnable_in_toto_attestation_authenticated":
+            remote_in_toto_attestation_verified,
         "exact_original_docker_image_config_sha256":
             expected_original_image_id,
         "actual_remote_registry_manifest_content_sha256_verified":True,
@@ -240,7 +278,7 @@ class _DenyRedirect(urllib.request.HTTPRedirectHandler):
 def _read_local(url:str,max_bytes:int)->tuple[bytes,Any]:
     request=urllib.request.Request(
         url,headers={
-            "Accept":", ".join(sorted(_MIMES)),
+            "Accept":", ".join(sorted(_MIMES|_INDEX_MIMES)),
             "User-Agent":"postmaster-v10-local-registry-ci-only",
         },
     )
@@ -281,25 +319,58 @@ def run_only_ephemeral_local_registry_readback(
             base+f"/manifests/{_TAG}",_MAX_MANIFEST,
         )
         remote=headers.get("Docker-Content-Digest")
-        raw_digest="sha256:"+hashlib.sha256(manifest).hexdigest()
-        if remote is not None and remote!=raw_digest:
+        root_digest="sha256:"+hashlib.sha256(manifest).hexdigest()
+        if remote is not None and remote!=root_digest:
             _deny()
-        if remote is None:
-            # Some v2 endpoints omit the optional content-digest header.
-            # Accept a computed digest ONLY after independently GETting
-            # that immutable address and matching exact original bytes.
-            pinned,pinned_headers=_read_local(
-                base+"/manifests/"+raw_digest,_MAX_MANIFEST,
+        # Independently re-GET the EXACT top-level immutable digest
+        # whether or not the registry supplied the optional SHA header.
+        pinned,pinned_headers=_read_local(
+            base+"/manifests/"+root_digest,_MAX_MANIFEST,
+        )
+        if (
+            pinned!=manifest
+            or pinned_headers.get("Docker-Content-Digest")
+                not in (None,root_digest)
+            or docker_inspect_repository_digest!=(
+                f"{_HOST}:{_PORT}/{_REPO}@"+root_digest
+            )
+        ):
+            _deny()
+        # Docker/BuildKit may publish an INDEX containing exactly one
+        # runnable linux/amd64 image and a cryptographically linked
+        # nonrunnable in-toto attestation. Do not equate any of these
+        # distribution digests to the signed original OCI TAR leaf.
+        from v10_local_registry_index_attestation import (
+            select_original_v10_runnable_from_remote_index,
+        )
+        def get_manifest(digest:str)->bytes:
+            if type(digest) is not str or _SHA256.fullmatch(digest) is None:
+                _deny()
+            body,h=_read_local(
+                base+"/manifests/"+digest,_MAX_MANIFEST,
+            )
+            if h.get("Docker-Content-Digest") not in (None,digest):
+                _deny()
+            return body
+        def get_blob(digest:str)->bytes:
+            if type(digest) is not str or _SHA256.fullmatch(digest) is None:
+                _deny()
+            body,h=_read_local(
+                base+"/blobs/"+digest,2*1024*1024,
             )
             if (
-                pinned!=manifest
-                or pinned_headers.get("Docker-Content-Digest")
-                    not in (None,raw_digest)
+                h.get("Docker-Content-Digest") not in (None,digest)
+                or h.get("Content-Type","").startswith("text/html")
             ):
                 _deny()
-            remote=raw_digest
-        record=_obj(manifest,_MAX_MANIFEST)
-        config_ref=record.get("config")
+            return body
+        selected=select_original_v10_runnable_from_remote_index(
+            root_bytes=manifest,root_digest=root_digest,
+            expected_original_docker_image_id=original_image_id,
+            fetch_manifest=get_manifest,fetch_blob=get_blob,
+        )
+        runnable=_obj(selected.runnable_manifest_bytes,_MAX_MANIFEST)
+        config_ref=runnable.get("config")
         if (
             type(config_ref) is not dict
             or type(config_ref.get("digest")) is not str
@@ -307,14 +378,16 @@ def run_only_ephemeral_local_registry_readback(
             or _SHA256.fullmatch(config_ref["digest"]) is None
         ):
             _deny()
-        config,blob_headers=_read_local(
-            base+"/blobs/"+config_ref["digest"],_MAX_CONFIG,
-        )
-        if blob_headers.get("Content-Type","").startswith("text/html"):
-            _deny()
+        config=get_blob(config_ref["digest"])
         return audit_original_v10_exact_remote_registry_manifest(
-            manifest_bytes=manifest,config_bytes=config,
-            remote_docker_content_digest=remote,
+            manifest_bytes=selected.runnable_manifest_bytes,
+            config_bytes=config,
+            remote_docker_content_digest=selected.runnable_digest,
+            remote_root_manifest_sha256=root_digest,
+            remote_index_authenticated=selected.index_authenticated,
+            remote_in_toto_attestation_verified=(
+                selected.original_in_toto_attestation_verified
+            ),
             expected_original_image_id=original_image_id,
             expected_source_commit=source_commit,
             docker_inspect_repository_digest=docker_inspect_repository_digest,
