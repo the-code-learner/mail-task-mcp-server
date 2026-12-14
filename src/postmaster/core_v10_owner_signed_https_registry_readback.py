@@ -1,0 +1,324 @@
+"""Read-only, origin-locked HTTPS Registry v2 verification of v10 owner-signed OCI.
+
+The signed v1+v2 owner policy is verified BEFORE the first HTTPS request.
+Only the exact immutable signed image root/child and config can be fetched:
+no mutable tags, redirects, automatic registry auth, tokens, Docker, GHCR
+publication, plugin authority, v9 source mounts, SMTP or activation.
+
+The production remote host is restricted to public ghcr.io, using the
+system CA store. A disposable localhost TLS server and owner-provided test
+CA are allowed ONLY for opt-in isolated CI; never in a production context.
+HTTPS origin authenticity is not a publisher provenance attestation.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import stat
+from typing import Any
+
+from postmaster.core_v10_signed_release_feed import (
+    OriginalV10SignedFeedOwnerPolicy, _json_strict,
+)
+from postmaster.core_v10_registry_distribution_feed import (
+    verify_v10_independent_signed_registry_distribution_v2,
+)
+from postmaster.core_v10_registry_distribution_readback import (
+    verify_v10_owner_signed_registry_raw_readback,
+)
+
+_ROOT_MEDIA = frozenset((
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+))
+_CHILD_MEDIA = frozenset((
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+))
+_BLOB_MEDIA = frozenset((
+    "application/octet-stream",
+    "application/vnd.oci.image.config.v1+json",
+    "application/vnd.docker.container.image.v1+json",
+))
+_DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
+_MAX_MANIFEST = 1024 * 1024
+_MAX_CONFIG = 1024 * 1024
+_DENIAL = "v10 owner-signed HTTPS registry digest evidence refused"
+_TIMEOUT = 8
+
+
+class V10OwnerHTTPSRegistryDenied(PermissionError):
+    """Fixed redacted refusal; no credentials, registry data or server URLs."""
+
+
+def _deny() -> None:
+    raise V10OwnerHTTPSRegistryDenied(_DENIAL)
+
+
+def _transport_policy(
+    owner_policy: OriginalV10SignedFeedOwnerPolicy,
+    ci_loopback_ca_file: Path | None,
+    explicit_ci_loopback_only: bool,
+) -> tuple[str, int, str, ssl.SSLContext, bool]:
+    image_repository = owner_policy.image_repository
+    authority, separator, namespace = image_repository.partition("/")
+    if (
+        not separator
+        or not namespace
+        or len(namespace) > 180
+        or namespace.startswith("/")
+        or namespace.endswith("/")
+        or any(part in ("", ".", "..") for part in namespace.split("/"))
+    ):
+        _deny()
+    if authority == "ghcr.io":
+        if ci_loopback_ca_file is not None or explicit_ci_loopback_only:
+            _deny()
+        host, port, loopback = "ghcr.io", 443, False
+        context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+    else:
+        if (
+            explicit_ci_loopback_only is not True
+            or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY") != "1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY") != "1"
+            or os.environ.get("RUNNER_OS") != "Linux"
+            or os.geteuid() == 0
+            or Path("/data").exists()
+            or ci_loopback_ca_file is None
+            or type(ci_loopback_ca_file) is not Path
+            or authority.partition(":")[0] != "127.0.0.1"
+            or authority.count(":") != 1
+        ):
+            _deny()
+        host, port_str = authority.split(":")
+        if not port_str.isascii() or not port_str.isdecimal():
+            _deny()
+        port = int(port_str)
+        if not 1 <= port <= 65535:
+            _deny()
+        loopback = True
+        if (
+            not ci_loopback_ca_file.is_absolute()
+            or ci_loopback_ca_file.is_symlink()
+            or ci_loopback_ca_file.resolve(strict=True) != ci_loopback_ca_file
+            or not ci_loopback_ca_file.is_file()
+        ):
+            _deny()
+        st = ci_loopback_ca_file.lstat()
+        if (
+            st.st_uid != os.geteuid()
+            or not stat.S_ISREG(st.st_mode)
+            or stat.S_IMODE(st.st_mode) != 0o600
+            or st.st_nlink != 1
+            or not 1 <= st.st_size <= 8192
+        ):
+            _deny()
+        context = ssl.create_default_context(
+            purpose=ssl.Purpose.SERVER_AUTH, cafile=str(ci_loopback_ca_file),
+        )
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
+        _deny()
+    return host, port, namespace, context, loopback
+
+
+def _get_exact(
+    host: str,
+    port: int,
+    namespace: str,
+    context: ssl.SSLContext,
+    kind: str,
+    digest: str,
+    accepted_media: frozenset[str],
+    max_bytes: int,
+    require_docker_digest_header: bool = False,
+) -> bytes:
+    if (
+        kind not in ("manifests", "blobs")
+        or type(digest) is not str
+        or _DIGEST.fullmatch(digest) is None
+    ):
+        _deny()
+    # No caller-supplied URL, URL parsing, proxies, tags, redirects or auth.
+    path = "/v2/" + namespace + "/" + kind + "/" + digest
+    connection = http.client.HTTPSConnection(
+        host, port=port, context=context, timeout=_TIMEOUT,
+    )
+    try:
+        connection.request(
+            "GET", path,
+            headers={
+                "Accept": ", ".join(sorted(accepted_media)),
+                "Accept-Encoding": "identity",
+                "Cache-Control": "no-transform",
+                "User-Agent": "postmaster-v10-owner-signed-preproduction",
+                "Connection": "close",
+            },
+        )
+        response = connection.getresponse()
+        if (
+            response.status != 200
+            or response.getheader("Content-Encoding", "identity").lower()
+                != "identity"
+            or response.getheader("Content-Range") is not None
+            or response.getheader("Location") is not None
+            or response.getheader("WWW-Authenticate") is not None
+            or (response.getheader("Content-Type") or "").split(";", 1)[0]
+                .strip().lower() not in accepted_media
+        ):
+            _deny()
+        reported = response.getheader("Docker-Content-Digest")
+        if (
+            (require_docker_digest_header and reported != digest)
+            or (reported is not None and reported != digest)
+        ):
+            _deny()
+        length = response.getheader("Content-Length")
+        if length is not None and (
+            not length.isascii() or not length.isdecimal()
+            or not 1 <= int(length) <= max_bytes
+        ):
+            _deny()
+        body = response.read(max_bytes + 1)
+        if (
+            not 1 <= len(body) <= max_bytes
+            or (length is not None and int(length) != len(body))
+            or not hmac.compare_digest(
+                "sha256:" + hashlib.sha256(body).hexdigest(),
+                digest,
+            )
+        ):
+            _deny()
+        return body
+    finally:
+        connection.close()
+
+
+def verify_v10_owner_signed_https_registry_readback(
+    *,
+    v1_manifest_bytes: bytes,
+    v1_detached_signature: bytes,
+    v2_link_manifest_bytes: bytes,
+    v2_detached_signature: bytes,
+    owner_policy: OriginalV10SignedFeedOwnerPolicy,
+    independently_pinned_source_commit: str,
+    independently_pinned_archive_sha256: str,
+    independently_pinned_local_oci_leaf_sha256: str,
+    independently_pinned_original_store_id_sha256: str,
+    independently_pinned_rootfs_diffids: list[str],
+    independently_pinned_original_runtime_config: dict[str, Any],
+    ci_loopback_ca_file: Path | None = None,
+    explicit_ci_loopback_only: bool = False,
+    explicit_preproduction_readonly_only: bool = False,
+) -> dict[str, Any]:
+    """Get OCI by signed digest over verified TLS, then independently recheck.
+
+    No remote publisher attestation, key-custody proof, OCI layer download,
+    Docker image pull, production authorization, v9 migration or rollout.
+    """
+    try:
+        if (
+            explicit_preproduction_readonly_only is not True
+            or not isinstance(owner_policy, OriginalV10SignedFeedOwnerPolicy)
+            or type(independently_pinned_original_runtime_config) is not dict
+        ):
+            _deny()
+        pins = dict(
+            independently_pinned_source_commit=independently_pinned_source_commit,
+            independently_pinned_archive_sha256=independently_pinned_archive_sha256,
+            independently_pinned_local_oci_leaf_sha256=independently_pinned_local_oci_leaf_sha256,
+            independently_pinned_original_store_id_sha256=independently_pinned_original_store_id_sha256,
+            independently_pinned_rootfs_diffids=independently_pinned_rootfs_diffids,
+        )
+        # SIGNATURES FIRST. Never connect to a registry selected by a
+        # malicious unsigned feed or unverified caller-origin URI.
+        verified = verify_v10_independent_signed_registry_distribution_v2(
+            link_manifest_bytes=v2_link_manifest_bytes,
+            link_detached_signature=v2_detached_signature,
+            v1_manifest_bytes=v1_manifest_bytes,
+            v1_detached_signature=v1_detached_signature,
+            owner_policy=owner_policy,
+            **pins, explicit_offline_preproduction_only=True,
+        )
+        link = _json_strict(v2_link_manifest_bytes)
+        top = "sha256:" + link["registry_top_manifest_sha256"]
+        child = "sha256:" + link["registry_runnable_manifest_sha256"]
+        config = "sha256:" + link["registry_config_sha256"]
+        if verified["signed_registry_top_immutable_image_ref"] != (
+            owner_policy.image_repository + "@" + top
+        ):
+            _deny()
+        host, port, namespace, context, loopback = _transport_policy(
+            owner_policy, ci_loopback_ca_file, explicit_ci_loopback_only,
+        )
+        raw_top = _get_exact(
+            host, port, namespace, context, "manifests", top,
+            _ROOT_MEDIA, _MAX_MANIFEST, require_docker_digest_header=True,
+        )
+        raw_child = raw_top if child == top else _get_exact(
+            host, port, namespace, context, "manifests", child,
+            _CHILD_MEDIA, _MAX_MANIFEST,
+        )
+        raw_config = _get_exact(
+            host, port, namespace, context, "blobs", config,
+            _BLOB_MEDIA, _MAX_CONFIG,
+        )
+        checked = verify_v10_owner_signed_registry_raw_readback(
+            v1_manifest_bytes=v1_manifest_bytes,
+            v1_detached_signature=v1_detached_signature,
+            v2_link_manifest_bytes=v2_link_manifest_bytes,
+            v2_detached_signature=v2_detached_signature,
+            owner_policy=owner_policy,
+            **pins,
+            independently_pinned_original_runtime_config=
+                independently_pinned_original_runtime_config,
+            requested_immutable_image_ref=owner_policy.image_repository+"@"+top,
+            registry_docker_content_digest_header=top,
+            registry_root_manifest_bytes=raw_top,
+            registry_runnable_manifest_bytes=raw_child,
+            registry_config_bytes=raw_config,
+            explicit_offline_preproduction_only=True,
+        )
+        if (
+            checked.get("supplied_registry_bytes_match_both_owner_signatures")
+                is not True
+            or checked.get(
+                "remote_config_full_runtime_and_original_rootfs_pins_match"
+            ) is not True
+            or checked.get("production_ready") is not False
+            or checked.get("live_cutover_authorized") is not False
+        ):
+            _deny()
+        return {
+            **checked,
+            "kind": "postmaster.v10.preproduction.owner-signed-actual-https-registry-readback.v1",
+            "requested_https_immutable_image_ref":
+                verified["signed_registry_top_immutable_image_ref"],
+            "actual_approved_registry_https_digest_bytes_verified": True,
+            "actual_tls_origin_hostname_and_trust_chain_verified": True,
+            "http_redirects_proxies_credentials_and_mutable_tags_used": False,
+            "ci_ephemeral_localhost_registry_only": loopback,
+            "production_publisher_oci_attestation_verified": False,
+            "real_external_registry_publisher_key_custody_proven": False,
+            "real_external_registry_or_GHCR_publisher_verified": False,
+            "image_downloaded_or_installed": False,
+            "production_ready": False,
+            "live_cutover_authorized": False,
+        }
+    except BaseException:
+        _deny()
+
+
+__all__ = (
+    "V10OwnerHTTPSRegistryDenied",
+    "verify_v10_owner_signed_https_registry_readback",
+)
