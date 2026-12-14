@@ -20,7 +20,7 @@ installation intent/state, publisher and operator trust, and consumption ledger)
 - A 0700 key directory containing exactly six independent 32-byte 0600
   files: wit-policy.key, owner-review.key, admin-csrf.key, owner-csrf.key,
   settings-csrf.key, upload-csrf.key.
-- A separate 0700 empty state directory chosen by the trusted host.
+- A separate 0700 empty state directory: for fresh, outside the install workspace; for upgrade, exactly the direct private workspace child `v10-first-party-profile-state-<job_id>`, disjoint from original backup, staged data, candidate environments, sealed derivative DB/blob roots and generation journals. This preserves the original FileStore Settings admission.
 
 The independent operator's canonical signed activation claim binds the
 profile bytes, key-set digest, directory dev/inode identities, public host,
@@ -59,3 +59,7 @@ is not a standalone executable, and does not prove real operator
 provisioning. Production runtime entrypoint and live Portainer are still
 denied. No provider egress, live user v9 data, main or release touched.
 `production_ready=false`, `live_cutover_authorized=false`.
+
+## Upgrade integration correction
+
+The initial nine-test OCI suite failed only its upgrade profile case. The original FileStore requires the settings DB below the derivative workspace, not in an unrelated temporary directory. The dedicated upgrade layout now preserves that invariant without relaxing source/backup/derivative exclusions or admitting arbitrary database paths. The original fresh external state layout is unchanged. The mandatory test also rejects an external upgrade state root before consumption; CI failure reporting now uses existing synthetic-only redacted exception frames. Exact-head full OCI must pass before promotion.
