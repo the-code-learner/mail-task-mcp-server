@@ -36,7 +36,7 @@ _VERSION=re.compile(
     r"v10\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(?:-beta\.([1-9][0-9]*))?\Z"
 )
-_REPO=re.compile(r"[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9_./-]*\Z")
+_REPO=re.compile(r"[a-z0-9][a-z0-9.-]*(?::[1-9][0-9]{0,4})?/[a-z0-9][a-z0-9_./-]*\Z")
 _FEED_ID="postmaster-v10-oss-independent"
 _SCHEMA="postmaster.v10.independent-signed-release-feed.v1"
 _MAX_BODY=4096
@@ -113,6 +113,10 @@ class OriginalV10SignedFeedOwnerPolicy:
             or self.source_repository!="the-code-learner/mail-task-mcp-server"
             or type(self.image_repository) is not str
             or _REPO.fullmatch(self.image_repository) is None
+            or (
+                ":" in self.image_repository.split("/",1)[0]
+                and int(self.image_repository.split("/",1)[0].rsplit(":",1)[1])>65535
+            )
             or self.image_repository.startswith(("github.com/","api.github.com/"))
             or self.image_repository.endswith((":latest",":main"))
             or type(self.channel) is not str
