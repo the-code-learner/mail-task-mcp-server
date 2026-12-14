@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'ci/v10_original_registry_complete_layer_stream_audit.py'
+      - 'src/postmaster/core_v10_original_oci_layer_stream.py'
       - 'ci/test_v10_original_registry_complete_layer_stream_audit.py'
       - 'ci/v10_local_registry_dual_signature_actual_bytes.py'
       - '.github/workflows/v10-registry-layer-material-stream-ci.yml'
@@ -32,6 +33,7 @@ jobs:
           set -euo pipefail
           python -m py_compile \
             ci/v10_original_registry_complete_layer_stream_audit.py \
+            src/postmaster/core_v10_original_oci_layer_stream.py \
             ci/test_v10_original_registry_complete_layer_stream_audit.py
           python - <<'PY'
           import sys,unittest
@@ -48,6 +50,8 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           code=Path("ci/v10_original_registry_complete_layer_stream_audit.py").read_text()
+          shared=Path("src/postmaster/core_v10_original_oci_layer_stream.py").read_text()
+          assert "from postmaster.core_v10_original_oci_layer_stream import (" in code
           tests=Path("ci/test_v10_original_registry_complete_layer_stream_audit.py").read_text()
           assert tests.count("    def test_")==25
           for fragment in (
@@ -58,15 +62,23 @@ jobs:
               "previous_dual_signed_registry_readback",
               '"supplied_registry_bytes_match_both_owner_signatures"',
               '"remote_config_full_runtime_and_original_rootfs_pins_match"',
+
+
+
+
+
+              '"production_ready": False',
+              '"live_cutover_authorized": False',
+          ):
+              assert fragment in code,fragment
+          for marker in (
               "compressed_hash.hexdigest()",
               "raw_hash.hexdigest()",
               "zlib.decompressobj(16 + zlib.MAX_WBITS)",
               "max_uncompressed_bytes",
               "source.read(min(remaining, _CHUNK))",
-              '"production_ready": False',
-              '"live_cutover_authorized": False',
           ):
-              assert fragment in code,fragment
+              assert marker in shared,marker
           for forbidden in (
               "docker run","docker push","docker pull",
               "subprocess.","os.system(", "GITHUB_TOKEN",
