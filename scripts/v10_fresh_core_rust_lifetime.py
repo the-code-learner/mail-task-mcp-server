@@ -13,6 +13,7 @@ external anchor publication, packaged production image are still absent.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 import hashlib
 import os
 from pathlib import Path
@@ -150,6 +151,7 @@ class FreshNativeCoreRustLifetime:
         self._revoked=False
         self._started=False
         self._server=None
+        self._external_process_signal_owner=False
         self._server_task=None
         self._listener=None
         self._bound_port=None
@@ -246,6 +248,13 @@ class FreshNativeCoreRustLifetime:
                 timeout_keep_alive=2,timeout_graceful_shutdown=5,
             )
             server=uvicorn.Server(config)
+            # Only the explicitly admitted outer one-use Core process
+            # lifecycle may own SIGTERM/SIGINT. Uvicorn otherwise installs
+            # its own process handlers and can bypass ordered Core sealing.
+            if self._external_process_signal_owner is True:
+                if not callable(getattr(server,"capture_signals",None)):
+                    _deny()
+                server.capture_signals=nullcontext
             self._server=server
             self._server_task=asyncio.create_task(server.serve(sockets=[listener]))
             deadline=time.monotonic()+30

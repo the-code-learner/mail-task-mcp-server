@@ -9,6 +9,7 @@ public ports, hostname headers and WebUI cannot select network egress.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import socket
@@ -202,6 +203,7 @@ class OriginalV10MutableCoreLoopbackTLS:
         )
         self._revoked=False
         self._server=None
+        self._external_process_signal_owner=False
         self._task:asyncio.Task|None=None
         self._watch:asyncio.Task|None=None
         self._sock:socket.socket|None=None
@@ -353,6 +355,12 @@ class OriginalV10MutableCoreLoopbackTLS:
                 timeout_keep_alive=2,timeout_graceful_shutdown=5,
             )
             server=uvicorn.Server(settings)
+            # In explicit outer process supervision mode, only the
+            # original Core owner coordinates signals and generation seals.
+            if self._external_process_signal_owner is True:
+                if not callable(getattr(server,"capture_signals",None)):
+                    _deny()
+                server.capture_signals=nullcontext
             self._server=server
             # Audit-hook fork fence is armed only during actual live TLS
             # and is removed after terminating all app and SQLite owners.

@@ -1165,7 +1165,7 @@ jobs:
           grep -qx 'OK' "$LOG"
           echo 'Six REAL already-completed original nine-service upgrade/rollback + signed OCI, single YAML HMAC and actual first-party Core+Rust TLS/MCP startup/clean-stop cases PASS; no provider, deployment or stage replay'
 
-      - name: BOTH ORIGINAL modes — owner HMAC + Ed25519 OCI + single YAML -> genuine source-free FRESH or original nine-service upgrade ACTIVE Core+Rust HTTPS MCP, five nonmocked OCI cases
+      - name: BOTH ORIGINAL modes — owner HMAC + Ed25519 OCI + single YAML -> genuine source-free FRESH or original nine-service upgrade ACTIVE Core+Rust HTTPS MCP, six nonmocked OCI cases including actual OS signals
         run: |
           set -euo pipefail
           IMAGE=postmaster-v10-local-ci-only:smoke
@@ -1200,9 +1200,9 @@ jobs:
             grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
             exit "$code"
           fi
-          grep -Eq '^Ran 5 tests in ' "$LOG"
+          grep -Eq '^Ran 6 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
-          echo 'Five genuine both-mode first-party original fresh/upgrade source->signed OCI->HMAC->TLS/MCP/compiled Rust/clean HEAD tests PASS; no live v9, SMTP/IMAP or production cutover'
+          echo 'Six genuine both-mode first-party original fresh/upgrade source->signed OCI->HMAC->TLS/MCP/compiled Rust/clean HEAD tests PASS; actual SIGTERM/SIGINT, early signal refusal, no live v9, SMTP/IMAP or production cutover'
 
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |

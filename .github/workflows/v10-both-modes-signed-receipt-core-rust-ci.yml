@@ -12,6 +12,7 @@ on:
       - 'ci/test_v10_redacted_original_oci_failure_frames.py'
       - 'scripts/v10_both_modes_original_host_boot.py'
       - 'scripts/v10_fresh_core_rust_lifetime.py'
+      - 'scripts/v10_original_three_domain_loopback_tls_host.py'
   workflow_dispatch:
 
 permissions:
@@ -37,6 +38,8 @@ jobs:
             operator/v10_single_offline_handoff_bundle.py \
             operator/v10_both_modes_receipt_bound_core_runner_host.py \
             tests/test_v10_actual_both_modes_receipt_bound_core_rust.py \
+            scripts/v10_fresh_core_rust_lifetime.py \
+            scripts/v10_original_three_domain_loopback_tls_host.py \
             ci/v10_redacted_original_oci_failure_frames.py \
             ci/test_v10_redacted_original_oci_failure_frames.py
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci python -m unittest -q \
@@ -76,13 +79,23 @@ jobs:
                              'socket.create_connection','requests.post'):
               assert disallowed not in gate,disallowed
           suite=Path('tests/test_v10_actual_both_modes_receipt_bound_core_rust.py').read_text()
-          assert suite.count('    def test_')==5
+          assert suite.count('    def test_')==6
+          assert 'test_fresh_OS_signal_before_readiness_never_returns_clean_receipt' in suite
+          assert 'os.kill(os.getpid(),signal.SIGTERM)' in suite
+          assert 'os.kill(os.getpid(),signal.SIGINT)' in suite
+          assert 'serve_with_process_signals_by_host' in gate
+          assert 'original_held_mail_count_unchanged' in gate
+          for file in ('scripts/v10_fresh_core_rust_lifetime.py',
+                       'scripts/v10_original_three_domain_loopback_tls_host.py'):
+              host=Path(file).read_text()
+              assert 'if self._external_process_signal_owner is True:' in host
+              assert 'server.capture_signals=nullcontext' in host
           assert 'test_REAL_fresh_one_signed_receipt_to_core_rust_HTTPS_MCP_clean_HEAD' in suite
           assert 'test_existing_original_upgrade_still_requires_SAME_signed_OCI_HMAC' in suite
           assert 'test_fresh_wrong_owner_HMAC_refused_before_any_native_Core' in suite
           workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
           assert 'test_v10_actual_both_modes_receipt_bound_core_rust.RealBothModesSignedOperatorReceiptHostTests' in workflow
-          assert "grep -Eq '^Ran 5 tests in '" in workflow
+          assert "grep -Eq '^Ran 6 tests in '" in workflow
           assert 'POSTMASTER_V10_OPERATOR_CI_ONLY=1' in workflow
           assert '--network=none --read-only --cap-drop=ALL' in workflow
           assert 'target=/opt/postmaster/operator,readonly' in workflow
