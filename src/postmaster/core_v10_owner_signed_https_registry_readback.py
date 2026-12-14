@@ -131,6 +131,99 @@ def _transport_policy(
     return host, port, namespace, context, loopback
 
 
+
+_PUBLIC_TOKEN_MAX = 8192
+_ANON_TOKEN = re.compile(r"[A-Za-z0-9_.=~+/-]{16,4096}\Z")
+
+
+def _parse_anonymous_ghcr_token(raw: bytes) -> str:
+    """Strictly bounded anonymous read token; never return it in a receipt."""
+    if type(raw) is not bytes or not 1 <= len(raw) <= _PUBLIC_TOKEN_MAX:
+        _deny()
+    data = _json_strict(raw)
+    if (
+        type(data) is not dict
+        or set(data) - {"token", "access_token", "expires_in", "issued_at"}
+        or not ({"token", "access_token"} & set(data))
+    ):
+        _deny()
+    token = data.get("token", data.get("access_token"))
+    if (
+        type(token) is not str
+        or _ANON_TOKEN.fullmatch(token) is None
+        or (
+            "token" in data and "access_token" in data
+            and data["token"] != data["access_token"]
+        )
+        or ("expires_in" in data and (
+            type(data["expires_in"]) is not int
+            or not 1 <= data["expires_in"] <= 3600
+        ))
+        or ("issued_at" in data and (
+            type(data["issued_at"]) is not str
+            or len(data["issued_at"]) > 64
+        ))
+    ):
+        _deny()
+    return token
+
+
+def _anonymous_public_ghcr_pull_token(
+    namespace: str, context: ssl.SSLContext,
+) -> str:
+    """One exact anonymous GHCR:443 /token request, pull scope ONLY.
+
+    This does NOT load credentials from env, Docker config, GITHUB_TOKEN,
+    user state or an untrusted challenge realm. No upstream network at all
+    occurs until both owner signatures have been independently verified.
+    """
+    if (
+        type(namespace) is not str
+        or re.fullmatch(r"[a-z0-9][a-z0-9_./-]{0,179}", namespace) is None
+        or any(p in ("", ".", "..") for p in namespace.split("/"))
+    ):
+        _deny()
+    path = "/token?scope=repository:" + namespace + ":pull&service=ghcr.io"
+    connection = http.client.HTTPSConnection(
+        "ghcr.io", port=443, context=context, timeout=_TIMEOUT,
+    )
+    try:
+        connection.request(
+            "GET", path,
+            headers={
+                "Accept": "application/json",
+                "Accept-Encoding": "identity",
+                "User-Agent": "postmaster-v10-anonymous-read-only",
+                "Connection": "close",
+            },
+        )
+        result = connection.getresponse()
+        if (
+            result.status != 200
+            or (result.getheader("Content-Type") or "").split(";", 1)[0]
+                .strip().lower() != "application/json"
+            or result.getheader("Content-Encoding", "identity").lower()
+                != "identity"
+            or result.getheader("Location") is not None
+            or result.getheader("Content-Range") is not None
+            or result.getheader("WWW-Authenticate") is not None
+        ):
+            _deny()
+        length = result.getheader("Content-Length")
+        if length is not None and (
+            not length.isascii() or not length.isdecimal()
+            or not 1 <= int(length) <= _PUBLIC_TOKEN_MAX
+        ):
+            _deny()
+        raw = result.read(_PUBLIC_TOKEN_MAX + 1)
+        if length is not None and len(raw) != int(length):
+            _deny()
+        return _parse_anonymous_ghcr_token(raw)
+    finally:
+        connection.close()
+
+
+
 def _get_exact(
     host: str,
     port: int,
@@ -141,29 +234,36 @@ def _get_exact(
     accepted_media: frozenset[str],
     max_bytes: int,
     require_docker_digest_header: bool = False,
+    anonymous_ghcr_token: str | None = None,
 ) -> bytes:
     if (
         kind not in ("manifests", "blobs")
         or type(digest) is not str
         or _DIGEST.fullmatch(digest) is None
+        or (anonymous_ghcr_token is not None and (
+            host != "ghcr.io" or type(anonymous_ghcr_token) is not str
+            or _ANON_TOKEN.fullmatch(anonymous_ghcr_token) is None
+        ))
     ):
         _deny()
-    # No caller-supplied URL, URL parsing, proxies, tags, redirects or auth.
+    # No caller URL, proxies, tags, redirects or operator credentials.
     path = "/v2/" + namespace + "/" + kind + "/" + digest
     connection = http.client.HTTPSConnection(
         host, port=port, context=context, timeout=_TIMEOUT,
     )
     try:
-        connection.request(
-            "GET", path,
-            headers={
-                "Accept": ", ".join(sorted(accepted_media)),
-                "Accept-Encoding": "identity",
-                "Cache-Control": "no-transform",
-                "User-Agent": "postmaster-v10-owner-signed-preproduction",
-                "Connection": "close",
-            },
-        )
+        headers = {
+            "Accept": ", ".join(sorted(accepted_media)),
+            "Accept-Encoding": "identity",
+            "Cache-Control": "no-transform",
+            "User-Agent": "postmaster-v10-owner-signed-preproduction",
+            "Connection": "close",
+        }
+        if anonymous_ghcr_token is not None:
+            # Only the pre-approved GHCR service sees its own short-lived,
+            # anonymously obtained, repository-scoped PULL token.
+            headers["Authorization"] = "Bearer " + anonymous_ghcr_token
+        connection.request("GET", path, headers=headers)
         response = connection.getresponse()
         if (
             response.status != 200
@@ -260,17 +360,27 @@ def verify_v10_owner_signed_https_registry_readback(
         host, port, namespace, context, loopback = _transport_policy(
             owner_policy, ci_loopback_ca_file, explicit_ci_loopback_only,
         )
+        # Public GHCR manifests normally require an anonymous, temporary
+        # repository-scoped pull token. Fixed same-origin /token, never a
+        # challenge-selected realm, username, PAT or external token service.
+        public_token = (
+            _anonymous_public_ghcr_pull_token(namespace, context)
+            if not loopback else None
+        )
         raw_top = _get_exact(
             host, port, namespace, context, "manifests", top,
             _ROOT_MEDIA, _MAX_MANIFEST, require_docker_digest_header=True,
+            anonymous_ghcr_token=public_token,
         )
         raw_child = raw_top if child == top else _get_exact(
             host, port, namespace, context, "manifests", child,
             _CHILD_MEDIA, _MAX_MANIFEST,
+            anonymous_ghcr_token=public_token,
         )
         raw_config = _get_exact(
             host, port, namespace, context, "blobs", config,
             _BLOB_MEDIA, _MAX_CONFIG,
+            anonymous_ghcr_token=public_token,
         )
         checked = verify_v10_owner_signed_registry_raw_readback(
             v1_manifest_bytes=v1_manifest_bytes,
@@ -305,7 +415,8 @@ def verify_v10_owner_signed_https_registry_readback(
                 verified["signed_registry_top_immutable_image_ref"],
             "actual_approved_registry_https_digest_bytes_verified": True,
             "actual_tls_origin_hostname_and_trust_chain_verified": True,
-            "http_redirects_proxies_credentials_and_mutable_tags_used": False,
+            "http_redirects_proxies_operator_credentials_or_mutable_tags_used": False,
+            "anonymous_public_repository_pull_token_used": not loopback,
             "ci_ephemeral_localhost_registry_only": loopback,
             "production_publisher_oci_attestation_verified": False,
             "real_external_registry_publisher_key_custody_proven": False,
