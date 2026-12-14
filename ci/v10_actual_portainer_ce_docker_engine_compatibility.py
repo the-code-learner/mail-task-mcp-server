@@ -342,24 +342,10 @@ def run_disposable_real_portainer_ce_compatibility()->dict[str,object]:
             old_id=original.get("Id") if type(original) is dict else None
             if type(old_id) is not int or old_id<1:_deny()
             _container_health(old_name,must_exist=True)
-            # If a new real Portainer API key has a different wire syntax
-            # from our *synthetic* token policy, report ONLY public format
-            # characteristics and no secret bytes or token fragments.
+            # The exact real ptr_ token is constrained by the SAME
+            # audited restricted X-API-Key client; no token bytes logged.
             from v10_portainer_isolated_stack_rehearsal import _SECRET
-            accepted_syntax=_SECRET.fullmatch(api_key) is not None
-            if not accepted_syntax:
-                print(
-                    "Real Portainer API-token wire compatibility discrepancy: "
-                    "length_bucket="+(
-                        "under32" if len(api_key)<32 else
-                        "32to160" if len(api_key)<=160 else "over160"
-                    )+
-                    " ascii="+str(api_key.isascii())+
-                    " contains_dot="+str("." in api_key)+
-                    " contains_slash="+str("/" in api_key)+
-                    " contains_plus="+str("+" in api_key)+
-                    " contains_padding="+str("=" in api_key),
-                )
+            if _SECRET.fullmatch(api_key) is None:
                 _deny()
             client=_LocalPortainer(
                 port=port,ca_file=ca,api_key=api_key.encode("ascii"),
