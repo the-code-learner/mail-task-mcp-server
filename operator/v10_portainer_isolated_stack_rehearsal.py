@@ -34,7 +34,9 @@ _SCHEMA="postmaster.v10.preproduction.disposable-portainer-rest-lifecycle.v1"
 _SHA=re.compile(r"[a-f0-9]{64}\Z")
 _NAME=re.compile(r"[a-z][a-z0-9-]{0,62}\Z")
 _VOLUME=re.compile(r"[a-z][a-z0-9_-]{0,127}\Z")
-_SECRET=re.compile(r"[A-Za-z0-9_-]{32,160}\Z")
+# Real Portainer CE API keys are ptr_ tokens with terminal Base64 padding.
+# Retain the original bare synthetic CI token form; never allow interior '='.
+_SECRET=re.compile(r"(?:[A-Za-z0-9_-]{32,160}|ptr_[A-Za-z0-9_-]{28,156}={1,2})\Z")
 _MAX=512*1024
 _FILES=("intent.v1.json","created.v1.json","rollback-intent.v1.json","completed.v1.json")
 
@@ -250,7 +252,7 @@ class _LocalPortainer:
             type(port) is not int or not 1<=port<=65535
             or type(endpoint) is not int or not 1<=endpoint<=2**31-1
             or type(api_key) is not bytes
-            or _SECRET.fullmatch(api_key.decode("ascii","ignore")) is None
+            or _SECRET.fullmatch(api_key.decode("ascii","strict")) is None
             or type(protected_original_v9_stack_id) is not int
             or not 1<=protected_original_v9_stack_id<=2**31-1
         ):
