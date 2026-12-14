@@ -188,6 +188,25 @@ def _verified_material(
     if any(p is not None for p in paths):
         if not all(isinstance(p,Path) for p in paths):
             _deny()
+        upgrade_layout={}
+        if preview["mode"]=="upgrade":
+            if type(upgrade_host_parameters) is not dict:
+                _deny()
+            derivative=upgrade_host_parameters["blob_derivative_parameters"]
+            generation=upgrade_host_parameters["generation_seal_host_parameters"]
+            head=upgrade_host_parameters["host_head_witness_parameters"]
+            if derivative["database_derivative_parameters"]["root"].parent!=stage["workspace"]:
+                _deny()
+            upgrade_layout=dict(
+                upgrade_workspace=stage["workspace"],upgrade_job_id=stage["job_id"],
+                upgrade_protected_roots=(
+                    stage["original_backup"],stage["workspace"]/stage["job_id"],
+                    stage["candidate_environment"],stage["old_environment"],
+                    derivative["database_derivative_parameters"]["root"],derivative["root"],
+                    generation["root_db"],generation["root_blobs"],generation["journal"],
+                    head["root"],
+                ),
+            )
         profile=load_first_party_runtime_profile_by_host(
             profile_file=runtime_profile_file,key_root=runtime_profile_key_root,
             state_root=runtime_profile_state_root,
@@ -195,7 +214,7 @@ def _verified_material(
                 intent_file.parent,stage["workspace"],compose.parent,
                 trusted_release_root_file.parent,operator_public_key_file.parent,
                 ledger_root,
-            ),
+            ),**upgrade_layout,
         )
         if any(value in profile._keys.values() for value in (
             preview["host_evidence_key"],stage["admission_host_key"],
