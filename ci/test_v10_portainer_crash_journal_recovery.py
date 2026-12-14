@@ -1,4 +1,4 @@
-"""15 real fsynced HMAC+O_EXCL Portainer journal recovery cases.
+"""17 real fsynced HMAC+O_EXCL Portainer journal recovery cases.
 
 No external Portainer/GHCR, original v9 or Docker. This verifies durable
 host evidence, NEVER a caller-supplied "completed=true" flag.
@@ -41,6 +41,7 @@ class OriginalPortainerCrashJournalRecoveryTests(unittest.TestCase):
             v9_metadata_sha256=hashlib.sha256(b"original v9 Portainer complete env").hexdigest(),
             v9_compose_sha256=hashlib.sha256(b"original v9 Compose preserving volumes").hexdigest(),
             candidate_sha256=hashlib.sha256(b"signed original v10 source image and YAML").hexdigest(),
+            operator_approval_sha256=hashlib.sha256(b"independent signed external CI operator approval").hexdigest(),
         )
         self.expected={
             "exclusive_journal_root":self.root,
@@ -50,6 +51,7 @@ class OriginalPortainerCrashJournalRecoveryTests(unittest.TestCase):
             "independently_pinned_v9_metadata_sha256":self.digests["v9_metadata_sha256"],
             "independently_pinned_v9_compose_sha256":self.digests["v9_compose_sha256"],
             "independently_pinned_signed_candidate_yaml_sha256":self.digests["candidate_sha256"],
+            "independently_pinned_operator_approval_sha256":self.digests["operator_approval_sha256"],
             "independently_pinned_new_candidate_name":"postmaster-v10-ci-aabbcc1234",
             "explicit_offline_preproduction_only":True,
         }
@@ -135,6 +137,10 @@ class OriginalPortainerCrashJournalRecoveryTests(unittest.TestCase):
     def test_MUTATED_original_metadata_even_with_valid_different_HMAC_denied(self):
         self.sign(4,final_metadata="c"*64)
         self.rejected()
+
+    def test_DIFFERENT_external_operator_consent_digest_denied_even_with_valid_journal_HMAC(self):
+        self.sign(1)
+        self.rejected(independently_pinned_operator_approval_sha256="b"*64)
 
     def test_DIFFERENT_expected_candidate_signed_compose_denied(self):
         self.sign(1)
