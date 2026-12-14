@@ -75,6 +75,7 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
         service_build_fingerprints:dict[tuple[str,str],str],
         verifier:CoreSignedWasmPackageVerifier,
         catalog:CoreWitImportCatalog,
+        explicit_extensions_disabled:bool=False,
     )->None:
         super().__init__(verifier=verifier,catalog=catalog)
         if (
@@ -82,7 +83,11 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
             or os.geteuid()==0
             or type(host_key) is not bytes or len(host_key)!=32
             or type(service_build_fingerprints) is not dict
-            or not service_build_fingerprints
+            or type(explicit_extensions_disabled) is not bool
+            or (not service_build_fingerprints and not explicit_extensions_disabled)
+            or (explicit_extensions_disabled and (
+                service_build_fingerprints or catalog._services.definitions_by_host()
+            ))
         ):
             raise DurableWitReviewDenied(
                 "nonroot Core, external 32-byte policy key and host code inventory required"
@@ -98,6 +103,7 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
                 or not re.fullmatch(r"[a-f0-9]{64}",digest)
             ):
                 raise DurableWitReviewDenied("invalid trusted Core service build SHA")
+        self._extensions_disabled=explicit_extensions_disabled
         self._build_fingerprints=dict(service_build_fingerprints)
         self._key_bytes=host_key
         path=Path(db_path)
@@ -208,6 +214,10 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
                     (_ZERO,self._head_mac(0,_ZERO)),
                 )
             self._verify_database(db)
+            if self._extensions_disabled and db.execute(
+                "SELECT seq FROM v10_wit_policy_guard WHERE id=1"
+            ).fetchone()[0]!=0:
+                raise DurableWitReviewDenied("first-party-only Core requires empty WIT history")
             db.commit()
 
     def _mac(self,label:bytes,doc:object)->str:
@@ -432,6 +442,8 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
         )
 
     def _builds(self,verified:VerifiedSignedWasm)->str:
+        if self._extensions_disabled:
+            raise DurableWitReviewDenied("first-party-only Core denies WIT imports")
         inventory=[]
         services=self._catalog._services
         with services._lock:
@@ -471,6 +483,8 @@ class CoreSqliteReviewedWitPolicy(CoreReviewedSignedWitPolicy):
         verified:VerifiedSignedWasm,host_authenticated:bool,
         host_is_administrator:bool,user_confirmed:bool,
     )->ReviewedSignedWitContract:
+        if self._extensions_disabled:
+            raise DurableWitReviewDenied("first-party-only Core denies WIT review")
         # Base validates signature, actor, exact 3..8 scalar service schemas,
         # and captures process-local Core service implementation object IDs.
         with self._lock:

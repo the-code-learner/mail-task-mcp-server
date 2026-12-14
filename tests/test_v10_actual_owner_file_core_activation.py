@@ -34,6 +34,7 @@ from test_v10_core_mcp_asgi_real_sdk import HOST
 from v10_single_offline_handoff_bundle import (
     attest_v10_preexisting_completed_original_offline_install_by_host,
 )
+from v10_owner_file_first_party_runtime_profile import _SCHEMA,_KEY_NAMES,_WIRING_KEYS
 from v10_owner_file_bound_core_activation import (
     _DOMAIN,_canonical,V10OwnerFileCoreActivationDenied,
     preview_original_v10_owner_file_core_activation_by_host,
@@ -44,7 +45,7 @@ from v10_owner_file_bound_core_activation import (
 class _ApprovalFiles:
     def __init__(self,test,*,mode,preview,stage,planned,compose,receipt,
                  upgrade_host_parameters=None,fresh_core_parameters=None,
-                 fresh_runner_parameters=None):
+                 fresh_runner_parameters=None,file_profile_sdk=None):
         def folder(label):
             d=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-"+label+"-")
             test.addCleanup(d.cleanup)
@@ -81,6 +82,46 @@ class _ApprovalFiles:
             fresh_runner_parameters=fresh_runner_parameters,
             explicit_preproduction_only=True,
         )
+        if file_profile_sdk is not None:
+            self.profile_root=folder("runtime-profile")
+            self.profile_file=self.profile_root/"profile.json"
+            self.profile_keys=folder("runtime-profile-keys")
+            if mode=="upgrade":
+                self.profile_state=stage["workspace"]/(
+                    "v10-first-party-profile-state-"+stage["job_id"]
+                )
+                self.profile_state.mkdir(mode=0o700)
+            else:
+                self.profile_state=folder("runtime-profile-state")
+            self.profile_document={
+                "schema":_SCHEMA,"public_host":HOST,
+                "issuer":file_profile_sdk.verifier.issuer,
+                "audience":file_profile_sdk.verifier.audience,
+                "jwks":file_profile_sdk.jwks,
+                "subjects":{
+                    "person-1":{"tenant":"tenant-a","admin":True},
+                    "person-2":{"tenant":"tenant-b","admin":False},
+                },
+                "settings":{
+                    "FILE_STORE_MAX_BYTES":"16777216",
+                    "FILE_STORE_MAX_TOTAL_BYTES":"536870912",
+                    "FILE_STORE_MAX_FILES":"100000",
+                },
+            }
+            self.profile_file.write_bytes(_canonical(self.profile_document))
+            self.profile_file.chmod(0o600)
+            for name in _KEY_NAMES:
+                key=self.profile_keys/(name+".key")
+                key.write_bytes(os.urandom(32))
+                key.chmod(0o600)
+            target=("fresh_core_parameters" if mode=="fresh" else "upgrade_host_parameters")
+            self.params[target]={k:v for k,v in self.params[target].items()
+                                 if k not in _WIRING_KEYS}
+            self.params.update(
+                runtime_profile_file=self.profile_file,
+                runtime_profile_key_root=self.profile_keys,
+                runtime_profile_state_root=self.profile_state,
+            )
         self.claim=preview_original_v10_owner_file_core_activation_by_host(**self.params)
         self.sign()
 
@@ -105,7 +146,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         RealBothModesSignedOperatorReceiptHostTests.setUpClass()
         RealOriginalSingleHostCompositeCoreRunnerBootTests.setUpClass()
 
-    def fresh(self):
+    def fresh(self,*,file_profile=False):
         f=RealBothModesSignedOperatorReceiptHostTests(
             "test_REAL_fresh_one_signed_receipt_to_core_rust_HTTPS_MCP_clean_HEAD"
         )
@@ -116,6 +157,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
             self,mode="fresh",preview=f.fresh.preview,stage=f.fresh.install,
             planned=f.plan,compose=f.compose,receipt=f.receipt,
             fresh_core_parameters=f.core_args,fresh_runner_parameters=f.runner_args,
+            file_profile_sdk=f.fresh.sdk.fixture if file_profile else None,
         )
         root=f.fresh.install["workspace"]/(
             "fresh-first-party-native-core-"+f.fresh.install["job_id"]
@@ -129,7 +171,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         if host.mode=="fresh" and not host.core._closed:
             host.core.close()
 
-    async def actual_live(self,activation,*,ca,headers,signum):
+    async def actual_live(self,activation,*,ca,headers,signum,unknown_token=None):
         task=asyncio.create_task(activation.serve())
         port=await asyncio.wait_for(activation.wait_until_ready(),timeout=60)
         host=activation._host._host
@@ -145,6 +187,16 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
             self.assertEqual(response.status_code,200)
             self.assertIn("v10_core_files",response.text)
             self.assertIn("v10_core_knowledge",response.text)
+            if unknown_token is not None:
+                unlisted=await client.post(
+                    "/mcp",headers={**headers,"Host":HOST,
+                                     "Cf-Access-Jwt-Assertion":unknown_token},
+                    json={"jsonrpc":"2.0","id":5272,"method":"tools/list"},
+                )
+                self.assertEqual(unlisted.status_code,403)
+                self.assertNotIn("v10_core_files",unlisted.text)
+                self.assertFalse(any("plugin" in item["name"] for item in
+                                     response.json()["result"]["tools"]))
             os.kill(os.getpid(),signum)
         report=await asyncio.wait_for(task,timeout=120)
         self.assertIsNone(host.runner_pid)
@@ -240,7 +292,56 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertEqual(marker.read_bytes(),before)
         f.unchanged()
 
+    def test_REAL_fresh_signed_profile_builds_identity_and_settings_after_approval(self):
+        f,files,root=self.fresh(file_profile=True)
+        self.assertEqual(list(files.profile_state.iterdir()),[])
+        self.assertTrue(files.claim["first_party_runtime_profile_sha256"])
+        self.assertFalse(files.claim["first_party_runtime_extensions_enabled"])
+        activated=files.build()
+        self.addCleanup(self.close_unstarted,activated)
+        self.assertTrue(root.exists())
+        self.assertTrue((files.profile_state/"authority.db").is_file())
+        self.assertTrue((files.profile_state/"settings.db").is_file())
+        self.assertTrue((files.profile_state/"reviewed-wit.db").is_file())
+        report=asyncio.run(self.actual_live(
+            activated,ca=f.ca,headers=f.fresh.sdk.headers,signum=signal.SIGTERM,
+            unknown_token=f.fresh.sdk.fixture.sign(subject="unlisted-person"),
+        ))
+        self.assertTrue(report["first_party_runtime_identity_loaded_from_signed_profile"])
+        f.unchanged()
+
+    def test_profile_changed_key_or_typed_override_never_creates_authority_db(self):
+        f,files,root=self.fresh(file_profile=True)
+        key=files.profile_keys/(_KEY_NAMES[0]+".key")
+        before=key.read_bytes()
+        key.write_bytes(os.urandom(32))
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build()
+        key.write_bytes(before)
+        changed={**files.profile_document,"subjects":{
+            **files.profile_document["subjects"],"unlisted-person":{
+                "tenant":"tenant-a","admin":True,
+            },
+        }}
+        files.profile_file.write_bytes(_canonical(changed))
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build()
+        files.profile_file.write_bytes(_canonical(files.profile_document))
+        override={**files.params["fresh_core_parameters"],"access_bridge":f.core_args["access_bridge"]}
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build(fresh_core_parameters=override)
+        self.assertEqual(list(files.profile_state.iterdir()),[])
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        self.assertFalse(root.exists())
+        f.unchanged()
+
     def test_REAL_upgrade_file_approval_before_first_private_Core_and_TLS(self):
+        self._exercise_upgrade(file_profile=False)
+
+    def test_REAL_upgrade_signed_profile_builds_identity_and_settings(self):
+        self._exercise_upgrade(file_profile=True)
+
+    def _exercise_upgrade(self,*,file_profile):
         tar=RealSignedImageArchivePairTests(
             "test_real_signed_oci_manifest_and_whole_tar_both_bound"
         )
@@ -282,9 +383,24 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
                 files=_ApprovalFiles(
                     self,mode="upgrade",preview=preview,stage=stage,planned=planned,
                     compose=compose,receipt=receipt,upgrade_host_parameters=kwargs,
+                    file_profile_sdk=base.fixture.sdk.fixture if file_profile else None,
                 )
                 self.assertEqual(list(files.ledger.iterdir()),[])
                 self.assertEqual(files.claim["original_held_mail_count"],1)
+                if file_profile:
+                    self.assertEqual(files.profile_state.parent,stage["workspace"])
+                    self.assertEqual(list(files.profile_state.iterdir()),[])
+                    # An external profile state is NOT a valid original
+                    # upgrade Settings location. Reject BEFORE consumption.
+                    outside=tempfile.TemporaryDirectory(
+                        dir="/tmp",prefix="v10-wrong-upgrade-profile-",
+                    )
+                    self.addCleanup(outside.cleanup)
+                    with self.assertRaises(V10OwnerFileCoreActivationDenied):
+                        files.build(runtime_profile_state_root=Path(outside.name))
+                    self.assertEqual(list(Path(outside.name).iterdir()),[])
+                    self.assertEqual(list(files.ledger.iterdir()),[])
+                    self.assertEqual(list(files.profile_state.iterdir()),[])
                 activation=files.build()
                 self.assertEqual(len(list(files.ledger.iterdir())),1)
                 holder.update(files=files,activation=activation)
@@ -302,7 +418,11 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertIs(activated._host._host.host,base.first)
         result=asyncio.run(self.actual_live(
             activated,ca=base.ca,headers=base.fixture.headers,signum=signal.SIGINT,
+            unknown_token=(base.fixture.sdk.fixture.sign(subject="unlisted-person")
+                           if file_profile else None),
         ))
+        self.assertIs(result["first_party_runtime_identity_loaded_from_signed_profile"],
+                      file_profile)
         self.assertEqual(result["install_mode"],"upgrade")
         self.assertEqual(result["clean_signed_generation"],1)
         self.assertTrue(result["original_v9_rollback_preserved"])
