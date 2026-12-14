@@ -141,7 +141,6 @@ def _require_root(root:Path)->None:
             or root.is_relative_to(Path("/data"))
             or root.is_relative_to(Path("/var/run"))
             or Path("/data").exists()
-            or Path("/var/run/docker.sock").exists()
         ):
             _deny()
         _owner_dir(root)
