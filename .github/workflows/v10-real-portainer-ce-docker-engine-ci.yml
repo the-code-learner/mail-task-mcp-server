@@ -6,6 +6,9 @@ on:
       - 'ci/test_v10_real_portainer_api_token_wire_safety.py'
       - 'ci/test_v10_actual_portainer_original_oci_image_admission.py'
       - 'ci/test_v10_actual_portainer_failed_core_rollback.py'
+      - 'ci/test_v10_portainer_live_get_only_review.py'
+      - 'operator/v10_portainer_original_live_get_only_review.py'
+      - 'operator/v10_portainer_isolated_journal_recovery.py'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - 'operator/v10_portainer_isolated_stack_rehearsal.py'
       - '.github/workflows/v10-real-portainer-ce-docker-engine-ci.yml'
@@ -20,6 +23,7 @@ jobs:
       PYTHONPATH: operator:ci
       PYTHONDONTWRITEBYTECODE: '1'
       POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
       POSTMASTER_V10_PORTAINER_CE_REAL_CI: '1'
       POSTMASTER_V10_OPERATOR_CI_ONLY: '1'
     steps:
@@ -107,6 +111,18 @@ jobs:
           assert result.wasSuccessful() and result.testsRun==12
           assert not result.skipped and not result.expectedFailures
           PY
+      - name: Seventeen original physical HMAC crash states and read-only live Portainer GET manual-review safety regressions
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys,unittest
+          sys.path[:0]=['ci','operator']
+          name='test_v10_portainer_live_get_only_review.OriginalOneUseRealCELiveGetOnlyReviewTests'
+          suite=unittest.defaultTestLoader.loadTestsFromName(name)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==17
+          assert not result.skipped and not result.expectedFailures
+          PY
       - name: Required ORIGINAL built/OCI-signed Core+Rust image executed by REAL Portainer CE after original full migration tests
         run: |
           set -euo pipefail
@@ -118,6 +134,19 @@ jobs:
           assert tests.count('    def test_')==8
           rollback_tests=Path('ci/test_v10_actual_portainer_failed_core_rollback.py').read_text()
           assert rollback_tests.count('    def test_')==12
+          crash_review=Path('operator/v10_portainer_original_live_get_only_review.py').read_text()
+          crash_tests=Path('ci/test_v10_portainer_live_get_only_review.py').read_text()
+          assert crash_tests.count('    def test_')==17
+          assert 'verify_original_v10_portainer_one_use_crash_journal(' in crash_review
+          assert 'review_original_v10_portainer_live_crash_status_get_only(' in crash_review
+          assert 'independently_pinned_private_tls_CA_sha256' in crash_review
+          assert 'candidate_not_listed_but_docker_absence_unproven_manual_only' in crash_review
+          assert 'operator_manual_review_required' in crash_review
+          assert 'previous_portainer_mutating_request_auto_replayed' in crash_review
+          assert 'resume_create_or_delete_automatically_authorized' in crash_review
+          assert '.request("POST"' not in crash_review
+          assert '.request("DELETE"' not in crash_review
+          assert 'client.request("GET"' in crash_review
           for fragment in (
               'expected_source_built_commit:str|None=None',
               'POSTMASTER_V10_CE_ORIGINAL_SOURCE_BUILT',
@@ -158,3 +187,31 @@ jobs:
           set -euo pipefail
           python -m py_compile ci/v10_actual_portainer_ce_docker_engine_compatibility.py operator/v10_portainer_isolated_stack_rehearsal.py
           python ci/v10_actual_portainer_ce_docker_engine_compatibility.py
+          # SECOND independent actual disposable Portainer CE with REAL
+          # verified HMAC crash journal and 5 source-pinned TLS GET-only
+          # observations before/after ambiguous POST and DELETE.
+          python - <<'PY'
+          from v10_actual_portainer_ce_docker_engine_compatibility import (
+              run_disposable_real_portainer_ce_compatibility,
+          )
+          result=run_disposable_real_portainer_ce_compatibility(
+              include_live_crash_review=True,
+          )
+          for field in (
+              "actual_portainer_ce_docker_engine_executed",
+              "actual_two_disposable_stacks_started_and_removed",
+              "no_original_v9_stack_delete_request_ever_sent_to_portainer",
+              "synthetic_old_v9_secret_env_preserved_until_explicit_cleanup",
+              "real_disposable_Portainer_live_five_HMAC_crash_observations_GET_only",
+              "real_disposable_Portainer_INTENT_unknown_POST_observed_candidate",
+              "real_disposable_Portainer_rollback_unknown_DELETE_is_manual_only",
+              "real_disposable_Portainer_completed_journal_no_health_or_absence_claim",
+          ):
+              assert result.get(field) is True,field
+          assert result["production_ready"] is False
+          assert result["live_cutover_authorized"] is False
+          print("REAL ephemeral CE five independent HMAC-journal-intent/"
+                "candidate/del-intent/complete read-only GET phases PASS; "
+                "both v9-like stack and old candidate state never mutated "
+                "by observer; NO resume authorization")
+          PY
