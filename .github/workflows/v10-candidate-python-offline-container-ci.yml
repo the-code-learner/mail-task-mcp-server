@@ -22,6 +22,8 @@ on:
       - 'ci/test_v10_local_registry_index_attestation.py'
       - '.github/workflows/v10-registry-v2-protocol-smoke-ci.yml'
       - 'ci/v10_local_registry_real_host_rehearsal.py'
+      - 'ci/v10_local_registry_pulled_identity.py'
+      - 'ci/test_v10_local_registry_pulled_identity.py'
       - 'ci/v10-python312-trixie-amd64-base.pin.json'
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'ci/v10_offline_image_archive_gate.py'
@@ -753,7 +755,10 @@ jobs:
               "same_original_source_built_rust_core_image_after_remote_pull",
               "actual_remote_registry_manifest_content_sha256_verified",
               "actual_remote_registry_config_blob_sha256_verified",
-              "original_source_built_image_config_id_equal_remote_config",
+              "original_host_pinned_complete_rootfs_diffids_match_remote",
+              "original_host_pinned_runtime_config_matches_remote",
+              "original_pulled_index_config_id_semantics_verified",
+              "original_pulled_RepoDigest_equals_verified_index_root",
           ):
               assert row[name] is True,name
           for name in (
