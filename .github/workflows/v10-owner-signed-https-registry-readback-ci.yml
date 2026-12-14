@@ -30,7 +30,7 @@ jobs:
           python-version: '3.12'
       - name: Pinned real Ed25519/X509 certificate library; no publisher auth
         run: python -m pip install 'cryptography==50.0.2'
-      - name: Mandatory 21 real loopback TLS/CA plus 11 GHCR anonymous token contract tests
+      - name: Mandatory 21 real loopback TLS/CA plus 13 GHCR anonymous token contract tests
         run: |
           set -euo pipefail
           python -m py_compile \
@@ -48,7 +48,7 @@ jobs:
             "test_v10_owner_signed_https_registry_readback.AnonymousGHCRPublicPullTokenContractTests"
           )
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==11
+          assert result.wasSuccessful() and result.testsRun==13
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Deny signer, credential, release feed and deployment dependencies
@@ -57,7 +57,7 @@ jobs:
           from pathlib import Path
           code=Path("src/postmaster/core_v10_owner_signed_https_registry_readback.py").read_text()
           tests=Path("tests/test_v10_owner_signed_https_registry_readback.py").read_text()
-          assert tests.count("    def test_")==32
+          assert tests.count("    def test_")==34
           for marker in (
             "verify_v10_independent_signed_registry_distribution_v2(",
             "verify_v10_owner_signed_registry_raw_readback(",
