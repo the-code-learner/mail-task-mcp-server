@@ -328,18 +328,19 @@ def _mode_intent(
     return preview, admission, source["planned_new_volume_names"], compose, receipt
 
 
-def operator_from_private_intent(
+def load_private_install_intent_by_host(
     *, intent_file: Path, trusted_release_root_file: Path,
-    action: str, explicit_preproduction_only: bool = False,
-) -> dict[str, Any]:
-    """Run actual original one-use assembler or restart-safe readonly verifier."""
+    explicit_preproduction_only: bool = False,
+) -> tuple[bytes, dict, dict, dict, Path, Path]:
+    """Read the exact existing owner intent, never assemble or start Core.
+
+    Return raw intent bytes and the original typed arguments to a trusted
+    host adapter, not to an MCP/HTTP request or subprocess stdout.
+    """
     try:
         _require_ci()
-        if explicit_preproduction_only is not True or action not in ("assemble", "verify"):
+        if explicit_preproduction_only is not True:
             _deny()
-        # A trust key chosen by the mutable intent is not independent
-        # publisher authentication. It MUST come from a separately
-        # operator-provided owner-private directory outside intent state.
         pinned_root = _path(str(trusted_release_root_file))
         intent_path = _path(str(intent_file))
         if (
@@ -348,19 +349,46 @@ def operator_from_private_intent(
         ):
             _deny()
         pinned_pub = _private_bytes(str(pinned_root), limit=32, exact=32)
-        intent = _values(str(intent_path), size=8192)
+        raw_intent = _private_bytes(str(intent_path), limit=8192)
+        intent = _json_unique(raw_intent)
         preview, stage, planned, compose, receipt = _mode_intent(
             intent, independently_pinned_release_key=pinned_pub,
         )
         if (
             pinned_root in (compose, receipt)
             or pinned_root.is_relative_to(stage["workspace"])
+            or intent_path in (compose, receipt)
+            or intent_path.is_relative_to(stage["workspace"])
         ):
             _deny()
-        if intent_file in (compose, receipt) or intent_file.is_relative_to(
-            stage["workspace"]
+        # Detect replacement while loading the independently pinned inputs.
+        if (
+            not hmac.compare_digest(
+                _private_bytes(str(intent_path), limit=8192),raw_intent
+            )
+            or not hmac.compare_digest(
+                _private_bytes(str(pinned_root), limit=32, exact=32),pinned_pub
+            )
         ):
             _deny()
+        return raw_intent, preview, stage, planned, compose, receipt
+    except BaseException:
+        _deny()
+
+
+def operator_from_private_intent(
+    *, intent_file: Path, trusted_release_root_file: Path,
+    action: str, explicit_preproduction_only: bool = False,
+) -> dict[str, Any]:
+    """Run actual original one-use assembler or restart-safe readonly verifier."""
+    try:
+        if action not in ("assemble", "verify"):
+            _deny()
+        raw, preview, stage, planned, compose, receipt = load_private_install_intent_by_host(
+            intent_file=intent_file,trusted_release_root_file=trusted_release_root_file,
+            explicit_preproduction_only=explicit_preproduction_only,
+        )
+        intent = _json_unique(raw)
         runner = (
             assemble_v10_one_use_signed_offline_handoff_bundle
             if action == "assemble" else
