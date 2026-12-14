@@ -22,6 +22,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from v10_offline_handoff_cli import (
     _private_bytes, _json_unique, _path, load_private_install_intent_by_host,
 )
+from v10_owner_file_first_party_runtime_profile import (
+    FirstPartyRuntimeProfile, _WIRING_KEYS, load_first_party_runtime_profile_by_host,
+)
 from v10_both_modes_receipt_bound_core_runner_host import (
     _signed_receipt, OriginalV10BothModesReceiptBoundHost,
     assemble_original_v10_both_modes_receipt_bound_host_by_host,
@@ -79,6 +82,7 @@ def _runtime_claim_fields(
     *,mode:str,upgrade_host_parameters:dict[str,Any]|None,
     fresh_core_parameters:dict[str,Any]|None,
     fresh_runner_parameters:dict[str,Any]|None,
+    profile:FirstPartyRuntimeProfile|None=None,
 )->dict[str,Any]:
     if mode=="fresh":
         if (
@@ -99,14 +103,20 @@ def _runtime_claim_fields(
         core=runner=upgrade_host_parameters
     else:
         _deny()
+    if profile is not None:
+        if set(core)&_WIRING_KEYS:
+            _deny()  # No typed caller override of the signed profile.
+        public_host=profile.public_host
+    else:
+        public_host=core.get("public_host")
     if (
         runner.get("runner_binary")!=_RUNNER
         or not _RUNNER.is_file() or _RUNNER.is_symlink()
         or type(runner.get("expected_original_runner_sha256")) is not str
         or _SHA.fullmatch(runner["expected_original_runner_sha256"]) is None
-        or type(core.get("public_host")) is not str
-        or not 1<=len(core["public_host"])<=253
-        or re.fullmatch(r"[a-z0-9.-]+",core["public_host"]) is None
+        or type(public_host) is not str
+        or not 1<=len(public_host)<=253
+        or re.fullmatch(r"[a-z0-9.-]+",public_host) is None
     ):
         _deny()
     # The existing native Runner constructor independently rechecks
@@ -123,7 +133,7 @@ def _runtime_claim_fields(
         "original_runner_sha256":runner_sha,
         "server_tls_certificate_sha256":_sha(_private_bytes(str(cert),limit=16384)),
         "server_tls_key_sha256":_sha(_private_bytes(str(key),limit=16384)),
-        "public_host":core["public_host"],
+        "public_host":public_host,
     }
 
 
@@ -133,8 +143,11 @@ def _verified_material(
     ledger_root:Path,upgrade_host_parameters:dict[str,Any]|None=None,
     fresh_core_parameters:dict[str,Any]|None=None,
     fresh_runner_parameters:dict[str,Any]|None=None,
+    runtime_profile_file:Path|None=None,
+    runtime_profile_key_root:Path|None=None,
+    runtime_profile_state_root:Path|None=None,
     explicit_preproduction_only:bool=False,
-)->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int]]:
+)->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int],FirstPartyRuntimeProfile|None]:
     if explicit_preproduction_only is not True:
         _deny()
     raw,preview,stage,planned,compose,receipt=load_private_install_intent_by_host(
@@ -170,10 +183,29 @@ def _verified_material(
         expected_source_commit=preview["expected_source_commit"],
     )
     signed=_signed_receipt(**args)
+    paths=(runtime_profile_file,runtime_profile_key_root,runtime_profile_state_root)
+    profile=None
+    if any(p is not None for p in paths):
+        if not all(isinstance(p,Path) for p in paths):
+            _deny()
+        profile=load_first_party_runtime_profile_by_host(
+            profile_file=runtime_profile_file,key_root=runtime_profile_key_root,
+            state_root=runtime_profile_state_root,
+            excluded_roots=(
+                intent_file.parent,stage["workspace"],compose.parent,
+                trusted_release_root_file.parent,operator_public_key_file.parent,
+                ledger_root,
+            ),
+        )
+        if any(value in profile._keys.values() for value in (
+            preview["host_evidence_key"],stage["admission_host_key"],
+            stage.get("no_send_host_key"),stage.get("adoption_host_key"),
+        ) if value is not None):
+            _deny()
     wiring=_runtime_claim_fields(
         mode=preview["mode"],upgrade_host_parameters=upgrade_host_parameters,
         fresh_core_parameters=fresh_core_parameters,
-        fresh_runner_parameters=fresh_runner_parameters,
+        fresh_runner_parameters=fresh_runner_parameters,profile=profile,
     )
     claim={
         "schema":_SCHEMA,"decision":_DECISION,
@@ -186,18 +218,18 @@ def _verified_material(
         "independent_operator_public_key_sha256":independent_operator_key_sha256,
         "consumption_ledger_device":ledger_identity[0],
         "consumption_ledger_inode":ledger_identity[1],
-        **wiring,
+        **wiring,**(profile.claim if profile is not None else {}),
         "production_ready":False,"live_cutover_authorized":False,
     }
     if len(_canonical(claim))>4096:
         _deny()
-    return claim,args,public,ledger_identity
+    return claim,args,public,ledger_identity,profile
 
 
 def preview_original_v10_owner_file_core_activation_by_host(**parameters)->dict[str,Any]:
     """Private deterministic claim for an OUTSIDE operator to sign; no write."""
     try:
-        claim,_,_,_=_verified_material(**parameters)
+        claim,_,_,_,_=_verified_material(**parameters)
         return claim
     except BaseException:
         _deny()
@@ -291,7 +323,7 @@ class OriginalV10OwnerFileCoreActivation:
     def _verify(self)->None:
         if os.getpid()!=self._owner:
             _deny()
-        claim,_,public,_=_verified_material(**self._material)
+        claim,_,public,_,profile=_verified_material(**self._material)
         if (
             not hmac.compare_digest(_canonical(claim),_canonical(self._claim))
             or not hmac.compare_digest(
@@ -301,6 +333,11 @@ class OriginalV10OwnerFileCoreActivation:
             or not hmac.compare_digest(
                 _private_bytes(str(self._marker),limit=4096),self._marker_bytes,
             )
+            or (profile is not None and not hmac.compare_digest(
+                _private_bytes(str(profile._state/"first-party-bootstrap.consumed"),
+                               limit=64,exact=64),
+                _sha(_canonical(claim)).encode("ascii"),
+            ))
         ):
             _deny()
 
@@ -320,7 +357,9 @@ class OriginalV10OwnerFileCoreActivation:
             ):
                 _deny()
             return {**done,"independent_owner_file_activation_signature_verified":True,
-                    "one_use_activation_consumption_preserved":True}
+                    "one_use_activation_consumption_preserved":True,
+                    "first_party_runtime_identity_loaded_from_signed_profile":
+                        "first_party_runtime_profile_sha256" in self._claim}
         except BaseException:
             # Approval may fail after construction but before native
             # start. Retire only the unstarted owned candidate; never
@@ -351,7 +390,7 @@ def assemble_original_v10_owner_file_core_activation_by_host(
     """Consume external operator approval BEFORE the canonical native ctor."""
     host=None
     try:
-        claim,args,public,identity=_verified_material(**parameters)
+        claim,args,public,identity,profile=_verified_material(**parameters)
         ledger=parameters["ledger_root"]
         approval=_path(str(signed_operator_approval_file))
         if (
@@ -360,16 +399,31 @@ def assemble_original_v10_owner_file_core_activation_by_host(
             or approval in (args["output_compose"],args["output_receipt"],
                             parameters["operator_public_key_file"],
                             parameters["trusted_release_root_file"])
+            or (profile is not None and (
+                approval==parameters["runtime_profile_file"]
+                or not _disjoint(approval,parameters["runtime_profile_key_root"])
+                or not _disjoint(approval,parameters["runtime_profile_state_root"])
+            ))
         ):
             _deny()
         signed=_verify_approval(claim=claim,public=public,approval_file=approval)
         marker,body=_consume_once(ledger_root=ledger,identity=identity,
                                   claim=claim,signed=signed)
-        # No untrusted JSON selects a factory or mutable host object.
-        # Only the existing trusted, explicitly typed host wiring is passed.
+        # File-backed profile mode eliminates caller-provided identity,
+        # settings and gateway objects. Construction is AFTER consumption.
+        upgrade=parameters.get("upgrade_host_parameters")
+        fresh=parameters.get("fresh_core_parameters")
+        if profile is not None:
+            wiring=profile.construct_wiring_by_host(
+                consumed_claim_sha256=_sha(_canonical(claim)),
+            )
+            if args["mode"]=="upgrade":
+                upgrade={**upgrade,**wiring}
+            else:
+                fresh={**fresh,**wiring}
         host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
-            **args,upgrade_host_parameters=parameters.get("upgrade_host_parameters"),
-            fresh_core_parameters=parameters.get("fresh_core_parameters"),
+            **args,upgrade_host_parameters=upgrade,
+            fresh_core_parameters=fresh,
             fresh_runner_parameters=parameters.get("fresh_runner_parameters"),
             explicit_preproduction_only=True,
         )
