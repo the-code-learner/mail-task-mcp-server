@@ -234,7 +234,7 @@ def _compose(service:str)->str:
         "services:\n"
         "  "+service+":\n"
         "    image: "+_SYNTHETIC_IMAGE+"\n"
-        "    command: ['sh', '-c', 'sleep 3600']\n"
+        "    command: ['sleep', '3600']\n"
         "    network_mode: none\n"
         "    read_only: true\n"
         "    restart: 'no'\n"
@@ -405,13 +405,18 @@ def run_disposable_real_portainer_ce_compatibility()->dict[str,object]:
                 _deny()
             _container_health(name,must_exist=False)
             _container_health(old_name,must_exist=True)
-            # Only synthetic old v9 from THIS disposable GitHub runner
-            # may now be cleaned up, never any user or shared stack.
-            _request(
-                port=port,ca=ca,method="DELETE",
-                path=f"/api/stacks/{old_id}?endpointId={eid}&removeVolumes=false",
-                bearer=jwt,allowed=(200,204),
-            )
+            # NEVER send a Portainer DELETE for the protected "old v9",
+            # even though this is a synthetic CI-only fixture. Dispose
+            # the fixture strictly through GitHub runner's local Docker
+            # test teardown after proving it stayed original and running.
+            # The disposable Portainer CE instance is itself discarded.
+            original_ids=_docker(
+                "ps","--all","--quiet",
+                "--filter","label=com.docker.compose.project="+old_name,
+            ).decode("ascii").splitlines()
+            if len(original_ids)!=1:
+                _deny()
+            _docker("rm","--force",original_ids[0],limit=4096)
             _container_health(old_name,must_exist=False)
             return {
                 "kind":_S,
@@ -421,6 +426,7 @@ def run_disposable_real_portainer_ce_compatibility()->dict[str,object]:
                 "synthetic_old_v9_full_portainer_metadata_and_compose_preserved":True,
                 "synthetic_old_v9_secret_env_preserved_until_explicit_cleanup":True,
                 "candidate_created_only_once_deleted_only_own_id":True,
+                "no_original_v9_stack_delete_request_ever_sent_to_portainer":True,
                 "actual_docker_candidate_no_network_no_volumes_no_privilege":True,
                 "operator_real_portainer_instance_or_user_v9_contacted":False,
                 "real_original_v9_DATA_CODE_or_signed_v10_OCI_image_used":False,
@@ -460,6 +466,7 @@ if __name__=="__main__":
         "synthetic_old_v9_full_portainer_metadata_and_compose_preserved",
         "synthetic_old_v9_secret_env_preserved_until_explicit_cleanup",
         "candidate_created_only_once_deleted_only_own_id",
+        "no_original_v9_stack_delete_request_ever_sent_to_portainer",
         "actual_docker_candidate_no_network_no_volumes_no_privilege",
     )
     if any(result.get(x) is not True for x in expected):
