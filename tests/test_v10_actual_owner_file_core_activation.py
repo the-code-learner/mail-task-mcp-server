@@ -1,0 +1,302 @@
+"""Real original file-intent -> external Ed25519 -> consumed -> Core/Rust.
+
+No mocked SQLite, TLS/MCP, signed OCI receipt or Rust child. The fixture
+intercepts the upgrade's trusted host factory only to supply the actual
+new adapter BEFORE native writable Core construction. CI source data only.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import os
+from pathlib import Path
+import signal
+import ssl
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import httpx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import test_v10_actual_original_single_host_core_runner_boot as base_boot_module
+from test_v10_actual_original_single_host_core_runner_boot import (
+    RealOriginalSingleHostCompositeCoreRunnerBootTests,
+)
+from test_v10_actual_both_modes_receipt_bound_core_rust import (
+    RealBothModesSignedOperatorReceiptHostTests,
+)
+from test_v10_actual_operator_intent_cli import RealOwnerPrivateOriginalInstallCLITests
+from test_v10_signed_image_archive_binding import RealSignedImageArchivePairTests
+from test_v10_core_mcp_asgi_real_sdk import HOST
+from v10_single_offline_handoff_bundle import (
+    attest_v10_preexisting_completed_original_offline_install_by_host,
+)
+from v10_owner_file_bound_core_activation import (
+    _DOMAIN,_canonical,V10OwnerFileCoreActivationDenied,
+    preview_original_v10_owner_file_core_activation_by_host,
+    assemble_original_v10_owner_file_core_activation_by_host,
+)
+
+
+class _ApprovalFiles:
+    def __init__(self,test,*,mode,preview,stage,planned,compose,receipt,
+                 upgrade_host_parameters=None,fresh_core_parameters=None,
+                 fresh_runner_parameters=None):
+        def folder(label):
+            d=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-"+label+"-")
+            test.addCleanup(d.cleanup)
+            return Path(d.name)
+        serializer=RealOwnerPrivateOriginalInstallCLITests(
+            "test_complete_real_source_free_first_install_via_external_cli"
+        )
+        serializer.root=folder("activation-intent")
+        serializer.intent=serializer.root/"intent.json"
+        serializer.trust_root=folder("activation-publisher")
+        serializer.trusted_key=serializer.trust_root/"publisher.pub"
+        obj=serializer.construct_from_material(
+            mode=mode,preview=preview,stage=stage,planned=planned,
+            compose=compose,receipt=receipt,
+        )
+        serializer.write_intent(obj)
+        self.intent=serializer.intent
+        self.release_key=serializer.trusted_key
+        self.ledger=folder("activation-ledger")
+        self.operator_key=folder("activation-owner")/"owner.pub"
+        self.signer=Ed25519PrivateKey.generate()
+        public=self.signer.public_key().public_bytes(
+            serialization.Encoding.Raw,serialization.PublicFormat.Raw,
+        )
+        self.operator_key.write_bytes(public)
+        self.operator_key.chmod(0o600)
+        self.approval=serializer.root/"operator-approval.json"
+        self.params=dict(
+            intent_file=self.intent,trusted_release_root_file=self.release_key,
+            operator_public_key_file=self.operator_key,
+            independent_operator_key_sha256=hashlib.sha256(public).hexdigest(),
+            ledger_root=self.ledger,upgrade_host_parameters=upgrade_host_parameters,
+            fresh_core_parameters=fresh_core_parameters,
+            fresh_runner_parameters=fresh_runner_parameters,
+            explicit_preproduction_only=True,
+        )
+        self.claim=preview_original_v10_owner_file_core_activation_by_host(**self.params)
+        self.sign()
+
+    def sign(self,*,claim=None,signer=None):
+        claim=self.claim if claim is None else claim
+        signer=self.signer if signer is None else signer
+        sig=signer.sign(_DOMAIN+_canonical(claim))
+        self.approval.write_bytes(_canonical({
+            "claim":claim,"signature_ed25519_base64":base64.b64encode(sig).decode("ascii"),
+        }))
+        self.approval.chmod(0o600)
+
+    def build(self,**changes):
+        return assemble_original_v10_owner_file_core_activation_by_host(
+            signed_operator_approval_file=self.approval,**{**self.params,**changes},
+        )
+
+
+class RealOwnerFileCoreActivationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        RealBothModesSignedOperatorReceiptHostTests.setUpClass()
+        RealOriginalSingleHostCompositeCoreRunnerBootTests.setUpClass()
+
+    def fresh(self):
+        f=RealBothModesSignedOperatorReceiptHostTests(
+            "test_REAL_fresh_one_signed_receipt_to_core_rust_HTTPS_MCP_clean_HEAD"
+        )
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        f.attest()
+        files=_ApprovalFiles(
+            self,mode="fresh",preview=f.fresh.preview,stage=f.fresh.install,
+            planned=f.plan,compose=f.compose,receipt=f.receipt,
+            fresh_core_parameters=f.core_args,fresh_runner_parameters=f.runner_args,
+        )
+        root=f.fresh.install["workspace"]/(
+            "fresh-first-party-native-core-"+f.fresh.install["job_id"]
+        )
+        self.assertFalse(root.exists())
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        return f,files,root
+
+    def close_unstarted(self,activation):
+        host=activation._host._host
+        if host.mode=="fresh" and not host.core._closed:
+            host.core.close()
+
+    async def actual_live(self,activation,*,ca,headers,signum):
+        task=asyncio.create_task(activation.serve())
+        port=await asyncio.wait_for(activation.wait_until_ready(),timeout=60)
+        host=activation._host._host
+        self.assertIsNotNone(host.runner_pid)
+        verify=ssl.create_default_context(cafile=str(ca))
+        async with httpx.AsyncClient(
+            verify=verify,trust_env=False,
+            base_url=f"https://127.0.0.1:{port}",timeout=httpx.Timeout(30.0),
+        ) as client:
+            response=await client.post("/mcp",headers={**headers,"Host":HOST},json={
+                "jsonrpc":"2.0","id":5271,"method":"tools/list",
+            })
+            self.assertEqual(response.status_code,200)
+            self.assertIn("v10_core_files",response.text)
+            self.assertIn("v10_core_knowledge",response.text)
+            os.kill(os.getpid(),signum)
+        report=await asyncio.wait_for(task,timeout=120)
+        self.assertIsNone(host.runner_pid)
+        self.assertTrue(report["independent_owner_file_activation_signature_verified"])
+        self.assertTrue(report["one_use_activation_consumption_preserved"])
+        self.assertTrue(report["clean_process_signal_shutdown_by_host"])
+        self.assertFalse(report["production_ready"])
+        self.assertFalse(report["live_cutover_authorized"])
+        return report
+
+    def test_REAL_fresh_file_approval_before_native_ctor_TLS_and_no_replay(self):
+        f,files,root=self.fresh()
+        activated=files.build()
+        self.addCleanup(self.close_unstarted,activated)
+        self.assertTrue(root.exists())
+        markers=list(files.ledger.iterdir())
+        self.assertEqual(len(markers),1)
+        old=markers[0].read_bytes()
+        result=asyncio.run(self.actual_live(
+            activated,ca=f.ca,headers=f.fresh.sdk.headers,signum=signal.SIGTERM,
+        ))
+        self.assertEqual(result["install_mode"],"fresh")
+        self.assertEqual(result["clean_signed_generation"],1)
+        # Re-read same authenticated installation and the same valid
+        # signature; the consumed file, not just a Python flag, blocks.
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build()
+        self.assertEqual(markers[0].read_bytes(),old)
+        self.assertEqual(len(list(files.ledger.iterdir())),1)
+        f.unchanged()
+
+    def test_wrong_signature_or_modified_intent_never_constructs_Core(self):
+        f,files,root=self.fresh()
+        files.sign(signer=Ed25519PrivateKey.generate())
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build()
+        files.sign()
+        before=files.intent.read_bytes()
+        files.intent.write_bytes(before+b"\n")
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build()
+        self.assertFalse(root.exists())
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        f.unchanged()
+
+    def test_publisher_signer_substitution_and_alternate_ledger_are_denied(self):
+        f,files,root=self.fresh()
+        alt=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-wrong-activation-ledger-")
+        self.addCleanup(alt.cleanup)
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build(ledger_root=Path(alt.name))
+        publisher=files.release_key.read_bytes()
+        files.operator_key.write_bytes(publisher)
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build(independent_operator_key_sha256=hashlib.sha256(publisher).hexdigest())
+        self.assertFalse(root.exists())
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        self.assertEqual(list(Path(alt.name).iterdir()),[])
+        f.unchanged()
+
+    def test_consumed_approval_tamper_before_TLS_does_not_rearm(self):
+        f,files,root=self.fresh()
+        activated=files.build()
+        self.addCleanup(self.close_unstarted,activated)
+        self.assertTrue(root.exists())
+        marker=next(files.ledger.iterdir())
+        before=marker.read_bytes()
+        signed=files.approval.read_bytes()
+        files.approval.write_bytes(signed+b"\n")
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            asyncio.run(activated.serve())
+        self.assertIsNone(activated._host._host.runner_pid)
+        files.approval.write_bytes(signed)
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build()
+        self.assertEqual(marker.read_bytes(),before)
+        f.unchanged()
+
+    def test_REAL_upgrade_file_approval_before_first_private_Core_and_TLS(self):
+        tar=RealSignedImageArchivePairTests(
+            "test_real_signed_oci_manifest_and_whole_tar_both_bound"
+        )
+        self.addCleanup(tar.doCleanups)
+        tar.setUp()
+        tar.archive.chmod(0o600)
+        private=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-approved-upgrade-")
+        self.addCleanup(private.cleanup)
+        root=Path(private.name)
+        compose=root/"original-activation.yml"
+        receipt=root/"original-activation.json"
+        base=RealOriginalSingleHostCompositeCoreRunnerBootTests(
+            "test_exact_host_only_original_first_boot_then_two_real_HTTPS_Rust_service_generations_and_safe_v9"
+        )
+        self.addCleanup(base.doCleanups)
+        original_build=base.build
+        holder={}
+
+        def approved_build(**changes):
+            original=base.fixture.original.stage
+            preview=original.signed.inputs("upgrade")
+            preview.update({
+                "owner_release_policy":tar.policy,
+                "signed_release_manifest":tar.manifest,
+                "detached_release_signature":tar.signature,
+                "archive_path":tar.archive,
+                "expected_archive_sha256":tar.archive_sha,
+                "host_evidence_key":os.urandom(32),
+            })
+            stage=original.original
+            planned=preview["proposed_new_volume_names"]
+            attest_v10_preexisting_completed_original_offline_install_by_host(
+                preview_parameters=preview,offline_install_parameters=stage,
+                planned_new_volume_names=planned,output_compose=compose,
+                output_receipt=receipt,explicit_offline_preproduction_only=True,
+            )
+
+            def actual_approved_constructor(**kwargs):
+                files=_ApprovalFiles(
+                    self,mode="upgrade",preview=preview,stage=stage,planned=planned,
+                    compose=compose,receipt=receipt,upgrade_host_parameters=kwargs,
+                )
+                self.assertEqual(list(files.ledger.iterdir()),[])
+                self.assertEqual(files.claim["original_held_mail_count"],1)
+                activation=files.build()
+                self.assertEqual(len(list(files.ledger.iterdir())),1)
+                holder.update(files=files,activation=activation)
+                return activation._host._host.host
+
+            with patch.object(
+                base_boot_module,"assemble_original_v10_complete_one_host_core_runner_by_host",
+                actual_approved_constructor,
+            ):
+                return original_build(**changes)
+
+        base.build=approved_build
+        base.setUp()
+        activated=holder["activation"]
+        self.assertIs(activated._host._host.host,base.first)
+        result=asyncio.run(self.actual_live(
+            activated,ca=base.ca,headers=base.fixture.headers,signum=signal.SIGINT,
+        ))
+        self.assertEqual(result["install_mode"],"upgrade")
+        self.assertEqual(result["clean_signed_generation"],1)
+        self.assertTrue(result["original_v9_rollback_preserved"])
+        files=holder["files"]
+        marker=next(files.ledger.iterdir())
+        before=marker.read_bytes()
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build()
+        self.assertEqual(marker.read_bytes(),before)
+        base.fixture.original.stage.signed.base.assert_original_untouched()
+
+
+if __name__=="__main__":
+    unittest.main()
