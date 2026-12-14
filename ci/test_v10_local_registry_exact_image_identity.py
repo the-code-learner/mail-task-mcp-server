@@ -203,6 +203,93 @@ class RealRegistryOriginalImageIdentityUnitTests(unittest.TestCase):
         with self.assertRaises(V10RealRegistryIdentityDenied):
             audit_original_v10_exact_remote_registry_manifest(**args)
 
+    def _reencoded_registry_config(self):
+        # Reencoding metadata may change config *SHA*, not a single
+        # executable runtime parameter or byte of the original ordered
+        # uncompressed rootfs.
+        args=self._values()
+        original_runtime=self.config["config"].copy()
+        original_rootfs=self.config["rootfs"]["diff_ids"].copy()
+        altered=json.loads(args["config_bytes"])
+        altered["created"]="2032-01-01T00:00:00Z"
+        remote_config=_json(altered)
+        self.manifest["config"]["digest"]=_SHA(remote_config)
+        self.manifest["config"]["size"]=len(remote_config)
+        remote_manifest=_json(self.manifest)
+        args.update({
+            "manifest_bytes":remote_manifest,
+            "config_bytes":remote_config,
+            "remote_docker_content_digest":_SHA(remote_manifest),
+            "docker_inspect_repository_digest":_REPO+_SHA(remote_manifest),
+            "pinned_original_rootfs_diff_ids":original_rootfs,
+            "pinned_original_runtime_config":original_runtime,
+        })
+        return args
+
+    def test_reencoded_config_requires_full_original_runtime_and_rootfs_sha(self):
+        receipt=audit_original_v10_exact_remote_registry_manifest(
+            **self._reencoded_registry_config(),
+        )
+        self.assertTrue(receipt[
+            "registry_config_rematerialization_explicitly_detected"
+        ])
+        self.assertTrue(receipt[
+            "original_host_pinned_complete_rootfs_diffids_match_remote"
+        ])
+        self.assertTrue(receipt[
+            "original_host_pinned_runtime_config_matches_remote"
+        ])
+        self.assertFalse(receipt[
+            "original_source_built_image_config_id_equal_remote_config"
+        ])
+        self.assertFalse(receipt["production_ready"])
+
+    def test_reencoded_config_without_pinned_original_rootfs_denied(self):
+        args=self._reencoded_registry_config()
+        args.pop("pinned_original_rootfs_diff_ids")
+        with self.assertRaises(V10RealRegistryIdentityDenied):
+            audit_original_v10_exact_remote_registry_manifest(**args)
+
+    def test_reencoded_config_without_pinned_original_runtime_denied(self):
+        args=self._reencoded_registry_config()
+        args.pop("pinned_original_runtime_config")
+        with self.assertRaises(V10RealRegistryIdentityDenied):
+            audit_original_v10_exact_remote_registry_manifest(**args)
+
+    def test_reencoded_config_one_changed_original_rootfs_diffid_denied(self):
+        args=self._reencoded_registry_config()
+        args["pinned_original_rootfs_diff_ids"][0]=_SHA(b"other")
+        with self.assertRaises(V10RealRegistryIdentityDenied):
+            audit_original_v10_exact_remote_registry_manifest(**args)
+
+    def test_reencoded_config_rootfs_order_changed_denied(self):
+        args=self._reencoded_registry_config()
+        args["pinned_original_rootfs_diff_ids"].reverse()
+        with self.assertRaises(V10RealRegistryIdentityDenied):
+            audit_original_v10_exact_remote_registry_manifest(**args)
+
+    def test_reencoded_config_changed_execution_environment_denied(self):
+        args=self._reencoded_registry_config()
+        changed=json.loads(args["config_bytes"])
+        changed["config"]["Env"].append("UNEXPECTED=value")
+        raw=_json(changed)
+        self.manifest["config"]["digest"]=_SHA(raw)
+        self.manifest["config"]["size"]=len(raw)
+        man=_json(self.manifest)
+        args.update({
+            "config_bytes":raw,"manifest_bytes":man,
+            "remote_docker_content_digest":_SHA(man),
+            "docker_inspect_repository_digest":_REPO+_SHA(man),
+        })
+        with self.assertRaises(V10RealRegistryIdentityDenied):
+            audit_original_v10_exact_remote_registry_manifest(**args)
+
+    def test_reencoded_registry_manifest_digest_no_longer_pinned_denied(self):
+        args=self._reencoded_registry_config()
+        args["remote_docker_content_digest"]="sha256:"+"f"*64
+        with self.assertRaises(V10RealRegistryIdentityDenied):
+            audit_original_v10_exact_remote_registry_manifest(**args)
+
     def test_no_explicit_ci_authority_denied(self):
         with self.assertRaises(V10RealRegistryIdentityDenied):
             self.verify(explicit_preproduction_ci_only=False)
