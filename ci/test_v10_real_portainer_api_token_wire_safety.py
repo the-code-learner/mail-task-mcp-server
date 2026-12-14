@@ -17,6 +17,12 @@ class RealPortainerAPITokenWireFormatSafetyTests(unittest.TestCase):
     def test_padded_ptr_token_exactly_two_trailing_equals_allowed(self):
         self.assertIsNotNone(_SECRET.fullmatch("ptr_"+"a"*40+"=="))
 
+    def test_actual_real_portainer_ce_standard_base64_plus_slash_and_padding(self):
+        for value in ("ptr_"+"a"*25+"+/bcD==",
+                      "ptr_"+"Z"*30+"/+",
+                      "ptr_"+"a"*45+"+_/-=="):
+            self.assertIsNotNone(_SECRET.fullmatch(value))
+
     def test_original_synthetic_only_no_padding_token_still_allowed(self):
         self.assertIsNotNone(_SECRET.fullmatch(
             "v10-isolated-portainer-owner-token-for-CI-only"
