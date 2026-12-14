@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'ci/v10_actual_portainer_ce_docker_engine_compatibility.py'
+      - 'ci/test_v10_real_portainer_api_token_wire_safety.py'
       - 'operator/v10_portainer_isolated_stack_rehearsal.py'
       - '.github/workflows/v10-real-portainer-ce-docker-engine-ci.yml'
   workflow_dispatch:
@@ -48,6 +49,8 @@ jobs:
           assert 'operator_real_portainer_instance_or_user_v9_contacted' in code
           assert 'live_cutover_authorized' in code and 'production_ready' in code
           assert 'http.client.HTTPSConnection(' in client
+          assert 'ptr_[A-Za-z0-9_-]{28,156}={1,2}' in client
+          assert 'api_key.decode("ascii","strict")' in client
           assert 'self._create_attempted=True' in client
           assert 'self._delete_attempted=True' in client
           assert 'self.protected_original_v9_stack_id' in client
@@ -56,6 +59,18 @@ jobs:
                             'docker compose down -v','PORTAINER_API_TOKEN=',
                             'https://ghcr.io','POSTMASTER_V10_OPERATOR_CI_ONLY=0'):
               assert forbidden not in code,forbidden
+          PY
+      - name: Six actual Portainer ptr_ X-API-Key Base64-padding and header-injection refusal regressions
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys,unittest
+          sys.path[:0]=['ci','operator']
+          name='test_v10_real_portainer_api_token_wire_safety.RealPortainerAPITokenWireFormatSafetyTests'
+          suite=unittest.defaultTestLoader.loadTestsFromName(name)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==6
+          assert not result.skipped and not result.expectedFailures
           PY
       - name: Install pinned Ed25519/X509 library and pull ONLY disposable non-mail application images
         run: |
