@@ -42,7 +42,7 @@ claim (domain-separated from other signing flows). Any stale v9 metadata,
 different original owner HMAC, source image, candidate Compose, TLS CA,
 endpoint, job, operator signature or key pin refuses the new stack.
 
-The verified operator approval record SHA256 is stored in the exclusive-
+The controller also explicitly rejects reuse of the original signed OCI release publisher Ed25519 public key as the operator consent key: authentic release signatures must not self-approve an operator Portainer action. The verified operator approval record SHA256 is stored in the exclusive-
 created fsynced HMAC-chained Portainer intent. The separate crash journal
 readback from #517 additionally requires an externally pinned matching
 operator approval SHA. Neither this readback nor a valid signature grants
@@ -58,10 +58,10 @@ operator_key_independent_real_host_provisioning_verified=false.
 - 13 real HTTPS Portainer protocol cases, 17 real owner-HMAC crash journal
   physical safety cases, and 15 independent real Ed25519 operator approval
   cases = **45 dedicated tests** in one focused workflow, zero skip.
-- 17 actual source-built Core+Rust Docker OCI first-party nine-service
+- 18 actual source-built Core+Rust Docker OCI first-party nine-service
   original upgrade/fresh + signed source TAR + owner-HMAC Compose +
   independent Ed25519 operator signature + actual ephemeral Portainer TLS
-  tests; includes seven new fail-closed unsigned/foreign signer/foreign
+  tests; includes eight new fail-closed unsigned/foreign signer/foreign
   TLS CA/wrong source Compose/wrong job/changed signer pin/original v9
   Portainer env drift cases before any unauthorized POST.
 - All original DATA+CODE and its rollback must stay byte-for-byte unchanged.
