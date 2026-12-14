@@ -23,6 +23,9 @@ from v10_local_registry_exact_image_identity import (
 )
 import v10_local_registry_exact_image_identity as _registry_auditor
 import v10_local_registry_index_attestation as _index_auditor
+from v10_local_registry_pulled_identity import (
+    verify_original_v10_docker_pulled_registry_identity,
+)
 
 _DENY="original v10 isolated host real registry rehearsal denied"
 _PHASE="CI-host-context"
@@ -310,30 +313,50 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
         _call("docker","image","rm",_TAG)
         _PHASE="remote-immutable-digest-pull"
         _call("docker","pull",immutable,timeout=480)
-        _PHASE="verify-pulled-remote-config-content-id"
-        if _call(
+        _PHASE="verify-pulled-authenticated-repo-digest-and-OCI-graph"
+        pulled_id=_call("docker","image","inspect",immutable,
+                        "--format","{{.Id}}",output=True)
+        pulled_repo_digests=json.loads(_call(
             "docker","image","inspect",immutable,
-            "--format","{{.Id}}",output=True,
-        )!=reviewed["actual_remote_registry_config_sha256"]:
-            _deny()
+            "--format","{{json .RepoDigests}}",output=True,
+        ))
         _PHASE="verify-pulled-ordered-uncompressed-layer-chain"
-        if json.loads(_call(
+        pulled_rootfs=json.loads(_call(
             "docker","image","inspect",immutable,
             "--format","{{json .RootFS.Layers}}",output=True,
-        ))!=local_rootfs:
-            _deny()
-        _PHASE="verify-pulled-execution-contract"
+        ))
+        _PHASE="verify-pulled-complete-execution-contract"
         pulled_runtime=json.loads(_call(
             "docker","image","inspect",immutable,
             "--format","{{json .Config}}",output=True,
         ))
-        for field in (
-            "User","Entrypoint","Cmd","WorkingDir","Env","Labels",
-            "ExposedPorts","Volumes","OnBuild","StopSignal",
-            "Healthcheck","Shell",
-        ):
-            if pulled_runtime.get(field)!=local_runtime.get(field):
-                _deny()
+        _PHASE="verify-pulled-registry-ref-and-full-original-runtime"
+        pulled_proof=verify_original_v10_docker_pulled_registry_identity(
+            pulled_id=pulled_id,
+            pulled_repo_digests=pulled_repo_digests,
+            pulled_rootfs_diff_ids=pulled_rootfs,
+            pulled_runtime=pulled_runtime,
+            source_image_id=image_id,
+            source_rootfs_diff_ids=local_rootfs,
+            source_runtime=local_runtime,
+            verified_remote_top_digest=reviewed[
+                "remote_repository_manifest_sha256"
+            ],
+            verified_remote_runnable_digest=reviewed[
+                "remote_runnable_child_manifest_sha256"
+            ],
+            verified_remote_config_digest=reviewed[
+                "actual_remote_registry_config_sha256"
+            ],
+            explicit_preproduction_only=True,
+        )
+        if any(pulled_proof.get(key) is not True for key in (
+            "actual_docker_pull_by_immutable_registry_repo_digest_verified",
+            "actual_local_docker_image_id_member_of_verified_OCI_graph",
+            "actual_pulled_all_uncompressed_source_rootfs_diffids_match",
+            "actual_pulled_full_first_party_runtime_contract_match",
+        )):
+            _deny()
         _PHASE="verify-original-source-id-and-provenance-after-pull"
         if (
             _call("docker","image","inspect",immutable,
@@ -348,6 +371,8 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
         return {
             **reviewed,
             "actual_disposable_docker_registry_push_get_and_digest_pull":True,
+            "original_pulled_index_config_id_semantics_verified":True,
+            "original_pulled_RepoDigest_equals_verified_index_root":True,
             "original_complete_Docker_save_archive_verified_before_registry":True,
             "same_original_source_built_rust_core_image_after_remote_pull":True,
             "original_complete_uncompressed_rootfs_diffid_chain_kept":True,
