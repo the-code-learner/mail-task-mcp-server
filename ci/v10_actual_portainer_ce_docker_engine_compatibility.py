@@ -277,19 +277,25 @@ def _admit_real_original_image(expected_source_commit:str|None)->str|None:
     return image_id
 
 
-def _original_image_compose()->str:
+def _original_image_compose(*,scenario:str="smoke")->str:
     """Expose the real original source image ONLY in inert CI probe mode.
 
     The native v10 image intentionally DENIES --core. This Compose is NOT
     the immutable signed production Compose/Portainer live deployment.
     """
+    if scenario not in ("smoke","refused_core") or type(scenario) is not str:
+        _deny()
+    command=(
+        "--ci-synthetic-smoke" if scenario=="smoke"
+        else "--core"
+    )
     return (
         "services:\n"
         "  new-v10:\n"
         "    image: "+_ORIGINAL_IMAGE+"\n"
         "    pull_policy: never\n"
         "    init: true\n"
-        "    command: ['--ci-synthetic-smoke']\n"
+        "    command: ['"+command+"']\n"
         "    environment:\n"
         "      POSTMASTER_V10_DEV_ONLY: '1'\n"
         "      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'\n"
@@ -306,7 +312,13 @@ def _original_image_compose()->str:
 
 def _original_actual_docker_smoke(
     stack:str,expected_image_id:str,expected_commit:str,
+    *,expected_exit_code:int=0,
 )->None:
+    if type(expected_exit_code) is not int or expected_exit_code not in (0,71):
+        _deny()
+    expected_cmd=(
+        "--ci-synthetic-smoke" if expected_exit_code==0 else "--core"
+    )
     """Observe actual original Python+Rust CI exit 0 inside real CE-created stack."""
     raw=_docker(
         "ps","--all","--quiet",
@@ -335,13 +347,15 @@ def _original_actual_docker_smoke(
             or labels.get("org.opencontainers.image.revision")!=expected_commit
             or labels.get("com.postmaster.runtime.cutover")!="DENIED"
             or cfg.get("User")!="65532:65532"
-            or cfg.get("Cmd")!=["--ci-synthetic-smoke"]
+            or cfg.get("Cmd")!=[expected_cmd]
             or cfg.get("Entrypoint")!=[
                 "/opt/venv/bin/python",
                 "/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py",
             ]
             or host.get("NetworkMode")!="none"
             or host.get("Init") is not True
+            or type(host.get("RestartPolicy")) is not dict
+            or host["RestartPolicy"].get("Name") not in ("no", "")
             or host.get("ReadonlyRootfs") is not True
             or host.get("Privileged") is not False
             or host.get("Binds") not in (None,[])
@@ -353,7 +367,7 @@ def _original_actual_docker_smoke(
             if (
                 state.get("Status")!="exited"
                 or type(state.get("ExitCode")) is not int
-                or state["ExitCode"]!=0
+                or state["ExitCode"]!=expected_exit_code
             ):
                 # THIS candidate contains ONLY the original CI no-mail
                 # Python+Rust smoke source and NO user v9 data/secrets.
@@ -394,6 +408,29 @@ def _original_actual_docker_smoke(
                     flush=True,
                 )
                 _deny()
+            if (
+                type(row.get("RestartCount")) is not int
+                or row["RestartCount"]!=0
+                or state.get("Restarting") is not False
+                or state.get("OOMKilled") is not False
+            ):
+                _deny()
+            if expected_exit_code==71:
+                # A nonzero Core refusal must STAY terminal. A Portainer
+                # stack can exist even when its application never became
+                # healthy: a 200/201 CREATE is NOT activation authority.
+                # Observe real Docker again after a bounded hold.
+                time.sleep(2)
+                again=_json(_docker("inspect",ids[0]))
+                if (
+                    type(again) is not list or len(again)!=1
+                    or type(again[0]) is not dict
+                    or type(again[0].get("State")) is not dict
+                    or again[0]["State"].get("Status")!="exited"
+                    or again[0]["State"].get("ExitCode")!=71
+                    or again[0].get("RestartCount")!=0
+                ):
+                    _deny()
             return
         time.sleep(1)
     _deny()
@@ -444,8 +481,18 @@ def _compose(service:str)->str:
 
 def run_disposable_real_portainer_ce_compatibility(
     *,expected_source_built_commit:str|None=None,
+    candidate_scenario:str="smoke",
 )->dict[str,object]:
     _environment()
+    if (
+        type(candidate_scenario) is not str
+        or candidate_scenario not in ("smoke","refused_core")
+        or (
+            candidate_scenario=="refused_core"
+            and expected_source_built_commit is None
+        )
+    ):
+        _deny()
     expected_source_image_id=_admit_real_original_image(expected_source_built_commit)
     name="postmaster-v10-ci-"+secrets.token_hex(10)
     old_name="postmaster-v9-ci-"+secrets.token_hex(8)
@@ -573,7 +620,8 @@ def run_disposable_real_portainer_ce_compatibility(
             ):
                 _deny()
             candidate_compose=(
-                _original_image_compose() if expected_source_image_id is not None
+                _original_image_compose(scenario=candidate_scenario)
+                if expected_source_image_id is not None
                 else _compose("new-v10")
             )
             _,created=client.request(
@@ -597,8 +645,12 @@ def run_disposable_real_portainer_ce_compatibility(
             if expected_source_image_id is not None:
                 _original_actual_docker_smoke(
                     name,expected_source_image_id,expected_source_built_commit,
+                    expected_exit_code=(
+                        0 if candidate_scenario=="smoke" else 71
+                    ),
                 )
-                _original_core_production_entrypoint_still_denied()
+                if candidate_scenario=="smoke":
+                    _original_core_production_entrypoint_still_denied()
             else:
                 _container_health(name,must_exist=True)
             _container_health(old_name,must_exist=True)
@@ -644,9 +696,19 @@ def run_disposable_real_portainer_ce_compatibility(
                 "original_source_built_same_image_id_verified_in_real_Portainer_CE":
                     expected_source_image_id is not None,
                 "source_built_original_Core_Rust_CI_smoke_exited_zero":
-                    expected_source_image_id is not None,
+                    expected_source_image_id is not None
+                    and candidate_scenario=="smoke",
                 "original_v10_production_core_unapproved_entrypoint_denied":
                     expected_source_image_id is not None,
+                "real_original_core_refused_by_Portainer_CE_Docker_exit_71":
+                    expected_source_image_id is not None
+                    and candidate_scenario=="refused_core",
+                "real_failed_original_candidate_never_auto_restarted":
+                    expected_source_image_id is not None
+                    and candidate_scenario=="refused_core",
+                "real_failed_candidate_removed_only_its_own_stack_id":
+                    expected_source_image_id is not None
+                    and candidate_scenario=="refused_core",
                 "real_original_v9_upgrade_tested_in_Portainer_CE":False,
                 "operator_production_deployment_approved":False,
                 "live_cutover_authorized":False,
