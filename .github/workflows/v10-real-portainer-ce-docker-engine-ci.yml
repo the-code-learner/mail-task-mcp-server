@@ -5,6 +5,7 @@ on:
       - 'ci/v10_actual_portainer_ce_docker_engine_compatibility.py'
       - 'ci/test_v10_real_portainer_api_token_wire_safety.py'
       - 'ci/test_v10_actual_portainer_original_oci_image_admission.py'
+      - 'ci/test_v10_actual_portainer_failed_core_rollback.py'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - 'operator/v10_portainer_isolated_stack_rehearsal.py'
       - '.github/workflows/v10-real-portainer-ce-docker-engine-ci.yml'
@@ -94,6 +95,18 @@ jobs:
           assert result.wasSuccessful() and result.testsRun==8
           assert not result.skipped and not result.expectedFailures
           PY
+      - name: Twelve real-image fail-start operator/Core refusal, anti-restart and candidate-only rollback regressions
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys,unittest
+          sys.path[:0]=['ci','operator']
+          name='test_v10_actual_portainer_failed_core_rollback.ActualPortainerOriginalCoreFailedStartupSafetyTests'
+          suite=unittest.defaultTestLoader.loadTestsFromName(name)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==12
+          assert not result.skipped and not result.expectedFailures
+          PY
       - name: Required ORIGINAL built/OCI-signed Core+Rust image executed by REAL Portainer CE after original full migration tests
         run: |
           set -euo pipefail
@@ -103,6 +116,8 @@ jobs:
           tests=Path('ci/test_v10_actual_portainer_original_oci_image_admission.py').read_text()
           workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
           assert tests.count('    def test_')==8
+          rollback_tests=Path('ci/test_v10_actual_portainer_failed_core_rollback.py').read_text()
+          assert rollback_tests.count('    def test_')==12
           for fragment in (
               'expected_source_built_commit:str|None=None',
               'POSTMASTER_V10_CE_ORIGINAL_SOURCE_BUILT',
@@ -114,12 +129,20 @@ jobs:
               'source_built_original_Core_Rust_CI_smoke_exited_zero',
               'original_v10_production_core_unapproved_entrypoint_denied',
               'original_source_built_same_image_id_verified_in_real_Portainer_CE',
+              "candidate_scenario:str=\"smoke\"",
+              'real_original_core_refused_by_Portainer_CE_Docker_exit_71',
+              'real_failed_original_candidate_never_auto_restarted',
+              'real_failed_candidate_removed_only_its_own_stack_id',
+              'host.get("Init") is not True',
+              'host["RestartPolicy"].get("Name") not in ("no", "")',
           ):
               assert fragment in code,fragment
           for fragment in (
               'ACTUAL Portainer CE and Docker Engine execute EXACT previously OCI-HMAC-signed original Core+Rust image',
               'expected_source_built_commit=source',
+              'candidate_scenario="refused_core"',
               'original_v10_production_core_unapproved_entrypoint_denied',
+              'real_failed_original_candidate_never_auto_restarted',
               'docker image inspect postmaster-v10-local-ci-only:smoke',
               'REAL original signed v9 nine-service and first-install HMAC OCI bundle',
           ):
