@@ -51,7 +51,7 @@ jobs:
               if isinstance(n,ast.ClassDef)
               for method in n.body if isinstance(method,ast.FunctionDef)
               and method.name.startswith('test_')
-          ])==16
+          ])==23
           index_tests=Path('ci/test_v10_local_registry_index_attestation.py').read_text()
           assert index_tests.count('    def test_')==15
           index=Path('ci/v10_local_registry_index_attestation.py').read_text()
