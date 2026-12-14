@@ -39,7 +39,7 @@ class OriginalOCIOnlySafeFrameDiagnosticsTests(unittest.TestCase):
         raw=(
             "ERROR: test_real_original (synthetic)\n"
             '  File "/home/customer/secrets.txt", line 19, in reveal\n'
-            '  File "/opt/postmaster/tests/test_original.py", line 90001, in review\n'
+            '  File "/opt/postmaster/tests/test_original.py", line 900001, in review\n'
             '  File "/opt/postmaster/tests/test_original.py", line 39, in _guard\n'
             'AssertionError: HMAC-RAW-SECRET-DO-NOT-PRINT\n'
         )
