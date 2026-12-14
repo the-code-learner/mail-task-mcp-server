@@ -53,7 +53,7 @@ jobs:
               and method.name.startswith('test_')
           ])==16
           index_tests=Path('ci/test_v10_local_registry_index_attestation.py').read_text()
-          assert index_tests.count('    def test_')==13
+          assert index_tests.count('    def test_')==15
           index=Path('ci/v10_local_registry_index_attestation.py').read_text()
           assert 'application/vnd.in-toto+json' in index
           assert 'vnd.docker.reference.digest' in index
