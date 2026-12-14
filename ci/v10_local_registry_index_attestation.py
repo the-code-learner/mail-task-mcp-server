@@ -139,14 +139,17 @@ def select_original_v10_runnable_from_remote_index(
         _INDEX_PHASE="classify-original-index-child"
         if platform=={"os":"linux","architecture":"amd64"}:
             _INDEX_PHASE="verify-linux-amd64-config-and-layers"
-            if (
-                runnable is not None
-                or type(cobj.get("config")) is not dict
-                or cobj["config"].get("digest")
-                    !=expected_original_docker_image_id
-                or type(cobj.get("layers")) is not list
-                or not cobj["layers"]
-            ):
+            if runnable is not None:
+                _INDEX_PHASE="reject-duplicate-runnable-platform"
+                _deny()
+            if type(cobj.get("config")) is not dict:
+                _INDEX_PHASE="reject-missing-runnable-config-descriptor"
+                _deny()
+            if cobj["config"].get("digest")!=expected_original_docker_image_id:
+                _INDEX_PHASE="reject-runnable-config-not-original-source-id"
+                _deny()
+            if type(cobj.get("layers")) is not list or not cobj["layers"]:
+                _INDEX_PHASE="reject-missing-runnable-rootfs-layers"
                 _deny()
             runnable=(desc["digest"],child)
             _INDEX_PHASE="runnable-linux-amd64-child-selected"
