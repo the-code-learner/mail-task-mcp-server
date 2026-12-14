@@ -90,12 +90,17 @@ class OriginalOneUseRealCELiveGetOnlyReviewTests(unittest.TestCase):
         self.candidate_sha=hashlib.sha256(self.candidate_yaml).hexdigest()
         self.operator_sha=hashlib.sha256(b"synthetic independently pinned signer digest").hexdigest()
         self.ca=b"-----BEGIN CERTIFICATE-----\nCI-PUBLIC-TEST-ONLY\n-----END CERTIFICATE-----\n"
-        self.ca_path=self.root.parent/("postmaster-v10-ce-ca-"+self.root.name+".pem")
-        self.key_path=self.root.parent/("postmaster-v10-ce-apikey-"+self.root.name+".txt")
+        secret_dir=tempfile.TemporaryDirectory(
+            prefix="postmaster-v10-ce-owner-readonly-",dir="/tmp",
+        )
+        self.addCleanup(secret_dir.cleanup)
+        self.secrets=Path(secret_dir.name)
+        self.secrets.chmod(0o700)
+        self.ca_path=self.secrets/"ca.pem"
+        self.key_path=self.secrets/"apikey.txt"
         for path,blob in ((self.ca_path,self.ca),(self.key_path,b"ptr_"+b"A"*40)):
             path.write_bytes(blob)
             path.chmod(0o600)
-            self.addCleanup(path.unlink)
         self.expected={
             "exclusive_journal_root":self.root,
             "journal_hmac_key":self.key,
