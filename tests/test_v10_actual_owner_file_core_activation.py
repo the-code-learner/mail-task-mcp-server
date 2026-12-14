@@ -205,6 +205,23 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertEqual(list(Path(alt.name).iterdir()),[])
         f.unchanged()
 
+    def test_failed_native_constructor_retains_durable_consumption(self):
+        f,files,root=self.fresh()
+        # A bad TRUSTED in-process dependency is not a JSON-selected
+        # executable and cannot manufacture Core. The approval is spent
+        # even if the native constructor subsequently refuses.
+        invalid={**f.core_args,"settings":None}
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build(fresh_core_parameters=invalid)
+        self.assertFalse(root.exists())
+        markers=list(files.ledger.iterdir())
+        self.assertEqual(len(markers),1)
+        before=markers[0].read_bytes()
+        with self.assertRaises(V10OwnerFileCoreActivationDenied):
+            files.build()
+        self.assertEqual(markers[0].read_bytes(),before)
+        f.unchanged()
+
     def test_consumed_approval_tamper_before_TLS_does_not_rearm(self):
         f,files,root=self.fresh()
         activated=files.build()
