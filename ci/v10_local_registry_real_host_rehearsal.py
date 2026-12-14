@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Actual ephemeral Docker Registry v2 push/readback/pinned pull on GHA only.
+
+This HOST process never runs inside Core or a plugin. It only owns a
+disposable loopback registry, Docker tag and Docker volume created in CI.
+No GHCR upload, v9 machine/volume, Portainer, SMTP, plugin or release feed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+from v10_local_registry_exact_image_identity import (
+    run_only_ephemeral_local_registry_readback,
+)
+
+_DENY="original v10 isolated host real registry rehearsal denied"
+_IMAGE="postmaster-v10-local-ci-only:smoke"
+_REGISTRY="registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+_REPO="127.0.0.1:50417/postmaster-v10-local-ci-only"
+_TAG=_REPO+":oci-rehearsal"
+_CI_PORT="127.0.0.1:50417:5000"
+_COMMIT=re.compile(r"[0-9a-f]{40}\Z")
+_SHA=re.compile(r"sha256:[0-9a-f]{64}\Z")
+_CID=re.compile(r"[0-9a-f]{64}\Z")
+_RUN=re.compile(r"[1-9][0-9]{0,17}\Z")
+
+
+def _deny()->None:
+    raise PermissionError(_DENY)
+
+
+def _call(*args:str,timeout:int=40,output:bool=False)->str:
+    if (
+        len(args)<2 or args[0] not in ("docker","git")
+        or any(type(a) is not str or not a or len(a)>1024 for a in args)
+    ):
+        _deny()
+    result=subprocess.run(
+        args,stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if output else subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,check=False,close_fds=True,
+        timeout=timeout,
+    )
+    if result.returncode!=0:
+        _deny()
+    if not output:
+        return ""
+    if len(result.stdout)>4096:
+        _deny()
+    return result.stdout.decode("utf-8").strip()
+
+
+def _try_call(*args:str)->None:
+    try:
+        _call(*args,timeout=15)
+    except BaseException:
+        pass
+
+
+def _head_remote()->str:
+    request=urllib.request.Request(
+        "http://127.0.0.1:50417/v2/postmaster-v10-local-ci-only/"
+        "manifests/oci-rehearsal",method="HEAD",
+        headers={"Accept":(
+            "application/vnd.docker.distribution.manifest.v2+json, "
+            "application/vnd.oci.image.manifest.v1+json"
+        )},
+    )
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request,timeout=15) as result:
+        if result.status!=200:
+            _deny()
+        digest=result.headers.get("Docker-Content-Digest")
+    if type(digest) is not str or _SHA.fullmatch(digest) is None:
+        _deny()
+    return digest
+
+
+def _ready()->None:
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(60):
+        try:
+            with opener.open("http://127.0.0.1:50417/v2/",timeout=2) as res:
+                if res.status==200:
+                    return
+        except BaseException:
+            pass
+        time.sleep(.2)
+    _deny()
+
+
+def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
+    if (
+        explicit_ci_only is not True
+        or os.name!="posix" or os.geteuid()!=0 or os.getegid()!=0
+        or os.environ.get("GITHUB_ACTIONS")!="true"
+        or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+        or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        or _RUN.fullmatch(os.environ.get("GITHUB_RUN_ID","")) is None
+        or Path("/data").exists()
+        or any(os.environ.get(k) for k in (
+            "SMTP_HOST","IMAP_HOST","MAIL_PASSWORD","MAIL_EMAIL",
+            "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
+            "GHCR_TOKEN","GITHUB_TOKEN","GITHUB_PAT","PORTAINER_API_TOKEN",
+        ))
+    ):
+        _deny()
+    run_id=os.environ["GITHUB_RUN_ID"]
+    volume="v10-temporary-local-registry-"+run_id
+    name="v10-source-registry-"+run_id
+    cid=""
+    volume_created=False
+    try:
+        source=_call("git","rev-parse","HEAD",output=True)
+        if _COMMIT.fullmatch(source) is None:
+            _deny()
+        image_id=_call(
+            "docker","image","inspect",_IMAGE,
+            "--format","{{.Id}}",output=True,
+        )
+        if _SHA.fullmatch(image_id) is None:
+            _deny()
+        if (
+            _call("docker","image","inspect",_IMAGE,
+                  "--format","{{.Config.User}}",output=True)
+                !="65532:65532"
+            or _call("docker","image","inspect",_IMAGE,
+                     "--format","{{index .Config.Labels \"org.opencontainers.image.revision\"}}",
+                     output=True)!=source
+            or _call("docker","image","inspect",_IMAGE,
+                     "--format","{{index .Config.Labels \"com.postmaster.runtime.distribution\"}}",
+                     output=True)!="NO-AUTO-UPDATE"
+        ):
+            _deny()
+        # This is the EXACT Docker-save TAR verified, deleted and reimported
+        # by the preceding original physical OCI CI step. No image build,
+        # new source inputs or mutable base tags may intervene here.
+        _call("docker","pull","--quiet",_REGISTRY,timeout=180)
+        if _call("docker","image","inspect",_REGISTRY,
+                 "--format","{{.Os}}/{{.Architecture}}",output=True)!="linux/amd64":
+            _deny()
+        _call("docker","volume","create","--label",
+              "postmaster.v10.ci-run-id="+run_id,"--name",volume)
+        volume_created=True
+        cid=_call(
+            "docker","run","--detach","--rm","--pull=never",
+            "--name",name,
+            "--network","bridge","--publish",_CI_PORT,
+            "--read-only","--cap-drop=ALL",
+            "--security-opt=no-new-privileges:true",
+            "--pids-limit=64","--memory=768m",
+            "--tmpfs","/tmp:rw,nosuid,nodev,size=33554432,mode=1777",
+            "--mount","type=volume,source="+volume+",target=/var/lib/registry",
+            _REGISTRY,timeout=45,output=True,
+        )
+        if _CID.fullmatch(cid) is None:
+            _deny()
+        if (
+            _call("docker","inspect",cid,"--format",
+                  "{{.HostConfig.Privileged}}",output=True)!="false"
+            or _call("docker","inspect",cid,"--format",
+                     "{{.HostConfig.ReadonlyRootfs}}",output=True)!="true"
+        ):
+            _deny()
+        bindings=json.loads(_call(
+            "docker","inspect",cid,"--format",
+            "{{json .HostConfig.PortBindings}}",output=True,
+        ))
+        if bindings!={"5000/tcp":[{
+            "HostIp":"127.0.0.1","HostPort":"50417",
+        }]}:
+            _deny()
+        _ready()
+        _call("docker","tag",_IMAGE,_TAG)
+        _call("docker","push",_TAG,timeout=480)
+        digest=_head_remote()
+        immutable=_REPO+"@"+digest
+        reviewed=run_only_ephemeral_local_registry_readback(
+            original_image_id=image_id,source_commit=source,
+            docker_inspect_repository_digest=immutable,
+            explicit_ci_only=True,
+        )
+        if (
+            reviewed.get("actual_remote_registry_manifest_content_sha256_verified")
+                is not True
+            or reviewed.get("actual_remote_registry_config_blob_sha256_verified")
+                is not True
+            or reviewed.get("original_source_built_image_config_id_equal_remote_config")
+                is not True
+            or reviewed.get("actual_GHCR_publisher_identity_proven") is not False
+            or reviewed.get("production_ready") is not False
+            or reviewed.get("live_cutover_authorized") is not False
+        ):
+            _deny()
+        # The mutable tag is deliberately removed before a real Docker
+        # pull of the exact REMOTE, not locally invented, manifest digest.
+        _call("docker","image","rm",_TAG)
+        _call("docker","pull",immutable,timeout=480)
+        if (
+            _call("docker","image","inspect",immutable,
+                  "--format","{{.Id}}",output=True)!=image_id
+            or _call("docker","image","inspect",immutable,
+                     "--format","{{.Config.User}}",output=True)!="65532:65532"
+            or _call("docker","image","inspect",immutable,
+                     "--format","{{index .Config.Labels \"org.opencontainers.image.revision\"}}",
+                     output=True)!=source
+            or _call("docker","image","inspect",_IMAGE,
+                     "--format","{{.Id}}",output=True)!=image_id
+        ):
+            _deny()
+        return {
+            **reviewed,
+            "actual_disposable_docker_registry_push_get_and_digest_pull":True,
+            "original_complete_Docker_save_archive_verified_before_registry":True,
+            "same_original_source_built_rust_core_image_after_remote_pull":True,
+            "real_external_registry_or_GHCR_published":False,
+            "automatic_image_switch_performed":False,
+            "production_ready":False,
+            "live_cutover_authorized":False,
+        }
+    finally:
+        _try_call("docker","image","rm",_TAG)
+        if cid and _CID.fullmatch(cid):
+            _try_call("docker","rm","--force",cid)
+        if volume_created:
+            _try_call("docker","volume","rm","--force",volume)
+
+
+def main(argv:list[str]|None=None)->int:
+    try:
+        if (sys.argv[1:] if argv is None else argv)!=["--ci"]:
+            _deny()
+        print(json.dumps(
+            rehearse_original_real_OCI_registry(explicit_ci_only=True),
+            sort_keys=True,
+        ),flush=True)
+        return 0
+    except BaseException:
+        print(_DENY,file=sys.stderr)
+        return 73
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
