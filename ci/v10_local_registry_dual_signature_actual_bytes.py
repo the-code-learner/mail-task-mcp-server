@@ -195,6 +195,36 @@ def verify_original_source_built_dual_signed_registry_push(
                 registry_config_bytes=config,
                 explicit_offline_preproduction_only=True,
             )
+        # A second, independently signed owner policy is physically
+        # committed for an ephemeral real HTTPS origin on the same runner.
+        # It serves the ORIGINAL bytes read from the actual source-built
+        # Registry v2 push, not synthetic fixture manifests.
+        from v10_local_registry_real_tls_original_byte_relay import (
+            attest_original_source_built_registry_with_real_private_TLS,
+        )
+        real_tls = attest_original_source_built_registry_with_real_private_TLS(
+            registry_root=root,
+            registry_child=child,
+            registry_config=config,
+            signer=signer,
+            original_source_commit=source_commit,
+            original_archive_sha256=archive_sha,
+            original_oci_leaf_sha256=leaf_sha,
+            original_image_store_sha256=store_pin,
+            original_diffids=original_ordered_rootfs_diffids,
+            original_full_runtime_config=original_full_runtime_config,
+            explicit_ephemeral_ci_only=True,
+        )
+        if any(real_tls.get(k) is not True for k in (
+            "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS",
+            "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures",
+            "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified",
+        )) or any(real_tls.get(k) is not False for k in (
+            "real_GHCR_origin_or_publisher_contacted",
+            "real_operator_signing_key_used",
+            "production_ready","live_cutover_authorized",
+        )):
+            _deny()
         if (
             checked["supplied_registry_bytes_match_both_owner_signatures"] is not True
             or checked["remote_config_full_runtime_and_original_rootfs_pins_match"] is not True
@@ -207,6 +237,7 @@ def verify_original_source_built_dual_signed_registry_push(
             "actual_ephemeral_loopback_registry_OCI_bytes_verified_against_both_owner_test_signatures": True,
             "original_verified_Docker_save_archive_and_leaf_retained_in_signed_release": True,
             "private_atomic_four_file_dual_signature_release_reopened": True,
+            **real_tls,
             "requested_immutable_image_ref_matches_real_local_registry_namespace_port": True,
             "actual_external_registry_or_GHCR_publisher_verified": False,
             "real_operator_signing_key_used": False,
