@@ -8,6 +8,7 @@ on:
       - 'src/postmaster/core_v10_signed_release_feed.py'
       - 'tests/test_v10_owner_signed_https_registry_readback.py'
       - 'tests/test_v10_signed_registry_raw_readback.py'
+      - 'ci/v10_local_registry_real_tls_original_byte_relay.py'
       - '.github/workflows/v10-owner-signed-https-registry-readback-ci.yml'
   workflow_dispatch:
 permissions:
@@ -17,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PYTHONPATH: src:scripts:tests
+      PYTHONPATH: ci:src:scripts:tests
       PYTHONDONTWRITEBYTECODE: '1'
       POSTMASTER_V10_DEV_ONLY: '1'
       POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
@@ -30,12 +31,13 @@ jobs:
           python-version: '3.12'
       - name: Pinned real Ed25519/X509 certificate library; no publisher auth
         run: python -m pip install 'cryptography==50.0.2'
-      - name: Mandatory 21 real loopback TLS/CA plus 13 GHCR anonymous token contract tests
+      - name: Mandatory 21 real loopback TLS/CA plus 13 GHCR token and 3 first-party OCI bridge tests
         run: |
           set -euo pipefail
           python -m py_compile \
             src/postmaster/core_v10_owner_signed_https_registry_readback.py \
-            tests/test_v10_owner_signed_https_registry_readback.py
+            tests/test_v10_owner_signed_https_registry_readback.py \
+            ci/v10_local_registry_real_tls_original_byte_relay.py
           python - <<'PY'
           import unittest
           suite=unittest.defaultTestLoader.loadTestsFromName(
@@ -50,6 +52,12 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==13
           assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_owner_signed_https_registry_readback.OriginalSourceBuiltTLSRelayBridgeTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==3
+          assert not result.skipped and not result.expectedFailures
           PY
       - name: Deny signer, credential, release feed and deployment dependencies
         run: |
@@ -57,7 +65,7 @@ jobs:
           from pathlib import Path
           code=Path("src/postmaster/core_v10_owner_signed_https_registry_readback.py").read_text()
           tests=Path("tests/test_v10_owner_signed_https_registry_readback.py").read_text()
-          assert tests.count("    def test_")==34
+          assert tests.count("    def test_")==37
           for marker in (
             "verify_v10_independent_signed_registry_distribution_v2(",
             "verify_v10_owner_signed_registry_raw_readback(",
@@ -92,6 +100,13 @@ jobs:
           assert '"/token?scope=repository:"' in code
           assert "os.environ.get(\"GITHUB_TOKEN\")" not in code
           assert "os.environ.get(\"GHCR_TOKEN\")" not in code
+          bridge=Path("ci/v10_local_registry_real_tls_original_byte_relay.py").read_text()
+          assert "attest_original_source_built_registry_with_real_private_TLS" in bridge
+          assert "publish_v10_private_dual_signed_distribution(" in bridge
+          assert "verify_v10_owner_signed_https_registry_readback(" in bridge
+          assert "ThreadingHTTPServer(" in bridge
+          assert "ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)" in bridge
+          assert "real_GHCR_origin_or_publisher_contacted" in bridge
           assert Path("src/postmaster/core_v10_signed_release_feed.py").exists()
           assert not Path("src/postmaster/whatsapp_v990").exists()
           PY
