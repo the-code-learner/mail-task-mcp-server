@@ -22,6 +22,11 @@ on:
       - 'ci/test_v10_local_registry_index_attestation.py'
       - '.github/workflows/v10-registry-v2-protocol-smoke-ci.yml'
       - 'ci/v10_local_registry_real_host_rehearsal.py'
+      - 'ci/v10_local_registry_dual_signature_actual_bytes.py'
+      - 'src/postmaster/core_v10_registry_distribution_readback.py'
+      - 'src/postmaster/core_v10_registry_distribution_feed.py'
+      - 'scripts/v10_local_dual_signed_distribution_publisher.py'
+      - 'tests/test_v10_signed_registry_raw_readback.py'
       - 'ci/v10_local_registry_pulled_identity.py'
       - 'ci/test_v10_local_registry_pulled_identity.py'
       - 'ci/v10-python312-trixie-amd64-base.pin.json'
@@ -587,6 +592,27 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
+          # Export EXACT independently audited original physical TAR/OCI pins
+          # for the later disposable localhost Registry v2 dual-signature bridge.
+          # These are hashes only, never archive bytes, registry auth or a key.
+          python - "$RECEIPT" "$SOURCE" "$BEFORE" "$DIGEST" "$GITHUB_ENV" <<'PY'
+          import json,re,sys
+          row=json.loads(sys.argv[1])
+          source,image_id,archive,out=sys.argv[2:]
+          leaf=row["actual_oci_image_manifest_sha256"]
+          assert row["archive_sha256_verified"] is True
+          assert row["modern_oci_layout_digests_verified"] is True
+          assert re.fullmatch(r"[a-f0-9]{40}",source)
+          assert re.fullmatch(r"sha256:[a-f0-9]{64}",image_id)
+          assert re.fullmatch(r"[a-f0-9]{64}",archive)
+          assert re.fullmatch(r"[a-f0-9]{64}",leaf)
+          from pathlib import Path
+          with Path(out).open("a",encoding="ascii") as f:
+              f.write("POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA="+archive+"\n")
+              f.write("POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA="+leaf+"\n")
+              f.write("POSTMASTER_V10_CI_ORIGINAL_SOURCE_SHA="+source+"\n")
+              f.write("POSTMASTER_V10_CI_ORIGINAL_STORE_ID="+image_id[7:]+"\n")
+          PY
           # The verified Docker-save TAR above is the ACTUAL original
           # compiled Git source image. Bind real TAR+OCI bytes to a newly
           # generated ephemeral Ed25519 test signature, and verify in the
@@ -743,7 +769,8 @@ jobs:
           POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
         run: |
           set -euo pipefail
-          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py
+          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py
+          test -n "${POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA:-}" && test -n "${POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA:-}"
           RECEIPT="$(python ci/v10_local_registry_real_host_rehearsal.py --ci)"
           python - "$RECEIPT" <<'PY'
           import json,sys
