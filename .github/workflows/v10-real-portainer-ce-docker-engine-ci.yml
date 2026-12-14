@@ -1,0 +1,72 @@
+name: v10 real Portainer CE + actual Docker Engine isolated one-use stack API (CI only)
+on:
+  pull_request:
+    paths:
+      - 'ci/v10_actual_portainer_ce_docker_engine_compatibility.py'
+      - 'operator/v10_portainer_isolated_stack_rehearsal.py'
+      - '.github/workflows/v10-real-portainer-ce-docker-engine-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-original-client-to-real-portainer-ce-on-disposable-docker-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: operator:ci
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PORTAINER_CE_REAL_CI: '1'
+      POSTMASTER_V10_OPERATOR_CI_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Mandatory static safety checks - physical CI-only Docker and original restricted X509 Portainer transport
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('ci/v10_actual_portainer_ce_docker_engine_compatibility.py').read_text()
+          client=Path('operator/v10_portainer_isolated_stack_rehearsal.py').read_text()
+          assert 'from v10_portainer_isolated_stack_rehearsal import (' in code
+          assert '_LocalPortainer(' in code
+          assert 'POSTMASTER_V10_PORTAINER_CE_REAL_CI' in code
+          assert 'GITHUB_ACTIONS' in code and 'RUNNER_OS' in code
+          assert '"/var/run/docker.sock"' in code
+          assert 'portainer/portainer-ce:2.39.0' in code
+          assert 'type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock' in code
+          assert '127.0.0.1:' in code
+          assert 'ssl.create_default_context(cafile=str(ca))' in code
+          assert 'network_mode: none' in code
+          assert 'removeVolumes=false' in code
+          assert 'synthetic_old_v9_secret_env_preserved_until_explicit_cleanup' in code
+          assert 'candidate_created_only_once_deleted_only_own_id' in code
+          assert 'operator_real_portainer_instance_or_user_v9_contacted' in code
+          assert 'live_cutover_authorized' in code and 'production_ready' in code
+          assert 'http.client.HTTPSConnection(' in client
+          assert 'self._create_attempted=True' in client
+          assert 'self._delete_attempted=True' in client
+          assert 'self.protected_original_v9_stack_id' in client
+          assert 'removeVolumes=true' not in code
+          for forbidden in ('--privileged','--network=host','--restart=always',
+                            'docker compose down -v','PORTAINER_API_TOKEN=',
+                            'https://ghcr.io','POSTMASTER_V10_OPERATOR_CI_ONLY=0'):
+              assert forbidden not in code,forbidden
+          PY
+      - name: Install pinned Ed25519/X509 library and pull ONLY disposable non-mail application images
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'cryptography==50.0.2'
+          docker info --format '{{.ServerVersion}}'
+          docker compose version
+          docker pull portainer/portainer-ce:2.39.0 >/dev/null
+          docker pull busybox:1.36.1 >/dev/null
+      - name: ACTUAL REAL Portainer CE + Docker image+stack create/read/health/delete and synthetic v9 immutable
+        run: |
+          set -euo pipefail
+          python -m py_compile ci/v10_actual_portainer_ce_docker_engine_compatibility.py operator/v10_portainer_isolated_stack_rehearsal.py
+          python ci/v10_actual_portainer_ce_docker_engine_compatibility.py
