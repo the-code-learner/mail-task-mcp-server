@@ -100,7 +100,8 @@ def _ready()->None:
 def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
     if (
         explicit_ci_only is not True
-        or os.name!="posix" or os.geteuid()!=0 or os.getegid()!=0
+        or os.name!="posix" or os.geteuid()==0 or os.getegid()==0
+        or os.environ.get("RUNNER_OS")!="Linux"
         or os.environ.get("GITHUB_ACTIONS")!="true"
         or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
         or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
