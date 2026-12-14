@@ -1,0 +1,82 @@
+name: v10 owner signed real TLS registry origin+digest readback (draft)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_v10_owner_signed_https_registry_readback.py'
+      - 'src/postmaster/core_v10_registry_distribution_readback.py'
+      - 'src/postmaster/core_v10_registry_distribution_feed.py'
+      - 'src/postmaster/core_v10_signed_release_feed.py'
+      - 'tests/test_v10_owner_signed_https_registry_readback.py'
+      - 'tests/test_v10_signed_registry_raw_readback.py'
+      - '.github/workflows/v10-owner-signed-https-registry-readback-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-tls-loopback-owner-signed-registry-byte-attestation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src:scripts:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned real Ed25519/X509 certificate library; no publisher auth
+        run: python -m pip install 'cryptography==50.0.2'
+      - name: Mandatory 21 real loopback TLS/CA tests, no GHCR or Docker
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            src/postmaster/core_v10_owner_signed_https_registry_readback.py \
+            tests/test_v10_owner_signed_https_registry_readback.py
+          python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_owner_signed_https_registry_readback.OriginalSignedActualHTTPSRegistryTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==21
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Deny signer, credential, release feed and deployment dependencies
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/core_v10_owner_signed_https_registry_readback.py").read_text()
+          tests=Path("tests/test_v10_owner_signed_https_registry_readback.py").read_text()
+          assert tests.count("    def test_")==21
+          for marker in (
+            "verify_v10_independent_signed_registry_distribution_v2(",
+            "verify_v10_owner_signed_registry_raw_readback(",
+            "http.client.HTTPSConnection(",
+            "ssl.create_default_context(",
+            "ssl.CERT_REQUIRED",
+            "context.check_hostname",
+            '"ghcr.io"',
+            '"127.0.0.1"',
+            '"Docker-Content-Digest"',
+            '"Accept-Encoding": "identity"',
+            "require_docker_digest_header=True",
+            '"actual_approved_registry_https_digest_bytes_verified": True',
+            '"real_external_registry_or_GHCR_publisher_verified": False',
+            '"production_ready": False',
+            '"live_cutover_authorized": False',
+          ):
+            assert marker in code,marker
+          for forbidden in (
+            "Ed25519PrivateKey","os.system(", "subprocess.","docker run",
+            "docker push","docker pull","smtplib.","urllib.request",
+            "requests.","httpx.", "Authorization", "Bearer ",
+            "GITHUB_TOKEN", "GHCR_TOKEN", "Portainer",
+          ):
+            assert forbidden not in code, forbidden
+          assert Path("src/postmaster/core_v10_signed_release_feed.py").exists()
+          assert not Path("src/postmaster/whatsapp_v990").exists()
+          PY
