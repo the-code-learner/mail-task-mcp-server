@@ -14,6 +14,10 @@ on:
       - 'ci/v10_*'
   pull_request:
     paths:
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - '.github/workflows/v10-local-registry-identity-source-ci.yml'
+      - 'ci/v10_local_registry_exact_image_identity.py'
+      - 'ci/test_v10_local_registry_exact_image_identity.py'
       - 'ci/v10-python312-trixie-amd64-base.pin.json'
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'ci/v10_offline_image_archive_gate.py'
