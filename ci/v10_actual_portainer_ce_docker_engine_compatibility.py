@@ -16,6 +16,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import re
 import os
 from pathlib import Path
 import secrets
@@ -39,6 +40,8 @@ from v10_portainer_isolated_stack_rehearsal import (
 _TAG="portainer/portainer-ce:2.39.0"
 _SYNTHETIC_IMAGE="busybox:1.36.1"
 _S="v10-real-portainer-ce-synthetic-ci"
+_ORIGINAL_IMAGE="postmaster-v10-local-ci-only:smoke"
+_SOURCE_SHA=re.compile(r"[a-f0-9]{40}\Z")
 _DENIAL="actual disposable Portainer CE and Docker Engine compatibility refused"
 _MAX=512*1024
 
@@ -228,6 +231,162 @@ def _container_health(label:str,*,must_exist:bool)->None:
         _deny()
 
 
+
+def _admit_real_original_image(expected_source_commit:str|None)->str|None:
+    """Only reuse the source image already built, OCI-tar signed and verified.
+
+    NEVER pull or substitute an image selected by the Portainer token,
+    plugin, guest or from a web-supplied mutable registry reference.
+    """
+    if expected_source_commit is None:
+        if os.environ.get("POSTMASTER_V10_CE_ORIGINAL_SOURCE_BUILT"):
+            _deny()
+        return None
+    if (
+        type(expected_source_commit) is not str
+        or _SOURCE_SHA.fullmatch(expected_source_commit) is None
+        or os.environ.get("POSTMASTER_V10_CE_ORIGINAL_SOURCE_BUILT")!="1"
+        or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+    ):
+        _deny()
+    image=_json(_docker(
+        "image","inspect",_ORIGINAL_IMAGE,"--format","{{json .}}",
+    ))
+    if type(image) is not dict:
+        _deny()
+    labels=(image.get("Config") or {}).get("Labels") or {}
+    config=image.get("Config") or {}
+    image_id=image.get("Id")
+    if (
+        type(labels) is not dict
+        or type(image_id) is not str
+        or re.fullmatch(r"sha256:[a-f0-9]{64}",image_id) is None
+        or labels.get("org.opencontainers.image.revision")!=expected_source_commit
+        or labels.get("com.postmaster.runtime.status")!="PREPRODUCTION-NOT-DEPLOYABLE"
+        or labels.get("com.postmaster.runtime.cutover")!="DENIED"
+        or labels.get("com.postmaster.runtime.migration")!="NOT-PERFORMED"
+        or config.get("User")!="65532:65532"
+        or config.get("Entrypoint")!=[
+            "/opt/venv/bin/python",
+            "/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py",
+        ]
+        or image.get("Architecture")!="amd64"
+        or image.get("Os")!="linux"
+    ):
+        _deny()
+    return image_id
+
+
+def _original_image_compose()->str:
+    """Expose the real original source image ONLY in inert CI probe mode.
+
+    The native v10 image intentionally DENIES --core. This Compose is NOT
+    the immutable signed production Compose/Portainer live deployment.
+    """
+    return (
+        "services:\n"
+        "  new-v10:\n"
+        "    image: "+_ORIGINAL_IMAGE+"\n"
+        "    pull_policy: never\n"
+        "    command: ['--ci-synthetic-smoke']\n"
+        "    environment:\n"
+        "      POSTMASTER_V10_DEV_ONLY: '1'\n"
+        "      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'\n"
+        "    network_mode: none\n"
+        "    read_only: true\n"
+        "    user: '65532:65532'\n"
+        "    restart: 'no'\n"
+        "    cap_drop: ['ALL']\n"
+        "    security_opt: ['no-new-privileges:true']\n"
+        "    tmpfs:\n"
+        "      - /tmp:rw,nosuid,nodev,size=805306368,mode=1777\n"
+    )
+
+
+def _original_actual_docker_smoke(
+    stack:str,expected_image_id:str,expected_commit:str,
+)->None:
+    """Observe actual original Python+Rust CI exit 0 inside real CE-created stack."""
+    raw=_docker(
+        "ps","--all","--quiet",
+        "--filter","label=com.docker.compose.project="+stack,
+    )
+    ids=[x for x in raw.decode("ascii").splitlines() if x]
+    if len(ids)!=1:_deny()
+    for _ in range(150):
+        image=_json(_docker("inspect",ids[0]))
+        if type(image) is not list or len(image)!=1:
+            _deny()
+        row=image[0]
+        if (
+            row.get("Image")!=expected_image_id
+            or type(row.get("HostConfig")) is not dict
+            or type(row.get("Config")) is not dict
+            or type(row.get("State")) is not dict
+        ):
+            _deny()
+        host=row["HostConfig"]
+        cfg=row["Config"]
+        state=row["State"]
+        labels=cfg.get("Labels") or {}
+        if (
+            type(labels) is not dict
+            or labels.get("org.opencontainers.image.revision")!=expected_commit
+            or labels.get("com.postmaster.runtime.cutover")!="DENIED"
+            or cfg.get("User")!="65532:65532"
+            or cfg.get("Cmd")!=["--ci-synthetic-smoke"]
+            or cfg.get("Entrypoint")!=[
+                "/opt/venv/bin/python",
+                "/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py",
+            ]
+            or host.get("NetworkMode")!="none"
+            or host.get("ReadonlyRootfs") is not True
+            or host.get("Privileged") is not False
+            or host.get("Binds") not in (None,[])
+            or row.get("Mounts") not in (None,[])
+            or host.get("PortBindings") not in (None,{})
+        ):
+            _deny()
+        if state.get("Running") is False:
+            if (
+                state.get("Status")!="exited"
+                or type(state.get("ExitCode")) is not int
+                or state["ExitCode"]!=0
+            ):
+                _deny()
+            return
+        time.sleep(1)
+    _deny()
+
+
+def _original_core_production_entrypoint_still_denied()->None:
+    """Real original image must reject an unapproved live Core startup.
+
+    This direct Docker negative case is independent of Portainer's real
+    HTTP stack lifecycle; it never creates another Portainer stack.
+    """
+    args=[
+        "docker","run","--rm","--network=none","--read-only",
+        "--cap-drop=ALL","--security-opt=no-new-privileges:true",
+        "--user","65532:65532","--pids-limit=128",
+        "--tmpfs","/tmp:rw,nosuid,nodev,size=134217728,mode=1777",
+        "--env","POSTMASTER_V10_DEV_ONLY=1",
+        "--env","POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1",
+        _ORIGINAL_IMAGE,"--core",
+    ]
+    completed=subprocess.run(
+        args,check=False,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+        timeout=30,close_fds=True,
+        env={k:v for k,v in os.environ.items()
+             if k in ("PATH","HOME","DOCKER_HOST","DOCKER_CONFIG")},
+    )
+    if (
+        completed.returncode!=71
+        or b"v10 isolated runtime entrypoint denied" not in completed.stderr
+        or completed.stdout
+    ):
+        _deny()
+
 def _compose(service:str)->str:
     if service not in ("old-v9","new-v10"):_deny()
     return (
@@ -243,8 +402,11 @@ def _compose(service:str)->str:
     )
 
 
-def run_disposable_real_portainer_ce_compatibility()->dict[str,object]:
+def run_disposable_real_portainer_ce_compatibility(
+    *,expected_source_built_commit:str|None=None,
+)->dict[str,object]:
     _environment()
+    expected_source_image_id=_admit_real_original_image(expected_source_built_commit)
     name="postmaster-v10-ci-"+secrets.token_hex(10)
     old_name="postmaster-v9-ci-"+secrets.token_hex(8)
     ce_name="postmaster-v10-ci-real-ce-"+secrets.token_hex(8)
@@ -370,7 +532,10 @@ def run_disposable_real_portainer_ce_compatibility()->dict[str,object]:
                 for x in listed
             ):
                 _deny()
-            candidate_compose=_compose("new-v10")
+            candidate_compose=(
+                _original_image_compose() if expected_source_image_id is not None
+                else _compose("new-v10")
+            )
             _,created=client.request(
                 "POST",f"/api/stacks/create/standalone/string?endpointId={eid}",
                 {"Name":name,
@@ -389,7 +554,13 @@ def run_disposable_real_portainer_ce_compatibility()->dict[str,object]:
                 or client.original(old_id,old_name)!=old_before
             ):
                 _deny()
-            _container_health(name,must_exist=True)
+            if expected_source_image_id is not None:
+                _original_actual_docker_smoke(
+                    name,expected_source_image_id,expected_source_built_commit,
+                )
+                _original_core_production_entrypoint_still_denied()
+            else:
+                _container_health(name,must_exist=True)
             _container_health(old_name,must_exist=True)
             client.request(
                 "DELETE",
@@ -430,6 +601,13 @@ def run_disposable_real_portainer_ce_compatibility()->dict[str,object]:
                 "actual_docker_candidate_no_network_no_volumes_no_privilege":True,
                 "operator_real_portainer_instance_or_user_v9_contacted":False,
                 "real_original_v9_DATA_CODE_or_signed_v10_OCI_image_used":False,
+                "original_source_built_same_image_id_verified_in_real_Portainer_CE":
+                    expected_source_image_id is not None,
+                "source_built_original_Core_Rust_CI_smoke_exited_zero":
+                    expected_source_image_id is not None,
+                "original_v10_production_core_unapproved_entrypoint_denied":
+                    expected_source_image_id is not None,
+                "real_original_v9_upgrade_tested_in_Portainer_CE":False,
                 "operator_production_deployment_approved":False,
                 "live_cutover_authorized":False,
                 "production_ready":False,
