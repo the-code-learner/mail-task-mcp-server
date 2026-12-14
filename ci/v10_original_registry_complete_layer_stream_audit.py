@@ -104,7 +104,10 @@ def verify_oci_layer_stream(
             pending = chunk
             while pending:
                 before = len(pending)
-                out = decoder.decompress(pending, _CHUNK)
+                try:
+                    out = decoder.decompress(pending, _CHUNK)
+                except zlib.error:
+                    _deny()
                 add_raw(out)
                 pending = decoder.unconsumed_tail
                 # A gzip EOF with pending bytes indicates a concatenated
@@ -120,7 +123,10 @@ def verify_oci_layer_stream(
     if decoder is not None:
         if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
             _deny()
-        tail = decoder.flush(_CHUNK)
+        try:
+            tail = decoder.flush(_CHUNK)
+        except zlib.error:
+            _deny()
         add_raw(tail)
         if len(tail) == _CHUNK:
             # Refuse a decoder that could still have buffered unbounded data.
