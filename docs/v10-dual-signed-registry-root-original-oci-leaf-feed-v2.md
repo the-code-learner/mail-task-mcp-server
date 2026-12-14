@@ -50,6 +50,39 @@ canonical bytes and unauthorized signing roots. They run in a separate
 minimal CI with no Docker/registry/SMTP/provider privilege, no key in
 source or configured GitHub secret.
 
+## Actual private LOCAL dual-signature release publisher
+
+`scripts/v10_local_dual_signed_distribution_publisher.py` now commits
+the two pre-signed Ed25519 artifacts together, without accepting or
+loading **any signing private key**. In a separate owner-controlled private
+root (mode 0700, owner UID), it rejects live /data, symlinks, foreign
+owners and non-private files. The host writes four fsync-protected mode
+0600 artifacts atomically as one immutable release directory:
+`v1-manifest.json`, `v1-signature.ed25519`,
+`v2-registry-link.json` and `v2-signature.ed25519`.
+
+It takes an exclusive first-party file lock, verifies BOTH detached
+signatures and the independently supplied source/archive/OCI/image store/
+ordered diffID pins BEFORE creating the release, then renames and fsyncs
+a newly private directory; an immutable hash-pointer file is atomically
+replaced and fsynced. The writer then **independently reopens and verifies**
+all four exact file bytes, the owner-root signatures and the pointer.
+Subsequent publishing requires a strictly greater sequence and semantic
+version; it validates the previous release signatures against the previous
+signed source pins (different versions may use different actual Git/OCI
+images). Crashes, orphan directories, pending files, restored old current
+pointers, missing v2 signatures, tampered bytes, invalid ownership or
+permissions fail closed. Local pointer rollback remains possible if the
+entire private storage is restored; only a separate trusted off-host
+monotonic witness can close that production gap.
+
+Fourteen real filesystem and Ed25519 positive/negative tests cover
+publication, independent readback, multiple-source version transitions,
+replay and tamper refusals, symlink, crash residue and mode 0600 ownership.
+Together with the twenty pure signed-link cases, the dedicated GitHub CI
+runs **34 tests**. No container, SMTP, Portainer, GHCR, GitHub Release,
+source installation or runtime process is ever touched.
+
 This is **not** standalone proof that a remote GHCR index or its child
 bytes were built from the source: the separate real Registry v2 host
 readback and complete physical Docker-save image audit from draft #509
@@ -59,9 +92,11 @@ freeze, production service activation, or crash-safe original DATA+CODE
 rollback. Do not ship a v10 GitHub Release into the legacy v9 stable/
 beta feed; the v1 source feed remains unchanged for existing callers.
 
-An actual publisher needs to generate the registry digest from the
-real server's raw manifest bytes, prove the original source TAR/OCI leaf,
-obtain the independently held release-key signature across both v1 and
-v2 messages and persist the pair atomically into a separate v10-only
-distribution feed. The v2 signing function here is a **pure canonical
-encoder**, never a signing-key loader or registry publisher.
+An actual external publisher must still prove the registry digest
+using raw bytes fetched from the REAL GHCR distribution endpoint, prove
+the original physical source TAR/OCI leaf, and obtain separately held
+release-key signatures over v1 and v2. The new private local publisher
+can then persist both already-signed artifacts atomically; it cannot
+perform the external GHCR upload, prove publisher provenance, authorize
+host v9 freeze or open the production Core entrypoint. The pure v2
+encoder never loads signing keys or contacts any registry.
