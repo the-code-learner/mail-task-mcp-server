@@ -192,8 +192,8 @@ class RealRegistryOriginalImageIdentityUnitTests(unittest.TestCase):
     def test_duplicate_json_keys_denied_even_with_valid_digests(self):
         args=self._values()
         raw=args["manifest_bytes"].replace(
-            b'"schemaVersion":2,',
-            b'"schemaVersion":2,"schemaVersion":2,',
+            b'"schemaVersion":2',
+            b'"schemaVersion":2,"schemaVersion":2',
         )
         args["manifest_bytes"]=raw
         args["remote_docker_content_digest"]=_SHA(raw)
