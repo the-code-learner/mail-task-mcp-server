@@ -436,6 +436,57 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertEqual(result.stdout,b"")
         self.assertIn(b"service refused",result.stderr)
 
+    def _verify_stopped_cli(self,files,command,approval,result):
+        self.assertTrue(result["first_party_profile_clean_state_verified"])
+        self.assertEqual(result["profile_database_count"],3)
+        self.assertFalse(result["automatic_recovery_authorized"])
+        install=files.claim["original_handoff_receipt_hmac_sha256"]
+        marker=files.ledger/(install+".consumed.json")
+        witness=files.ledger/(install+".profile-clean.json")
+        self.assertEqual(set(files.ledger.iterdir()),{marker,witness})
+        self.assertEqual(witness.stat().st_mode & 0o777,0o600)
+        head=result["trusted_independent_host_generation_head_sha256"]
+        pin=result["first_party_profile_clean_receipt_sha256"]
+        self.assertEqual(hashlib.sha256(witness.read_bytes()).hexdigest(),pin)
+        verify=[*command[:3],"verify-stopped",*command[4:],*approval]
+        pins=["--expected-clean-head-sha256",head,
+              "--expected-clean-profile-receipt-sha256",pin]
+        def inventory():
+            return {p.name:(p.stat().st_ino,p.stat().st_mtime_ns,p.read_bytes())
+                    for p in files.profile_state.iterdir()}
+        state=inventory()
+        ledger={p.name:p.read_bytes() for p in files.ledger.iterdir()}
+        for _ in range(2):
+            checked=subprocess.run(verify+pins,stdin=subprocess.DEVNULL,
+                                   capture_output=True,timeout=90,close_fds=True)
+            self.assertEqual(checked.returncode,0)
+            report=json.loads(checked.stdout)
+            self.assertEqual(report["event"],"verified_stopped")
+            self.assertTrue(report["read_only_recovery_admission"])
+            self.assertFalse(report["automatic_recovery_authorized"])
+            self.assertFalse(report["production_ready"])
+        self._fresh_cli_denied(verify)
+        self._fresh_cli_denied(verify+pins[:1]+["0"*64]+pins[2:])
+        self._fresh_cli_denied(verify+pins[:3]+["0"*64])
+        self.assertEqual(inventory(),state)
+        self.assertEqual({p.name:p.read_bytes() for p in files.ledger.iterdir()},ledger)
+        self._fresh_cli_denied(command+approval)
+        # Reject uncertainty without checkpointing or deleting the extra file.
+        wal=files.profile_state/"settings.db-wal"
+        wal.write_bytes(b"synthetic uncertain WAL")
+        wal.chmod(0o600)
+        self._fresh_cli_denied(verify+pins)
+        self.assertEqual(wal.read_bytes(),b"synthetic uncertain WAL")
+        wal.unlink()
+        # A same-path byte edit must be rejected even with the true owner
+        # approval, true outside HEAD and previously pinned receipt.
+        db=files.profile_state/"authority.db"
+        with db.open("ab") as out:
+            out.write(b"synthetic tamper")
+        self._fresh_cli_denied(verify+pins)
+        self.assertTrue(db.read_bytes().endswith(b"synthetic tamper"))
+        self.assertEqual({p.name:p.read_bytes() for p in files.ledger.iterdir()},ledger)
+
     def test_REAL_fresh_cli_independent_exec_TLS_signal_and_clean_HEAD(self):
         f,files,root,command,approval=self._fresh_cli_material()
         proc,port=self._fresh_cli_ready(command+approval)
@@ -465,10 +516,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertFalse(result["production_ready"])
         self.assertFalse(result["live_cutover_authorized"])
         self.assertTrue((files.native_root/_ANCHOR/"host-head-00000001.json").is_file())
-        marker=next(files.ledger.iterdir())
-        before=marker.read_bytes()
-        self._fresh_cli_denied(command+approval)
-        self.assertEqual(marker.read_bytes(),before)
+        self._verify_stopped_cli(files,command,approval,result)
         f.unchanged()
 
     def test_fresh_cli_missing_approval_changed_key_and_runner_pin_no_state(self):
@@ -499,6 +547,10 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertEqual(proc.returncode,-signal.SIGKILL)
         self.assertNotIn(b"clean_stop",stdout)
         self.assertFalse((files.native_root/_ANCHOR/"host-head-00000001.json").exists())
+        self.assertEqual(list(files.ledger.iterdir()),[marker])
+        verify=[*command[:3],"verify-stopped",*command[4:],*approval]
+        self._fresh_cli_denied(verify+["--expected-clean-head-sha256","0"*64,
+            "--expected-clean-profile-receipt-sha256","0"*64])
         self._fresh_cli_denied(command+approval)
         self.assertEqual(marker.read_bytes(),before)
         f.unchanged()
@@ -598,10 +650,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertTrue(result["original_held_mail_count_unchanged"])
         self.assertEqual(result["clean_signed_generation"],1)
         self.assertTrue((files.native_root/_UPGRADE_ANCHOR/"host-head-00000001.json").is_file())
-        marker=next(files.ledger.iterdir())
-        before=marker.read_bytes()
-        self._fresh_cli_denied(command+approval)
-        self.assertEqual(marker.read_bytes(),before)
+        self._verify_stopped_cli(files,command,approval,result)
         original.base.assert_original_untouched()
 
     def test_upgrade_cli_missing_approval_changed_key_and_existing_derivative_refused(self):
@@ -631,6 +680,10 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertEqual(proc.returncode,-signal.SIGKILL)
         self.assertNotIn(b"clean_stop",stdout)
         self.assertFalse((files.native_root/_UPGRADE_ANCHOR/"host-head-00000001.json").exists())
+        self.assertEqual(list(files.ledger.iterdir()),[marker])
+        verify=[*command[:3],"verify-stopped",*command[4:],*approval]
+        self._fresh_cli_denied(verify+["--expected-clean-head-sha256","0"*64,
+            "--expected-clean-profile-receipt-sha256","0"*64])
         self._fresh_cli_denied(command+approval)
         self.assertEqual(marker.read_bytes(),before)
         original.base.assert_original_untouched()
