@@ -23,6 +23,7 @@ on:
       - '.github/workflows/v10-registry-v2-protocol-smoke-ci.yml'
       - 'ci/v10_local_registry_real_host_rehearsal.py'
       - 'ci/v10_local_registry_dual_signature_actual_bytes.py'
+      - 'ci/v10_local_registry_real_tls_original_byte_relay.py'
       - 'src/postmaster/core_v10_registry_distribution_readback.py'
       - 'src/postmaster/core_v10_registry_distribution_feed.py'
       - 'scripts/v10_local_dual_signed_distribution_publisher.py'
@@ -769,7 +770,7 @@ jobs:
           POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
         run: |
           set -euo pipefail
-          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py
+          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py ci/v10_local_registry_real_tls_original_byte_relay.py src/postmaster/core_v10_owner_signed_https_registry_readback.py
           test -n "${POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA:-}" && test -n "${POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA:-}"
           RECEIPT="$(PYTHONPATH=ci:src:scripts python ci/v10_local_registry_real_host_rehearsal.py --ci)"
           python - "$RECEIPT" <<'PY'
@@ -784,6 +785,9 @@ jobs:
               "original_verified_Docker_save_archive_and_leaf_retained_in_signed_release",
               "private_atomic_four_file_dual_signature_release_reopened",
               "requested_immutable_image_ref_matches_real_local_registry_namespace_port",
+              "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS",
+              "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures",
+              "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified",
               "actual_remote_registry_manifest_content_sha256_verified",
               "actual_remote_registry_config_blob_sha256_verified",
               "original_host_pinned_complete_rootfs_diffids_match_remote",
@@ -796,6 +800,7 @@ jobs:
               "actual_GHCR_publisher_identity_proven",
               "actual_offhost_registry_artifact_published",
               "actual_external_registry_or_GHCR_publisher_verified",
+              "real_GHCR_origin_or_publisher_contacted",
               "real_operator_signing_key_used",
               "production_ready","live_cutover_authorized",
           ):
