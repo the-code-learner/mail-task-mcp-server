@@ -78,7 +78,7 @@ def _environment()->None:
 def _docker(*args:str,limit:int=2*1024*1024)->bytes:
     if (
         not args or any(type(s) is not str or len(s)>400 for s in args)
-        or args[0] not in ("info","image","pull","run","ps","inspect","rm")
+        or args[0] not in ("info","image","pull","run","ps","inspect","rm","logs")
     ):
         _deny()
     result=subprocess.run(
@@ -353,6 +353,44 @@ def _original_actual_docker_smoke(
                 or type(state.get("ExitCode")) is not int
                 or state["ExitCode"]!=0
             ):
+                # THIS candidate contains ONLY the original CI no-mail
+                # Python+Rust smoke source and NO user v9 data/secrets.
+                # Never dump raw Docker logs: extract only pre-reviewed
+                # fixed source-owned failure categories and test counts.
+                raw_log=_docker("logs",ids[0],limit=64*1024)
+                fixed=(
+                    "missing original CI artifact",
+                    "original Git source SHA absent",
+                    "nonroot Linux required",
+                    "network-disabled container must expose loopback only",
+                    "mounted source root must be read only",
+                    "original 66-wheel MCP version drift",
+                    "original Ed25519 dependency drift",
+                    "original native Python wheel drift",
+                    "actual Rust/Wasmtime Component Model self-test failed",
+                    "original Wasmtime fixture was not actually invoked",
+                    "original v10 Core lifespan and Rust IPC integration failed",
+                    "legacy v9 runtime must never be imported in isolated Core tests",
+                    "unsupported start arguments",
+                    "missing explicit test-only authorization",
+                    "pinned CPython 3.12 required",
+                    "reviewed Debian trixie rootfs missing",
+                    "Docker socket must never enter candidate",
+                    "v9/mail data volumes must never enter candidate",
+                    "mail, Access or deployment secrets are forbidden",
+                )
+                identified=[name for name in fixed
+                            if name.encode("ascii") in raw_log]
+                # All matching text is static first-party code, and
+                # exit code is a public numeric Docker status.
+                # NO email bodies/paths/credentials are ever printed.
+                print(
+                    "source-built Core Rust real CE smoke exit-code="+
+                    str(state["ExitCode"])+
+                    " approved_diagnostic_categories="+
+                    json.dumps(identified,sort_keys=True),
+                    flush=True,
+                )
                 _deny()
             return
         time.sleep(1)
