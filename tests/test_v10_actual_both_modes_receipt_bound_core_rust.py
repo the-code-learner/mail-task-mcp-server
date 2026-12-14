@@ -109,7 +109,7 @@ class RealBothModesSignedOperatorReceiptHostTests(unittest.TestCase):
             prefix="v10-fresh-signed-hmac-real-rust-")
         self.addCleanup(ipc.cleanup)
         outside=tempfile.TemporaryDirectory(dir="/tmp",
-            prefix="v10-fresh-signed-hmac-outside-head-")
+            prefix="v10-outside-fresh-head-hmac-")
         self.addCleanup(outside.cleanup)
         self.outside=Path(outside.name)
         self.bin=Path("/opt/postmaster/bin/postmaster-plugin-runner")
