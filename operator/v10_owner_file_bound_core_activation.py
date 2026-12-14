@@ -289,10 +289,11 @@ class OriginalV10OwnerFileCoreActivation:
         self._started=False
 
     def _verify(self)->None:
+        if os.getpid()!=self._owner:
+            _deny()
         claim,_,public,_=_verified_material(**self._material)
         if (
-            os.getpid()!=self._owner
-            or not hmac.compare_digest(_canonical(claim),_canonical(self._claim))
+            not hmac.compare_digest(_canonical(claim),_canonical(self._claim))
             or not hmac.compare_digest(
                 _verify_approval(claim=claim,public=public,approval_file=self._approval_file),
                 self._approval,
@@ -321,6 +322,21 @@ class OriginalV10OwnerFileCoreActivation:
             return {**done,"independent_owner_file_activation_signature_verified":True,
                     "one_use_activation_consumption_preserved":True}
         except BaseException:
+            # Approval may fail after construction but before native
+            # start. Retire only the unstarted owned candidate; never
+            # remove the consumed record or try the installer again.
+            try:
+                native=self._host._host
+                if (
+                    os.getpid()==self._owner
+                    and native.runner_pid is None and not native._served
+                ):
+                    if self._host.mode=="fresh" and not native.core._closed:
+                        native.core.close()
+                    elif self._host.mode=="upgrade":
+                        native.host.close_unstarted_by_host()
+            except BaseException:
+                pass
             _deny()
 
     async def wait_until_ready(self)->int:
