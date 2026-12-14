@@ -121,9 +121,10 @@ jobs:
           for forbidden in ('subprocess.run','importlib','os.system','docker compose','SMTP('):
               assert forbidden not in activation,forbidden
           activation_tests=Path('tests/test_v10_actual_owner_file_core_activation.py').read_text()
-          assert activation_tests.count('    def test_')==5
+          assert activation_tests.count('    def test_')==6
           assert 'test_REAL_fresh_file_approval_before_native_ctor_TLS_and_no_replay' in activation_tests
           assert 'test_REAL_upgrade_file_approval_before_first_private_Core_and_TLS' in activation_tests
           assert 'test_v10_actual_owner_file_core_activation.RealOwnerFileCoreActivationTests' in workflow
-          assert 'Five real independent owner-file Core activation cases PASS' in workflow
+          assert 'Six real independent owner-file Core activation cases PASS' in workflow
+          assert 'test_failed_native_constructor_retains_durable_consumption' in activation_tests
           PY
