@@ -40,6 +40,10 @@ from v10_single_offline_handoff_bundle import (
     attest_v10_preexisting_completed_original_offline_install_by_host,
 )
 from v10_fresh_native_bootstrap_files import _ANCHOR,_KEYS as _NATIVE_KEYS
+from v10_upgrade_native_bootstrap_files import _ANCHOR as _UPGRADE_ANCHOR,_KEYS as _UPGRADE_KEYS,_ROOTS as _UPGRADE_ROOTS
+from test_v10_actual_original_signed_install_bridge import ActualOriginalOfflineInstallSignedSourceBridgeTests
+from test_v10_core_mcp_asgi_real_sdk import RealSDKCoreFileASGIAssemblyTests
+from v10_container_real_loopback_tls_core import _make_ephemeral_tls
 from v10_owner_file_first_party_runtime_profile import _SCHEMA,_KEY_NAMES,_WIRING_KEYS
 from v10_owner_file_bound_core_activation import (
     _DOMAIN,_canonical,V10OwnerFileCoreActivationDenied,
@@ -51,7 +55,8 @@ from v10_owner_file_bound_core_activation import (
 class _ApprovalFiles:
     def __init__(self,test,*,mode,preview,stage,planned,compose,receipt,
                  upgrade_host_parameters=None,fresh_core_parameters=None,
-                 fresh_runner_parameters=None,file_profile_sdk=None):
+                 fresh_runner_parameters=None,file_profile_sdk=None,
+                 upgrade_native_parameters=None):
         def folder(label):
             d=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-"+label+"-")
             test.addCleanup(d.cleanup)
@@ -88,6 +93,8 @@ class _ApprovalFiles:
             fresh_runner_parameters=fresh_runner_parameters,
             explicit_preproduction_only=True,
         )
+        if upgrade_native_parameters is not None:
+            self.params.update(upgrade_native_parameters)
         if file_profile_sdk is not None:
             self.profile_root=folder("runtime-profile")
             self.profile_file=self.profile_root/"profile.json"
@@ -121,8 +128,9 @@ class _ApprovalFiles:
                 key.write_bytes(os.urandom(32))
                 key.chmod(0o600)
             target=("fresh_core_parameters" if mode=="fresh" else "upgrade_host_parameters")
-            self.params[target]={k:v for k,v in self.params[target].items()
-                                 if k not in _WIRING_KEYS}
+            if self.params[target] is not None:
+                self.params[target]={k:v for k,v in self.params[target].items()
+                                     if k not in _WIRING_KEYS}
             self.params.update(
                 runtime_profile_file=self.profile_file,
                 runtime_profile_key_root=self.profile_keys,
@@ -494,6 +502,138 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self._fresh_cli_denied(command+approval)
         self.assertEqual(marker.read_bytes(),before)
         f.unchanged()
+
+    def _upgrade_cli_material(self):
+        def folder(label):
+            d=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-upgrade-cli-"+label+"-")
+            self.addCleanup(d.cleanup)
+            return Path(d.name)
+        original=ActualOriginalOfflineInstallSignedSourceBridgeTests(
+            "test_real_original_nine_service_upgrade_and_smtp_held_bind_signed_source"
+        )
+        self.addCleanup(original.doCleanups)
+        original.setUp()
+        original.base.call()
+        tar=RealSignedImageArchivePairTests("test_real_signed_oci_manifest_and_whole_tar_both_bound")
+        self.addCleanup(tar.doCleanups)
+        tar.setUp()
+        tar.archive.chmod(0o600)
+        preview=original.inputs("upgrade")
+        preview.update(owner_release_policy=tar.policy,signed_release_manifest=tar.manifest,
+                       detached_release_signature=tar.signature,archive_path=tar.archive,
+                       expected_archive_sha256=tar.archive_sha,host_evidence_key=os.urandom(32))
+        stage=original.stage("upgrade")
+        planned=preview["proposed_new_volume_names"]
+        output=folder("handoff")
+        compose=output/"original-activation.yml"
+        receipt=output/"original-activation.json"
+        attest_v10_preexisting_completed_original_offline_install_by_host(
+            preview_parameters=preview,offline_install_parameters=stage,
+            planned_new_volume_names=planned,output_compose=compose,
+            output_receipt=receipt,explicit_offline_preproduction_only=True,
+        )
+        sdk=RealSDKCoreFileASGIAssemblyTests("test_isolated_sdk_host_registers_one_schema_without_secret_fields")
+        self.addCleanup(sdk.doCleanups)
+        sdk.setUp()
+        ca,cert,key=_make_ephemeral_tls(folder("tls"))
+        native=folder("native")
+        ipc=folder("ipc")
+        (native/_UPGRADE_ANCHOR).mkdir(mode=0o700)
+        for name,value in {
+            "runner.sha256":hashlib.sha256(Path("/opt/postmaster/bin/postmaster-plugin-runner").read_bytes()).hexdigest().encode("ascii"),
+            "tls.pem":cert.read_bytes(),"tls.key":key.read_bytes(),
+            **{name+".key":os.urandom(32) for name in _UPGRADE_KEYS},
+        }.items():
+            dest=native/name
+            dest.write_bytes(value)
+            dest.chmod(0o600)
+        files=_ApprovalFiles(
+            self,mode="upgrade",preview=preview,stage=stage,planned=planned,
+            compose=compose,receipt=receipt,file_profile_sdk=sdk.fixture,
+            upgrade_native_parameters=dict(upgrade_native_bootstrap_root=native,upgrade_native_ipc_root=ipc),
+        )
+        files.native_root=native
+        files.workspace=stage["workspace"]
+        flags=[]
+        for name,value in files.params.items():
+            if value is None:
+                continue
+            if name=="explicit_preproduction_only":
+                flags.append("--explicit-preproduction-only")
+            else:
+                flags.extend(("--"+name.replace("_","-"),str(value)))
+        command=[sys.executable,"-m","v10_owner_file_upgrade_service_cli"]
+        result=subprocess.run(command+["preview"]+flags,stdin=subprocess.DEVNULL,
+                              capture_output=True,timeout=90,close_fds=True)
+        self.assertEqual(result.returncode,0)
+        self.assertEqual(json.loads(result.stdout),files.claim)
+        self.assertTrue(files.claim["first_party_native_upgrade_initial_boot_only"])
+        self.assertEqual(files.claim["original_held_mail_count"],1)
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        self.assertEqual(list(files.profile_state.iterdir()),[])
+        self.assertFalse(any((files.workspace/name).exists() for name in _UPGRADE_ROOTS))
+        original.base.assert_original_untouched()
+        return original,sdk,ca,files,command+["serve"]+flags,[
+            "--signed-operator-approval-file",str(files.approval),
+        ]
+
+    def test_REAL_upgrade_cli_independent_exec_TLS_clean_HEAD_and_original_rollback(self):
+        original,sdk,ca,files,command,approval=self._upgrade_cli_material()
+        proc,port=self._fresh_cli_ready(command+approval)
+        with httpx.Client(verify=ssl.create_default_context(cafile=str(ca)),trust_env=False,
+                          base_url=f"https://127.0.0.1:{port}",timeout=30) as client:
+            response=client.post("/mcp",headers={**sdk.headers,"Host":HOST},json={
+                "jsonrpc":"2.0","id":5301,"method":"tools/list",
+            })
+            self.assertEqual(response.status_code,200)
+            self.assertIn("v10_core_files",response.text)
+            self.assertIn("v10_core_knowledge",response.text)
+        proc.send_signal(signal.SIGTERM)
+        stdout,_=proc.communicate(timeout=120)
+        self.assertEqual(proc.returncode,0)
+        result=json.loads(stdout)
+        self.assertEqual(result["event"],"clean_stop")
+        self.assertTrue(result["first_party_native_upgrade_loaded_from_signed_files"])
+        self.assertTrue(result["original_v9_rollback_preserved"])
+        self.assertTrue(result["original_held_mail_count_unchanged"])
+        self.assertEqual(result["clean_signed_generation"],1)
+        self.assertTrue((files.native_root/_UPGRADE_ANCHOR/"host-head-00000001.json").is_file())
+        marker=next(files.ledger.iterdir())
+        before=marker.read_bytes()
+        self._fresh_cli_denied(command+approval)
+        self.assertEqual(marker.read_bytes(),before)
+        original.base.assert_original_untouched()
+
+    def test_upgrade_cli_missing_approval_changed_key_and_existing_derivative_refused(self):
+        original,_,_,files,command,approval=self._upgrade_cli_material()
+        self._fresh_cli_denied(command)
+        key=files.native_root/"database-derivative.key"
+        old=key.read_bytes()
+        key.write_bytes(os.urandom(32))
+        self._fresh_cli_denied(command+approval)
+        key.write_bytes(old)
+        root=files.workspace/_UPGRADE_ROOTS[0]
+        root.mkdir(mode=0o700)
+        self._fresh_cli_denied(command+approval)
+        self.assertEqual(list(root.iterdir()),[])
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        self.assertEqual(list(files.profile_state.iterdir()),[])
+        self.assertFalse(any((files.workspace/name).exists() for name in _UPGRADE_ROOTS[1:]))
+        original.base.assert_original_untouched()
+
+    def test_REAL_upgrade_cli_SIGKILL_no_clean_receipt_no_restart_and_original_untouched(self):
+        original,_,_,files,command,approval=self._upgrade_cli_material()
+        proc,_=self._fresh_cli_ready(command+approval)
+        marker=next(files.ledger.iterdir())
+        before=marker.read_bytes()
+        os.killpg(proc.pid,signal.SIGKILL)
+        stdout,_=proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode,-signal.SIGKILL)
+        self.assertNotIn(b"clean_stop",stdout)
+        self.assertFalse((files.native_root/_UPGRADE_ANCHOR/"host-head-00000001.json").exists())
+        self._fresh_cli_denied(command+approval)
+        self.assertEqual(marker.read_bytes(),before)
+        original.base.assert_original_untouched()
 
     def test_REAL_upgrade_file_approval_before_first_private_Core_and_TLS(self):
         self._exercise_upgrade(file_profile=False)
