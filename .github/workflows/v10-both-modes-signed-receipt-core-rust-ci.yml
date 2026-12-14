@@ -8,6 +8,8 @@ on:
       - 'operator/v10_single_offline_handoff_bundle.py'
       - 'operator/v10_both_modes_receipt_bound_core_runner_host.py'
       - 'tests/test_v10_actual_both_modes_receipt_bound_core_rust.py'
+      - 'ci/v10_redacted_original_oci_failure_frames.py'
+      - 'ci/test_v10_redacted_original_oci_failure_frames.py'
       - 'scripts/v10_both_modes_original_host_boot.py'
       - 'scripts/v10_fresh_core_rust_lifetime.py'
   workflow_dispatch:
@@ -34,7 +36,11 @@ jobs:
           python -m py_compile \
             operator/v10_single_offline_handoff_bundle.py \
             operator/v10_both_modes_receipt_bound_core_runner_host.py \
-            tests/test_v10_actual_both_modes_receipt_bound_core_rust.py
+            tests/test_v10_actual_both_modes_receipt_bound_core_rust.py \
+            ci/v10_redacted_original_oci_failure_frames.py \
+            ci/test_v10_redacted_original_oci_failure_frames.py
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci python -m unittest -q \
+            test_v10_redacted_original_oci_failure_frames
           python - <<'PY'
           import ast
           from pathlib import Path
