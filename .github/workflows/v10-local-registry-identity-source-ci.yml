@@ -5,6 +5,8 @@ on:
       - 'ci/v10_local_registry_exact_image_identity.py'
       - 'ci/test_v10_local_registry_exact_image_identity.py'
       - 'ci/v10_local_registry_real_host_rehearsal.py'
+      - 'ci/v10_local_registry_index_attestation.py'
+      - 'ci/test_v10_local_registry_index_attestation.py'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - '.github/workflows/v10-local-registry-identity-source-ci.yml'
   workflow_dispatch:
@@ -30,10 +32,13 @@ jobs:
           python -m py_compile \
             ci/v10_local_registry_exact_image_identity.py \
             ci/test_v10_local_registry_exact_image_identity.py \
-            ci/v10_local_registry_real_host_rehearsal.py
+            ci/v10_local_registry_real_host_rehearsal.py \
+            ci/v10_local_registry_index_attestation.py \
+            ci/test_v10_local_registry_index_attestation.py
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci \
             python -m unittest -q \
-              test_v10_local_registry_exact_image_identity.RealRegistryOriginalImageIdentityUnitTests
+              test_v10_local_registry_exact_image_identity.RealRegistryOriginalImageIdentityUnitTests \
+              test_v10_local_registry_index_attestation.RealRegistryOriginalOCIIndexAttestationTests
           python - <<'PY'
           import ast
           from pathlib import Path
@@ -47,6 +52,12 @@ jobs:
               for method in n.body if isinstance(method,ast.FunctionDef)
               and method.name.startswith('test_')
           ])==16
+          index_tests=Path('ci/test_v10_local_registry_index_attestation.py').read_text()
+          assert index_tests.count('    def test_')==13
+          index=Path('ci/v10_local_registry_index_attestation.py').read_text()
+          assert 'application/vnd.in-toto+json' in index
+          assert 'vnd.docker.reference.digest' in index
+          assert 'select_original_v10_runnable_from_remote_index(' in code
           for token in (
               'actual_remote_registry_manifest_content_sha256_verified',
               'actual_remote_registry_config_blob_sha256_verified',
