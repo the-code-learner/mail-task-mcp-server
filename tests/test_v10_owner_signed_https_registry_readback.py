@@ -442,6 +442,16 @@ class AnonymousGHCRPublicPullTokenContractTests(unittest.TestCase):
         self.assertNotIn("Authorization",self.events[1][3])
         self.assertEqual(self.events[-1],("close",))
 
+    def test_anonymous_token_accepts_noncanonical_standard_JSON(self):
+        self.body=b' { "expires_in": 120, "token" : "abcdefghijklmnop" } '
+        self.assertEqual(self.request(),"abcdefghijklmnop")
+        self.assertEqual(len([x for x in self.events if x[0]=="request"]),1)
+
+    def test_anonymous_token_rejects_nonfinite_JSON(self):
+        self.body=b'{"token":"abcdefghijklmnop","expires_in":NaN}'
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            self.request()
+
     def test_anonymous_token_must_be_nonempty_print_never(self):
         self.body=b'{"token":""}'
         with self.assertRaises(V10OwnerHTTPSRegistryDenied) as err:
