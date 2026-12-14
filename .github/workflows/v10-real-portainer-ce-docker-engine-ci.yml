@@ -111,7 +111,7 @@ jobs:
           assert result.wasSuccessful() and result.testsRun==12
           assert not result.skipped and not result.expectedFailures
           PY
-      - name: Seventeen original physical HMAC crash states and read-only live Portainer GET manual-review safety regressions
+      - name: Twenty-five physical HMAC, real Engine-proxy GET-only image/runtime, and Portainer manual review safety regressions
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -120,7 +120,7 @@ jobs:
           name='test_v10_portainer_live_get_only_review.OriginalOneUseRealCELiveGetOnlyReviewTests'
           suite=unittest.defaultTestLoader.loadTestsFromName(name)
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==17
+          assert result.wasSuccessful() and result.testsRun==25
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Required ORIGINAL built/OCI-signed Core+Rust image executed by REAL Portainer CE after original full migration tests
@@ -136,10 +136,14 @@ jobs:
           assert rollback_tests.count('    def test_')==12
           crash_review=Path('operator/v10_portainer_original_live_get_only_review.py').read_text()
           crash_tests=Path('ci/test_v10_portainer_live_get_only_review.py').read_text()
-          assert crash_tests.count('    def test_')==17
+          assert crash_tests.count('    def test_')==25
           assert 'verify_original_v10_portainer_one_use_crash_journal(' in crash_review
           assert 'review_original_v10_portainer_live_crash_status_get_only(' in crash_review
           assert 'independently_pinned_private_tls_CA_sha256' in crash_review
+          assert 'independently_pinned_candidate_docker_image_id' in crash_review
+          assert '_docker_engine_ci_snapshot(' in crash_review
+          assert 'current_docker_engine_proxy_GET_only_two_snapshots_verified' in crash_review
+          assert 'current_candidate_docker_container_absence_verified":False' in crash_review
           assert 'candidate_not_listed_but_docker_absence_unproven_manual_only' in crash_review
           assert 'operator_manual_review_required' in crash_review
           assert 'previous_portainer_mutating_request_auto_replayed' in crash_review
@@ -147,6 +151,9 @@ jobs:
           assert '.request("POST"' not in crash_review
           assert '.request("DELETE"' not in crash_review
           assert 'client.request("GET"' in crash_review
+          assert '"/docker/" in path' in client
+          assert '"/api/endpoints/{self.endpoint}/docker/"' in client
+          assert 'method!="GET" or body is not None' in client
           for fragment in (
               'expected_source_built_commit:str|None=None',
               'POSTMASTER_V10_CE_ORIGINAL_SOURCE_BUILT',
@@ -179,6 +186,7 @@ jobs:
               'REAL original signed v9 nine-service and first-install HMAC OCI bundle',
           ):
               assert fragment in workflow,fragment
+          assert 'independently_pinned_candidate_docker_image_id=(' in code
           assert 'real_original_v9_upgrade_tested_in_Portainer_CE":False' in code
           assert 'removeVolumes=true' not in code
           PY
