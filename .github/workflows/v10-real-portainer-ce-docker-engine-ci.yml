@@ -135,6 +135,7 @@ jobs:
           rollback_tests=Path('ci/test_v10_actual_portainer_failed_core_rollback.py').read_text()
           assert rollback_tests.count('    def test_')==12
           crash_review=Path('operator/v10_portainer_original_live_get_only_review.py').read_text()
+          client=Path('operator/v10_portainer_isolated_stack_rehearsal.py').read_text()
           crash_tests=Path('ci/test_v10_portainer_live_get_only_review.py').read_text()
           assert crash_tests.count('    def test_')==25
           assert 'verify_original_v10_portainer_one_use_crash_journal(' in crash_review
