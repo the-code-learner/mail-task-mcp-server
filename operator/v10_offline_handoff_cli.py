@@ -335,7 +335,7 @@ def load_private_install_intent_by_host(
     """Read the exact existing owner intent, never assemble or start Core.
 
     Return raw intent bytes and the original typed arguments to a trusted
-    host adapter, not to an MCP/HTTP request or subprocess stdout.
+    host adapter, not to an MCP/HTTP request or public stdout.
     """
     try:
         _require_ci()
