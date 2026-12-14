@@ -7,6 +7,8 @@ on:
       - 'ci/v10_local_registry_real_host_rehearsal.py'
       - 'ci/v10_local_registry_index_attestation.py'
       - 'ci/test_v10_local_registry_index_attestation.py'
+      - 'ci/v10_local_registry_pulled_identity.py'
+      - 'ci/test_v10_local_registry_pulled_identity.py'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - '.github/workflows/v10-local-registry-identity-source-ci.yml'
   workflow_dispatch:
@@ -26,7 +28,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Sixteen independent remote digest/source identity cases and exact OCI workflow wiring
+      - name: Forty-nine independent registry OCI index/config/pulled RepoDigest source+runtime identity tests
         run: |
           set -euo pipefail
           python -m py_compile \
@@ -34,11 +36,14 @@ jobs:
             ci/test_v10_local_registry_exact_image_identity.py \
             ci/v10_local_registry_real_host_rehearsal.py \
             ci/v10_local_registry_index_attestation.py \
-            ci/test_v10_local_registry_index_attestation.py
+            ci/test_v10_local_registry_index_attestation.py \
+            ci/v10_local_registry_pulled_identity.py \
+            ci/test_v10_local_registry_pulled_identity.py
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci \
             python -m unittest -q \
               test_v10_local_registry_exact_image_identity.RealRegistryOriginalImageIdentityUnitTests \
-              test_v10_local_registry_index_attestation.RealRegistryOriginalOCIIndexAttestationTests
+              test_v10_local_registry_index_attestation.RealRegistryOriginalOCIIndexAttestationTests \
+              test_v10_local_registry_pulled_identity.OriginalPullImmutableOCIIndexRuntimeIdentityTests
           python - <<'PY'
           import ast
           from pathlib import Path
@@ -52,6 +57,12 @@ jobs:
               for method in n.body if isinstance(method,ast.FunctionDef)
               and method.name.startswith('test_')
           ])==23
+          pulled_tests=Path('ci/test_v10_local_registry_pulled_identity.py').read_text()
+          assert pulled_tests.count('    def test_')==11
+          pulled=Path('ci/v10_local_registry_pulled_identity.py').read_text()
+          for token in ('pulled_repo_digests','verified_remote_top_digest',
+                        'source_rootfs_diff_ids','actual_pulled_full_first_party_runtime_contract_match'):
+              assert token in pulled,token
           index_tests=Path('ci/test_v10_local_registry_index_attestation.py').read_text()
           assert index_tests.count('    def test_')==15
           index=Path('ci/v10_local_registry_index_attestation.py').read_text()
@@ -83,6 +94,7 @@ jobs:
               'original_complete_Docker_save_archive_verified_before_registry',
               '--read-only","--cap-drop=ALL',
               '"automatic_image_switch_performed":False',
+              'verify_original_v10_docker_pulled_registry_identity(',
           ):
               assert token in host,token
           for forbidden in ('ghcr.io/', 'docker login',
