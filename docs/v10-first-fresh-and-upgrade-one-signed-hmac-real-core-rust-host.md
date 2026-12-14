@@ -32,10 +32,16 @@ original state, absent receipts, tampered Compose, foreign HMAC, nonroot
 isolation violations, repeated lifetime, orphan runner and unsealed crash.
 Fresh post-stop readback deliberately never reopens a closed native Core.
 
-Five nonmocked OCI tests exercise both first-party modes, including actual
+Five new nonmocked host acceptance tests exercise both first-party modes, including actual
 private TLS signed MCP tools/list, compiled Rust kernel PID child, clean
 signed HEAD, HMAC replay denial, wrong signer before native Core construction,
-and TOCTOU mutation after successful preflight. Existing seven original
+and TOCTOU mutation after successful preflight. The existing actual
+Docker-export OCI TAR acceptance is expanded with a **seventh** physical
+archive integration: one independently measured source SHA, full TAR SHA,
+runnable OCI manifest leaf and ephemeral CI Ed25519 signer bind the
+source-free first install and its subsequently *live* first-party
+signed Core+compiled Rust service. This does not substitute a tiny TAR
+fixture or claim production publisher provenance. Existing seven original
 operator bundle tests and all source-built true OCI tests remain mandatory.
 
 **Explicitly not deployment-ready.** This does not open the production
