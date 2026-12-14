@@ -22,6 +22,7 @@ from v10_local_registry_exact_image_identity import (
 )
 
 _DENY="original v10 isolated host real registry rehearsal denied"
+_PHASE="CI-host-context"
 _IMAGE="postmaster-v10-local-ci-only:smoke"
 _REGISTRY="registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
 _REPO="127.0.0.1:50417/postmaster-v10-local-ci-only"
@@ -98,6 +99,8 @@ def _ready()->None:
 
 
 def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
+    global _PHASE
+    _PHASE="CI-host-context"
     if (
         explicit_ci_only is not True
         or os.name!="posix" or os.geteuid()==0 or os.getegid()==0
@@ -120,6 +123,7 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
     cid=""
     volume_created=False
     try:
+        _PHASE="original-image-source-revision"
         source=_call("git","rev-parse","HEAD",output=True)
         if _COMMIT.fullmatch(source) is None:
             _deny()
@@ -144,10 +148,12 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
         # This is the EXACT Docker-save TAR verified, deleted and reimported
         # by the preceding original physical OCI CI step. No image build,
         # new source inputs or mutable base tags may intervene here.
+        _PHASE="pinned-ephemeral-registry-pull"
         _call("docker","pull","--quiet",_REGISTRY,timeout=180)
         if _call("docker","image","inspect",_REGISTRY,
                  "--format","{{.Os}}/{{.Architecture}}",output=True)!="linux/amd64":
             _deny()
+        _PHASE="temporary-registry-volume-and-container"
         _call("docker","volume","create","--label",
               "postmaster.v10.ci-run-id="+run_id,"--name",volume)
         volume_created=True
@@ -179,11 +185,15 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
             "HostIp":"127.0.0.1","HostPort":"50417",
         }]}:
             _deny()
+        _PHASE="local-only-registry-listener-ready"
         _ready()
+        _PHASE="push-reviewed-image-over-real-registry-v2"
         _call("docker","tag",_IMAGE,_TAG)
         _call("docker","push",_TAG,timeout=480)
+        _PHASE="read-actual-remote-registry-manifest"
         digest=_head_remote()
         immutable=_REPO+"@"+digest
+        _PHASE="verify-remotely-served-config-source-and-manifest"
         reviewed=run_only_ephemeral_local_registry_readback(
             original_image_id=image_id,source_commit=source,
             docker_inspect_repository_digest=immutable,
@@ -204,6 +214,7 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
         # The mutable tag is deliberately removed before a real Docker
         # pull of the exact REMOTE, not locally invented, manifest digest.
         _call("docker","image","rm",_TAG)
+        _PHASE="remote-immutable-digest-pull-and-image-id"
         _call("docker","pull",immutable,timeout=480)
         if (
             _call("docker","image","inspect",immutable,
@@ -245,7 +256,7 @@ def main(argv:list[str]|None=None)->int:
         ),flush=True)
         return 0
     except BaseException:
-        print(_DENY,file=sys.stderr)
+        print(_DENY+" at "+_PHASE,file=sys.stderr)
         return 73
 
 
