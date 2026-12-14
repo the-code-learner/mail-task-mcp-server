@@ -4,6 +4,7 @@ on:
     paths:
       - 'ci/v10_local_registry_exact_image_identity.py'
       - 'ci/test_v10_local_registry_exact_image_identity.py'
+      - 'ci/v10_local_registry_real_host_rehearsal.py'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - '.github/workflows/v10-local-registry-identity-source-ci.yml'
   workflow_dispatch:
@@ -28,7 +29,8 @@ jobs:
           set -euo pipefail
           python -m py_compile \
             ci/v10_local_registry_exact_image_identity.py \
-            ci/test_v10_local_registry_exact_image_identity.py
+            ci/test_v10_local_registry_exact_image_identity.py \
+            ci/v10_local_registry_real_host_rehearsal.py
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci \
             python -m unittest -q \
               test_v10_local_registry_exact_image_identity.RealRegistryOriginalImageIdentityUnitTests
@@ -37,6 +39,7 @@ jobs:
           from pathlib import Path
           code=Path('ci/v10_local_registry_exact_image_identity.py').read_text()
           tests=Path('ci/test_v10_local_registry_exact_image_identity.py').read_text()
+          host=Path('ci/v10_local_registry_real_host_rehearsal.py').read_text()
           workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
           assert len([
               n for n in ast.parse(tests).body
@@ -55,16 +58,22 @@ jobs:
           ):
               assert token in code,token
           for token in (
-              'v10_local_registry_exact_image_identity.py',
-              'docker push "$LOCAL_REF"',
-              'docker pull "$IMMUTABLE_REF"',
+              'v10_local_registry_real_host_rehearsal.py --ci',
+              'actual_GHCR_publisher_identity_proven',
+              'original_complete_Docker_save_archive_verified_before_registry',
+              "POSTMASTER_V10_DEV_ONLY: '1'",
+          ):
+              assert token in workflow,token
+          for token in (
+              '_call("docker","push",_TAG',
+              '_call("docker","pull",immutable',
               'registry@sha256:',
               '127.0.0.1:50417',
               'original_complete_Docker_save_archive_verified_before_registry',
-              'actual_GHCR_publisher_identity_proven',
-              '--read-only --cap-drop=ALL',
+              '--read-only","--cap-drop=ALL',
+              '"automatic_image_switch_performed":False',
           ):
-              assert token in workflow,token
+              assert token in host,token
           for forbidden in ('ghcr.io/', 'docker login',
                             'POSTMASTER_V10_REAL_PUBLISHER_KEY=',
                             'docker compose up'):
