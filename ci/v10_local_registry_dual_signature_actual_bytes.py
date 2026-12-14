@@ -195,6 +195,35 @@ def verify_original_source_built_dual_signed_registry_push(
                 registry_config_bytes=config,
                 explicit_offline_preproduction_only=True,
             )
+        # Verify material, not ONLY descriptors. Every compressed OCI layer
+        # of the ACTUAL original source-built Registry v2 push is streamed
+        # and decompressed for BOTH the registry blob SHA and original
+        # source image's independently pinned uncompressed rootfs diffID.
+        # This occurs only AFTER the physical Ed25519 dual-signed metadata
+        # were read back and authenticated above, BEFORE the Docker pull.
+        from v10_original_registry_complete_layer_stream_audit import (
+            verify_original_source_built_registry_all_layers,
+        )
+        actual_layers = verify_original_source_built_registry_all_layers(
+            registry_runnable_manifest_bytes=child,
+            independently_pinned_original_rootfs_diffids=
+                original_ordered_rootfs_diffids,
+            previous_dual_signed_registry_readback=checked,
+            explicit_ephemeral_ci_only=True,
+        )
+        for field in (
+            "actual_original_registry_full_compressed_layers_SHA256_verified",
+            "actual_original_registry_every_layer_decompressed_diffID_matched",
+        ):
+            if actual_layers.get(field) is not True:
+                _deny()
+        if (
+            actual_layers.get("original_source_built_full_layer_count")
+                != len(original_ordered_rootfs_diffids)
+            or actual_layers.get("production_ready") is not False
+            or actual_layers.get("live_cutover_authorized") is not False
+        ):
+            _deny()
         # A second, independently signed owner policy is physically
         # committed for an ephemeral real HTTPS origin on the same runner.
         # It serves the ORIGINAL bytes read from the actual source-built
@@ -239,6 +268,7 @@ def verify_original_source_built_dual_signed_registry_push(
             "private_atomic_four_file_dual_signature_release_reopened": True,
             **real_tls,
             "requested_immutable_image_ref_matches_real_local_registry_namespace_port": True,
+            **actual_layers,
             "actual_external_registry_or_GHCR_publisher_verified": False,
             "real_operator_signing_key_used": False,
             "production_ready": False,
