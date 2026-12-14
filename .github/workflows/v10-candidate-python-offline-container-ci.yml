@@ -145,6 +145,7 @@ on:
       - 'ci/test_v10_portainer_crash_journal_recovery.py'
       - 'ci/v10_actual_portainer_ce_docker_engine_compatibility.py'
       - 'ci/test_v10_real_portainer_api_token_wire_safety.py'
+      - 'ci/test_v10_actual_portainer_failed_core_rollback.py'
       - 'ci/test_v10_portainer_isolated_real_tls_api.py'
       - 'tests/test_v10_actual_original_signed_stage_live_service.py'
       - 'tests/test_v10_ci_original_complete_offline_install_gate.py'
@@ -1046,6 +1047,40 @@ jobs:
           print("REAL ephemeral Portainer CE+Docker exact source-built original OCI "
                 "image ID, original Core+Rust no-network CI smoke PASS, unapproved "
                 "Core --core DENIED, synthetic old v9 unchanged and never DELETE'd")
+          # INDEPENDENT new disposable CE and private original-v9 fixture:
+          # create a candidate ONCE whose original --core MUST REFUSE
+          # actual execution, then show no Docker auto-restart for that
+          # FAILED candidate, preserve original v9, and remove only that
+          # candidate through the restricted real X509 Portainer client.
+          # Never treat HTTP 201 as application health or production consent.
+          failed=run_disposable_real_portainer_ce_compatibility(
+              expected_source_built_commit=source,
+              candidate_scenario="refused_core",
+          )
+          for key in (
+              "actual_portainer_ce_docker_engine_executed",
+              "original_restricted_tls_api_client_executed",
+              "actual_two_disposable_stacks_started_and_removed",
+              "synthetic_old_v9_full_portainer_metadata_and_compose_preserved",
+              "synthetic_old_v9_secret_env_preserved_until_explicit_cleanup",
+              "candidate_created_only_once_deleted_only_own_id",
+              "no_original_v9_stack_delete_request_ever_sent_to_portainer",
+              "original_source_built_same_image_id_verified_in_real_Portainer_CE",
+              "original_v10_production_core_unapproved_entrypoint_denied",
+              "real_original_core_refused_by_Portainer_CE_Docker_exit_71",
+              "real_failed_original_candidate_never_auto_restarted",
+              "real_failed_candidate_removed_only_its_own_stack_id",
+          ):
+              assert failed.get(key) is True,key
+          for key in (
+              "source_built_original_Core_Rust_CI_smoke_exited_zero",
+              "real_original_v9_upgrade_tested_in_Portainer_CE",
+              "production_ready","live_cutover_authorized",
+          ):
+              assert failed.get(key) is False,key
+          print("REAL Portainer CE source-original --core failed admission "
+                "exit 71; no automatic restart; rollback ONLY the failed "
+                "candidate; synthetic original-v9 still unchanged and running")
           PY
 
       - name: OWNER-PRIVATE FILE-BACKED CLI, actual original nine-service v9 upgrade and fresh offline OCI operator handoff, seven subprocess tests
