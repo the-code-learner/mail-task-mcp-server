@@ -669,6 +669,12 @@ def run_disposable_real_portainer_ce_compatibility(
                     independently_pinned_new_candidate_name=name,
                     independently_pinned_private_tls_CA_sha256=
                         hashlib.sha256(ca.read_bytes()).hexdigest(),
+                    independently_pinned_candidate_docker_image_id=(
+                        expected_source_image_id or _docker(
+                            "image","inspect","--format","{{.Id}}",
+                            _SYNTHETIC_IMAGE,limit=4096,
+                        ).decode("ascii")
+                    ),
                     owner_private_tls_CA=ca,
                     owner_private_api_key_file=private_key_file,
                     localhost_portainer_port=port,
@@ -712,6 +718,9 @@ def run_disposable_real_portainer_ce_compatibility(
                     or observed["current_candidate_stack_visible_by_exact_name_and_id"]
                         is not True
                     or observed["operator_manual_review_required"] is not True
+                    or observed["current_docker_engine_proxy_GET_only_two_snapshots_verified"] is not True
+                    or observed["current_original_v9_docker_container_running_verified"] is not True
+                    or observed["current_candidate_docker_image_SHA_verified_if_visible"] is not True
                     or observed["resume_create_or_delete_automatically_authorized"]
                         is not False
                     or observed["new_portainer_mutating_request_executed_by_this_observer"]
@@ -798,6 +807,8 @@ def run_disposable_real_portainer_ce_compatibility(
                         is not False
                     or unknown["current_candidate_docker_container_absence_verified"]
                         is not False
+                    or unknown["current_candidate_container_not_listed_in_two_engine_snapshots"]
+                        is not True
                     or unknown["operator_manual_review_required"] is not True
                 ):
                     _deny()
