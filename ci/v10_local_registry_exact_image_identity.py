@@ -281,6 +281,23 @@ def run_only_ephemeral_local_registry_readback(
             base+f"/manifests/{_TAG}",_MAX_MANIFEST,
         )
         remote=headers.get("Docker-Content-Digest")
+        raw_digest="sha256:"+hashlib.sha256(manifest).hexdigest()
+        if remote is not None and remote!=raw_digest:
+            _deny()
+        if remote is None:
+            # Some v2 endpoints omit the optional content-digest header.
+            # Accept a computed digest ONLY after independently GETting
+            # that immutable address and matching exact original bytes.
+            pinned,pinned_headers=_read_local(
+                base+"/manifests/"+raw_digest,_MAX_MANIFEST,
+            )
+            if (
+                pinned!=manifest
+                or pinned_headers.get("Docker-Content-Digest")
+                    not in (None,raw_digest)
+            ):
+                _deny()
+            remote=raw_digest
         record=_obj(manifest,_MAX_MANIFEST)
         config_ref=record.get("config")
         if (
