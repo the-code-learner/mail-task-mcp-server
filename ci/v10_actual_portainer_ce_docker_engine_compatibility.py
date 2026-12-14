@@ -774,7 +774,14 @@ def run_disposable_real_portainer_ce_compatibility(
                 or client.original(old_id,old_name)!=old_before
             ):
                 _deny()
-            if expected_source_image_id is not None and not include_live_crash_review:
+            if expected_source_image_id is None:
+                # The disposable BusyBox candidate is a persistent service:
+                # it MUST still be running at the rollback boundary.
+                _container_health(name,must_exist=True)
+            elif not include_live_crash_review:
+                # Original Core/Rust is a deliberately terminal CI probe,
+                # NOT a long-running service. Exact exit 0/71, source image,
+                # no auto-restart and Docker confinement are asserted here.
                 _original_actual_docker_smoke(
                     name,expected_source_image_id,expected_source_built_commit,
                     expected_exit_code=(
@@ -784,7 +791,20 @@ def run_disposable_real_portainer_ce_compatibility(
                 if candidate_scenario=="smoke":
                     _original_core_production_entrypoint_still_denied()
             else:
-                _container_health(name,must_exist=True)
+                # The signed original image's terminal exit was already
+                # checked by _original_actual_docker_smoke BEFORE two actual
+                # Portainer/Docker GET-only HMAC observations at INTENT and
+                # CREATED. Requiring Running=True would wrongly reject the
+                # expected exited Core while weakening no-restart semantics.
+                if (
+                    seen["original_candidate_terminal_exit_0_or_71_verified_if_visible"]
+                        is not True
+                    or seen["current_candidate_docker_state_not_a_Core_health_certificate"]
+                        is not True
+                ):
+                    _deny()
+            # The protected synthetic old-v9 fixture, unlike the candidate,
+            # must remain running with unchanged stack metadata and Compose.
             _container_health(old_name,must_exist=True)
             if include_live_crash_review:
                 previous=_write_once(
