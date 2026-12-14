@@ -1,4 +1,4 @@
-"""17 physical HMAC crash records + explicit read-only live CE reply cases.
+"""25 HMAC crash + Portainer and actual Docker GET-only reply cases.
 
 No sockets/mock-network privilege is required for these tests; the
 separate real CE workflow sends actual pinned X509 GETs to disposable
@@ -22,7 +22,10 @@ from v10_portainer_original_live_get_only_review import (
 
 class _ReadOnlyCEFixture:
     def __init__(self,test,*,visible=True,duplicates=False,foreign_endpoint=False,
-                 drift=False,wrong_yaml=False,renamed=False,auto_create=False):
+                 drift=False,wrong_yaml=False,renamed=False,auto_create=False,
+                 wrong_docker_image=False,missing_docker_candidate=False,
+                 orphan_docker_candidate=False,stopped_old=False,
+                 changed_docker_inventory=False,unsafe_docker_host=False):
         self.test=test
         self.visible=visible
         self.duplicates=duplicates
@@ -30,6 +33,14 @@ class _ReadOnlyCEFixture:
         self.drift=drift
         self.wrong_yaml=wrong_yaml
         self.renamed=renamed
+        self.endpoint=7
+        self.wrong_docker_image=wrong_docker_image
+        self.missing_docker_candidate=missing_docker_candidate
+        self.orphan_docker_candidate=orphan_docker_candidate
+        self.stopped_old=stopped_old
+        self.changed_docker_inventory=changed_docker_inventory
+        self.unsafe_docker_host=unsafe_docker_host
+        self.docker_lists=0
         self._create_attempted=auto_create
         self._delete_attempted=False
         self.calls=[]
@@ -45,6 +56,53 @@ class _ReadOnlyCEFixture:
         self.test.assertEqual(method,"GET")
         self.test.assertIsNone(body)
         self.test.assertEqual(statuses,(200,))
+        engine="/api/endpoints/7/docker/containers"
+        old_id="b"*64
+        new_id="a"*64
+        old_image="sha256:"+"b"*64
+        new_image=(
+            "sha256:"+"c"*64 if self.wrong_docker_image else
+            self.test.candidate_image_id
+        )
+        old_project="postmaster-v9-ci-source"
+        new_project="postmaster-v10-ci-aabbcc1234"
+        if path==engine+"/json?all=1":
+            self.docker_lists+=1
+            old_state="exited" if self.stopped_old else "running"
+            rows=[{
+                "Id":old_id,"ImageID":old_image,"State":old_state,
+                "Labels":{"com.docker.compose.project":old_project},
+            }]
+            if (
+                (self.visible and not self.missing_docker_candidate)
+                or self.orphan_docker_candidate
+            ):
+                rows.append({
+                    "Id":new_id,"ImageID":new_image,"State":"running",
+                    "Labels":{"com.docker.compose.project":new_project},
+                })
+            if self.changed_docker_inventory and self.docker_lists>=2:
+                rows[0]["Id"]="d"*64
+            return 200,rows
+        if path in (engine+"/"+old_id+"/json",engine+"/"+new_id+"/json"):
+            old=path==engine+"/"+old_id+"/json"
+            return 200,{
+                "Id":old_id if old else new_id,
+                "Image":old_image if old else new_image,
+                "Config":{"Labels":{"com.docker.compose.project":
+                          old_project if old else new_project}},
+                "State":{"Status":(
+                    "exited" if old and self.stopped_old else "running"
+                ),"Running":not (old and self.stopped_old)},
+                "RestartCount":0,
+                "HostConfig":{
+                    "NetworkMode":"none","ReadonlyRootfs":True,
+                    "Privileged":bool(self.unsafe_docker_host and not old),
+                    "RestartPolicy":{"Name":"no"},
+                    "Binds":None,"PortBindings":None,
+                },
+                "Mounts":[],
+            }
         if path=="/api/stacks":
             rows=[
                 {"Id":41,"Name":"postmaster-v9-ci-source","EndpointId":7},
@@ -88,6 +146,7 @@ class OriginalOneUseRealCELiveGetOnlyReviewTests(unittest.TestCase):
         self.original_compose_sha=hashlib.sha256(b"synthetic original Portainer v9 Compose").hexdigest()
         self.candidate_yaml=b"services:\n  new-v10:\n    image: inert-original-test\n"
         self.candidate_sha=hashlib.sha256(self.candidate_yaml).hexdigest()
+        self.candidate_image_id="sha256:"+"a"*64
         self.operator_sha=hashlib.sha256(b"synthetic independently pinned signer digest").hexdigest()
         self.ca=b"-----BEGIN CERTIFICATE-----\nCI-PUBLIC-TEST-ONLY\n-----END CERTIFICATE-----\n"
         secret_dir=tempfile.TemporaryDirectory(
@@ -113,6 +172,7 @@ class OriginalOneUseRealCELiveGetOnlyReviewTests(unittest.TestCase):
             "independently_pinned_operator_approval_sha256":self.operator_sha,
             "independently_pinned_new_candidate_name":"postmaster-v10-ci-aabbcc1234",
             "independently_pinned_private_tls_CA_sha256":hashlib.sha256(self.ca).hexdigest(),
+            "independently_pinned_candidate_docker_image_id":self.candidate_image_id,
             "owner_private_tls_CA":self.ca_path,
             "owner_private_api_key_file":self.key_path,
             "localhost_portainer_port":9443,
@@ -180,7 +240,10 @@ class OriginalOneUseRealCELiveGetOnlyReviewTests(unittest.TestCase):
         self.assertTrue(result["durably_journaled_candidate_id_known"])
         self.assertTrue(result["current_candidate_signed_compose_verified_if_visible"])
         self.assertFalse(result["current_candidate_docker_container_absence_verified"])
-        self.assertFalse(result["current_original_v9_docker_container_running_verified"])
+        self.assertTrue(result["current_original_v9_docker_container_running_verified"])
+        self.assertTrue(result["current_docker_engine_proxy_GET_only_two_snapshots_verified"])
+        self.assertTrue(result["current_candidate_docker_image_SHA_verified_if_visible"])
+        self.assertTrue(result["current_candidate_docker_state_not_a_Core_health_certificate"])
         self.assertFalse(result["production_ready"])
 
     def test_DELETE_intent_does_not_authorize_another_delete(self):
@@ -272,6 +335,51 @@ class OriginalOneUseRealCELiveGetOnlyReviewTests(unittest.TestCase):
     def test_unmatched_HMAC_journal_candidate_id_refused_before_unsafe_assumption(self):
         self.sign(2,new_id=59)
         self.denied()
+
+
+    def test_strict_real_engine_GET_proxy_observed_twice_without_mutation(self):
+        self.sign(2)
+        result,connection=self.audit()
+        self.assertTrue(result["current_docker_engine_proxy_GET_only_two_snapshots_verified"])
+        self.assertEqual(connection.docker_lists,2)
+        self.assertEqual(sum(call[0]=="GET" and "/docker/" in call[1]
+                             for call in connection.calls),6)
+        self.assertFalse(result["production_ready"])
+        self.assertFalse(result["resume_create_or_delete_automatically_authorized"])
+
+    def test_docker_candidate_wrong_image_digest_is_denied(self):
+        self.sign(2)
+        self.denied(fixture=_ReadOnlyCEFixture(self,wrong_docker_image=True))
+
+    def test_portainer_stack_present_but_docker_candidate_missing_is_denied(self):
+        self.sign(2)
+        self.denied(fixture=_ReadOnlyCEFixture(self,missing_docker_candidate=True))
+
+    def test_deleted_portainer_stack_with_orphan_docker_container_is_denied(self):
+        self.sign(4)
+        self.denied(fixture=_ReadOnlyCEFixture(
+            self,visible=False,orphan_docker_candidate=True,
+        ))
+
+    def test_stopped_old_v9_container_is_denied_despite_stack_metadata(self):
+        self.sign(2)
+        self.denied(fixture=_ReadOnlyCEFixture(self,stopped_old=True))
+
+    def test_engine_list_mutated_between_two_snapshots_is_denied(self):
+        self.sign(2)
+        self.denied(fixture=_ReadOnlyCEFixture(self,changed_docker_inventory=True))
+
+    def test_docker_candidate_privileged_is_denied(self):
+        self.sign(2)
+        self.denied(fixture=_ReadOnlyCEFixture(self,unsafe_docker_host=True))
+
+    def test_unpinned_engine_image_fails_before_network(self):
+        self.sign(2)
+        fixture=_ReadOnlyCEFixture(self)
+        self.denied(fixture=fixture,changes={
+            "independently_pinned_candidate_docker_image_id":"sha256:"+"x"*64,
+        })
+        self.assertEqual(fixture.calls,[])
 
 if __name__=="__main__":
     unittest.main()
