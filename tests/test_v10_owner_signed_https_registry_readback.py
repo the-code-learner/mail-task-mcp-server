@@ -341,7 +341,7 @@ class OriginalSignedActualHTTPSRegistryTests(unittest.TestCase):
         }):
             receipt=self.run_audit()
         self.assertTrue(receipt[
-            "http_redirects_proxies_credentials_and_mutable_tags_used"
+            "http_redirects_proxies_operator_credentials_or_mutable_tags_used"
         ] is False)
 
     def test_REAL_HTTPS_unapproved_registry_namespace_denied_before_network(self):
@@ -376,6 +376,133 @@ class OriginalSignedActualHTTPSRegistryTests(unittest.TestCase):
         )
         self.assertEqual(self.server.requests,[])
 
+
+
+class AnonymousGHCRPublicPullTokenContractTests(unittest.TestCase):
+    """No off-host contact: fake GHCR /token HTTP at a fixed origin ONLY."""
+
+    def setUp(self):
+        from postmaster.core_v10_owner_signed_https_registry_readback import (
+            _anonymous_public_ghcr_pull_token, _parse_anonymous_ghcr_token,
+        )
+        self.obtain=_anonymous_public_ghcr_pull_token
+        self.parse=_parse_anonymous_ghcr_token
+        self.body=b'{"token":"eyJhbGciOiJFZERTQSJ9.eyJwdWxsIjp0cnVlfQ.signature"}'
+        self.status=200
+        self.content_type="application/json"
+        self.location=None
+        self.events=[]
+        self.namespace="the-code-learner/postmaster-v10"
+
+    def fake_connection(self):
+        owner=self
+        class Response:
+            @property
+            def status(self):
+                return owner.status
+            def getheader(self,key,default=None):
+                m={
+                    "Content-Type":owner.content_type,
+                    "Content-Length":str(len(owner.body)),
+                    "Location":owner.location,
+                }
+                return m.get(key,default)
+            def read(self,limit):
+                return owner.body[:limit]
+        class Connection:
+            def __init__(self,host,port,context,timeout):
+                owner.events.append(("connect",host,port,timeout))
+            def request(self,method,path,headers):
+                owner.events.append(("request",method,path,dict(headers)))
+            def getresponse(self):
+                return Response()
+            def close(self):
+                owner.events.append(("close",))
+        return Connection
+
+    def request(self,namespace=None):
+        with patch(
+            "postmaster.core_v10_owner_signed_https_registry_readback.http.client.HTTPSConnection",
+            self.fake_connection(),
+        ):
+            return self.obtain(
+                self.namespace if namespace is None else namespace,
+                ssl.create_default_context(),
+            )
+
+    def test_fixed_ghcr_token_host_443_public_pull_scope_only(self):
+        got=self.request()
+        self.assertIn("signature",got)
+        self.assertEqual(self.events[0][1:3],("ghcr.io",443))
+        self.assertEqual(self.events[1][1],"GET")
+        self.assertEqual(
+            self.events[1][2],
+            "/token?scope=repository:the-code-learner/postmaster-v10:pull&service=ghcr.io",
+        )
+        self.assertNotIn("Authorization",self.events[1][3])
+        self.assertEqual(self.events[-1],("close",))
+
+    def test_anonymous_token_must_be_nonempty_print_never(self):
+        self.body=b'{"token":""}'
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied) as err:
+            self.request()
+        self.assertNotIn("token",str(err.exception).lower())
+
+    def test_anonymous_token_duplicate_json_keys_denied(self):
+        self.body=b'{"token":"aaaaaaaaaaaaaaaa","token":"bbbbbbbbbbbbbbbb"}'
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            self.request()
+
+    def test_token_extra_fields_and_basic_credentials_denied(self):
+        self.body=b'{"token":"aaaaaaaaaaaaaaaa","refresh_token":"bbbbbbbbbbbbbbbb"}'
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            self.request()
+
+    def test_token_401_challenge_does_not_redirect_or_retry(self):
+        self.status=401
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            self.request()
+        self.assertEqual(len([x for x in self.events if x[0]=="request"]),1)
+
+    def test_token_wrong_content_type_denied(self):
+        self.content_type="text/html"
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            self.request()
+
+    def test_token_redirect_to_any_host_denied(self):
+        self.status=302
+        self.location="https://example.invalid/evil"
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            self.request()
+        self.assertEqual(len([x for x in self.events if x[0]=="request"]),1)
+
+    def test_token_oversized_response_denied(self):
+        self.body=b"x"*8193
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            self.request()
+
+    def test_token_invalid_expiration_denied(self):
+        self.body=b'{"token":"aaaaaaaaaaaaaaaa","expires_in":86400}'
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            self.request()
+
+    def test_token_foreign_namespace_or_path_traversal_denied_before_connect(self):
+        for namespace in ("../other", "Other/Foo", "a//b", "foo/../bar", "other:push"):
+            self.events.clear()
+            with self.subTest(namespace=namespace):
+                with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+                    self.request(namespace)
+                self.assertEqual(self.events,[])
+
+    def test_exact_anonymous_bearer_only_sent_to_ghcr_host(self):
+        from postmaster.core_v10_owner_signed_https_registry_readback import _get_exact
+        with self.assertRaises(V10OwnerHTTPSRegistryDenied):
+            _get_exact(
+                "127.0.0.1",443,self.namespace,ssl.create_default_context(),
+                "manifests","sha256:"+"a"*64,
+                frozenset({"application/vnd.oci.image.index.v1+json"}),
+                1024,anonymous_ghcr_token="a"*20,
+            )
 
 if __name__=="__main__":
     unittest.main()
