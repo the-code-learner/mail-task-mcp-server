@@ -1,0 +1,104 @@
+name: v10 actual Registry v2 manifest identity from original source-built OCI (local only)
+on:
+  pull_request:
+    paths:
+      - 'ci/v10_local_registry_exact_image_identity.py'
+      - 'ci/test_v10_local_registry_exact_image_identity.py'
+      - 'ci/v10_local_registry_real_host_rehearsal.py'
+      - 'ci/v10_local_registry_index_attestation.py'
+      - 'ci/test_v10_local_registry_index_attestation.py'
+      - 'ci/v10_local_registry_pulled_identity.py'
+      - 'ci/test_v10_local_registry_pulled_identity.py'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - '.github/workflows/v10-local-registry-identity-source-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-exact-local-registry-identity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  registry-regression-and-source-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Forty-nine independent registry OCI index/config/pulled RepoDigest source+runtime identity tests
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            ci/v10_local_registry_exact_image_identity.py \
+            ci/test_v10_local_registry_exact_image_identity.py \
+            ci/v10_local_registry_real_host_rehearsal.py \
+            ci/v10_local_registry_index_attestation.py \
+            ci/test_v10_local_registry_index_attestation.py \
+            ci/v10_local_registry_pulled_identity.py \
+            ci/test_v10_local_registry_pulled_identity.py
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci \
+            python -m unittest -q \
+              test_v10_local_registry_exact_image_identity.RealRegistryOriginalImageIdentityUnitTests \
+              test_v10_local_registry_index_attestation.RealRegistryOriginalOCIIndexAttestationTests \
+              test_v10_local_registry_pulled_identity.OriginalPullImmutableOCIIndexRuntimeIdentityTests
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          code=Path('ci/v10_local_registry_exact_image_identity.py').read_text()
+          tests=Path('ci/test_v10_local_registry_exact_image_identity.py').read_text()
+          host=Path('ci/v10_local_registry_real_host_rehearsal.py').read_text()
+          workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert len([
+              n for n in ast.parse(tests).body
+              if isinstance(n,ast.ClassDef)
+              for method in n.body if isinstance(method,ast.FunctionDef)
+              and method.name.startswith('test_')
+          ])==23
+          pulled_tests=Path('ci/test_v10_local_registry_pulled_identity.py').read_text()
+          assert pulled_tests.count('    def test_')==11
+          pulled=Path('ci/v10_local_registry_pulled_identity.py').read_text()
+          for token in ('pulled_repo_digests','verified_remote_top_digest',
+                        'source_rootfs_diff_ids','actual_pulled_full_first_party_runtime_contract_match'):
+              assert token in pulled,token
+          index_tests=Path('ci/test_v10_local_registry_index_attestation.py').read_text()
+          assert index_tests.count('    def test_')==15
+          index=Path('ci/v10_local_registry_index_attestation.py').read_text()
+          assert 'application/vnd.in-toto+json' in index
+          assert 'vnd.docker.reference.digest' in index
+          assert 'select_original_v10_runnable_from_remote_index(' in code
+          for token in (
+              'actual_remote_registry_manifest_content_sha256_verified',
+              'actual_remote_registry_config_blob_sha256_verified',
+              'original_source_built_image_config_id_equal_remote_config',
+              'actual_GHCR_publisher_identity_proven":False',
+              'live_cutover_authorized":False',
+              'urllib.request.ProxyHandler({})',
+              '127.0.0.1',
+          ):
+              assert token in code,token
+          for token in (
+              'v10_local_registry_real_host_rehearsal.py --ci',
+              'actual_GHCR_publisher_identity_proven',
+              'original_complete_Docker_save_archive_verified_before_registry',
+              "POSTMASTER_V10_DEV_ONLY: '1'",
+          ):
+              assert token in workflow,token
+          for token in (
+              '_call("docker","push",_TAG',
+              '_call("docker","pull",immutable',
+              'registry@sha256:',
+              '127.0.0.1:50417',
+              'original_complete_Docker_save_archive_verified_before_registry',
+              '--read-only","--cap-drop=ALL',
+              '"automatic_image_switch_performed":False',
+              'verify_original_v10_docker_pulled_registry_identity(',
+          ):
+              assert token in host,token
+          for forbidden in ('ghcr.io/', 'docker login',
+                            'POSTMASTER_V10_REAL_PUBLISHER_KEY=',
+                            'docker compose up'):
+              assert forbidden not in code,forbidden
+          PY

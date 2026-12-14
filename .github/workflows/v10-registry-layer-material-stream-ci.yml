@@ -1,0 +1,94 @@
+name: v10 real OCI Registry v2 full layer SHA and unpacked rootfs diff IDs (draft)
+on:
+  pull_request:
+    paths:
+      - 'ci/v10_original_registry_complete_layer_stream_audit.py'
+      - 'src/postmaster/core_v10_original_oci_layer_stream.py'
+      - 'ci/test_v10_original_registry_complete_layer_stream_audit.py'
+      - 'ci/v10_local_registry_dual_signature_actual_bytes.py'
+      - '.github/workflows/v10-registry-layer-material-stream-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-bounded-real-http-layers-source-diffids:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: ci:src:scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Original pinned Ed25519 dependency for strict OCI JSON source import
+        run: python -m pip install 'cryptography==50.0.2'
+      - name: Mandatory 25 streaming material tests with real local HTTP Registry v2 protocol
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            ci/v10_original_registry_complete_layer_stream_audit.py \
+            src/postmaster/core_v10_original_oci_layer_stream.py \
+            ci/test_v10_original_registry_complete_layer_stream_audit.py
+          python - <<'PY'
+          import sys,unittest
+          sys.path.insert(0,"ci")
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_original_registry_complete_layer_stream_audit"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==25
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Original layer/source material security and no deployment authority source audit
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("ci/v10_original_registry_complete_layer_stream_audit.py").read_text()
+          shared=Path("src/postmaster/core_v10_original_oci_layer_stream.py").read_text()
+          assert "from postmaster.core_v10_original_oci_layer_stream import (" in code
+          tests=Path("ci/test_v10_original_registry_complete_layer_stream_audit.py").read_text()
+          assert tests.count("    def test_")==25
+          for fragment in (
+              "http.client.HTTPConnection(",
+              '"127.0.0.1"',
+              '"/v2/" + _NAMESPACE + "/blobs/" + digest',
+              "connection.request(\"GET\", path",
+              "previous_dual_signed_registry_readback",
+              '"supplied_registry_bytes_match_both_owner_signatures"',
+              '"remote_config_full_runtime_and_original_rootfs_pins_match"',
+
+
+
+
+
+              '"production_ready": False',
+              '"live_cutover_authorized": False',
+          ):
+              assert fragment in code,fragment
+          for marker in (
+              "compressed_hash.hexdigest()",
+              "raw_hash.hexdigest()",
+              "zlib.decompressobj(16 + zlib.MAX_WBITS)",
+              "max_uncompressed_bytes",
+              "source.read(min(remaining, _CHUNK))",
+          ):
+              assert marker in shared,marker
+          for forbidden in (
+              "docker run","docker push","docker pull",
+              "subprocess.","os.system(", "GITHUB_TOKEN",
+              "GHCR_TOKEN","PORTAINER_API_TOKEN","SMTP_HOST",
+              "smtplib.","urllib.request","requests.",
+              "extractall(","tarfile.extract(",
+          ):
+              assert forbidden not in code,forbidden
+          caller=Path("ci/v10_local_registry_dual_signature_actual_bytes.py").read_text()
+          assert "verify_original_source_built_registry_all_layers(" in caller
+          assert "original_ordered_rootfs_diffids" in caller
+          assert "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS" in caller
+          PY

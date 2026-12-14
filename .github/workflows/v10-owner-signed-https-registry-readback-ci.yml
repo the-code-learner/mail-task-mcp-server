@@ -1,0 +1,161 @@
+name: v10 signed HTTPS OCI origin and anonymous exact GHCR pull token (draft)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_v10_owner_signed_https_registry_readback.py'
+      - 'src/postmaster/core_v10_registry_distribution_readback.py'
+      - 'src/postmaster/core_v10_registry_distribution_feed.py'
+      - 'src/postmaster/core_v10_signed_release_feed.py'
+      - 'tests/test_v10_owner_signed_https_registry_readback.py'
+      - 'tests/test_v10_ghcr_cdn_blob_readback.py'
+      - 'tests/test_v10_owner_signed_https_full_layer_readback.py'
+      - 'tests/test_v10_ghcr_full_layer_cdn_stream.py'
+      - 'src/postmaster/core_v10_owner_signed_https_full_layer_readback.py'
+      - 'src/postmaster/core_v10_original_oci_layer_stream.py'
+      - 'tests/test_v10_signed_registry_raw_readback.py'
+      - 'ci/v10_local_registry_real_tls_original_byte_relay.py'
+      - '.github/workflows/v10-owner-signed-https-registry-readback-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-tls-loopback-owner-signed-registry-byte-attestation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: ci:src:scripts:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+      POSTMASTER_V10_DEV_ONLY: '1'
+      POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned real Ed25519/X509 certificate library; no publisher auth
+        run: python -m pip install 'cryptography==50.0.2'
+      - name: Mandatory 70 signed real TLS Registry and GHCR-to-CDN original OCI full-material cases
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            src/postmaster/core_v10_owner_signed_https_registry_readback.py \
+            tests/test_v10_owner_signed_https_registry_readback.py \
+            tests/test_v10_ghcr_cdn_blob_readback.py \
+            tests/test_v10_owner_signed_https_full_layer_readback.py \
+            tests/test_v10_ghcr_full_layer_cdn_stream.py \
+            src/postmaster/core_v10_original_oci_layer_stream.py \
+            src/postmaster/core_v10_owner_signed_https_full_layer_readback.py \
+            ci/v10_local_registry_real_tls_original_byte_relay.py
+          python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_owner_signed_https_registry_readback.OriginalSignedActualHTTPSRegistryTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==21
+          assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_owner_signed_https_registry_readback.AnonymousGHCRPublicPullTokenContractTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==13
+          assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_owner_signed_https_registry_readback.OriginalSourceBuiltTLSRelayBridgeTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==3
+          assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_ghcr_cdn_blob_readback.GHCRAnonymousExactCDNBlobTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==15
+          assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_owner_signed_https_full_layer_readback.CompleteSourceSignedRealHTTPSLayersTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==10
+          assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_ghcr_full_layer_cdn_stream.GHCRExactCDNFullOCIStreamingContractTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==8
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Deny signer, credential, release feed and deployment dependencies
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/core_v10_owner_signed_https_registry_readback.py").read_text()
+          tests=Path("tests/test_v10_owner_signed_https_registry_readback.py").read_text()
+          assert tests.count("    def test_")==37
+          assert Path("tests/test_v10_ghcr_cdn_blob_readback.py").read_text().count("    def test_")==15
+          assert Path("tests/test_v10_owner_signed_https_full_layer_readback.py").read_text().count("    def test_")==10
+          assert Path("tests/test_v10_ghcr_full_layer_cdn_stream.py").read_text().count("    def test_")==8
+          for marker in (
+            "verify_v10_independent_signed_registry_distribution_v2(",
+            "verify_v10_owner_signed_registry_raw_readback(",
+            "http.client.HTTPSConnection(",
+            "ssl.create_default_context(",
+            "ssl.CERT_REQUIRED",
+            "context.check_hostname",
+            '"ghcr.io"',
+            '"127.0.0.1"',
+            '"Docker-Content-Digest"',
+            '"Accept-Encoding": "identity"',
+            "require_docker_digest_header=True",
+            "_anonymous_public_ghcr_pull_token(",
+            "scope=repository:",
+            ":pull&service=ghcr.io",
+            "anonymous_ghcr_token=public_token",
+            '"anonymous_public_repository_pull_token_used": not loopback',
+            '"actual_approved_registry_https_digest_bytes_verified": True',
+            '"real_external_registry_or_GHCR_publisher_verified": False',
+            '"production_ready": False',
+            '"live_cutover_authorized": False',
+          ):
+            assert marker in code,marker
+          for forbidden in (
+            "Ed25519PrivateKey","os.system(", "subprocess.","docker run",
+            "docker push","docker pull","smtplib.","urllib.request",
+            "requests.","httpx.", "Portainer",
+          ):
+            assert forbidden not in code, forbidden
+          assert "_get_ghcr_cdn_digest_blob(" in code
+          assert "_cdn_target_ghcr_blob_only(" in code
+          assert "pkg-containers.githubusercontent.com" in code
+          assert 'response.status == 307 and kind == "blobs" and host == "ghcr.io"' in code
+          assert 'if anonymous_ghcr_token is not None:' in code
+          assert 'headers["Authorization"] = "Bearer " + anonymous_ghcr_token' in code
+          assert '"ghcr.io", port=443' in code
+          assert '"/token?scope=repository:"' in code
+          assert "os.environ.get(\"GITHUB_TOKEN\")" not in code
+          assert "os.environ.get(\"GHCR_TOKEN\")" not in code
+          bridge=Path("ci/v10_local_registry_real_tls_original_byte_relay.py").read_text()
+          assert "attest_original_source_built_registry_with_real_private_TLS" in bridge
+          assert "publish_v10_private_dual_signed_distribution(" in bridge
+          assert "verify_v10_owner_signed_https_registry_readback(" in bridge
+          assert "ThreadingHTTPServer(" in bridge
+          assert "ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)" in bridge
+          assert "real_GHCR_origin_or_publisher_contacted" in bridge
+          material=Path("src/postmaster/core_v10_owner_signed_https_full_layer_readback.py").read_text()
+          shared=Path("src/postmaster/core_v10_original_oci_layer_stream.py").read_text()
+          assert "verify_v10_owner_signed_https_registry_readback(**pins)" in material
+          assert "verify_oci_layer_stream(" in material
+          assert 'if bearer is not None:' in material
+          assert 'result.status==307 and host=="ghcr.io" and port==443' in material
+          assert '"Authorization":"Bearer "+bearer' not in material
+          assert '"pkg-containers.githubusercontent.com",port=443' in material
+          assert '"production_ready":False' in material
+          assert '"live_cutover_authorized":False' in material
+          assert "compressed_hash.hexdigest()" in shared
+          assert "raw_hash.hexdigest()" in shared
+          assert "zlib.decompressobj(16 + zlib.MAX_WBITS)" in shared
+          assert Path("src/postmaster/core_v10_signed_release_feed.py").exists()
+          assert not Path("src/postmaster/whatsapp_v990").exists()
+          PY

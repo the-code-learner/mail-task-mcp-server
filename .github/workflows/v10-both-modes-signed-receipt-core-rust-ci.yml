@@ -1,0 +1,89 @@
+name: v10 genuine fresh and original v9 upgrade same HMAC signed Core Rust source contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-both-modes-signed-receipt-core-rust-ci.yml'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'operator/v10_single_offline_handoff_bundle.py'
+      - 'operator/v10_both_modes_receipt_bound_core_runner_host.py'
+      - 'tests/test_v10_actual_both_modes_receipt_bound_core_rust.py'
+      - 'ci/v10_redacted_original_oci_failure_frames.py'
+      - 'ci/test_v10_redacted_original_oci_failure_frames.py'
+      - 'scripts/v10_both_modes_original_host_boot.py'
+      - 'scripts/v10_fresh_core_rust_lifetime.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-fresh-upgrade-owner-signed-HMAC-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python 3.12 + signed Ed25519 OCI and HMAC before true fresh/upgrading Core
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            operator/v10_single_offline_handoff_bundle.py \
+            operator/v10_both_modes_receipt_bound_core_runner_host.py \
+            tests/test_v10_actual_both_modes_receipt_bound_core_rust.py \
+            ci/v10_redacted_original_oci_failure_frames.py \
+            ci/test_v10_redacted_original_oci_failure_frames.py
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci python -m unittest -q \
+            test_v10_redacted_original_oci_failure_frames
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          source=Path('operator/v10_single_offline_handoff_bundle.py').read_text()
+          tree=ast.parse(source)
+          names={n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
+          target='attest_v10_preexisting_completed_original_offline_install_by_host'
+          assert target in names
+          attest=ast.get_source_segment(source,names[target])
+          assert attest is not None
+          assert 'verify_original_v10_complete_offline_install(' in attest
+          assert 'complete_original_v10_offline_install(' not in attest
+          assert 'if mode!="upgrade":' not in attest
+          assert 'preview_signed_v10_operator_staging(' in attest
+          assert 'verify_original_v10_signed_archive_pair(' in attest
+          gate=Path('operator/v10_both_modes_receipt_bound_core_runner_host.py').read_text()
+          parsed=ast.parse(gate)
+          funcs={n.name for n in parsed.body if isinstance(n,(ast.ClassDef,ast.FunctionDef))}
+          assert {'OriginalV10BothModesReceiptBoundHost',
+                  'admit_original_v10_both_modes_receipt_bound_host_by_host',
+                  'assemble_original_v10_both_modes_receipt_bound_host_by_host'}<=funcs
+          for key in ('verify_v10_one_use_signed_offline_handoff_bundle(',
+                      'assemble_original_v10_both_modes_core_runner_by_host(',
+                      '_signed_receipt(',
+                      'host.runtime._reverify_signed_source()',
+                      'host.runtime._signed_source_check()',
+                      'fresh_has_zero_original_v9_mail',
+                      'original_v9_rollback_verified',
+                      'clean_signed_fresh_generation',
+                      'clean_signed_original_generation'):
+              assert key in gate,key
+          for disallowed in ('subprocess.run','docker compose','SMTP_HOST=',
+                             'socket.create_connection','requests.post'):
+              assert disallowed not in gate,disallowed
+          suite=Path('tests/test_v10_actual_both_modes_receipt_bound_core_rust.py').read_text()
+          assert suite.count('    def test_')==5
+          assert 'test_REAL_fresh_one_signed_receipt_to_core_rust_HTTPS_MCP_clean_HEAD' in suite
+          assert 'test_existing_original_upgrade_still_requires_SAME_signed_OCI_HMAC' in suite
+          assert 'test_fresh_wrong_owner_HMAC_refused_before_any_native_Core' in suite
+          workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert 'test_v10_actual_both_modes_receipt_bound_core_rust.RealBothModesSignedOperatorReceiptHostTests' in workflow
+          assert "grep -Eq '^Ran 5 tests in '" in workflow
+          assert 'POSTMASTER_V10_OPERATOR_CI_ONLY=1' in workflow
+          assert '--network=none --read-only --cap-drop=ALL' in workflow
+          assert 'target=/opt/postmaster/operator,readonly' in workflow
+          PY

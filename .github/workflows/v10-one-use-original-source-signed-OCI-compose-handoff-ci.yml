@@ -1,0 +1,141 @@
+name: v10 one original DATA+CODE install and signed OCI single YAML operator source contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-one-use-original-source-signed-OCI-compose-handoff-ci.yml'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - 'operator/v10_single_offline_handoff_bundle.py'
+      - 'operator/v10_offline_handoff_cli.py'
+      - 'tests/test_v10_actual_operator_intent_cli.py'
+      - 'docs/v10-owner-file-backed-original-offline-handoff-cli.md'
+      - 'tests/test_v10_actual_original_operator_single_handoff_bundle.py'
+      - 'operator/v10_signed_runtime_compose_materializer.py'
+      - 'scripts/v10_operator_signed_staging_preview.py'
+      - 'scripts/v10_original_complete_offline_install_workflow.py'
+      - 'ci/v10_signed_image_archive_binding.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v10-one-original-source-OCI-handoff-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-correctness-before-real-OCI:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python 3.12 real runtime syntax for operator and all seven E2E cases
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            operator/v10_single_offline_handoff_bundle.py \
+            tests/test_v10_actual_original_operator_single_handoff_bundle.py \
+            operator/v10_offline_handoff_cli.py \
+            tests/test_v10_actual_operator_intent_cli.py \
+            tests/test_v10_actual_exported_oci_original_operator.py
+          python - <<'PY'
+          from pathlib import Path
+          import ast
+          tree=ast.parse(Path('operator/v10_single_offline_handoff_bundle.py').read_text())
+          methods={n.name:n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))}
+          for name in (
+              'assemble_v10_one_use_signed_offline_handoff_bundle',
+              'verify_v10_one_use_signed_offline_handoff_bundle',
+              '_validate','_signed_original_readback','_read_owner_compose',
+          ):
+              assert name in methods, name
+          def calls(method):
+              values=[]
+              for node in ast.walk(methods[method]):
+                  if isinstance(node,ast.Call):
+                      fn=node.func
+                      values.append(fn.id if isinstance(fn,ast.Name)
+                                    else getattr(fn,'attr',''))
+              return values
+          assemble=calls('assemble_v10_one_use_signed_offline_handoff_bundle')
+          for call in (
+              '_validate',
+              'preview_signed_v10_operator_staging',
+              'verify_original_v10_signed_archive_pair',
+              'complete_original_v10_offline_install',
+              '_signed_original_readback',
+              'materialize_v10_signed_single_yaml_runtime_preview',
+              '_unsigned_receipt','_seal','_write_once',
+              'verify_v10_one_use_signed_offline_handoff_bundle',
+          ):
+              assert call in assemble,call
+          assert assemble.index('preview_signed_v10_operator_staging') < assemble.index('complete_original_v10_offline_install')
+          assert assemble.index('verify_original_v10_signed_archive_pair') < assemble.index('complete_original_v10_offline_install')
+          assert assemble.index('complete_original_v10_offline_install') < assemble.index('materialize_v10_signed_single_yaml_runtime_preview')
+          assert assemble.index('materialize_v10_signed_single_yaml_runtime_preview') < assemble.index('_write_once')
+          verify=calls('verify_v10_one_use_signed_offline_handoff_bundle')
+          for call in ('_read_receipt','_signed_original_readback',
+                       'verify_original_v10_signed_archive_pair',
+                       '_read_owner_compose','_seal'):
+              assert call in verify,call
+          all_source=Path('operator/v10_single_offline_handoff_bundle.py').read_text()
+          for value in ('os.O_NOFOLLOW','os.O_EXCL','os.fsync',
+                        '"operator_v9_restart_and_global_writer_fence_proved":False',
+                        '"actual_Core_Rust_lifetime_started":False',
+                        '"publisher_registry_provenance_verified":False',
+                        '"live_cutover_authorized":False',
+                        'original_v9_docker_volume_inspection',
+                        'signed_primary_oci_manifest_digest_verified'):
+              assert value in all_source,value
+          operator=Path('operator/v10_offline_handoff_cli.py').read_text()
+          cli=ast.parse(operator)
+          cli_funcs={n.name for n in cli.body if isinstance(n,ast.FunctionDef)}
+          for required in ('operator_from_private_intent', '_mode_intent',
+                           '_private_bytes', '_require_ci', 'main'):
+              assert required in cli_funcs
+          assert '--trusted-release-public-key-file' in operator
+          assert 'independently_pinned_release_key' in operator
+          for marker in ('POSTMASTER_V10_OPERATOR_CI_ONLY',
+                         'original_volume_inspection_file',
+                         'release_public_key_file', 'release_signature_file',
+                         'operator_hmac_key_file', 'action == "assemble"',
+                         'original_first_party_transaction_verified',
+                         'live_cutover_authorized'):
+              assert marker in operator,marker
+          assert 'subprocess' not in operator
+          assert 'docker compose' not in operator
+          cases=Path('tests/test_v10_actual_operator_intent_cli.py').read_text()
+          assert cases.count('    def test_')==8
+          full=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert 'test_v10_actual_operator_intent_cli.RealOwnerPrivateOriginalInstallCLITests' in full
+          assert 'Ran 7 tests in ' in full
+          assert 'POSTMASTER_V10_REAL_IMAGE_LEAF' in full
+          assert 'Ran 4 tests in ' in full
+          assert 'test_real_built_source_image_enters_owner_private_cli_to_upgrade' in Path('tests/test_v10_actual_exported_oci_original_operator.py').read_text()
+          for forbidden in ('subprocess.run','docker compose up',
+                            'requests.post','httpx.post','socket.socket',
+                            'os.system','mail.send','SMTP('):
+              assert forbidden not in all_source,forbidden
+          tests=Path('tests/test_v10_actual_original_operator_single_handoff_bundle.py').read_text()
+          assert tests.count('    def test_')==7
+          for value in ('RealOriginalCompleteOfflineInstallWorkflowTests',
+                        'RealSignedImageArchivePairTests','assert_original_untouched',
+                        'test_real_v9_nine_service_complete_upgrade',
+                        'test_real_first_install_no_original_v9_source',
+                        'test_tampered_signed_OCI_refused'):
+              assert value in tests,value
+          PY
+      - name: Guard original Docker CLI operator versus actual signed archive
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert 'test_v10_actual_original_operator_single_handoff_bundle.RealOriginalSingleSignedOperatorHandoffTests' in workflow
+          assert 'target=/opt/postmaster/operator,readonly' in workflow
+          assert 'grep -Eq' in workflow and 'Ran 7 tests in ' in workflow
+          assert '--network=none --read-only --cap-drop=ALL' in workflow
+          PY

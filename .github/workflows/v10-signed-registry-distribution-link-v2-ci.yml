@@ -1,0 +1,93 @@
+name: v10 v1 registry-root plus v2 source OCI leaf independent owner Ed25519 distribution link
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_v10_registry_distribution_feed.py'
+      - 'tests/test_v10_signed_registry_distribution_v2.py'
+      - 'scripts/v10_local_dual_signed_distribution_publisher.py'
+      - 'tests/test_v10_local_dual_signed_distribution_publisher.py'
+      - '.github/workflows/v10-signed-registry-distribution-link-v2-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  no-v9-release-feed-signed-registry-link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src:scripts:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned real Ed25519 verification library
+        run: python -m pip install 'cryptography==50.0.2'
+      - name: Twenty Ed25519 source OCI links and fourteen real atomic private signed feed publisher cases
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            src/postmaster/core_v10_registry_distribution_feed.py \
+            tests/test_v10_signed_registry_distribution_v2.py \
+            scripts/v10_local_dual_signed_distribution_publisher.py \
+            tests/test_v10_local_dual_signed_distribution_publisher.py
+          python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_signed_registry_distribution_v2.V10IndependentSignedRegistryDistributionV2Tests"
+          )
+          result=unittest.TextTestRunner(verbosity=1).run(suite)
+          assert result.wasSuccessful() and result.testsRun==20
+          assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_local_dual_signed_distribution_publisher.RealPrivateDualSignedDistributionPublisherTests"
+          )
+          result=unittest.TextTestRunner(verbosity=1).run(suite)
+          assert result.wasSuccessful() and result.testsRun==14
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Source-fence V1 old feed continuity and signed registry digest domain separation
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/core_v10_registry_distribution_feed.py").read_text()
+          tests=Path("tests/test_v10_signed_registry_distribution_v2.py").read_text()
+          assert tests.count("    def test_")==20
+          publisher=Path("scripts/v10_local_dual_signed_distribution_publisher.py").read_text()
+          publisher_tests=Path("tests/test_v10_local_dual_signed_distribution_publisher.py").read_text()
+          assert publisher_tests.count("    def test_")==14
+          for essential in ("fcntl.flock(", "os.O_NOFOLLOW", "os.fsync(", "os.rename(", "os.replace(", "_read_private(", "verify_v10_independent_signed_registry_distribution_v2(", "private_v10_atomic_dual_signature_bundle_committed"):
+            assert essential in publisher,essential
+          for forbidden in ("urllib.request","requests.","httpx.","subprocess.","docker run","docker push","docker pull","os.system(", "smtplib.","github.release.","GITHUB_TOKEN","GHCR_TOKEN","Ed25519PrivateKey","os.environ"):
+            assert forbidden not in publisher,forbidden
+          for required in (
+            "verify_original_v10_independent_signed_release(",
+            "original_archive_primary_oci_leaf_sha256",
+            "registry_top_manifest_sha256",
+            "registry_runnable_manifest_sha256",
+            "registry_config_sha256",
+            "original_rootfs_diffids",
+            "v1_signed_manifest_sha256",
+            "independently_pinned_original_store_id_sha256",
+            "signer.verify(",
+            '"production_ready":False',
+            '"live_cutover_authorized":False',
+            '"actual_external_registry_bytes_verified":False',
+          ):
+            assert required in code,required
+          for forbidden in (
+            "urllib.request","requests.","httpx.","subprocess.",
+            "docker run","docker push","docker pull","os.system(",
+            "smtplib.","github.release.","GITHUB_TOKEN",
+            "GHCR_TOKEN","Ed25519PrivateKey","os.environ",
+          ):
+            assert forbidden not in code,forbidden
+          old=Path("src/postmaster/core_v10_signed_release_feed.py").read_text()
+          assert 'postmaster.v10.independent-signed-release-feed.v1' in old
+          assert 'postmaster-v10-oss-independent' in code
+          assert 'github.com/' not in code
+          PY

@@ -1,0 +1,144 @@
+name: v10 original signed immutable Core handoff to isolated Portainer real HTTPS REST lifecycle (draft)
+on:
+  pull_request:
+    paths:
+      - 'operator/v10_portainer_isolated_stack_rehearsal.py'
+      - 'operator/v10_portainer_isolated_journal_recovery.py'
+      - 'operator/v10_portainer_operator_approval.py'
+      - 'ci/test_v10_portainer_operator_approval_real_ed25519.py'
+      - 'ci/test_v10_portainer_crash_journal_recovery.py'
+      - 'tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py'
+      - 'ci/test_v10_portainer_isolated_real_tls_api.py'
+      - 'ci/v10_isolated_portainer_tls_simulator.py'
+      - '.github/workflows/v10-portainer-isolated-stack-lifecycle-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-real-https-one-use-portainer-api-no-original-v9-mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: operator:src:ci:scripts:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned original Ed25519 and X509 library for real short-lived TLS
+        run: python -m pip install 'cryptography==50.0.2'
+      - name: 13 real HTTPS Portainer protocol cases; no Docker socket or real Portainer
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            operator/v10_portainer_isolated_stack_rehearsal.py \
+            tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py \
+            ci/test_v10_portainer_isolated_real_tls_api.py \
+            operator/v10_portainer_isolated_journal_recovery.py \
+            ci/test_v10_portainer_crash_journal_recovery.py \
+            operator/v10_portainer_operator_approval.py \
+            ci/test_v10_portainer_operator_approval_real_ed25519.py
+          python - <<'PY'
+          import unittest
+          name="test_v10_portainer_isolated_real_tls_api.LocalRealPortainerAPISecurityTests"
+          suite=unittest.defaultTestLoader.loadTestsFromName(name)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==13
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: 15 real external owner Ed25519 approval consents bind signed original source+v9+new Compose+TLS and deny unauthorized POST
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import unittest
+          name="test_v10_portainer_operator_approval_real_ed25519.RealExternalOperatorEd25519ApprovalTests"
+          suite=unittest.defaultTestLoader.loadTestsFromName(name)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==15
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: 17 independent owner private HMAC fsync chain replay/ambiguous Portainer journal classifications
+        env:
+          POSTMASTER_V10_DEV_ONLY: '1'
+          POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+          POSTMASTER_V10_OPERATOR_CI_ONLY: '1'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import unittest
+          name="test_v10_portainer_crash_journal_recovery.OriginalPortainerCrashJournalRecoveryTests"
+          suite=unittest.defaultTestLoader.loadTestsFromName(name)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==17
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Mandatory source audit requires actual original signed nine-service OCI test in heavy Docker CI
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("operator/v10_portainer_isolated_stack_rehearsal.py").read_text()
+          fast=Path("ci/test_v10_portainer_isolated_real_tls_api.py").read_text()
+          original=Path("tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py").read_text()
+          workflow=Path(".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
+          assert fast.count("    def test_")==13
+          assert original.count("    def test_")==18
+          for fragment in (
+              "verify_v10_one_use_signed_offline_handoff_bundle(",
+              "ssl.create_default_context(cafile=str(ca_file))",
+              '"127.0.0.1"',
+              '"/api/stacks/create/standalone/string?endpointId="',
+              '"/api/stacks"',
+
+              "original_v9_stack_metadata_and_compose_unchanged",
+              "self.protected_original_v9_stack_id",
+              "self._create_attempted=True",
+              "self._delete_attempted=True",
+              "O_CREAT|os.O_EXCL|os.O_NOFOLLOW",
+              "os.fsync(",
+              "V10OriginalPortainerIsolatedLifecycleDenied",
+              "production_ready",
+              "live_cutover_authorized",
+          ):
+              assert fragment in code,fragment
+          for fragment in (
+              "test_v10_actual_original_portainer_isolated_stack_lifecycle.RealOriginalSignedIsolatedPortainerLifecycleTests",
+              "Ran 18 tests in ",
+              "--network=none --read-only --cap-drop=ALL",
+              "/operator,target=/opt/postmaster/operator,readonly",
+          ):
+              assert fragment in workflow,fragment
+          for forbidden in (
+              "import requests","import httpx","subprocess.","os.system(",
+              "docker compose up","docker run","PORTAINER_API_TOKEN=",
+              "smtplib.","urllib.request","yaml.safe_load(",
+              "removeVolumes=true",
+          ):
+              assert forbidden not in code,forbidden
+          recovery=Path("operator/v10_portainer_isolated_journal_recovery.py").read_text()
+          replay=Path("ci/test_v10_portainer_crash_journal_recovery.py").read_text()
+          assert replay.count("    def test_")==17
+          assert 'verify_original_v10_portainer_one_use_crash_journal(' in original
+          assert '"resume_create_or_delete_automatically_authorized":False' in recovery
+          assert 'hmac.new(journal_hmac_key,_PREFIX+_canonical(record)' in recovery
+          assert '"original_v9_live_state_reverified_now":False' in recovery
+          assert 'new_portainer_mutating_request_executed_by_this_readback' in recovery
+          approval=Path("operator/v10_portainer_operator_approval.py").read_text()
+          approval_tests=Path("ci/test_v10_portainer_operator_approval_real_ed25519.py").read_text()
+          assert approval_tests.count("    def test_")==15
+          assert "policy.public_ed25519_key" in code
+          assert "original_v10_operator_approval_claim(" in code
+          assert "verify_original_v10_external_operator_approval(" in code
+          assert '"operator_approval_sha256":approval[' in code
+          assert '"operator_approval_sha256"' in recovery
+          assert "Ed25519PublicKey.from_public_bytes(public).verify(" in approval
+          assert "_SIGNED_DOMAIN+_canonical(expected_claim)" in approval
+          assert '"external_operator_detached_ed25519_signature_verified":True' in approval
+          assert '"live_cutover_authorized":False' in approval
+          assert "removeVolumes=false" in code
+          assert "POSTMASTER_V10_OPERATOR_CI_ONLY" in code
+          assert "Path(\"/var/run/docker.sock\").exists()" in code
+          assert "Path(\"/data\").exists()" in code
+          PY

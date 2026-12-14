@@ -14,6 +14,24 @@ on:
       - 'ci/v10_*'
   pull_request:
     paths:
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - '.github/workflows/v10-local-registry-identity-source-ci.yml'
+      - 'ci/v10_local_registry_exact_image_identity.py'
+      - 'ci/test_v10_local_registry_exact_image_identity.py'
+      - 'ci/v10_local_registry_index_attestation.py'
+      - 'ci/test_v10_local_registry_index_attestation.py'
+      - '.github/workflows/v10-registry-v2-protocol-smoke-ci.yml'
+      - 'ci/v10_local_registry_real_host_rehearsal.py'
+      - 'ci/v10_local_registry_dual_signature_actual_bytes.py'
+      - 'ci/v10_local_registry_real_tls_original_byte_relay.py'
+      - 'ci/v10_original_registry_complete_layer_stream_audit.py'
+      - 'ci/test_v10_original_registry_complete_layer_stream_audit.py'
+      - 'src/postmaster/core_v10_registry_distribution_readback.py'
+      - 'src/postmaster/core_v10_registry_distribution_feed.py'
+      - 'scripts/v10_local_dual_signed_distribution_publisher.py'
+      - 'tests/test_v10_signed_registry_raw_readback.py'
+      - 'ci/v10_local_registry_pulled_identity.py'
+      - 'ci/test_v10_local_registry_pulled_identity.py'
       - 'ci/v10-python312-trixie-amd64-base.pin.json'
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'ci/v10_offline_image_archive_gate.py'
@@ -119,6 +137,16 @@ on:
       - 'tests/test_v10_ci_original_migrated_mail_owner_runtime_gate.py'
       - 'docs/v10-first-original-migrated-owner-scheduler-runtime.md'
       - 'tests/test_v10_actual_original_complete_offline_install.py'
+      - 'tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py'
+      - 'operator/v10_portainer_isolated_stack_rehearsal.py'
+      - 'operator/v10_portainer_isolated_journal_recovery.py'
+      - 'operator/v10_portainer_operator_approval.py'
+      - 'ci/test_v10_portainer_operator_approval_real_ed25519.py'
+      - 'ci/test_v10_portainer_crash_journal_recovery.py'
+      - 'ci/v10_actual_portainer_ce_docker_engine_compatibility.py'
+      - 'ci/test_v10_real_portainer_api_token_wire_safety.py'
+      - 'ci/test_v10_actual_portainer_failed_core_rollback.py'
+      - 'ci/test_v10_portainer_isolated_real_tls_api.py'
       - 'tests/test_v10_actual_original_signed_stage_live_service.py'
       - 'tests/test_v10_ci_original_complete_offline_install_gate.py'
       - 'docs/v10-first-original-complete-offline-install-and-mail.md'
@@ -577,6 +605,27 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
+          # Export EXACT independently audited original physical TAR/OCI pins
+          # for the later disposable localhost Registry v2 dual-signature bridge.
+          # These are hashes only, never archive bytes, registry auth or a key.
+          python - "$RECEIPT" "$SOURCE" "$BEFORE" "$DIGEST" "$GITHUB_ENV" <<'PY'
+          import json,re,sys
+          row=json.loads(sys.argv[1])
+          source,image_id,archive,out=sys.argv[2:]
+          leaf=row["actual_oci_image_manifest_sha256"]
+          assert row["archive_sha256_verified"] is True
+          assert row["modern_oci_layout_digests_verified"] is True
+          assert re.fullmatch(r"[a-f0-9]{40}",source)
+          assert re.fullmatch(r"sha256:[a-f0-9]{64}",image_id)
+          assert re.fullmatch(r"[a-f0-9]{64}",archive)
+          assert re.fullmatch(r"[a-f0-9]{64}",leaf)
+          from pathlib import Path
+          with Path(out).open("a",encoding="ascii") as f:
+              f.write("POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA="+archive+"\n")
+              f.write("POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA="+leaf+"\n")
+              f.write("POSTMASTER_V10_CI_ORIGINAL_SOURCE_SHA="+source+"\n")
+              f.write("POSTMASTER_V10_CI_ORIGINAL_STORE_ID="+image_id[7:]+"\n")
+          PY
           # The verified Docker-save TAR above is the ACTUAL original
           # compiled Git source image. Bind real TAR+OCI bytes to a newly
           # generated ephemeral Ed25519 test signature, and verify in the
@@ -643,6 +692,76 @@ jobs:
               "live_cutover_authorized":False,
           },sort_keys=True))
           PY
+          oci_leaf="$(python - "$RECEIPT" <<'PY'
+          import json,sys
+          from pathlib import Path
+          row=json.loads(sys.argv[1])
+          digest=row["actual_oci_image_manifest_sha256"]
+          assert type(digest) is str and len(digest)==64
+          print(digest)
+          PY
+          )"
+          # Join the SAME actual source-built OCI TAR with the COMPLETE
+          # first-party original v9 DATA+CODE offline handoff (not the small
+          # independent OCI fixture). This tests both fresh and upgrade.
+          # The already-audited TAR is temporarily placed under a private
+          # owner-only host bind and never copied into a writable guest.
+          REAL_OCI_PRIVATE="/tmp/v10-real-original-oci-handoff-$GITHUB_RUN_ID"
+          test ! -e "$REAL_OCI_PRIVATE"
+          sudo install -d -o 65532 -g 65532 -m 0700 "$REAL_OCI_PRIVATE"
+          restore_real_oci_archive() {
+            if sudo test -f "$REAL_OCI_PRIVATE/image.oci.tar"; then
+              sudo chown "$(id -u):$(id -g)" "$REAL_OCI_PRIVATE/image.oci.tar"
+              sudo mv "$REAL_OCI_PRIVATE/image.oci.tar" "$ARCHIVE"
+            fi
+            sudo rmdir "$REAL_OCI_PRIVATE" || true
+          }
+          trap restore_real_oci_archive EXIT
+          sudo mv "$ARCHIVE" "$REAL_OCI_PRIVATE/image.oci.tar"
+          sudo chown 65532:65532 "$REAL_OCI_PRIVATE/image.oci.tar"
+          test "$(sudo stat -c '%u:%a:%h' "$REAL_OCI_PRIVATE/image.oci.tar")" = '65532:600:1'
+          LOG="/tmp/v10-real-original-oci-handoff-$GITHUB_RUN_ID.log"
+          set +e
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --mount "type=bind,source=$REAL_OCI_PRIVATE,target=/mnt/v10-real-source-oci,readonly" \
+              --mount "type=bind,source=${{ github.workspace }}/ci,target=/mnt/v10-reviewed-ci-source,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env POSTMASTER_V10_REAL_IMAGE_ARCHIVE=/mnt/v10-real-source-oci/image.oci.tar \
+              --env POSTMASTER_V10_REAL_IMAGE_SOURCE="$SOURCE" \
+              --env POSTMASTER_V10_REAL_IMAGE_SHA256="$DIGEST" \
+              --env POSTMASTER_V10_REAL_IMAGE_LEAF="$oci_leaf" \
+              --env POSTMASTER_V10_OPERATOR_CI_ONLY=1 \
+              --env PYTHONPATH=/mnt/v10-reviewed-ci-source:/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_exported_oci_original_operator.RealExportedSourceImageOriginalV9OperatorTests \
+            > "$LOG" 2>&1
+          REAL_TEST_STATUS=$?
+          set -e
+          if test "$REAL_TEST_STATUS" -ne 0; then
+            # Synthetic data only; never disclose host source, keys,
+            # original mail contents, TAR metadata or full traceback.
+            grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
+            # Only synthetic first-party test file basenames/line numbers
+            # and exception CLASS; NEVER the traceback, values or paths.
+            python ci/v10_redacted_original_oci_failure_frames.py "$LOG" || true
+            rm -f "$LOG"
+            exit "$REAL_TEST_STATUS"
+          fi
+          grep -Eq '^Ran 7 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          rm -f "$LOG"
+          restore_real_oci_archive
+          trap - EXIT
+          test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = "$DIGEST"
+          echo 'ACTUAL source-built original OCI TAR + signed leaf + original nine-service upgrade/rollback + first-install passed through one immutable Compose HMAC; no deployment'
           docker image rm "$IMAGE"
           if docker image inspect "$IMAGE" >/dev/null 2>&1; then
             echo "old image tag survived before independent import" >&2
@@ -657,6 +776,54 @@ jobs:
           test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
           rm -f "$ARCHIVE"
           echo 'Original v10 source-pinned Docker-save image verified, deleted and re-imported identically; all downstream networkless OCI tests now boot ONLY re-imported bytes'
+      - name: Actual host-only temporary pinned Registry v2 push, independent remote config/source SHA readback and immutable original Core Rust pull (zero GHCR publishing)
+        env:
+          POSTMASTER_V10_DEV_ONLY: '1'
+          POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+        run: |
+          set -euo pipefail
+          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py ci/v10_local_registry_real_tls_original_byte_relay.py src/postmaster/core_v10_owner_signed_https_registry_readback.py ci/v10_original_registry_complete_layer_stream_audit.py
+          test -n "${POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA:-}" && test -n "${POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA:-}"
+          RECEIPT="$(PYTHONPATH=ci:src:scripts python ci/v10_local_registry_real_host_rehearsal.py --ci)"
+          python - "$RECEIPT" <<'PY'
+          import json,sys
+          row=json.loads(sys.argv[1])
+          assert row["kind"]=="postmaster.v10.preproduction.real-loopback-registry-manifest.v1"
+          for name in (
+              "actual_disposable_docker_registry_push_get_and_digest_pull",
+              "original_complete_Docker_save_archive_verified_before_registry",
+              "same_original_source_built_rust_core_image_after_remote_pull",
+              "actual_ephemeral_loopback_registry_OCI_bytes_verified_against_both_owner_test_signatures",
+              "original_verified_Docker_save_archive_and_leaf_retained_in_signed_release",
+              "private_atomic_four_file_dual_signature_release_reopened",
+              "requested_immutable_image_ref_matches_real_local_registry_namespace_port",
+              "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS",
+              "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures",
+              "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified",
+              "actual_original_registry_full_compressed_layers_SHA256_verified",
+              "actual_original_registry_every_layer_decompressed_diffID_matched",
+              "actual_remote_registry_manifest_content_sha256_verified",
+              "actual_remote_registry_config_blob_sha256_verified",
+              "original_host_pinned_complete_rootfs_diffids_match_remote",
+              "original_host_pinned_runtime_config_matches_remote",
+              "original_pulled_index_config_id_semantics_verified",
+              "original_pulled_RepoDigest_equals_verified_index_root",
+          ):
+              assert row[name] is True,name
+          assert row["original_source_built_full_layer_count"]>0
+          assert row["compressed_layer_bytes_scanned"]>0
+          assert row["decompressed_layer_bytes_verified"]>0
+          for name in (
+              "actual_GHCR_publisher_identity_proven",
+              "actual_offhost_registry_artifact_published",
+              "actual_external_registry_or_GHCR_publisher_verified",
+              "real_GHCR_origin_or_publisher_contacted",
+              "real_operator_signing_key_used",
+              "production_ready","live_cutover_authorized",
+          ):
+              assert row[name] is False,name
+          PY
+
       - name: ACTUAL SOURCE-BUILT one-image Core/offline roles, 15 UID65532 negative/positive tests, CI continuity and denied premature cutover
         run: |
           set -euo pipefail
@@ -731,6 +898,311 @@ jobs:
           grep -Eq '^Ran 4 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
           echo 'Four ACTUAL original nine-service v9→v10 source DATA+CODE rollback and fresh first-install one-use CLI acceptance tests passed; not a deployable service'
+
+      - name: ONE ORIGINAL offline one-use nine-service install plus signed Ed25519 actual OCI TAR leaf plus single YAML operator HMAC handoff, seven REAL nonmocked OCI tests
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          python -m py_compile \
+            operator/v10_single_offline_handoff_bundle.py \
+            tests/test_v10_actual_original_operator_single_handoff_bundle.py
+          LOG="/tmp/v10-one-original-source-operator-signed-bundle-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_original_operator_single_handoff_bundle.RealOriginalSingleSignedOperatorHandoffTests \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # Synthetic data only. Log ONLY test names and exception
+            # categories; no v9 paths, original mail bodies or host keys.
+            python - "$LOG" <<'PY'
+          import re,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          print("REAL signed original one-use operator bundle denied:")
+          for line in lines[-350:]:
+              if line.startswith(("ERROR:","FAIL:","Ran ","FAILED ","Traceback","ImportError:","AssertionError:")):
+                  print(re.sub(r"\\([^\\s]*\\)",r"<redacted>",line[:180]))
+              elif re.match(r"^\\w+(?:Error|Denied|Exception):",line):
+                  print(line.partition(":")[0]+": <synthetic-only details redacted>")
+              elif 'File "' in line:
+                  m=re.search(r'File "/opt/postmaster/(operator/v10_single_offline_handoff_bundle.py|operator/v10_signed_runtime_compose_materializer.py|scripts/v10_operator_signed_staging_preview.py|scripts/v10_original_complete_offline_install_workflow.py|ci/v10_signed_image_archive_binding.py)", line ([0-9]+), in ([A-Za-z0-9_]+)',line)
+                  if m:
+                      print("SYNTHETIC BUNDLE SOURCE COMPONENT "+m.group(1).rsplit("/",1)[-1]+":"+m.group(2)+" "+m.group(3))
+          PY
+            exit "$code"
+          fi
+          grep -Eq '^Ran 7 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Seven real original nine-service first-install/upgrade + HMAC signed image/Compose handoff source OCI cases completed (no real deployment)'
+      - name: REAL original signed v9 nine-service and first-install HMAC OCI bundle to separate X509 Portainer REST CI isolated create/read/delete, 18 zero-skip tests
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          python -m py_compile \
+            operator/v10_portainer_isolated_stack_rehearsal.py \
+            operator/v10_portainer_isolated_journal_recovery.py \
+            operator/v10_portainer_operator_approval.py \
+            ci/v10_isolated_portainer_tls_simulator.py \
+            tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py
+          LOG="/tmp/v10-real-original-portainer-isolated-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/operator,target=/opt/postmaster/operator,readonly" \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/tests,target=/opt/postmaster/tests,readonly" \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/ci,target=/opt/postmaster/ci,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_original_portainer_isolated_stack_lifecycle.RealOriginalSignedIsolatedPortainerLifecycleTests \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # This OCI has ONLY disposable original v9 fixtures, but even
+            # here never echo Portainer credentials or Compose environment.
+            python - "$LOG" <<'PY'
+          import re,sys
+          from pathlib import Path
+          lines=Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          print("REAL original signed isolated Portainer REST acceptance denied:")
+          for line in lines[-350:]:
+              if line.startswith(("ERROR:","FAIL:","Ran ","FAILED ","Traceback","ImportError:","AssertionError:")):
+                  print(re.sub(r"\([^\s]*\)",r"<redacted>",line[:180]))
+              elif re.match(r"^\w+(?:Error|Denied|Exception):",line):
+                  print(line.partition(":")[0]+": <synthetic-only details redacted>")
+          PY
+            exit "$code"
+          fi
+          grep -Eq '^Ran 18 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Eighteen ACTUAL signed original v9/fresh OCI owner HMAC-to-Portainer REAL TLS REST disposable create-read-delete cases passed: v9 untouched; not real Portainer, release or production'
+
+      - name: ACTUAL Portainer CE and Docker Engine execute EXACT previously OCI-HMAC-signed original Core+Rust image in nondeployable CI smoke then deny live Core
+        env:
+          POSTMASTER_V10_DEV_ONLY: '1'
+          POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+          POSTMASTER_V10_OPERATOR_CI_ONLY: '1'
+          POSTMASTER_V10_PORTAINER_CE_REAL_CI: '1'
+          POSTMASTER_V10_CE_ORIGINAL_SOURCE_BUILT: '1'
+          PYTHONPATH: operator:ci
+        run: |
+          set -euo pipefail
+          # Original local OCI image is already source compiled, signed,
+          # exported, fully verified then reimported BEFORE this step.
+          # Portainer CE and BusyBox run only on this disposable CI Docker
+          # engine; the source image is NEVER pushed, published or pulled.
+          docker image inspect postmaster-v10-local-ci-only:smoke >/dev/null
+          docker pull portainer/portainer-ce:2.39.0 >/dev/null
+          docker pull busybox:1.36.1 >/dev/null
+          python -m py_compile ci/v10_actual_portainer_ce_docker_engine_compatibility.py
+          python - <<'PY'
+          import subprocess
+          from v10_actual_portainer_ce_docker_engine_compatibility import (
+              run_disposable_real_portainer_ce_compatibility,
+          )
+          source=subprocess.check_output(
+              ["git","rev-parse","--verify","HEAD"],text=True
+          ).strip()
+          report=run_disposable_real_portainer_ce_compatibility(
+              expected_source_built_commit=source,
+              include_live_crash_review=True,
+          )
+          required=(
+              "actual_portainer_ce_docker_engine_executed",
+              "original_restricted_tls_api_client_executed",
+              "actual_two_disposable_stacks_started_and_removed",
+              "synthetic_old_v9_full_portainer_metadata_and_compose_preserved",
+              "synthetic_old_v9_secret_env_preserved_until_explicit_cleanup",
+              "candidate_created_only_once_deleted_only_own_id",
+              "no_original_v9_stack_delete_request_ever_sent_to_portainer",
+              "original_source_built_same_image_id_verified_in_real_Portainer_CE",
+              "source_built_original_Core_Rust_CI_smoke_exited_zero",
+              "original_v10_production_core_unapproved_entrypoint_denied",
+              "real_disposable_Portainer_live_five_HMAC_crash_observations_GET_only",
+              "original_source_built_Core_Rust_image_and_exit_bound_to_real_CE_Docker_GET_only",
+          )
+          assert all(report.get(k) is True for k in required)
+          assert report.get("real_original_v9_upgrade_tested_in_Portainer_CE") is False
+          assert report.get("production_ready") is False
+          assert report.get("live_cutover_authorized") is False
+          print("REAL ephemeral Portainer CE+Docker exact source-built original OCI "
+                "image ID, original Core+Rust no-network CI smoke PASS, unapproved "
+                "Core --core DENIED, synthetic old v9 unchanged and never DELETE'd")
+          # INDEPENDENT new disposable CE and private original-v9 fixture:
+          # create a candidate ONCE whose original --core MUST REFUSE
+          # actual execution, then show no Docker auto-restart for that
+          # FAILED candidate, preserve original v9, and remove only that
+          # candidate through the restricted real X509 Portainer client.
+          # Never treat HTTP 201 as application health or production consent.
+          failed=run_disposable_real_portainer_ce_compatibility(
+              expected_source_built_commit=source,
+              candidate_scenario="refused_core",
+              include_live_crash_review=True,
+          )
+          for key in (
+              "actual_portainer_ce_docker_engine_executed",
+              "original_restricted_tls_api_client_executed",
+              "actual_two_disposable_stacks_started_and_removed",
+              "synthetic_old_v9_full_portainer_metadata_and_compose_preserved",
+              "synthetic_old_v9_secret_env_preserved_until_explicit_cleanup",
+              "candidate_created_only_once_deleted_only_own_id",
+              "no_original_v9_stack_delete_request_ever_sent_to_portainer",
+              "original_source_built_same_image_id_verified_in_real_Portainer_CE",
+              "original_v10_production_core_unapproved_entrypoint_denied",
+              "real_original_core_refused_by_Portainer_CE_Docker_exit_71",
+              "real_failed_original_candidate_never_auto_restarted",
+              "real_failed_candidate_removed_only_its_own_stack_id",
+              "real_disposable_Portainer_live_five_HMAC_crash_observations_GET_only",
+              "original_source_built_Core_Rust_image_and_exit_bound_to_real_CE_Docker_GET_only",
+              "original_source_built_failed_Core_exit_71_CE_Docker_GET_only_manual",
+          ):
+              assert failed.get(key) is True,key
+          for key in (
+              "source_built_original_Core_Rust_CI_smoke_exited_zero",
+              "real_original_v9_upgrade_tested_in_Portainer_CE",
+              "production_ready","live_cutover_authorized",
+          ):
+              assert failed.get(key) is False,key
+          print("REAL Portainer CE source-original --core failed admission "
+                "exit 71; no automatic restart; rollback ONLY the failed "
+                "candidate; synthetic original-v9 still unchanged and running")
+          PY
+
+      - name: OWNER-PRIVATE FILE-BACKED CLI, actual original nine-service v9 upgrade and fresh offline OCI operator handoff, seven subprocess tests
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          python -m py_compile \
+            operator/v10_offline_handoff_cli.py \
+            tests/test_v10_actual_operator_intent_cli.py
+          LOG="/tmp/v10-real-original-owner-cli-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_operator_intent_cli.RealOwnerPrivateOriginalInstallCLITests \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # Synthetic data only. Do not print original paths, identifiers,
+            # provider secrets, SQLite bytes or full Python traceback.
+            grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
+            exit "$code"
+          fi
+          grep -Eq '^Ran 8 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Eight actual one-use owner-private CLI subprocess cases PASS with original v9 DATA+CODE, held SMTP WAL, source-free fresh, and signed OCI/Compose HMAC (no deployment)'
+
+      - name: REAL original v9 nine-service already-installed receipt HMAC + signed OCI/Compose -> ACTIVE Core+Rust HTTPS MCP, six nonmocked OCI cases
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          python -m py_compile \
+            operator/v10_original_receipt_bound_core_runner_host.py \
+            operator/v10_single_offline_handoff_bundle.py \
+            tests/test_v10_actual_original_receipt_bound_core_runner.py
+          LOG="/tmp/v10-real-original-receipt-bound-core-rust-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 780s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env POSTMASTER_V10_OPERATOR_CI_ONLY=1 \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_original_receipt_bound_core_runner.RealOriginalReceiptBoundLiveCoreRustTests \
+                test_v10_actual_original_receipt_bound_core_runner.RealOriginalCanonicalBeforeCoreConstructorTests \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # This is a private-source proof: never print full tracebacks
+            # or original SQL, account, HMAC, source or network metadata.
+            grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
+            exit "$code"
+          fi
+          grep -Eq '^Ran 6 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Six REAL already-completed original nine-service upgrade/rollback + signed OCI, single YAML HMAC and actual first-party Core+Rust TLS/MCP startup/clean-stop cases PASS; no provider, deployment or stage replay'
+
+      - name: BOTH ORIGINAL modes — owner HMAC + Ed25519 OCI + single YAML -> genuine source-free FRESH or original nine-service upgrade ACTIVE Core+Rust HTTPS MCP, five nonmocked OCI cases
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          python -m py_compile \
+            operator/v10_both_modes_receipt_bound_core_runner_host.py \
+            operator/v10_single_offline_handoff_bundle.py \
+            tests/test_v10_actual_both_modes_receipt_bound_core_rust.py
+          LOG="/tmp/v10-both-real-signed-fresh-and-upgrade-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 780s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env POSTMASTER_V10_OPERATOR_CI_ONLY=1 \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_both_modes_receipt_bound_core_rust.RealBothModesSignedOperatorReceiptHostTests \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # The private signed source model is synthetic, but no raw
+            # credentials, exception values, SQL/byte-level source or
+            # whole signed operator evidence may enter the public logs.
+            grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
+            exit "$code"
+          fi
+          grep -Eq '^Ran 5 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Five genuine both-mode first-party original fresh/upgrade source->signed OCI->HMAC->TLS/MCP/compiled Rust/clean HEAD tests PASS; no live v9, SMTP/IMAP or production cutover'
 
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
