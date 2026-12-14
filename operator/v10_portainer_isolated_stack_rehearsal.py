@@ -494,6 +494,21 @@ def rehearse_original_signed_v10_disposable_Portainer_stack(
             candidate_name=name,
             one_use_job_name=exclusive_journal_root.name,
         )
+        # Release publisher and external operator must be two DIFFERENT
+        # public-key authorities; the source-signed OCI holder must never
+        # self-approve a Portainer API mutation using the same private key.
+        from postmaster.core_v10_signed_release_feed import (
+            OriginalV10SignedFeedOwnerPolicy,
+        )
+        policy=handoff_arguments["preview_parameters"]["owner_release_policy"]
+        if (
+            not isinstance(policy,OriginalV10SignedFeedOwnerPolicy)
+            or hmac.compare_digest(
+                _private_bytes(operator_public_key_file,max_bytes=32),
+                policy.public_ed25519_key,
+            )
+        ):
+            _deny()
         approval=verify_original_v10_external_operator_approval(
             expected_claim=claim,
             operator_public_key_file=operator_public_key_file,
