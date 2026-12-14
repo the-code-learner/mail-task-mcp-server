@@ -2,7 +2,7 @@
 
 The signed v1+v2 owner policy is verified BEFORE the first HTTPS request.
 Only the exact immutable signed image root/child and config can be fetched:
-no mutable tags, redirects, automatic registry auth, tokens, Docker, GHCR
+no mutable tags, redirects, operator credentials, Docker, GHCR
 publication, plugin authority, v9 source mounts, SMTP or activation.
 
 The production remote host is restricted to public ghcr.io, using the
