@@ -514,5 +514,69 @@ class AnonymousGHCRPublicPullTokenContractTests(unittest.TestCase):
                 1024,anonymous_ghcr_token="a"*20,
             )
 
+
+class OriginalSourceBuiltTLSRelayBridgeTests(unittest.TestCase):
+    """Fast fixture rehearsal of exact source-built Docker Registry → TLS bridge.
+
+    The mandatory full OCI workflow then repeats with the original compiled
+    Core+Rust actual Docker-save image and actual Registry v2 pushed bytes.
+    """
+
+    def setUp(self):
+        fixture=V10OwnerSignedRealRegistryBytesTests(
+            "test_exact_owner_signed_index_child_config_accept_without_deployment"
+        )
+        fixture.setUp()
+        self.fixture=fixture
+        self.kwargs=dict(
+            registry_root=fixture.root,
+            registry_child=fixture.leaf,
+            registry_config=fixture.config,
+            signer=fixture.signer,
+            original_source_commit="a"*40,
+            original_archive_sha256="b"*64,
+            original_oci_leaf_sha256="c"*64,
+            original_image_store_sha256="d"*64,
+            original_diffids=["sha256:"+"1"*64,"sha256:"+"2"*64],
+            original_full_runtime_config=fixture.runtime,
+            explicit_ephemeral_ci_only=True,
+        )
+
+    def bridge(self, **updates):
+        from v10_local_registry_real_tls_original_byte_relay import (
+            attest_original_source_built_registry_with_real_private_TLS,
+        )
+        data={**self.kwargs, **updates}
+        with patch.dict(os.environ,_CI_ENV):
+            return attest_original_source_built_registry_with_real_private_TLS(
+                **data,
+            )
+
+    def test_REAL_original_OCI_index_child_config_private_signed_TLS_bridge(self):
+        row=self.bridge()
+        self.assertTrue(row[
+            "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS"
+        ])
+        self.assertTrue(row[
+            "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures"
+        ])
+        self.assertTrue(row[
+            "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified"
+        ])
+        self.assertFalse(row["real_GHCR_origin_or_publisher_contacted"])
+        self.assertFalse(row["production_ready"])
+        self.assertFalse(row["live_cutover_authorized"])
+
+    def test_REAL_original_OCI_signed_TLS_refuses_runtime_source_mismatch(self):
+        with self.assertRaises(PermissionError):
+            self.bridge(original_full_runtime_config={
+                **self.fixture.runtime, "User":"0:0",
+            })
+
+    def test_REAL_original_OCI_signed_TLS_refuses_deployment_mode(self):
+        with self.assertRaises(PermissionError):
+            self.bridge(explicit_ephemeral_ci_only=False)
+
+
 if __name__=="__main__":
     unittest.main()
