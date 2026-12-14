@@ -228,8 +228,15 @@ def review_original_v10_portainer_live_crash_status_get_only(
             or not _NAME.fullmatch(expected_original_v9_stack_name)
             or type(independently_pinned_private_tls_CA_sha256) is not str
             or _SHA.fullmatch(independently_pinned_private_tls_CA_sha256) is None
-            or independently_pinned_candidate_terminal_exit_code
-                not in (None,0,71)
+            or (
+                independently_pinned_candidate_terminal_exit_code is not None
+                and (
+                    type(independently_pinned_candidate_terminal_exit_code)
+                        is not int
+                    or independently_pinned_candidate_terminal_exit_code
+                        not in (0,71)
+                )
+            )
             or type(independently_pinned_candidate_docker_image_id) is not str
             or re.fullmatch(
                 r"sha256:[a-f0-9]{64}",
