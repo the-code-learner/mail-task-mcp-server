@@ -387,6 +387,20 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
                 )
                 self.assertEqual(list(files.ledger.iterdir()),[])
                 self.assertEqual(files.claim["original_held_mail_count"],1)
+                if file_profile:
+                    self.assertEqual(files.profile_state.parent,stage["workspace"])
+                    self.assertEqual(list(files.profile_state.iterdir()),[])
+                    # An external profile state is NOT a valid original
+                    # upgrade Settings location. Reject BEFORE consumption.
+                    outside=tempfile.TemporaryDirectory(
+                        dir="/tmp",prefix="v10-wrong-upgrade-profile-",
+                    )
+                    self.addCleanup(outside.cleanup)
+                    with self.assertRaises(V10OwnerFileCoreActivationDenied):
+                        files.build(runtime_profile_state_root=Path(outside.name))
+                    self.assertEqual(list(Path(outside.name).iterdir()),[])
+                    self.assertEqual(list(files.ledger.iterdir()),[])
+                    self.assertEqual(list(files.profile_state.iterdir()),[])
                 activation=files.build()
                 self.assertEqual(len(list(files.ledger.iterdir())),1)
                 holder.update(files=files,activation=activation)
