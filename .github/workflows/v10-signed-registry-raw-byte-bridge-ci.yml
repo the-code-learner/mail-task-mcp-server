@@ -1,0 +1,73 @@
+name: v10 signed private distribution to exact registry OCI bytes (preproduction)
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_v10_registry_distribution_readback.py'
+      - 'tests/test_v10_signed_registry_raw_readback.py'
+      - '.github/workflows/v10-signed-registry-raw-byte-bridge-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner-signed-oci-raw-byte-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src:scripts:tests
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned real Ed25519 verifier (no signer or publisher credential)
+        run: python -m pip install 'cryptography==50.0.2'
+      - name: Exact source and 22 real-Ed25519 OCI registry-content tests, zero skips
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            src/postmaster/core_v10_registry_distribution_readback.py \
+            tests/test_v10_signed_registry_raw_readback.py
+          python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_signed_registry_raw_readback.V10OwnerSignedRealRegistryBytesTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==22
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Non-deployable pure-function security and independent legacy feed fence
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          code=Path("src/postmaster/core_v10_registry_distribution_readback.py").read_text()
+          tests=Path("tests/test_v10_signed_registry_raw_readback.py").read_text()
+          assert tests.count("    def test_")==22
+          for required in (
+            "verify_v10_independent_signed_registry_distribution_v2(",
+            "registry_docker_content_digest_header",
+            "requested_immutable_image_ref",
+            "independently_pinned_original_runtime_config",
+            "independently_pinned_rootfs_diffids",
+            "registry_attestation_descriptor_present_not_verified",
+            '"actual_external_registry_bytes_verified": False',
+            '"actual_GHCR_publisher_identity_proven": False',
+            '"production_ready": False',
+            '"live_cutover_authorized": False',
+          ):
+            assert required in code,required
+          for forbidden in (
+            "urllib", "requests.", "httpx.", "socket.", "subprocess.",
+            "docker run", "docker push", "docker pull", "os.system(",
+            "smtplib.", "GITHUB_TOKEN", "GHCR_TOKEN", "Ed25519PrivateKey",
+            "open(", "os.environ", "Portainer",
+          ):
+            assert forbidden not in code,forbidden
+          old=Path("src/postmaster/core_v10_signed_release_feed.py").read_text()
+          assert "postmaster.v10.independent-signed-release-feed.v1" in old
+          assert "postmaster-v10-oss-independent" in old
+          assert not Path("src/postmaster/whatsapp_v990").exists()
+          PY
