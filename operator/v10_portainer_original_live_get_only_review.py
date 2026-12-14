@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 from pathlib import Path
 import stat
 from typing import Any
@@ -81,6 +82,95 @@ def _filtered_ids(rows:list[dict[str,Any]],*,old_id:int,
     return original_found,candidate_found
 
 
+
+def _docker_engine_ci_snapshot(
+    client:_LocalPortainer,*,old_name:str,candidate_name:str,
+    expected_candidate_image_id:str,candidate_visible:bool,
+)->tuple[tuple[str,str,str],tuple[str,str,str]|None]:
+    """Bounded Portainer-proxied actual Docker GET; NO runtime health grant.
+
+    The CE inventory and container inspect are distinct external reads,
+    not an atomic Docker snapshot. All labels, hashes and current state
+    are untrusted; the caller checks a second projection after Portainer
+    stack readback. This is intentionally a *one-container CI fixture*
+    contract, not a verifier for a real multi-service customer v9 stack.
+    """
+    base=f"/api/endpoints/{client.endpoint}/docker/containers"
+    _,rows=client.request("GET",base+"/json?all=1")
+    if type(rows) is not list or not 1<=len(rows)<=1000:
+        _deny()
+    found={old_name:[],candidate_name:[]}
+    seen_ids=set()
+    for row in rows:
+        if type(row) is not dict:
+            _deny()
+        labels=row.get("Labels")
+        if type(labels) is not dict:
+            _deny()
+        project=labels.get("com.docker.compose.project")
+        if project not in found:
+            continue
+        id=row.get("Id")
+        img=row.get("ImageID")
+        state=row.get("State")
+        if (
+            type(id) is not str
+            or re.fullmatch(r"[a-f0-9]{64}",id) is None
+            or id in seen_ids
+            or type(img) is not str
+            or re.fullmatch(r"sha256:[a-f0-9]{64}",img) is None
+            or state not in ("running","exited")
+        ):
+            _deny()
+        seen_ids.add(id)
+        found[project].append((id,img,state))
+    if (
+        len(found[old_name])!=1
+        or len(found[candidate_name])!=int(candidate_visible)
+    ):
+        _deny()
+    for project,records in found.items():
+        for id,img,state in records:
+            _,details=client.request("GET",base+"/"+id+"/json")
+            if (
+                type(details) is not dict
+                or details.get("Id")!=id
+                or details.get("Image")!=img
+                or type(details.get("Config")) is not dict
+                or type(details.get("HostConfig")) is not dict
+                or type(details.get("State")) is not dict
+                or details["Config"].get("Labels",{}).get(
+                    "com.docker.compose.project",
+                )!=project
+                or details["State"].get("Status")!=state
+                or details["State"].get("Running") is not (state=="running")
+                or type(details.get("RestartCount")) is not int
+                or details["RestartCount"]!=0
+            ):
+                _deny()
+            host=details["HostConfig"]
+            if (
+                host.get("NetworkMode")!="none"
+                or host.get("ReadonlyRootfs") is not True
+                or host.get("Privileged") is not False
+                or type(host.get("RestartPolicy")) is not dict
+                or host["RestartPolicy"].get("Name") not in ("no","")
+            ):
+                _deny()
+            if project==old_name:
+                if state!="running":
+                    _deny()
+            elif (
+                img!=expected_candidate_image_id
+                or details.get("Mounts") not in ([],None)
+                or host.get("Binds") not in ([],None)
+                or host.get("PortBindings") not in ({},None)
+            ):
+                _deny()
+    return found[old_name][0],(
+        found[candidate_name][0] if candidate_visible else None
+    )
+
 def review_original_v10_portainer_live_crash_status_get_only(
     *,
     exclusive_journal_root:Path,
@@ -94,6 +184,7 @@ def review_original_v10_portainer_live_crash_status_get_only(
     independently_pinned_operator_approval_sha256:str,
     independently_pinned_new_candidate_name:str,
     independently_pinned_private_tls_CA_sha256:str,
+    independently_pinned_candidate_docker_image_id:str,
     owner_private_tls_CA:Path,
     owner_private_api_key_file:Path,
     localhost_portainer_port:int,
@@ -125,6 +216,11 @@ def review_original_v10_portainer_live_crash_status_get_only(
             or not _NAME.fullmatch(expected_original_v9_stack_name)
             or type(independently_pinned_private_tls_CA_sha256) is not str
             or _SHA.fullmatch(independently_pinned_private_tls_CA_sha256) is None
+            or type(independently_pinned_candidate_docker_image_id) is not str
+            or re.fullmatch(
+                r"sha256:[a-f0-9]{64}",
+                independently_pinned_candidate_docker_image_id,
+            ) is None
             or type(localhost_portainer_port) is not int
             or not 1<=localhost_portainer_port<=65535
             or not isinstance(owner_private_tls_CA,Path)
@@ -223,6 +319,12 @@ def review_original_v10_portainer_live_crash_status_get_only(
                 )
             ):
                 _deny()
+        docker_before=_docker_engine_ci_snapshot(
+            client,old_name=expected_original_v9_stack_name,
+            candidate_name=independently_pinned_new_candidate_name,
+            expected_candidate_image_id=independently_pinned_candidate_docker_image_id,
+            candidate_visible=present,
+        )
         # Second read detects obvious v9 mutations and candidate
         # modifications during the GET-only observation interval. It
         # does NOT provide an atomic remote snapshot.
@@ -239,6 +341,14 @@ def review_original_v10_portainer_live_crash_status_get_only(
             endpoint=expected_endpoint_id,
         )
         if old_after!=expected_pair or still_id!=candidate_id:
+            _deny()
+        docker_after=_docker_engine_ci_snapshot(
+            client,old_name=expected_original_v9_stack_name,
+            candidate_name=independently_pinned_new_candidate_name,
+            expected_candidate_image_id=independently_pinned_candidate_docker_image_id,
+            candidate_visible=present,
+        )
+        if docker_before!=docker_after:
             _deny()
         if client._create_attempted or client._delete_attempted:
             _deny()
@@ -258,12 +368,18 @@ def review_original_v10_portainer_live_crash_status_get_only(
             "previous_process_delete_may_have_happened":
                 prior["candidate_delete_might_have_occurred"],
             "current_original_v9_portainer_metadata_and_compose_verified":True,
-            "current_original_v9_docker_container_running_verified":False,
+            "current_original_v9_docker_container_running_verified":True,
+            "current_original_v9_docker_get_only_snapshot_not_atomic":True,
+            "current_candidate_docker_image_SHA_verified_if_visible":present,
+            "current_candidate_docker_state_not_a_Core_health_certificate":True,
+            "current_docker_engine_proxy_GET_only_two_snapshots_verified":True,
             "actual_disposable_Portainer_CE_GET_over_pinned_TLS_verified":True,
             "current_candidate_stack_visible_by_exact_name_and_id":present,
             "current_candidate_signed_compose_verified_if_visible":present,
             "current_candidate_not_listed_is_not_proof_of_no_external_effects":True,
             "current_candidate_docker_container_absence_verified":False,
+            "current_candidate_container_not_listed_in_two_engine_snapshots":
+                not present,
             "independent_external_operator_signature_reverified_now":False,
             "previous_portainer_mutating_request_auto_replayed":False,
             "new_portainer_mutating_request_executed_by_this_observer":False,
