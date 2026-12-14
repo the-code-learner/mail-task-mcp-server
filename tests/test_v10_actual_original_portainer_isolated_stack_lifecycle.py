@@ -412,6 +412,20 @@ class RealOriginalSignedIsolatedPortainerLifecycleTests(unittest.TestCase):
         self.assertNotIn("POST",[x[0] for x in self.server.requests])
         self.assert_v9_original()
 
+    def test_REAL_UPGRADE_release_publisher_signer_cannot_self_approve_Portainer(self):
+        args=self.make_installed_original("upgrade")
+        # A published OCI signature is NOT operator approval even when
+        # the same legitimate Ed25519 key signs the synthetic consent.
+        self.approver=self.owner.tar.signer
+        self.public_file.write_bytes(self.owner.tar.public)
+        self.public_file.chmod(0o600)
+        self.operator_pin=hashlib.sha256(self.owner.tar.public).hexdigest()
+        with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+            self.rehearse(args)
+        self.assertNotIn("POST",[x[0] for x in self.server.requests])
+        self.assertFalse((self.root/"one-use-portainer").exists())
+        self.assert_v9_original()
+
     def test_REAL_UPGRADE_operator_public_key_pin_replacement_is_denied(self):
         args=self.make_installed_original("upgrade")
         self.operator_pin="0"*64
