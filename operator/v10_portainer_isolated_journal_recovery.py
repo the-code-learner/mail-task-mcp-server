@@ -31,7 +31,7 @@ _KEYS=(
     frozenset(("schema","state","previous_mac","mac",
                "v9_metadata_sha256","v9_compose_sha256",
                "candidate_sha256","v9_stack_id","endpoint_id",
-               "candidate_stack_name")),
+               "candidate_stack_name","operator_approval_sha256")),
     frozenset(("schema","state","previous_mac","mac","stack_id")),
     frozenset(("schema","state","previous_mac","mac","stack_id")),
     frozenset(("schema","state","previous_mac","mac",
@@ -68,6 +68,7 @@ def verify_original_v10_portainer_one_use_crash_journal(
     independently_pinned_v9_metadata_sha256:str,
     independently_pinned_v9_compose_sha256:str,
     independently_pinned_signed_candidate_yaml_sha256:str,
+    independently_pinned_operator_approval_sha256:str,
     independently_pinned_new_candidate_name:str,
     explicit_offline_preproduction_only:bool=False,
 )->dict[str,Any]:
@@ -105,6 +106,7 @@ def verify_original_v10_portainer_one_use_crash_journal(
             independently_pinned_v9_metadata_sha256,
             independently_pinned_v9_compose_sha256,
             independently_pinned_signed_candidate_yaml_sha256,
+            independently_pinned_operator_approval_sha256,
         ):
             _require_sha(value)
         _mode_0700(exclusive_journal_root)
@@ -167,6 +169,8 @@ def verify_original_v10_portainer_one_use_crash_journal(
                         independently_pinned_signed_candidate_yaml_sha256
                     or record["candidate_stack_name"]!=
                         independently_pinned_new_candidate_name
+                    or record["operator_approval_sha256"]!=
+                        independently_pinned_operator_approval_sha256
                 ):
                     _deny()
             else:
@@ -202,6 +206,8 @@ def verify_original_v10_portainer_one_use_crash_journal(
             "hmac_chained_one_use_journal_physically_verified":True,
             "original_v9_compose_and_metadata_digests_bound_to_prior_intent":True,
             "signed_source_candidate_compose_digest_bound_to_prior_intent":True,
+            "external_operator_approval_record_sha256_bound_to_prior_intent":True,
+            "external_operator_signature_independently_reverified_now":False,
             "previous_process_journal_stage":phase,
             "last_journal_record_count":len(entries),
             "candidate_id_known_from_durable_host_receipt":stack_id is not None,
