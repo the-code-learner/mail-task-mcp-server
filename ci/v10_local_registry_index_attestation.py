@@ -28,6 +28,7 @@ _LEAF=frozenset((
     "application/vnd.docker.distribution.manifest.v2+json",
 ))
 _MAX_ATTESTATION=2*1024*1024
+_INDEX_PHASE="not-entered"
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,8 @@ def select_original_v10_runnable_from_remote_index(
     fetch_manifest:Callable[[str],bytes],
     fetch_blob:Callable[[str],bytes],
 )->OriginalRemoteRunnableSelection:
+    global _INDEX_PHASE
+    _INDEX_PHASE="verify-top-digest-and-index-format"
     """Reject other-platform, duplicate runnable, foreign attestation.
 
     All index descendants are verified against their own full registry
@@ -71,6 +74,7 @@ def select_original_v10_runnable_from_remote_index(
     ):
         _deny()
     root=_obj(root_bytes,_MAX_MANIFEST)
+    _INDEX_PHASE="verify-root-direct-or-index-media-and-count"
     if root.get("mediaType") in _LEAF:
         conf=root.get("config")
         if (
@@ -94,6 +98,7 @@ def select_original_v10_runnable_from_remote_index(
         )
     ):
         _deny()
+    _INDEX_PHASE="verify-index-descriptors"
     runnable=None
     references=[]
     seen=set()
@@ -119,6 +124,7 @@ def select_original_v10_runnable_from_remote_index(
         platform=desc["platform"]
         if set(platform)!={"os","architecture"}:
             _deny()
+        _INDEX_PHASE="get-verify-manifest-descriptor-child"
         child=fetch_manifest(desc["digest"])
         _digest(child,desc["digest"],_MAX_MANIFEST)
         if len(child)!=desc["size"]:
@@ -130,6 +136,7 @@ def select_original_v10_runnable_from_remote_index(
             or cobj.get("mediaType")!=desc["mediaType"]
         ):
             _deny()
+        _INDEX_PHASE="classify-original-index-child"
         if platform=={"os":"linux","architecture":"amd64"}:
             if (
                 runnable is not None
@@ -141,6 +148,7 @@ def select_original_v10_runnable_from_remote_index(
             ):
                 _deny()
             runnable=(desc["digest"],child)
+            _INDEX_PHASE="runnable-linux-amd64-child-selected"
         elif platform=={"os":"unknown","architecture":"unknown"}:
             annotation=desc.get("annotations")
             if (
@@ -159,6 +167,7 @@ def select_original_v10_runnable_from_remote_index(
                 or attestations
             ):
                 _deny()
+            _INDEX_PHASE="validate-in-toto-attestation-shape"
             conf=cobj.get("config")
             layers=cobj.get("layers")
             if (
@@ -184,14 +193,17 @@ def select_original_v10_runnable_from_remote_index(
                 _deny()
             for item,limit in ((conf,_MAX_CONFIG),
                                (layers[0],_MAX_ATTESTATION)):
+                _INDEX_PHASE="verify-in-toto-attestation-blob"
                 blob=fetch_blob(item["digest"])
                 _digest(blob,item["digest"],limit)
                 if len(blob)!=item["size"]:
                     _deny()
             references.append(annotation["vnd.docker.reference.digest"])
             attestations.append(desc["digest"])
+            _INDEX_PHASE="attestation-linked-to-runtime"
         else:
             _deny()
+    _INDEX_PHASE="verify-one-runnable-and-attestation-source-reference"
     if runnable is None or any(ref!=runnable[0] for ref in references):
         _deny()
     return OriginalRemoteRunnableSelection(
