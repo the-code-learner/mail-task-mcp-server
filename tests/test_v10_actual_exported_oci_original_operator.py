@@ -302,5 +302,46 @@ class RealExportedSourceImageOriginalV9OperatorTests(unittest.TestCase):
         original.unchanged()
 
 
+    def test_REAL_externally_exported_signed_OCI_fresh_HMAC_ACTIVATES_native_Core_Rust(self):
+        # The SAME physical independently measured SOURCE-BUILT OCI TAR,
+        # runnable OCI SHA and original Git SHA must attest both the
+        # source-free first install and the actual running first-party
+        # native fresh Core / compiled Rust TLS service; two unrelated
+        # green disposable fixture receipts are insufficient.
+        from test_v10_actual_both_modes_receipt_bound_core_rust import (
+            RealBothModesSignedOperatorReceiptHostTests,
+        )
+        RealBothModesSignedOperatorReceiptHostTests.setUpClass()
+        fresh = RealBothModesSignedOperatorReceiptHostTests(
+            "test_REAL_fresh_one_signed_receipt_to_core_rust_HTTPS_MCP_clean_HEAD"
+        )
+        self.addCleanup(fresh.doCleanups)
+        fresh.setUp()
+        fresh.fresh.preview.update({
+            "expected_source_commit": self.source,
+            "owner_release_policy": self.fixture.tar.policy,
+            "signed_release_manifest": self.fixture.tar.manifest,
+            "detached_release_signature": self.fixture.tar.signature,
+            "archive_path": _ARCHIVE,
+            "expected_archive_sha256": self.sha,
+        })
+        fresh.source_commit = self.source
+        fresh.test_REAL_fresh_one_signed_receipt_to_core_rust_HTTPS_MCP_clean_HEAD()
+        record=json.loads(fresh.receipt.read_bytes())
+        self.assertEqual(record["mode"],"fresh")
+        self.assertEqual(record["source_commit"],self.source)
+        self.assertEqual(record["archive_sha256"],self.sha)
+        self.assertEqual(
+            record["immutable_signed_OCI_image_ref"],
+            _IMAGE_REPO+"@sha256:"+self.leaf,
+        )
+        self.assertEqual(record["original_pending_mail_in_core_full_WAL_held"],0)
+        self.assertFalse(record["original_nine_service_source_migrated"])
+        self.assertFalse(record["original_v9_rollback_verified"])
+        self.assertFalse(record["production_ready"])
+        self.assertFalse(record["live_cutover_authorized"])
+        fresh.unchanged()
+
+
 if __name__ == "__main__":
     unittest.main()
