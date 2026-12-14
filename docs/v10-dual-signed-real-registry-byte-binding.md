@@ -60,10 +60,45 @@ actual_external_registry_bytes_verified=false,
 actual_GHCR_publisher_identity_proven=false,
 production_ready=false and live_cutover_authorized=false.
 
-Next integration: join this verifier to the existing **real temporary
-Registry v2 push/readback + immutable pull** CI, using the actual original
-Core+compiled Rust source-built image and independently generated offline
-test signatures. For public release, implement an owner-approved external
-publisher/transport, protected independent anti-rollback witness, global
-v9 writer/restart fence and narrow explicit deployment controller. None of
-those prerequisites can be replaced by a green signature-only test.
+## Source-built OCI + actual disposable Registry v2 end-to-end CI
+
+The original full-image GitHub Actions workflow now carries forward the
+**independently audited original Docker-save physical TAR SHA**, the exact
+original runnable OCI primary manifest leaf SHA, Git source commit and the
+pre-push original local image-store ID, all measured **before** the source
+archive is removed and the audited image reimported.
+
+After Docker **actually pushes that same original image** to the disposable
+loopback Registry v2, the host auditor reads immutable registry root, runnable
+child and config bytes by their real remote digests, with no tag substitution.
+The CI-only bridge
+ci/v10_local_registry_dual_signature_actual_bytes.py
+then uses an **ephemeral test-only** signing identity to construct genuine
+canonical v1+v2 owner-signed releases for the real measured local registry
+namespace (127.0.0.1:50417). It commits and reopens the four immutable
+private release files using the existing filesystem publisher; the pure
+signature verifier then binds those exact **reopened bytes** to the actual
+remote root/child/config bytes, ordered original source diff IDs and full
+Core+compiled Rust execution contract. Finally, the existing independent
+Docker pull by immutable digest is still required; none of these steps
+authorizes automatic rollout.
+
+The v1 signing policy now accepts an explicit owner-pinned registry TCP
+port (1..65535), which is required for the temporary real Registry v2
+transport; a different port or foreign namespace still fails even when the
+signature is otherwise valid. The dedicated source tests include four new
+Ed25519 namespace/port cases on top of the original 22 raw-OCI cases.
+
+This integration is guarded by the original full-image Actions job; its
+results must be **green on the latest head commit** before the bridge can
+be counted as independently exercised. It never uses production signing
+keys, a real off-host registry, user data or a live v9 machine.
+
+## Remaining production gates
+
+Real off-host HTTPS transport and publisher trust/custody, externally
+monotonic non-rollback witnesses, verified OCI provenance and attestation
+payloads, host-global v9 restart/writer fence and a narrow operator-approved
+Portainer/cutover controller remain distinct open acceptance requirements.
+The in-memory signature check and disposable localhost registry cannot
+substitute for any of them.
