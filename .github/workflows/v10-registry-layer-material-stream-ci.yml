@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Original pinned Ed25519 dependency for strict OCI JSON source import
+        run: python -m pip install 'cryptography==50.0.2'
       - name: Mandatory 25 streaming material tests with real local HTTP Registry v2 protocol
         run: |
           set -euo pipefail
