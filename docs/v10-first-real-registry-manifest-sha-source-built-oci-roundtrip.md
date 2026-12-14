@@ -1,0 +1,87 @@
+# v10 registry distribution: real push + digest-pinned pull, distinct from archive OCI signing
+
+**Preproduction CI only. No GHCR release, Portainer action or operator credentials.**
+
+The complete first-party v10 image is already compiled from the pinned Git
+commit, exported to a physical Docker-save TAR, audited for source, exact
+rootfs Python/Rust bytes, primary OCI runnable manifest, original nine-service
+migration/rollback, and signed with an independent ephemeral test Ed25519
+fixture. The same image boots both source-free fresh and complete original
+v9 upgraded Core+Rust under a one-use owner-HMAC handoff.
+
+There is one missing supply-chain bridge before any actual distribution:
+**Docker-save's primary OCI manifest digest and a registry's remotely
+distributed manifest digest are different address spaces.** A registry
+may use its own media type, compressed layer descriptors, manifests and
+SHA-256 without changing the runnable Docker image configuration. Merely
+inserting the locally signed OCI manifest SHA into a
+registry.example.invalid/postmaster@sha256:... reference is not proof that
+this digest can be pulled from GHCR or that an owner-approved publisher
+uploaded the matching artifact.
+
+## What this iteration actually proves
+
+The source-built v10 image's main GitHub Actions suite performs a real,
+temporary, Docker Registry HTTP API v2 push and readback after all physical
+original Docker-save TAR/OCI checks have succeeded and the exact image has
+been independently removed/reimported. The separate registry service uses an
+immutable pinned official distribution image on an ephemeral Actions runner,
+listens on **127.0.0.1:50417 only**, has a private disposable volume, a
+read-only container root, no Docker socket, all Linux capabilities dropped
+and no credentials. It is not GitHub Container Registry.
+
+1. The host checks the original immutable Docker Image ID (its complete
+   configuration blob SHA-256), source revision label, nonroot UID65532,
+   disabled cutover, and verified original runtime entrypoint.
+2. It tags **that exact pre-audited actual source-built image**, pushes it
+   into a new temporary registry namespace and requests its actual remote
+   Docker-Content-Digest via the Registry API. It never makes the assumption
+   that the remote manifest SHA equals the local Docker-save OCI primary leaf.
+3. The independent Python auditor performs actual loopback-only Registry v2
+   GET requests for both the remote manifest and its referenced configuration
+   blob. It hashes the **raw transmitted bytes**, rejects schema-v1,
+   foreign/duplicate layers, rogue media types, modified blobs and JSON
+   duplicate keys. It binds the config digest to the **pre-push original
+   Docker Image ID**, verifies all uncompressed rootfs diff IDs, first-party
+   source label, exact Python entrypoint, nonroot user, original no-deploy
+   OCI status, no ports/volumes and no provider/Portainer credentials.
+4. The host removes the mutable pushed tag, then explicitly pulls the remote
+   image by **the verified immutable registry digest**. Both the pulled
+   image's config SHA/Image ID and Git revision must equal the original
+   physical, source-built Core+Rust image. The original source-built tag
+   remains intact for all subsequent owner HMAC, source migration, Rust
+   supervision and SMTP no-replay regression tests.
+5. The registry container and private data volume are destroyed at the end,
+   including on failure. No image is published to GHCR, GitHub Releases or
+   any operator-visible distribution namespace.
+
+Sixteen focused positive/negative tests independently exercise digest header
+substitution, post-hash payload changes, mutated config, source mismatch,
+root images, changed runtime entrypoints, forbidden provider credentials,
+exposed ports, arbitrary volumes, foreign registries, legacy schema 1,
+duplicate/foreign layers, JSON duplicate-key forgeries and missing explicit
+admission. A separate fast source/AST/compile gate and the entire genuine
+source-built OCI integration suite must pass.
+
+## Remaining production-release authority, not silently granted
+
+The localhost proof does **not** establish external GHCR publisher identity,
+independent off-host release-key custody, OCI registry namespace ownership,
+OCI artifact retention policies, attested build provenance/SBOM, protected
+release tag and monotonic feed, externally signed **actual registry
+manifest digest**, Portainer's ability to switch its own container image,
+live v9 global restart/writer fence, or crash-safe owner-confirmed rollback.
+
+The original offline signed TAR + primary leaf provenance remains mandatory.
+A real publisher must independently verify the **actual pushed GHCR digest**,
+bind it to the original source-built image configuration, then sign that
+specific registry address with the separately held release key, without
+emitting v10 numeric releases into the installed v9 latest/beta feed.
+Neither this CI check nor an ephemeral test Ed25519 key can do that.
+
+Every generated report explicitly has
+`actual_GHCR_publisher_identity_proven=false`,
+`actual_offhost_registry_artifact_published=false`,
+`production_ready=false` and
+`live_cutover_authorized=false`. The prior signed Core/Rust
+and original data/rollback protections remain unchanged.
