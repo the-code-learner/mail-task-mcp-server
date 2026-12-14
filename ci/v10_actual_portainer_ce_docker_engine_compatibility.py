@@ -288,6 +288,7 @@ def _original_image_compose()->str:
         "  new-v10:\n"
         "    image: "+_ORIGINAL_IMAGE+"\n"
         "    pull_policy: never\n"
+        "    init: true\n"
         "    command: ['--ci-synthetic-smoke']\n"
         "    environment:\n"
         "      POSTMASTER_V10_DEV_ONLY: '1'\n"
@@ -340,6 +341,7 @@ def _original_actual_docker_smoke(
                 "/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py",
             ]
             or host.get("NetworkMode")!="none"
+            or host.get("Init") is not True
             or host.get("ReadonlyRootfs") is not True
             or host.get("Privileged") is not False
             or host.get("Binds") not in (None,[])
