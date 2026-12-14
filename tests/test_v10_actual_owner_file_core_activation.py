@@ -86,7 +86,13 @@ class _ApprovalFiles:
             self.profile_root=folder("runtime-profile")
             self.profile_file=self.profile_root/"profile.json"
             self.profile_keys=folder("runtime-profile-keys")
-            self.profile_state=folder("runtime-profile-state")
+            if mode=="upgrade":
+                self.profile_state=stage["workspace"]/(
+                    "v10-first-party-profile-state-"+stage["job_id"]
+                )
+                self.profile_state.mkdir(mode=0o700)
+            else:
+                self.profile_state=folder("runtime-profile-state")
             self.profile_document={
                 "schema":_SCHEMA,"public_host":HOST,
                 "issuer":file_profile_sdk.verifier.issuer,
