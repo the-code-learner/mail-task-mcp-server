@@ -19,7 +19,10 @@ import urllib.request
 
 from v10_local_registry_exact_image_identity import (
     run_only_ephemeral_local_registry_readback,
+    V10RealRegistryIdentityDenied,
 )
+import v10_local_registry_exact_image_identity as _registry_auditor
+import v10_local_registry_index_attestation as _index_auditor
 
 _DENY="original v10 isolated host real registry rehearsal denied"
 _PHASE="CI-host-context"
@@ -222,11 +225,42 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
         digest=_head_remote()
         immutable=_REPO+"@"+digest
         _PHASE="verify-remotely-served-config-source-and-manifest"
-        reviewed=run_only_ephemeral_local_registry_readback(
-            original_image_id=image_id,source_commit=source,
-            docker_inspect_repository_digest=immutable,
-            explicit_ci_only=True,
-        )
+        try:
+            reviewed=run_only_ephemeral_local_registry_readback(
+                original_image_id=image_id,source_commit=source,
+                docker_inspect_repository_digest=immutable,
+                explicit_ci_only=True,
+            )
+        except V10RealRegistryIdentityDenied:
+            # CI diagnostics are ONLY reviewed constant source-state
+            # enums; no opaque registry bytes, digests, secrets, URLs,
+            # full paths, Docker names or exception messages.
+            safe_states=frozenset((
+                "context-preflight","root-tag-read","immutable-top-root-read",
+                "select-single-runnable-and-attestation",
+                "bind-single-runnable-config-SHA","remote-config-blob",
+                "compare-original-runnable-config-and-runtime",
+            ))
+            state=_registry_auditor._REGISTRY_PHASE
+            if state in safe_states:
+                _PHASE="registry-"+state
+            if state=="select-single-runnable-and-attestation":
+                child=_index_auditor._INDEX_PHASE
+                index_states=frozenset((
+                    "verify-top-digest-and-index-format",
+                    "verify-root-direct-or-index-media-and-count",
+                    "verify-index-descriptors",
+                    "get-verify-manifest-descriptor-child",
+                    "classify-original-index-child",
+                    "runnable-linux-amd64-child-selected",
+                    "validate-in-toto-attestation-shape",
+                    "verify-in-toto-attestation-blob",
+                    "attestation-linked-to-runtime",
+                    "verify-one-runnable-and-attestation-source-reference",
+                ))
+                if child in index_states:
+                    _PHASE="registry-index-"+child
+            _deny()
         if (
             reviewed.get("actual_remote_registry_manifest_content_sha256_verified")
                 is not True
