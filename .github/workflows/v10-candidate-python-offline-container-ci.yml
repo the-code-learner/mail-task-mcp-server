@@ -945,7 +945,7 @@ jobs:
           grep -Eq '^Ran 7 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
           echo 'Seven real original nine-service first-install/upgrade + HMAC signed image/Compose handoff source OCI cases completed (no real deployment)'
-      - name: REAL original signed v9 nine-service and first-install HMAC OCI bundle to separate X509 Portainer REST CI isolated create/read/delete, 17 zero-skip tests
+      - name: REAL original signed v9 nine-service and first-install HMAC OCI bundle to separate X509 Portainer REST CI isolated create/read/delete, 18 zero-skip tests
         run: |
           set -euo pipefail
           IMAGE=postmaster-v10-local-ci-only:smoke
@@ -992,9 +992,9 @@ jobs:
           PY
             exit "$code"
           fi
-          grep -Eq '^Ran 17 tests in ' "$LOG"
+          grep -Eq '^Ran 18 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
-          echo 'Seventeen ACTUAL signed original v9/fresh OCI owner HMAC-to-Portainer REAL TLS REST disposable create-read-delete cases passed: v9 untouched; not real Portainer, release or production'
+          echo 'Eighteen ACTUAL signed original v9/fresh OCI owner HMAC-to-Portainer REAL TLS REST disposable create-read-delete cases passed: v9 untouched; not real Portainer, release or production'
 
       - name: OWNER-PRIVATE FILE-BACKED CLI, actual original nine-service v9 upgrade and fresh offline OCI operator handoff, seven subprocess tests
         run: |
