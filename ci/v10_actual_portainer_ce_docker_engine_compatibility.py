@@ -482,8 +482,11 @@ def _compose(service:str)->str:
 def run_disposable_real_portainer_ce_compatibility(
     *,expected_source_built_commit:str|None=None,
     candidate_scenario:str="smoke",
+    include_live_crash_review:bool=False,
 )->dict[str,object]:
     _environment()
+    if type(include_live_crash_review) is not bool:
+        _deny()
     if (
         type(candidate_scenario) is not str
         or candidate_scenario not in ("smoke","refused_core")
@@ -500,6 +503,7 @@ def run_disposable_real_portainer_ce_compatibility(
     v9_fake_password=secrets.token_urlsafe(32)
     admin_password=secrets.token_urlsafe(36)
     ce_id=None
+    journal_temp=None
     try:
         with tempfile.TemporaryDirectory(
             prefix="postmaster-v10-ce-real-ci-",dir="/tmp",
@@ -624,6 +628,67 @@ def run_disposable_real_portainer_ce_compatibility(
                 if expected_source_image_id is not None
                 else _compose("new-v10")
             )
+            # Genuine Portainer+Docker crash-journal observation fixture.
+            # A *synthetic* operator approval digest is NOT a signer and
+            # never grants deployment. Real HMAC intent is durable/fsynced
+            # BEFORE the one-use POST. All observer requests are GET only.
+            review_args=None
+            journal=None
+            hmac_key=None
+            previous=None
+            if include_live_crash_review:
+                from v10_portainer_isolated_stack_rehearsal import _write_once
+                from v10_portainer_original_live_get_only_review import (
+                    review_original_v10_portainer_live_crash_status_get_only,
+                )
+                journal_temp=tempfile.TemporaryDirectory(
+                    prefix="postmaster-v10-portainer-ci-live-review-",dir="/tmp",
+                )
+                private_root=Path(journal_temp.name)
+                private_root.chmod(0o700)
+                journal=private_root/"one-use-portainer"
+                journal.mkdir(mode=0o700)
+                hmac_key=secrets.token_bytes(32)
+                approval_sha=hashlib.sha256(
+                    b"synthetic CI-only opaque external approval digest"
+                ).hexdigest()
+                private_key_file=root/"readonly-review-api.key"
+                private_key_file.write_bytes(api_key.encode("ascii"))
+                private_key_file.chmod(0o600)
+                review_args=dict(
+                    exclusive_journal_root=private_root,
+                    journal_hmac_key=hmac_key,
+                    expected_original_v9_stack_id=old_id,
+                    expected_original_v9_stack_name=old_name,
+                    expected_endpoint_id=eid,
+                    independently_pinned_v9_metadata_sha256=old_before[0],
+                    independently_pinned_v9_compose_sha256=old_before[1],
+                    independently_pinned_signed_candidate_yaml_sha256=
+                        hashlib.sha256(candidate_compose.encode("ascii")).hexdigest(),
+                    independently_pinned_operator_approval_sha256=approval_sha,
+                    independently_pinned_new_candidate_name=name,
+                    independently_pinned_private_tls_CA_sha256=
+                        hashlib.sha256(ca.read_bytes()).hexdigest(),
+                    owner_private_tls_CA=ca,
+                    owner_private_api_key_file=private_key_file,
+                    localhost_portainer_port=port,
+                    explicit_offline_preproduction_only=True,
+                )
+                previous=_write_once(
+                    journal,"intent.v1.json",
+                    {
+                        "v9_metadata_sha256":old_before[0],
+                        "v9_compose_sha256":old_before[1],
+                        "candidate_sha256":hashlib.sha256(
+                            candidate_compose.encode("ascii")
+                        ).hexdigest(),
+                        "operator_approval_sha256":approval_sha,
+                        "v9_stack_id":old_id,
+                        "endpoint_id":eid,
+                        "candidate_stack_name":name,
+                    },
+                    hmac_key,"0"*64,
+                )
             _,created=client.request(
                 "POST",f"/api/stacks/create/standalone/string?endpointId={eid}",
                 {"Name":name,
@@ -633,6 +698,42 @@ def run_disposable_real_portainer_ce_compatibility(
             )
             new_id=created["Id"]
             if new_id==old_id:_deny()
+            if include_live_crash_review:
+                # The actual POST *did* create the candidate, but only
+                # INTENT was durable: if the previous process crashed
+                # here, CREATE outcome was logically ambiguous.
+                observed=review_original_v10_portainer_live_crash_status_get_only(
+                    **review_args,
+                )
+                if (
+                    observed["previous_process_journal_stage"]!=
+                        "create_outcome_unknown_manual_only"
+                    or observed["durably_journaled_candidate_id_known"] is not False
+                    or observed["current_candidate_stack_visible_by_exact_name_and_id"]
+                        is not True
+                    or observed["operator_manual_review_required"] is not True
+                    or observed["resume_create_or_delete_automatically_authorized"]
+                        is not False
+                    or observed["new_portainer_mutating_request_executed_by_this_observer"]
+                        is not False
+                ):
+                    _deny()
+                previous=_write_once(
+                    journal,"created.v1.json",{"stack_id":new_id},
+                    hmac_key,previous,
+                )
+                seen=review_original_v10_portainer_live_crash_status_get_only(
+                    **review_args,
+                )
+                if (
+                    seen["previous_process_journal_stage"]!=
+                        "created_candidate_known_manual_only"
+                    or seen["durably_journaled_candidate_id_known"] is not True
+                    or seen["current_candidate_signed_compose_verified_if_visible"]
+                        is not True
+                    or seen["operator_manual_review_required"] is not True
+                ):
+                    _deny()
             _,new_row=client.request("GET",f"/api/stacks/{new_id}")
             _,new_file=client.request("GET",f"/api/stacks/{new_id}/file")
             if (
@@ -654,6 +755,22 @@ def run_disposable_real_portainer_ce_compatibility(
             else:
                 _container_health(name,must_exist=True)
             _container_health(old_name,must_exist=True)
+            if include_live_crash_review:
+                previous=_write_once(
+                    journal,"rollback-intent.v1.json",
+                    {"stack_id":new_id},hmac_key,previous,
+                )
+                held=review_original_v10_portainer_live_crash_status_get_only(
+                    **review_args,
+                )
+                if (
+                    held["previous_process_journal_stage"]!=
+                        "candidate_delete_outcome_unknown_manual_only"
+                    or held["current_candidate_stack_visible_by_exact_name_and_id"]
+                        is not True
+                    or held["previous_process_delete_may_have_happened"] is not True
+                ):
+                    _deny()
             client.request(
                 "DELETE",
                 f"/api/stacks/{new_id}?endpointId={eid}&removeVolumes=false",
@@ -668,6 +785,45 @@ def run_disposable_real_portainer_ce_compatibility(
                 _deny()
             _container_health(name,must_exist=False)
             _container_health(old_name,must_exist=True)
+            if include_live_crash_review:
+                # Actual DELETE happened, but the prior journal still
+                # records an unknown outcome until completed is fsynced.
+                unknown=review_original_v10_portainer_live_crash_status_get_only(
+                    **review_args,
+                )
+                if (
+                    unknown["previous_process_journal_stage"]!=
+                        "candidate_delete_outcome_unknown_manual_only"
+                    or unknown["current_candidate_stack_visible_by_exact_name_and_id"]
+                        is not False
+                    or unknown["current_candidate_docker_container_absence_verified"]
+                        is not False
+                    or unknown["operator_manual_review_required"] is not True
+                ):
+                    _deny()
+                previous=_write_once(
+                    journal,"completed.v1.json",
+                    {
+                        "stack_id":new_id,
+                        "v9_metadata_sha256":old_before[0],
+                        "v9_compose_sha256":old_before[1],
+                    },hmac_key,previous,
+                )
+                complete=review_original_v10_portainer_live_crash_status_get_only(
+                    **review_args,
+                )
+                if (
+                    complete["previous_process_journal_stage"]!=
+                        "disposable_cleanup_complete_in_previous_process_not_reverified_now"
+                    or complete["current_candidate_stack_visible_by_exact_name_and_id"]
+                        is not False
+                    or complete["current_candidate_docker_container_absence_verified"]
+                        is not False
+                    or complete["operator_manual_review_required"] is not True
+                    or complete["resume_create_or_delete_automatically_authorized"]
+                        is not False
+                ):
+                    _deny()
             # NEVER send a Portainer DELETE for the protected "old v9",
             # even though this is a synthetic CI-only fixture. Dispose
             # the fixture strictly through GitHub runner's local Docker
@@ -710,6 +866,14 @@ def run_disposable_real_portainer_ce_compatibility(
                     expected_source_image_id is not None
                     and candidate_scenario=="refused_core",
                 "real_original_v9_upgrade_tested_in_Portainer_CE":False,
+                "real_disposable_Portainer_live_five_HMAC_crash_observations_GET_only":
+                    include_live_crash_review,
+                "real_disposable_Portainer_INTENT_unknown_POST_observed_candidate":
+                    include_live_crash_review,
+                "real_disposable_Portainer_rollback_unknown_DELETE_is_manual_only":
+                    include_live_crash_review,
+                "real_disposable_Portainer_completed_journal_no_health_or_absence_claim":
+                    include_live_crash_review,
                 "operator_production_deployment_approved":False,
                 "live_cutover_authorized":False,
                 "production_ready":False,
@@ -717,6 +881,12 @@ def run_disposable_real_portainer_ce_compatibility(
     except BaseException:
         _deny()
     finally:
+        # The HMAC crash records are synthetic CI-only, owner-private,
+        # fsynced then destroyed on the disposable runner. Never reuse
+        # them to authorize another network mutation.
+        if journal_temp is not None:
+            try:journal_temp.cleanup()
+            except BaseException:pass
         # Cleanup only names generated here, on THIS disposable runner.
         # This is CI fixture disposal, NOT the operator retry algorithm.
         for own_stack in (name,old_name):
