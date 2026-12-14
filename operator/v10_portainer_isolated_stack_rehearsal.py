@@ -281,11 +281,23 @@ class _LocalPortainer:
             method=="GET" and (
                 path=="/api/stacks"
                 or re.fullmatch(r"/api/stacks/[1-9][0-9]{0,9}(?:/file)?",path)
+                or path==(f"/api/endpoints/{self.endpoint}/docker/"
+                          "containers/json?all=1")
+                or re.fullmatch(
+                    rf"/api/endpoints/{self.endpoint}/docker/"
+                    r"containers/[0-9a-f]{64}/json",path,
+                )
             )
             or method=="POST" and path=="/api/stacks/create/standalone/string"+eid
             or method=="DELETE" and re.fullmatch(
                 r"/api/stacks/[1-9][0-9]{0,9}\?endpointId=[1-9][0-9]{0,9}&removeVolumes=false",path,
             )
+        ):
+            _deny()
+        # Docker Engine proxy exposes ONLY GET list+inspect for exact endpoint
+        # and exact 64-hex container IDs. No logs, exec, lifecycle or writes.
+        if "/docker/" in path and (
+            method!="GET" or body is not None or statuses!=(200,)
         ):
             _deny()
         # The transport itself is one-use and ID-bound, not just its
