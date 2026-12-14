@@ -84,6 +84,8 @@ def _head_remote()->str:
     def get(ref:str)->tuple[bytes,str|None]:
         req=urllib.request.Request(
             base+ref,headers={"Accept":(
+                "application/vnd.oci.image.index.v1+json, "
+                "application/vnd.docker.distribution.manifest.list.v2+json, "
                 "application/vnd.docker.distribution.manifest.v2+json, "
                 "application/vnd.oci.image.manifest.v1+json"
             )},
