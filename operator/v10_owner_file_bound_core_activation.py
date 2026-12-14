@@ -25,6 +25,9 @@ from v10_offline_handoff_cli import (
 from v10_owner_file_first_party_runtime_profile import (
     FirstPartyRuntimeProfile, _WIRING_KEYS, load_first_party_runtime_profile_by_host,
 )
+from v10_fresh_native_bootstrap_files import (
+    FreshNativeBootstrap, load_fresh_native_bootstrap_by_host,
+)
 from v10_both_modes_receipt_bound_core_runner_host import (
     _signed_receipt, OriginalV10BothModesReceiptBoundHost,
     assemble_original_v10_both_modes_receipt_bound_host_by_host,
@@ -146,8 +149,10 @@ def _verified_material(
     runtime_profile_file:Path|None=None,
     runtime_profile_key_root:Path|None=None,
     runtime_profile_state_root:Path|None=None,
+    fresh_native_bootstrap_root:Path|None=None,
     explicit_preproduction_only:bool=False,
-)->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int],FirstPartyRuntimeProfile|None]:
+)->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int],
+         FirstPartyRuntimeProfile|None,FreshNativeBootstrap|None]:
     if explicit_preproduction_only is not True:
         _deny()
     raw,preview,stage,planned,compose,receipt=load_private_install_intent_by_host(
@@ -202,6 +207,31 @@ def _verified_material(
             stage.get("no_send_host_key"),stage.get("adoption_host_key"),
         ) if value is not None):
             _deny()
+    native=None
+    if fresh_native_bootstrap_root is not None:
+        if (
+            preview["mode"]!="fresh" or profile is None
+            or upgrade_host_parameters is not None
+            or fresh_core_parameters is not None
+            or fresh_runner_parameters is not None
+        ):
+            _deny()
+        native=load_fresh_native_bootstrap_by_host(
+            root=fresh_native_bootstrap_root,
+            excluded_roots=(
+                intent_file.parent,stage["workspace"],compose.parent,
+                trusted_release_root_file.parent,operator_public_key_file.parent,
+                ledger_root,runtime_profile_file.parent,runtime_profile_key_root,
+                runtime_profile_state_root,
+            ),
+        )
+        other_keys=tuple(profile._keys.values())+(
+            preview["host_evidence_key"],stage["admission_host_key"],
+        )
+        if any(key in other_keys for key in native.keys.values()):
+            _deny()
+        fresh_core_parameters=native.core_args()
+        fresh_runner_parameters=native.runner_args()
     wiring=_runtime_claim_fields(
         mode=preview["mode"],upgrade_host_parameters=upgrade_host_parameters,
         fresh_core_parameters=fresh_core_parameters,
@@ -219,17 +249,18 @@ def _verified_material(
         "consumption_ledger_device":ledger_identity[0],
         "consumption_ledger_inode":ledger_identity[1],
         **wiring,**(profile.claim if profile is not None else {}),
+        **(native.claim if native is not None else {}),
         "production_ready":False,"live_cutover_authorized":False,
     }
     if len(_canonical(claim))>4096:
         _deny()
-    return claim,args,public,ledger_identity,profile
+    return claim,args,public,ledger_identity,profile,native
 
 
 def preview_original_v10_owner_file_core_activation_by_host(**parameters)->dict[str,Any]:
     """Private deterministic claim for an OUTSIDE operator to sign; no write."""
     try:
-        claim,_,_,_,_=_verified_material(**parameters)
+        claim,_,_,_,_,_=_verified_material(**parameters)
         return claim
     except BaseException:
         _deny()
@@ -323,7 +354,7 @@ class OriginalV10OwnerFileCoreActivation:
     def _verify(self)->None:
         if os.getpid()!=self._owner:
             _deny()
-        claim,_,public,_,profile=_verified_material(**self._material)
+        claim,_,public,_,profile,native=_verified_material(**self._material)
         if (
             not hmac.compare_digest(_canonical(claim),_canonical(self._claim))
             or not hmac.compare_digest(
@@ -359,7 +390,9 @@ class OriginalV10OwnerFileCoreActivation:
             return {**done,"independent_owner_file_activation_signature_verified":True,
                     "one_use_activation_consumption_preserved":True,
                     "first_party_runtime_identity_loaded_from_signed_profile":
-                        "first_party_runtime_profile_sha256" in self._claim}
+                        "first_party_runtime_profile_sha256" in self._claim,
+                    "first_party_native_fresh_loaded_from_signed_files":
+                        "first_party_native_fresh_bootstrap_sha256" in self._claim}
         except BaseException:
             # Approval may fail after construction but before native
             # start. Retire only the unstarted owned candidate; never
@@ -390,7 +423,7 @@ def assemble_original_v10_owner_file_core_activation_by_host(
     """Consume external operator approval BEFORE the canonical native ctor."""
     host=None
     try:
-        claim,args,public,identity,profile=_verified_material(**parameters)
+        claim,args,public,identity,profile,native=_verified_material(**parameters)
         ledger=parameters["ledger_root"]
         approval=_path(str(signed_operator_approval_file))
         if (
@@ -406,13 +439,24 @@ def assemble_original_v10_owner_file_core_activation_by_host(
             ))
         ):
             _deny()
+        if native is not None and not _disjoint(approval,native.root):
+            _deny()
         signed=_verify_approval(claim=claim,public=public,approval_file=approval)
+        if native is not None:
+            native.assert_first_boot_by_host(
+                args["offline_install_parameters"]["workspace"],
+                args["offline_install_parameters"]["job_id"],
+            )
         marker,body=_consume_once(ledger_root=ledger,identity=identity,
                                   claim=claim,signed=signed)
         # File-backed profile mode eliminates caller-provided identity,
         # settings and gateway objects. Construction is AFTER consumption.
         upgrade=parameters.get("upgrade_host_parameters")
         fresh=parameters.get("fresh_core_parameters")
+        runner=parameters.get("fresh_runner_parameters")
+        if native is not None:
+            fresh=native.core_args()
+            runner=native.runner_args()
         if profile is not None:
             wiring=profile.construct_wiring_by_host(
                 consumed_claim_sha256=_sha(_canonical(claim)),
@@ -424,7 +468,7 @@ def assemble_original_v10_owner_file_core_activation_by_host(
         host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
             **args,upgrade_host_parameters=upgrade,
             fresh_core_parameters=fresh,
-            fresh_runner_parameters=parameters.get("fresh_runner_parameters"),
+            fresh_runner_parameters=runner,
             explicit_preproduction_only=True,
         )
         result=OriginalV10OwnerFileCoreActivation(
