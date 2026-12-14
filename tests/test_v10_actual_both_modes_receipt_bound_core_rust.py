@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import signal
 from pathlib import Path
 import socket
 import ssl
@@ -195,7 +196,7 @@ class RealBothModesSignedOperatorReceiptHostTests(unittest.TestCase):
         headers={**self.fresh.sdk.headers,"Host":HOST}
 
         async def live():
-            task=asyncio.create_task(admitted.serve())
+            task=asyncio.create_task(admitted.serve_with_process_signals_by_host())
             port=await asyncio.wait_for(admitted.wait_until_ready(),timeout=30)
             self.assertIsNotNone(admitted._host.runner_pid)
             self.assertTrue(admitted._host.runtime._runner.healthy_by_host())
@@ -214,9 +215,14 @@ class RealBothModesSignedOperatorReceiptHostTests(unittest.TestCase):
                 self.assertIn("v10_core_knowledge",names)
                 self.assertIn("v10_core_projects_tasks",names)
                 self.assertIn("v10_core_mail_accounts",names)
-                admitted.request_shutdown_by_host("operator")
+                os.kill(os.getpid(),signal.SIGTERM)
             return await asyncio.wait_for(task,timeout=30)
+        saved={sig:signal.getsignal(sig) for sig in (signal.SIGTERM,signal.SIGINT)}
         result=asyncio.run(live())
+        self.assertEqual(saved,{sig:signal.getsignal(sig) for sig in saved})
+        self.assertTrue(result["clean_process_signal_shutdown_by_host"])
+        self.assertTrue(result["original_held_mail_count_unchanged"])
+        self.assertTrue(result["independent_host_generation_HEAD_sha256_verified"])
         self.assertTrue(result[
             "same_OCI_HMAC_and_original_install_reverified_after_clean_stop"
         ])
@@ -249,7 +255,7 @@ class RealBothModesSignedOperatorReceiptHostTests(unittest.TestCase):
         ])
         self.compose.write_bytes(self.compose.read_bytes()+b"\n")
         with self.assertRaises(V10BothModesReceiptHostDenied):
-            asyncio.run(gate.serve())
+            asyncio.run(gate.serve_with_process_signals_by_host())
         self.assertFalse(gate._started)
         self.assertIsNone(gate._host.runner_pid)
         self.unchanged()
@@ -286,7 +292,7 @@ class RealBothModesSignedOperatorReceiptHostTests(unittest.TestCase):
         ])
         headers={**upgrade.base.fixture.headers,"Host":HOST}
         async def live():
-            task=asyncio.create_task(gate.serve())
+            task=asyncio.create_task(gate.serve_with_process_signals_by_host())
             port=await asyncio.wait_for(gate.wait_until_ready(),timeout=30)
             ca=ssl.create_default_context(cafile=str(upgrade.base.ca))
             async with httpx.AsyncClient(
@@ -300,9 +306,14 @@ class RealBothModesSignedOperatorReceiptHostTests(unittest.TestCase):
                 self.assertEqual(result.status_code,200,result.text[:240])
                 self.assertIn("v10_core_files",result.text)
                 self.assertIsNotNone(original.runner_pid)
-                gate.request_shutdown_by_host("operator")
+                os.kill(os.getpid(),signal.SIGINT)
             return await asyncio.wait_for(task,timeout=30)
+        saved={sig:signal.getsignal(sig) for sig in (signal.SIGTERM,signal.SIGINT)}
         result=asyncio.run(live())
+        self.assertEqual(saved,{sig:signal.getsignal(sig) for sig in saved})
+        self.assertTrue(result["clean_process_signal_shutdown_by_host"])
+        self.assertTrue(result["original_held_mail_count_unchanged"])
+        self.assertTrue(result["independent_host_generation_HEAD_sha256_verified"])
         self.assertEqual(result["install_mode"],"upgrade")
         self.assertEqual(result["clean_signed_generation"],1)
         self.assertTrue(result["original_v9_rollback_preserved"])
