@@ -211,6 +211,7 @@ def verify_original_v10_portainer_one_use_crash_journal(
             "previous_process_journal_stage":phase,
             "last_journal_record_count":len(entries),
             "candidate_id_known_from_durable_host_receipt":stack_id is not None,
+            "durably_journaled_new_candidate_stack_id":stack_id,
             "candidate_delete_might_have_occurred":
                 len(entries)>=3,
             "candidate_creation_might_have_occurred":True,
