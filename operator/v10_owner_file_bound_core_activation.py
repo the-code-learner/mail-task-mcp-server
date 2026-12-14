@@ -28,6 +28,9 @@ from v10_owner_file_first_party_runtime_profile import (
 from v10_fresh_native_bootstrap_files import (
     FreshNativeBootstrap, load_fresh_native_bootstrap_by_host,
 )
+from v10_owner_file_clean_profile_state import (
+    seal_first_party_clean_profile_by_host, verify_first_party_clean_profile_by_host,
+)
 from v10_upgrade_native_bootstrap_files import (
     UpgradeNativeBootstrap, load_upgrade_native_bootstrap_by_host,
 )
@@ -341,6 +344,14 @@ def _verify_approval(
     return raw
 
 
+def _consumption_body(claim,signed):
+    return _canonical({
+        "schema":_SCHEMA,"state":"CONSUMED_BEFORE_CORE_CONSTRUCTION",
+        "claim_sha256":_sha(_canonical(claim)),"signed_approval_sha256":_sha(signed),
+        "original_handoff_receipt_hmac_sha256":claim["original_handoff_receipt_hmac_sha256"],
+    })
+
+
 def _consume_once(
     *,ledger_root:Path,identity:tuple[int,int,int,int,int],
     claim:dict[str,Any],signed:bytes,
@@ -351,11 +362,7 @@ def _consume_once(
     if _SHA.fullmatch(name.removesuffix(".consumed.json")) is None:
         _deny()
     marker=ledger_root/name
-    body=_canonical({
-        "schema":_SCHEMA,"state":"CONSUMED_BEFORE_CORE_CONSTRUCTION",
-        "claim_sha256":_sha(_canonical(claim)),"signed_approval_sha256":_sha(signed),
-        "original_handoff_receipt_hmac_sha256":claim["original_handoff_receipt_hmac_sha256"],
-    })
+    body=_consumption_body(claim,signed)
     dirfd=fd=-1
     try:
         if _ledger_identity(ledger_root)!=identity:
@@ -405,10 +412,10 @@ class OriginalV10OwnerFileCoreActivation:
         self._started=False
         self._owned_source_mount=owned_source_mount
 
-    def _verify(self)->None:
+    def _verify(self):
         if os.getpid()!=self._owner:
             _deny()
-        claim,_,public,_,profile,native=_verified_material(**self._material)
+        claim,args,public,identity,profile,native=_verified_material(**self._material)
         if (
             not hmac.compare_digest(_canonical(claim),_canonical(self._claim))
             or not hmac.compare_digest(
@@ -425,6 +432,7 @@ class OriginalV10OwnerFileCoreActivation:
             ))
         ):
             _deny()
+        return claim,args,identity,profile,native
 
     async def serve(self)->dict[str,Any]:
         owns_lifetime=False
@@ -435,7 +443,7 @@ class OriginalV10OwnerFileCoreActivation:
             owns_lifetime=True
             self._verify()
             done=await self._host.serve_with_process_signals_by_host()
-            self._verify()
+            claim,args,identity,profile,native=self._verify()
             if (
                 done.get("clean_process_signal_shutdown_by_host") is not True
                 or done.get("original_held_mail_count_unchanged") is not True
@@ -443,7 +451,16 @@ class OriginalV10OwnerFileCoreActivation:
                 or done.get("live_cutover_authorized") is not False
             ):
                 _deny()
-            return {**done,"independent_owner_file_activation_signature_verified":True,
+            clean_profile={}
+            if native is not None:
+                clean_profile=seal_first_party_clean_profile_by_host(
+                    profile=profile,native=native,args=args,claim=claim,
+                    signed=self._approval,marker=self._marker_bytes,
+                    ledger_root=self._material["ledger_root"],ledger_identity=identity,
+                    generation=done["clean_signed_generation"],
+                    head=done["trusted_independent_host_generation_head_sha256"],
+                )
+            return {**done,**clean_profile,"independent_owner_file_activation_signature_verified":True,
                     "one_use_activation_consumption_preserved":True,
                     "first_party_runtime_identity_loaded_from_signed_profile":
                         "first_party_runtime_profile_sha256" in self._claim,
@@ -478,6 +495,53 @@ class OriginalV10OwnerFileCoreActivation:
         return await self._host.wait_until_ready()
 
 
+def _approval_path(signed_operator_approval_file,args,parameters,profile,native):
+    ledger=parameters["ledger_root"]
+    approval=_path(str(signed_operator_approval_file))
+    if (
+        not _disjoint(approval,ledger)
+        or not _disjoint(approval,args["offline_install_parameters"]["workspace"])
+        or approval in (args["output_compose"],args["output_receipt"],
+                        parameters["operator_public_key_file"],
+                        parameters["trusted_release_root_file"])
+        or (profile is not None and (
+            approval==parameters["runtime_profile_file"]
+            or not _disjoint(approval,parameters["runtime_profile_key_root"])
+            or not _disjoint(approval,parameters["runtime_profile_state_root"])
+        ))
+    ):
+        _deny()
+    if native is not None and (
+        not _disjoint(approval,native.root)
+        or not _disjoint(approval,native.ipc_root)
+    ):
+        _deny()
+    return approval
+
+
+def verify_stopped_original_v10_owner_file_core_by_host(
+    *,signed_operator_approval_file:Path,expected_clean_head_sha256:str,
+    expected_clean_profile_receipt_sha256:str,**parameters,
+)->dict[str,Any]:
+    """Independently verify one clean native generation; never restart it."""
+    try:
+        claim,args,public,identity,profile,native=_verified_material(**parameters)
+        if profile is None or native is None:
+            _deny()
+        approval=_approval_path(signed_operator_approval_file,args,parameters,profile,native)
+        signed=_verify_approval(claim=claim,public=public,approval_file=approval)
+        marker=_consumption_body(claim,signed)
+        report=verify_first_party_clean_profile_by_host(
+            profile=profile,native=native,args=args,claim=claim,signed=signed,
+            marker=marker,ledger_root=parameters["ledger_root"],ledger_identity=identity,
+            generation=1,head=expected_clean_head_sha256,
+            expected_receipt_sha256=expected_clean_profile_receipt_sha256,
+        )
+        return {**report,"install_mode":args["mode"],"read_only_recovery_admission":True}
+    except BaseException:
+        _deny()
+
+
 def assemble_original_v10_owner_file_core_activation_by_host(
     *,signed_operator_approval_file:Path,**parameters,
 )->OriginalV10OwnerFileCoreActivation:
@@ -487,25 +551,7 @@ def assemble_original_v10_owner_file_core_activation_by_host(
     try:
         claim,args,public,identity,profile,native=_verified_material(**parameters)
         ledger=parameters["ledger_root"]
-        approval=_path(str(signed_operator_approval_file))
-        if (
-            not _disjoint(approval,ledger)
-            or not _disjoint(approval,args["offline_install_parameters"]["workspace"])
-            or approval in (args["output_compose"],args["output_receipt"],
-                            parameters["operator_public_key_file"],
-                            parameters["trusted_release_root_file"])
-            or (profile is not None and (
-                approval==parameters["runtime_profile_file"]
-                or not _disjoint(approval,parameters["runtime_profile_key_root"])
-                or not _disjoint(approval,parameters["runtime_profile_state_root"])
-            ))
-        ):
-            _deny()
-        if native is not None and (
-            not _disjoint(approval,native.root)
-            or not _disjoint(approval,native.ipc_root)
-        ):
-            _deny()
+        approval=_approval_path(signed_operator_approval_file,args,parameters,profile,native)
         signed=_verify_approval(claim=claim,public=public,approval_file=approval)
         if native is not None:
             native.assert_first_boot_by_host(
