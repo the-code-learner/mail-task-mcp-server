@@ -13,11 +13,14 @@ immutable single-image YAML. No second installer or source scanning.
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 from pathlib import Path
 import re
 import socket
+import signal
+import threading
 from typing import Any
 
 from v10_single_offline_handoff_bundle import (
@@ -104,6 +107,7 @@ def _signed_receipt(
             or record.get("live_cutover_authorized") is not False
             or type(record.get("original_pending_mail_in_core_full_WAL_held"))
                 is not int
+            or record["original_pending_mail_in_core_full_WAL_held"]<0
             or (
                 mode=="fresh" and
                 record["original_pending_mail_in_core_full_WAL_held"]!=0
@@ -171,6 +175,7 @@ class OriginalV10BothModesReceiptBoundHost:
         self._compose_sha=signed["single_immutable_image_compose_sha256"]
         self._source_witness=signed["bound_original_source_preview_hmac_sha256"]
         self._archive_sha=signed["archive_sha256"]
+        self._held_original_mail=signed["original_pending_mail_in_core_full_WAL_held"]
         self._prove_exact_host_and_signed_source()
 
     def _prove_exact_host_and_signed_source(self)->None:
@@ -228,6 +233,7 @@ class OriginalV10BothModesReceiptBoundHost:
         if (
             not hmac.compare_digest(data["hmac_sha256"],self._hmac)
             or data["archive_sha256"]!=self._archive_sha
+            or data["original_pending_mail_in_core_full_WAL_held"]!=self._held_original_mail
             or data["single_immutable_image_compose_sha256"]
                 !=self._compose_sha
             or data["bound_original_source_preview_hmac_sha256"]
@@ -287,17 +293,21 @@ class OriginalV10BothModesReceiptBoundHost:
         try:
             done=await self._host.serve()
             final=self._check(after_clean_stop=True)
+            generation=done.get(
+                "clean_signed_original_generation" if self.mode=="upgrade"
+                else "clean_signed_fresh_generation"
+            )
+            head_sha=done.get("trusted_independent_host_generation_head_sha256")
             if (
                 done.get("install_mode")!=self.mode
                 or done.get("real_original_first_party_signed_Core_Rust_TLS_same_lifetime")
                    is not True
-                or done.get("trusted_independent_host_generation_head_sha256")
-                   is None
+                or type(head_sha) is not str or _SHA256.fullmatch(head_sha) is None
+                or type(generation) is not int or generation<1
                 or done.get("production_ready") is not False
                 or done.get("live_cutover_authorized") is not False
                 or final["original_pending_mail_in_core_full_WAL_held"]
-                    !=(0 if self.mode=="fresh" else
-                       final["original_pending_mail_in_core_full_WAL_held"])
+                    !=self._held_original_mail
                 or self._host.runner_pid is not None
             ):
                 _deny()
@@ -307,17 +317,107 @@ class OriginalV10BothModesReceiptBoundHost:
                 "same_OCI_HMAC_and_original_install_reverified_after_clean_stop":True,
                 "actual_signed_TLS_MCP_and_compiled_Rust_one_lifetime":True,
                 "original_v9_rollback_preserved":self.mode=="upgrade",
-                "clean_signed_generation":(
-                    done["clean_signed_original_generation"]
-                    if self.mode=="upgrade"
-                    else done["clean_signed_fresh_generation"]
-                ),
+                "clean_signed_generation":generation,
+                "original_held_mail_count_unchanged":True,
+                "independent_host_generation_HEAD_sha256_verified":True,
                 "automatically_restarted_or_legacy_mail_replayed":False,
                 "production_ready":False,
                 "live_cutover_authorized":False,
             }
         except BaseException:
             _deny()
+
+    async def serve_with_process_signals_by_host(self)->dict[str,Any]:
+        """Run the already admitted first-party service until a real OS signal.
+
+        The outer owner alone handles SIGTERM/SIGINT. A signal before
+        confirmed readiness, service fault, cancellation or timed-out
+        drain cannot return a clean generation receipt. No new installer,
+        signal from an MCP/HTTP endpoint, provider or live cutover.
+        """
+        if (
+            os.getpid()!=self._owner_pid
+            or threading.current_thread() is not threading.main_thread()
+            or self._started or self._host._served
+        ):
+            _deny()
+        self.preflight_by_host()
+        runtime=self._host.runtime
+        if self.mode=="upgrade":
+            if self._host.host.service._signals:
+                _deny()  # Never two owners of process-global handlers.
+            tls=self._host.host.supervisor._tls
+        else:
+            tls=runtime
+        if tls._server is not None or tls._external_process_signal_owner is not False:
+            _deny()
+        loop=asyncio.get_running_loop()
+        stop=asyncio.Event()
+        previous={}
+        tasks=[]
+        tls._external_process_signal_owner=True
+        def on_signal(_signum,_frame):
+            # The Python signal handler must not access SQLite or TLS.
+            loop.call_soon_threadsafe(stop.set)
+        try:
+            for sig in (signal.SIGTERM,signal.SIGINT):
+                old=signal.getsignal(sig)
+                if old not in (signal.SIG_DFL,signal.SIG_IGN) and not callable(old):
+                    _deny()
+                signal.signal(sig,on_signal)
+                previous[sig]=old
+            service=asyncio.create_task(self.serve())
+            ready=asyncio.create_task(self.wait_until_ready())
+            requested=asyncio.create_task(stop.wait())
+            tasks=[service,ready,requested]
+            finished,_=await asyncio.wait(
+                tasks,timeout=120,return_when=asyncio.FIRST_COMPLETED,
+            )
+            # Do not publish readiness or a clean stop after an early
+            # signal, startup fault, timeout or simultaneously dead Core.
+            if (
+                ready not in finished or requested in finished or service in finished
+                or stop.is_set() or service.done()
+            ):
+                _deny()
+            port=ready.result()
+            if type(port) is not int or not 1<=port<=65535 or self._host.runner_pid is None:
+                _deny()
+            finished,_=await asyncio.wait(
+                (service,requested),return_when=asyncio.FIRST_COMPLETED,
+            )
+            if requested not in finished or service in finished or service.done():
+                _deny()
+            self.request_shutdown_by_host("operator")
+            report=await asyncio.wait_for(service,timeout=120)
+            if (
+                report.get("same_OCI_HMAC_and_original_install_reverified_after_clean_stop")
+                    is not True
+                or report.get("actual_signed_TLS_MCP_and_compiled_Rust_one_lifetime")
+                    is not True
+                or report.get("original_held_mail_count_unchanged") is not True
+                or report.get("independent_host_generation_HEAD_sha256_verified") is not True
+                or self._host.runner_pid is not None
+                or report.get("production_ready") is not False
+                or report.get("live_cutover_authorized") is not False
+            ):
+                _deny()
+            return {**report,"clean_process_signal_shutdown_by_host":True}
+        except BaseException:
+            _deny()
+        finally:
+            # Await the real host cancellation and cleanup, never
+            # manufacture a receipt when the real runtime is unhealthy.
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            try:
+                if tasks:
+                    await asyncio.gather(*tasks,return_exceptions=True)
+            finally:
+                for sig,old in previous.items():
+                    signal.signal(sig,old)
+                tls._external_process_signal_owner=False
 
     async def wait_until_ready(self)->int:
         if os.getpid()!=self._owner_pid:
