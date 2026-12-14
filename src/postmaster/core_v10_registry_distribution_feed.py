@@ -29,6 +29,7 @@ from postmaster.core_v10_signed_release_feed import (
     verify_original_v10_independent_signed_release,
     _ordered_version,
     _json_strict,
+    V10IndependentSignedReleaseFeedDenied,
 )
 
 _SCHEMA="postmaster.v10.independent-registry-distribution-link.v2"
@@ -250,7 +251,8 @@ def verify_v10_independent_signed_registry_distribution_v2(
             "production_ready":False,
             "live_cutover_authorized":False,
         }
-    except (ValueError,TypeError,KeyError,UnicodeError,InvalidSignature):
+    except (ValueError,TypeError,KeyError,UnicodeError,
+            InvalidSignature,V10IndependentSignedReleaseFeedDenied):
         _deny()
 
 
