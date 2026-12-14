@@ -57,6 +57,7 @@ def select_original_v10_runnable_from_remote_index(
     expected_original_docker_image_id:str,
     fetch_manifest:Callable[[str],bytes],
     fetch_blob:Callable[[str],bytes],
+    allow_registry_config_reencoding:bool=False,
 )->OriginalRemoteRunnableSelection:
     global _INDEX_PHASE
     _INDEX_PHASE="verify-top-digest-and-index-format"
@@ -71,6 +72,7 @@ def select_original_v10_runnable_from_remote_index(
         type(expected_original_docker_image_id) is not str
         or _SHA256.fullmatch(expected_original_docker_image_id) is None
         or not callable(fetch_manifest) or not callable(fetch_blob)
+        or type(allow_registry_config_reencoding) is not bool
     ):
         _deny()
     root=_obj(root_bytes,_MAX_MANIFEST)
@@ -80,7 +82,14 @@ def select_original_v10_runnable_from_remote_index(
         if (
             root.get("schemaVersion")!=2
             or type(conf) is not dict
-            or conf.get("digest")!=expected_original_docker_image_id
+            or (
+                conf.get("digest")!=expected_original_docker_image_id
+                and (
+                    not allow_registry_config_reencoding
+                    or type(conf.get("digest")) is not str
+                    or _SHA256.fullmatch(conf["digest"]) is None
+                )
+            )
         ):
             _deny()
         return OriginalRemoteRunnableSelection(
@@ -147,7 +156,13 @@ def select_original_v10_runnable_from_remote_index(
                 _deny()
             if cobj["config"].get("digest")!=expected_original_docker_image_id:
                 _INDEX_PHASE="reject-runnable-config-not-original-source-id"
-                _deny()
+                if (
+                    not allow_registry_config_reencoding
+                    or type(cobj["config"].get("digest")) is not str
+                    or _SHA256.fullmatch(cobj["config"]["digest"]) is None
+                ):
+                    _deny()
+                _INDEX_PHASE="require-independent-rootfs-and-runtime-contract-proof"
             if type(cobj.get("layers")) is not list or not cobj["layers"]:
                 _INDEX_PHASE="reject-missing-runnable-rootfs-layers"
                 _deny()
