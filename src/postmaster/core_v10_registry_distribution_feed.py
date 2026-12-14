@@ -168,6 +168,7 @@ def verify_v10_independent_signed_registry_distribution_v2(
     independently_pinned_source_commit:str,
     independently_pinned_archive_sha256:str,
     independently_pinned_local_oci_leaf_sha256:str,
+    independently_pinned_original_store_id_sha256:str,
     independently_pinned_rootfs_diffids:list[str],
     explicit_offline_preproduction_only:bool=False,
 )->dict[str,Any]:
@@ -187,6 +188,7 @@ def verify_v10_independent_signed_registry_distribution_v2(
             or not _hex(independently_pinned_source_commit,40)
             or not _hex(independently_pinned_archive_sha256)
             or not _hex(independently_pinned_local_oci_leaf_sha256)
+            or not _hex(independently_pinned_original_store_id_sha256)
             or type(independently_pinned_rootfs_diffids) is not list
         ):
             _deny()
@@ -221,6 +223,8 @@ def verify_v10_independent_signed_registry_distribution_v2(
                 !=independently_pinned_archive_sha256
             or obj["original_archive_primary_oci_leaf_sha256"]
                 !=independently_pinned_local_oci_leaf_sha256
+            or obj["original_image_store_id_sha256"]
+                !=independently_pinned_original_store_id_sha256
             or obj["original_rootfs_diffids"]
                 !=independently_pinned_rootfs_diffids
         ):
