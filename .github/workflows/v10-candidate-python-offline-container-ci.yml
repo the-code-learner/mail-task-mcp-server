@@ -24,6 +24,8 @@ on:
       - 'ci/v10_local_registry_real_host_rehearsal.py'
       - 'ci/v10_local_registry_dual_signature_actual_bytes.py'
       - 'ci/v10_local_registry_real_tls_original_byte_relay.py'
+      - 'ci/v10_original_registry_complete_layer_stream_audit.py'
+      - 'ci/test_v10_original_registry_complete_layer_stream_audit.py'
       - 'src/postmaster/core_v10_registry_distribution_readback.py'
       - 'src/postmaster/core_v10_registry_distribution_feed.py'
       - 'scripts/v10_local_dual_signed_distribution_publisher.py'
@@ -770,7 +772,7 @@ jobs:
           POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
         run: |
           set -euo pipefail
-          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py ci/v10_local_registry_real_tls_original_byte_relay.py src/postmaster/core_v10_owner_signed_https_registry_readback.py
+          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py ci/v10_local_registry_real_tls_original_byte_relay.py src/postmaster/core_v10_owner_signed_https_registry_readback.py ci/v10_original_registry_complete_layer_stream_audit.py
           test -n "${POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA:-}" && test -n "${POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA:-}"
           RECEIPT="$(PYTHONPATH=ci:src:scripts python ci/v10_local_registry_real_host_rehearsal.py --ci)"
           python - "$RECEIPT" <<'PY'
@@ -788,6 +790,8 @@ jobs:
               "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS",
               "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures",
               "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified",
+              "actual_original_registry_full_compressed_layers_SHA256_verified",
+              "actual_original_registry_every_layer_decompressed_diffID_matched",
               "actual_remote_registry_manifest_content_sha256_verified",
               "actual_remote_registry_config_blob_sha256_verified",
               "original_host_pinned_complete_rootfs_diffids_match_remote",
@@ -796,6 +800,9 @@ jobs:
               "original_pulled_RepoDigest_equals_verified_index_root",
           ):
               assert row[name] is True,name
+          assert row["original_source_built_full_layer_count"]>0
+          assert row["compressed_layer_bytes_scanned"]>0
+          assert row["decompressed_layer_bytes_verified"]>0
           for name in (
               "actual_GHCR_publisher_identity_proven",
               "actual_offhost_registry_artifact_published",
