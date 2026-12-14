@@ -1,0 +1,377 @@
+"""Independent owner-file approval for ONE signed fresh/upgrade Core lifetime.
+
+Host-only, networkless CI. This is the runtime activation adapter to the
+existing file-backed installer, not a second installer, a production CLI,
+a plugin or a Portainer controller. Typed access/gateway construction is
+still trusted host code, not data-selected imports or callbacks.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import stat
+from typing import Any
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from v10_offline_handoff_cli import (
+    _private_bytes, _json_unique, _path, load_private_install_intent_by_host,
+)
+from v10_both_modes_receipt_bound_core_runner_host import (
+    _signed_receipt, OriginalV10BothModesReceiptBoundHost,
+    assemble_original_v10_both_modes_receipt_bound_host_by_host,
+)
+
+_SCHEMA="postmaster.v10.preproduction.owner-file-core-activation.v1"
+_DOMAIN=b"postmaster.v10.owner-file-core-activation.v1\x00"
+_DECISION="APPROVE_ONE_ORIGINAL_NETWORKLESS_CORE_RUST_LIFETIME"
+_SHA=re.compile(r"[0-9a-f]{64}\Z")
+_RUNNER=Path("/opt/postmaster/bin/postmaster-plugin-runner")
+
+
+class V10OwnerFileCoreActivationDenied(PermissionError):
+    """Fixed diagnostic. Never disclose key, path, source or receipt contents."""
+
+
+def _deny()->None:
+    raise V10OwnerFileCoreActivationDenied(
+        "v10 owner-file signed Core activation refused; no deployment"
+    )
+
+
+def _canonical(value:Any)->bytes:
+    return json.dumps(value,sort_keys=True,separators=(",",":"),
+                      ensure_ascii=True,allow_nan=False).encode("ascii")
+
+
+def _sha(raw:bytes)->str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _disjoint(a:Path,b:Path)->bool:
+    return a!=b and a not in b.parents and b not in a.parents
+
+
+def _directory_identity(info:os.stat_result)->tuple[int,int,int,int,int]:
+    if (
+        not stat.S_ISDIR(info.st_mode) or info.st_uid!=65532
+        or stat.S_IMODE(info.st_mode)!=0o700
+    ):
+        _deny()
+    return (info.st_dev,info.st_ino,info.st_uid,info.st_gid,info.st_mode)
+
+
+def _ledger_identity(root:Path)->tuple[int,int,int,int,int]:
+    if (
+        not isinstance(root,Path) or not root.is_absolute()
+        or root.resolve(strict=True)!=root
+    ):
+        _deny()
+    return _directory_identity(root.lstat())
+
+
+def _runtime_claim_fields(
+    *,mode:str,upgrade_host_parameters:dict[str,Any]|None,
+    fresh_core_parameters:dict[str,Any]|None,
+    fresh_runner_parameters:dict[str,Any]|None,
+)->dict[str,Any]:
+    if mode=="fresh":
+        if (
+            upgrade_host_parameters is not None
+            or type(fresh_core_parameters) is not dict
+            or type(fresh_runner_parameters) is not dict
+        ):
+            _deny()
+        core=fresh_core_parameters
+        runner=fresh_runner_parameters
+    elif mode=="upgrade":
+        if (
+            type(upgrade_host_parameters) is not dict
+            or fresh_core_parameters is not None or fresh_runner_parameters is not None
+            or upgrade_host_parameters.get("register_process_signals",False) is not False
+        ):
+            _deny()
+        core=runner=upgrade_host_parameters
+    else:
+        _deny()
+    if (
+        runner.get("runner_binary")!=_RUNNER
+        or not _RUNNER.is_file() or _RUNNER.is_symlink()
+        or type(runner.get("expected_original_runner_sha256")) is not str
+        or _SHA.fullmatch(runner["expected_original_runner_sha256"]) is None
+        or type(core.get("public_host")) is not str
+        or not 1<=len(core["public_host"])<=253
+        or re.fullmatch(r"[a-z0-9.-]+",core["public_host"]) is None
+    ):
+        _deny()
+    # The existing native Runner constructor independently rechecks
+    # these exact bytes. No new executable can be selected by the intent.
+    with _RUNNER.open("rb") as source:
+        runner_sha=hashlib.file_digest(source,"sha256").hexdigest()
+    if not hmac.compare_digest(runner_sha,runner["expected_original_runner_sha256"]):
+        _deny()
+    cert=runner.get("tls_cert_file")
+    key=runner.get("tls_key_file")
+    if not isinstance(cert,Path) or not isinstance(key,Path) or cert==key:
+        _deny()
+    return {
+        "original_runner_sha256":runner_sha,
+        "server_tls_certificate_sha256":_sha(_private_bytes(str(cert),limit=16384)),
+        "server_tls_key_sha256":_sha(_private_bytes(str(key),limit=16384)),
+        "public_host":core["public_host"],
+    }
+
+
+def _verified_material(
+    *,intent_file:Path,trusted_release_root_file:Path,
+    operator_public_key_file:Path,independent_operator_key_sha256:str,
+    ledger_root:Path,upgrade_host_parameters:dict[str,Any]|None=None,
+    fresh_core_parameters:dict[str,Any]|None=None,
+    fresh_runner_parameters:dict[str,Any]|None=None,
+    explicit_preproduction_only:bool=False,
+)->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int]]:
+    if explicit_preproduction_only is not True:
+        _deny()
+    raw,preview,stage,planned,compose,receipt=load_private_install_intent_by_host(
+        intent_file=intent_file,trusted_release_root_file=trusted_release_root_file,
+        explicit_preproduction_only=True,
+    )
+    if (
+        not isinstance(operator_public_key_file,Path)
+        or type(independent_operator_key_sha256) is not str
+        or _SHA.fullmatch(independent_operator_key_sha256) is None
+        or not _disjoint(operator_public_key_file.parent,intent_file.parent)
+        or not _disjoint(operator_public_key_file.parent,stage["workspace"])
+        or not _disjoint(operator_public_key_file.parent,compose.parent)
+        or not _disjoint(operator_public_key_file.parent,trusted_release_root_file.parent)
+        or not _disjoint(ledger_root,stage["workspace"])
+        or not _disjoint(ledger_root,intent_file.parent)
+        or not _disjoint(ledger_root,compose.parent)
+        or not _disjoint(ledger_root,trusted_release_root_file.parent)
+        or not _disjoint(ledger_root,operator_public_key_file.parent)
+    ):
+        _deny()
+    ledger_identity=_ledger_identity(ledger_root)
+    public=_private_bytes(str(operator_public_key_file),limit=32,exact=32)
+    if (
+        not hmac.compare_digest(_sha(public),independent_operator_key_sha256)
+        or hmac.compare_digest(public,preview["owner_release_policy"].public_ed25519_key)
+    ):
+        _deny()
+    args=dict(
+        mode=preview["mode"],preview_parameters=preview,
+        offline_install_parameters=stage,planned_new_volume_names=planned,
+        output_compose=compose,output_receipt=receipt,
+        expected_source_commit=preview["expected_source_commit"],
+    )
+    signed=_signed_receipt(**args)
+    wiring=_runtime_claim_fields(
+        mode=preview["mode"],upgrade_host_parameters=upgrade_host_parameters,
+        fresh_core_parameters=fresh_core_parameters,
+        fresh_runner_parameters=fresh_runner_parameters,
+    )
+    claim={
+        "schema":_SCHEMA,"decision":_DECISION,
+        "mode":preview["mode"],"source_commit":signed["source_commit"],
+        "installation_intent_sha256":_sha(raw),
+        "original_handoff_receipt_hmac_sha256":signed["hmac_sha256"],
+        "original_signed_archive_sha256":signed["archive_sha256"],
+        "immutable_compose_sha256":signed["single_immutable_image_compose_sha256"],
+        "original_held_mail_count":signed["original_pending_mail_in_core_full_WAL_held"],
+        "independent_operator_public_key_sha256":independent_operator_key_sha256,
+        "consumption_ledger_device":ledger_identity[0],
+        "consumption_ledger_inode":ledger_identity[1],
+        **wiring,
+        "production_ready":False,"live_cutover_authorized":False,
+    }
+    if len(_canonical(claim))>4096:
+        _deny()
+    return claim,args,public,ledger_identity
+
+
+def preview_original_v10_owner_file_core_activation_by_host(**parameters)->dict[str,Any]:
+    """Private deterministic claim for an OUTSIDE operator to sign; no write."""
+    try:
+        claim,_,_,_=_verified_material(**parameters)
+        return claim
+    except BaseException:
+        _deny()
+
+
+def _verify_approval(
+    *,claim:dict[str,Any],public:bytes,approval_file:Path,
+)->bytes:
+    raw=_private_bytes(str(approval_file),limit=8192)
+    envelope=_json_unique(raw)
+    if (
+        type(envelope) is not dict
+        or set(envelope)!={"claim","signature_ed25519_base64"}
+        or _canonical(envelope)!=raw
+        or type(envelope["claim"]) is not dict
+        or not hmac.compare_digest(_canonical(envelope["claim"]),_canonical(claim))
+        or type(envelope["signature_ed25519_base64"]) is not str
+    ):
+        _deny()
+    encoded=envelope["signature_ed25519_base64"]
+    sig=base64.b64decode(encoded,validate=True)
+    if len(sig)!=64 or base64.b64encode(sig).decode("ascii")!=encoded:
+        _deny()
+    Ed25519PublicKey.from_public_bytes(public).verify(sig,_DOMAIN+_canonical(claim))
+    return raw
+
+
+def _consume_once(
+    *,ledger_root:Path,identity:tuple[int,int,int,int,int],
+    claim:dict[str,Any],signed:bytes,
+)->tuple[Path,bytes]:
+    # Name is per original install HMAC, NOT per new approval or caller
+    # nonce: even a second valid signature cannot rearm this install.
+    name=claim["original_handoff_receipt_hmac_sha256"]+".consumed.json"
+    if _SHA.fullmatch(name.removesuffix(".consumed.json")) is None:
+        _deny()
+    marker=ledger_root/name
+    body=_canonical({
+        "schema":_SCHEMA,"state":"CONSUMED_BEFORE_CORE_CONSTRUCTION",
+        "claim_sha256":_sha(_canonical(claim)),"signed_approval_sha256":_sha(signed),
+        "original_handoff_receipt_hmac_sha256":claim["original_handoff_receipt_hmac_sha256"],
+    })
+    dirfd=fd=-1
+    try:
+        if _ledger_identity(ledger_root)!=identity:
+            _deny()
+        dirfd=os.open(ledger_root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        if _directory_identity(os.fstat(dirfd))!=identity:
+            _deny()
+        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+                   0o600,dir_fd=dirfd)
+        with os.fdopen(fd,"wb",closefd=False) as out:
+            out.write(body)
+            out.flush()
+            os.fsync(fd)
+        os.fsync(dirfd)
+        if (
+            _ledger_identity(ledger_root)!=identity
+            or _directory_identity(os.fstat(dirfd))!=identity
+            or _private_bytes(str(marker),limit=4096)!=body
+        ):
+            _deny()
+        return marker,body
+    finally:
+        if fd>=0:
+            os.close(fd)
+        if dirfd>=0:
+            os.close(dirfd)
+        # NEVER unlink a partial or consumed marker on error.
+
+
+class OriginalV10OwnerFileCoreActivation:
+    """One-use host adapter; no public network, no automatic recovery."""
+
+    def __init__(
+        self,*,host:OriginalV10BothModesReceiptBoundHost,
+        material_parameters:dict[str,Any],approval_file:Path,
+        expected_claim:dict[str,Any],expected_approval:bytes,
+        marker:Path,marker_bytes:bytes,
+    ):
+        self._host=host
+        self._owner=os.getpid()
+        self._material=material_parameters
+        self._approval_file=approval_file
+        self._claim=expected_claim
+        self._approval=expected_approval
+        self._marker=marker
+        self._marker_bytes=marker_bytes
+        self._started=False
+
+    def _verify(self)->None:
+        claim,_,public,_=_verified_material(**self._material)
+        if (
+            os.getpid()!=self._owner
+            or not hmac.compare_digest(_canonical(claim),_canonical(self._claim))
+            or not hmac.compare_digest(
+                _verify_approval(claim=claim,public=public,approval_file=self._approval_file),
+                self._approval,
+            )
+            or not hmac.compare_digest(
+                _private_bytes(str(self._marker),limit=4096),self._marker_bytes,
+            )
+        ):
+            _deny()
+
+    async def serve(self)->dict[str,Any]:
+        try:
+            if self._started:
+                _deny()
+            self._started=True
+            self._verify()
+            done=await self._host.serve_with_process_signals_by_host()
+            self._verify()
+            if (
+                done.get("clean_process_signal_shutdown_by_host") is not True
+                or done.get("original_held_mail_count_unchanged") is not True
+                or done.get("production_ready") is not False
+                or done.get("live_cutover_authorized") is not False
+            ):
+                _deny()
+            return {**done,"independent_owner_file_activation_signature_verified":True,
+                    "one_use_activation_consumption_preserved":True}
+        except BaseException:
+            _deny()
+
+    async def wait_until_ready(self)->int:
+        if os.getpid()!=self._owner:
+            _deny()
+        return await self._host.wait_until_ready()
+
+
+def assemble_original_v10_owner_file_core_activation_by_host(
+    *,signed_operator_approval_file:Path,**parameters,
+)->OriginalV10OwnerFileCoreActivation:
+    """Consume external operator approval BEFORE the canonical native ctor."""
+    host=None
+    try:
+        claim,args,public,identity=_verified_material(**parameters)
+        ledger=parameters["ledger_root"]
+        approval=_path(str(signed_operator_approval_file))
+        if (
+            not _disjoint(approval,ledger)
+            or not _disjoint(approval,args["offline_install_parameters"]["workspace"])
+            or approval in (args["output_compose"],args["output_receipt"],
+                            parameters["operator_public_key_file"],
+                            parameters["trusted_release_root_file"])
+        ):
+            _deny()
+        signed=_verify_approval(claim=claim,public=public,approval_file=approval)
+        marker,body=_consume_once(ledger_root=ledger,identity=identity,
+                                  claim=claim,signed=signed)
+        # No untrusted JSON selects a factory or mutable host object.
+        # Only the existing trusted, explicitly typed host wiring is passed.
+        host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
+            **args,upgrade_host_parameters=parameters.get("upgrade_host_parameters"),
+            fresh_core_parameters=parameters.get("fresh_core_parameters"),
+            fresh_runner_parameters=parameters.get("fresh_runner_parameters"),
+            explicit_preproduction_only=True,
+        )
+        result=OriginalV10OwnerFileCoreActivation(
+            host=host,material_parameters=dict(parameters),approval_file=approval,
+            expected_claim=claim,expected_approval=signed,marker=marker,
+            marker_bytes=body,
+        )
+        result._verify()
+        return result
+    except BaseException:
+        if host is not None:
+            try:
+                if host._host.runner_pid is None and not host._host._served:
+                    if host.mode=="fresh":
+                        host._host.core.close()
+                    else:
+                        host._host.host.close_unstarted_by_host()
+            except BaseException:
+                pass
+        _deny()
