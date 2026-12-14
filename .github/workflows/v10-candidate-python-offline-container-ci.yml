@@ -923,6 +923,45 @@ jobs:
           grep -qx 'OK' "$LOG"
           echo 'Six REAL already-completed original nine-service upgrade/rollback + signed OCI, single YAML HMAC and actual first-party Core+Rust TLS/MCP startup/clean-stop cases PASS; no provider, deployment or stage replay'
 
+      - name: BOTH ORIGINAL modes — owner HMAC + Ed25519 OCI + single YAML -> genuine source-free FRESH or original nine-service upgrade ACTIVE Core+Rust HTTPS MCP, five nonmocked OCI cases
+        run: |
+          set -euo pipefail
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          python -m py_compile \
+            operator/v10_both_modes_receipt_bound_core_runner_host.py \
+            operator/v10_single_offline_handoff_bundle.py \
+            tests/test_v10_actual_both_modes_receipt_bound_core_rust.py
+          LOG="/tmp/v10-both-real-signed-fresh-and-upgrade-$GITHUB_RUN_ID.log"
+          trap 'rm -f "$LOG"' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=10s 780s \
+            docker run --rm --init \
+              --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges:true \
+              --pids-limit=256 --memory=3g --cpus=2 \
+              --tmpfs /tmp:rw,nosuid,nodev,size=805306368,mode=1777 \
+              --mount "type=bind,source=${{ github.workspace }}/operator,target=/opt/postmaster/operator,readonly" \
+              --env POSTMASTER_V10_DEV_ONLY=1 \
+              --env POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+              --env POSTMASTER_V10_OPERATOR_CI_ONLY=1 \
+              --env PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+              --entrypoint /opt/venv/bin/python \
+              "$IMAGE" -m unittest -q \
+                test_v10_actual_both_modes_receipt_bound_core_rust.RealBothModesSignedOperatorReceiptHostTests \
+            > "$LOG" 2>&1
+          code=$?
+          set -e
+          if test "$code" -ne 0; then
+            # The private signed source model is synthetic, but no raw
+            # credentials, exception values, SQL/byte-level source or
+            # whole signed operator evidence may enter the public logs.
+            grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
+            exit "$code"
+          fi
+          grep -Eq '^Ran 5 tests in ' "$LOG"
+          grep -qx 'OK' "$LOG"
+          echo 'Five genuine both-mode first-party original fresh/upgrade source->signed OCI->HMAC->TLS/MCP/compiled Rust/clean HEAD tests PASS; no live v9, SMTP/IMAP or production cutover'
+
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
           set -euo pipefail
