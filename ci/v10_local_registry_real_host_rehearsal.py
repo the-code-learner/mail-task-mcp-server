@@ -308,28 +308,36 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
         # The mutable tag is deliberately removed before a real Docker
         # pull of the exact REMOTE, not locally invented, manifest digest.
         _call("docker","image","rm",_TAG)
-        _PHASE="remote-immutable-digest-pull-and-image-id"
+        _PHASE="remote-immutable-digest-pull"
         _call("docker","pull",immutable,timeout=480)
+        _PHASE="verify-pulled-remote-config-content-id"
+        if _call(
+            "docker","image","inspect",immutable,
+            "--format","{{.Id}}",output=True,
+        )!=reviewed["actual_remote_registry_config_sha256"]:
+            _deny()
+        _PHASE="verify-pulled-ordered-uncompressed-layer-chain"
+        if json.loads(_call(
+            "docker","image","inspect",immutable,
+            "--format","{{json .RootFS.Layers}}",output=True,
+        ))!=local_rootfs:
+            _deny()
+        _PHASE="verify-pulled-execution-contract"
+        pulled_runtime=json.loads(_call(
+            "docker","image","inspect",immutable,
+            "--format","{{json .Config}}",output=True,
+        ))
+        for field in (
+            "User","Entrypoint","Cmd","WorkingDir","Env","Labels",
+            "ExposedPorts","Volumes","OnBuild","StopSignal",
+            "Healthcheck","Shell",
+        ):
+            if pulled_runtime.get(field)!=local_runtime.get(field):
+                _deny()
+        _PHASE="verify-original-source-id-and-provenance-after-pull"
         if (
             _call("docker","image","inspect",immutable,
-                  "--format","{{.Id}}",output=True)!=reviewed[
-                      "actual_remote_registry_config_sha256"
-                  ]
-            or json.loads(_call(
-                "docker","image","inspect",immutable,
-                "--format","{{json .RootFS.Layers}}",output=True,
-            ))!=local_rootfs
-            or any(
-                json.loads(_call(
-                    "docker","image","inspect",immutable,
-                    "--format","{{json .Config}}",output=True,
-                )).get(field)!=local_runtime.get(field)
-                for field in (
-                    "User","Entrypoint","Cmd","WorkingDir","Env","Labels",
-                )
-            )
-            or _call("docker","image","inspect",immutable,
-                     "--format","{{.Config.User}}",output=True)!="65532:65532"
+                  "--format","{{.Config.User}}",output=True)!="65532:65532"
             or _call("docker","image","inspect",immutable,
                      "--format","{{index .Config.Labels \"org.opencontainers.image.revision\"}}",
                      output=True)!=source
