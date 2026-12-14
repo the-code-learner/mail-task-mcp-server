@@ -2,7 +2,7 @@
 
 The signed v1+v2 owner policy is verified BEFORE the first HTTPS request.
 Only the exact immutable signed image root/child and config can be fetched:
-no mutable tags, redirects, operator credentials, Docker, GHCR
+no mutable tags, unapproved redirects, operator credentials, Docker, GHCR
 publication, plugin authority, v9 source mounts, SMTP or activation.
 
 The production remote host is restricted to public ghcr.io, using the
@@ -22,6 +22,7 @@ import re
 import ssl
 import stat
 from typing import Any
+from urllib.parse import urlsplit
 
 from postmaster.core_v10_signed_release_feed import (
     OriginalV10SignedFeedOwnerPolicy, _json_strict,
@@ -245,6 +246,105 @@ def _anonymous_public_ghcr_pull_token(
 
 
 
+
+def _cdn_target_ghcr_blob_only(
+    location: str, expected_digest: str,
+) -> str:
+    """Parse ONE fixed-storage redirect; never trust as signed release metadata.
+
+    GHCR's OCI blobs may return 307 to its object-store CDN. We accept only
+    the one exact GitHub package blob origin; no userinfo, fragments, ports,
+    relative paths, other hosts, other schemes or second redirects.
+    The opaque CDN URL is not stored, printed or returned.
+    """
+    if (
+        type(location) is not str
+        or not 1 <= len(location) <= 12000
+        or type(expected_digest) is not str
+        or _DIGEST.fullmatch(expected_digest) is None
+        or any(ord(char) < 33 or ord(char) > 126 for char in location)
+        or "\\" in location
+    ):
+        _deny()
+    try:
+        split = urlsplit(location)
+        if (
+            split.scheme != "https"
+            or split.netloc != "pkg-containers.githubusercontent.com"
+            or split.hostname != "pkg-containers.githubusercontent.com"
+            or split.username is not None
+            or split.password is not None
+            or split.port not in (None, 443)
+            or split.fragment
+            or not split.query
+            or not 1 <= len(split.query) <= 10000
+            or not re.fullmatch(r"/ghcr[0-9]+/blobs/sha256:[a-f0-9]{64}", split.path)
+        ):
+            _deny()
+    except (ValueError, UnicodeError):
+        _deny()
+    return split.path + "?" + split.query
+
+
+def _get_ghcr_cdn_digest_blob(
+    location: str,
+    expected_digest: str,
+    context: ssl.SSLContext,
+    accepted_media: frozenset[str],
+    max_bytes: int,
+) -> bytes:
+    """One exact TLS CDN GET, independent SHA verification; NO Bearer leak."""
+    path = _cdn_target_ghcr_blob_only(location, expected_digest)
+    connection = http.client.HTTPSConnection(
+        "pkg-containers.githubusercontent.com", port=443,
+        context=context, timeout=_TIMEOUT,
+    )
+    try:
+        # Never pass the GHCR Bearer token, cookies, caller headers or auth
+        # of any kind to GitHub's signed-URL object storage endpoint.
+        connection.request("GET", path, headers={
+            "Accept": "application/octet-stream",
+            "Accept-Encoding": "identity",
+            "Cache-Control": "no-transform",
+            "User-Agent": "postmaster-v10-owner-signed-preproduction",
+            "Connection": "close",
+        })
+        result = connection.getresponse()
+        if (
+            result.status != 200
+            or result.getheader("Location") is not None
+            or result.getheader("WWW-Authenticate") is not None
+            or result.getheader("Content-Range") is not None
+            or result.getheader("Content-Encoding","identity").lower() != "identity"
+        ):
+            _deny()
+        media = (result.getheader("Content-Type") or "").split(";",1)[0].strip().lower()
+        if media not in accepted_media:
+            _deny()
+        reported = result.getheader("Docker-Content-Digest")
+        if reported is not None and reported != expected_digest:
+            _deny()
+        length = result.getheader("Content-Length")
+        if length is not None and (
+            not length.isascii() or not length.isdecimal()
+            or not 1 <= int(length) <= max_bytes
+        ):
+            _deny()
+        raw = result.read(max_bytes + 1)
+        if (
+            not 1 <= len(raw) <= max_bytes
+            or (length is not None and len(raw) != int(length))
+            or not hmac.compare_digest(
+                "sha256:"+hashlib.sha256(raw).hexdigest(),
+                expected_digest,
+            )
+        ):
+            _deny()
+        return raw
+    finally:
+        connection.close()
+
+
 def _get_exact(
     host: str,
     port: int,
@@ -262,7 +362,7 @@ def _get_exact(
         or type(digest) is not str
         or _DIGEST.fullmatch(digest) is None
         or (anonymous_ghcr_token is not None and (
-            host != "ghcr.io" or type(anonymous_ghcr_token) is not str
+            host != "ghcr.io" or port != 443 or type(anonymous_ghcr_token) is not str
             or _ANON_TOKEN.fullmatch(anonymous_ghcr_token) is None
         ))
     ):
@@ -286,6 +386,20 @@ def _get_exact(
             headers["Authorization"] = "Bearer " + anonymous_ghcr_token
         connection.request("GET", path, headers=headers)
         response = connection.getresponse()
+        # GHCR blob GET may issue one 307 to fixed GitHub package storage.
+        # No auth is forwarded and the CDN response is separately re-hashed.
+        # Manifest/index redirects, 302s and any second redirect still fail.
+        if response.status == 307 and kind == "blobs" and host == "ghcr.io" and port == 443:
+            if (
+                response.getheader("WWW-Authenticate") is not None
+                or response.getheader("Content-Range") is not None
+                or response.getheader("Content-Encoding","identity").lower() != "identity"
+            ):
+                _deny()
+            return _get_ghcr_cdn_digest_blob(
+                response.getheader("Location"), digest, context,
+                accepted_media, max_bytes,
+            )
         if (
             response.status != 200
             or response.getheader("Content-Encoding", "identity").lower()
