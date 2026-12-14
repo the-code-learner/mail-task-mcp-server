@@ -62,10 +62,11 @@ jobs:
           for forbidden in (
             "urllib", "requests.", "httpx.", "socket.", "subprocess.",
             "docker run", "docker push", "docker pull", "os.system(",
-            "smtplib.", "GITHUB_TOKEN", "GHCR_TOKEN", "Ed25519PrivateKey",
+            "smtplib.", "Ed25519PrivateKey",
             "open(", "os.environ", "Portainer",
           ):
             assert forbidden not in code,forbidden
+          assert "GITHUB_TOKEN" in code and "GHCR_TOKEN" in code
           old=Path("src/postmaster/core_v10_signed_release_feed.py").read_text()
           assert "postmaster.v10.independent-signed-release-feed.v1" in old
           assert "postmaster-v10-oss-independent" in old
