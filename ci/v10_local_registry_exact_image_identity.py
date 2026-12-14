@@ -266,7 +266,8 @@ def run_only_ephemeral_local_registry_readback(
         or os.environ.get("GITHUB_ACTIONS")!="true"
         or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
         or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
-        or os.geteuid()!=0 or sys.platform!="linux"
+        or os.geteuid()==0 or sys.platform!="linux"
+        or os.environ.get("RUNNER_OS")!="Linux"
         or any(os.environ.get(k) for k in (
             "GHCR_TOKEN","GITHUB_TOKEN","GITHUB_PAT",
             "SMTP_HOST","IMAP_HOST","MAIL_PASSWORD","MAIL_EMAIL",
