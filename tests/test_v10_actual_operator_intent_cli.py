@@ -70,8 +70,14 @@ class RealOwnerPrivateOriginalInstallCLITests(unittest.TestCase):
         )
 
     def construct(self, mode: str) -> dict:
-        preview = self.fixture.preview(mode)
-        stage = self.fixture.stage(mode)
+        return self.construct_from_material(
+            mode=mode,preview=self.fixture.preview(mode),
+            stage=self.fixture.stage(mode),planned=self.fixture.new,
+            compose=self.fixture.compose,receipt=self.fixture.receipt,
+        )
+
+    def construct_from_material(self,*,mode,preview,stage,planned,compose,receipt)->dict:
+        """Serialize already completed original install for runtime CI."""
         policy = preview["owner_release_policy"]
         self.trusted_key.write_bytes(policy.public_ed25519_key)
         self.trusted_key.chmod(0o600)
@@ -99,7 +105,7 @@ class RealOwnerPrivateOriginalInstallCLITests(unittest.TestCase):
             "operator_hmac_key_file":self.file(
                 "operator-evidence.key",preview["host_evidence_key"],
             ),
-            "planned_new_volume_names":self.fixture.new,
+            "planned_new_volume_names":planned,
         }
         installation = {
             "workspace":str(stage["workspace"]),
@@ -139,8 +145,8 @@ class RealOwnerPrivateOriginalInstallCLITests(unittest.TestCase):
             "source":source,
             "installation":installation,
             "outputs":{
-                "compose":str(self.fixture.compose),
-                "receipt":str(self.fixture.receipt),
+                "compose":str(compose),
+                "receipt":str(receipt),
             },
         }
 

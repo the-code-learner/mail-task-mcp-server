@@ -7,6 +7,9 @@ on:
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - 'operator/v10_single_offline_handoff_bundle.py'
       - 'operator/v10_both_modes_receipt_bound_core_runner_host.py'
+      - 'operator/v10_owner_file_bound_core_activation.py'
+      - 'operator/v10_offline_handoff_cli.py'
+      - 'tests/test_v10_actual_owner_file_core_activation.py'
       - 'tests/test_v10_actual_both_modes_receipt_bound_core_rust.py'
       - 'ci/v10_redacted_original_oci_failure_frames.py'
       - 'ci/test_v10_redacted_original_oci_failure_frames.py'
@@ -37,6 +40,9 @@ jobs:
           python -m py_compile \
             operator/v10_single_offline_handoff_bundle.py \
             operator/v10_both_modes_receipt_bound_core_runner_host.py \
+            operator/v10_owner_file_bound_core_activation.py \
+            operator/v10_offline_handoff_cli.py \
+            tests/test_v10_actual_owner_file_core_activation.py \
             tests/test_v10_actual_both_modes_receipt_bound_core_rust.py \
             scripts/v10_fresh_core_rust_lifetime.py \
             scripts/v10_original_three_domain_loopback_tls_host.py \
@@ -99,4 +105,26 @@ jobs:
           assert 'POSTMASTER_V10_OPERATOR_CI_ONLY=1' in workflow
           assert '--network=none --read-only --cap-drop=ALL' in workflow
           assert 'target=/opt/postmaster/operator,readonly' in workflow
+          activation=Path('operator/v10_owner_file_bound_core_activation.py').read_text()
+          tree=ast.parse(activation)
+          functions={n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
+          target='assemble_original_v10_owner_file_core_activation_by_host'
+          entry=ast.get_source_segment(activation,functions[target])
+          assert entry.index('_verified_material(')<entry.index('_verify_approval(')
+          assert entry.index('_verify_approval(')<entry.index('_consume_once(')
+          assert entry.index('_consume_once(')<entry.index('assemble_original_v10_both_modes_receipt_bound_host_by_host(')
+          for token in ('Ed25519PublicKey.from_public_bytes', 'os.O_EXCL',
+                        'os.O_NOFOLLOW','os.fsync(dirfd)','load_private_install_intent_by_host',
+                        'original_handoff_receipt_hmac_sha256','consumption_ledger_inode',
+                        'serve_with_process_signals_by_host','"production_ready":False'):
+              assert token in activation,token
+          for forbidden in ('subprocess.run','importlib','os.system','docker compose','SMTP('):
+              assert forbidden not in activation,forbidden
+          activation_tests=Path('tests/test_v10_actual_owner_file_core_activation.py').read_text()
+          assert activation_tests.count('    def test_')==6
+          assert 'test_REAL_fresh_file_approval_before_native_ctor_TLS_and_no_replay' in activation_tests
+          assert 'test_REAL_upgrade_file_approval_before_first_private_Core_and_TLS' in activation_tests
+          assert 'test_v10_actual_owner_file_core_activation.RealOwnerFileCoreActivationTests' in workflow
+          assert 'Six real independent owner-file Core activation cases PASS' in workflow
+          assert 'test_failed_native_constructor_retains_durable_consumption' in activation_tests
           PY
