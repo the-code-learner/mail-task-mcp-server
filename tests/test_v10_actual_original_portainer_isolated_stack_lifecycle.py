@@ -7,7 +7,10 @@ No fake source verifier and no activated services, mail or production state.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
 import os
@@ -32,6 +35,11 @@ from v10_portainer_isolated_stack_rehearsal import (
 from v10_portainer_isolated_journal_recovery import (
     verify_original_v10_portainer_one_use_crash_journal,
 )
+from v10_portainer_operator_approval import (
+    original_v10_operator_approval_claim, _SIGNED_DOMAIN,
+)
+from v10_portainer_isolated_stack_rehearsal import _canonical
+
 
 from v10_isolated_portainer_tls_simulator import (
     _FakePortainer,_OLD_ID,_EID,_OLD_NAME,_KEY,_PASS,
@@ -93,6 +101,16 @@ class RealOriginalSignedIsolatedPortainerLifecycleTests(unittest.TestCase):
         self.job=self.root/"operator-execution"
         self.job.mkdir(mode=0o700)
         self.hmac_key=os.urandom(32)
+        self.approver=Ed25519PrivateKey.generate()
+        public=self.approver.public_key().public_bytes(
+            serialization.Encoding.Raw,serialization.PublicFormat.Raw,
+        )
+        self.operator_pin=hashlib.sha256(public).hexdigest()
+        self.public_file=self.root/"independent-operator-public.raw"
+        self.public_file.write_bytes(public)
+        self.public_file.chmod(0o600)
+        self.approval_file=self.root/"independent-operator-consent.json"
+        self.original_result=None
         self.call_count=0
 
     def _close_server(self):
@@ -105,15 +123,66 @@ class RealOriginalSignedIsolatedPortainerLifecycleTests(unittest.TestCase):
         result=assemble_v10_one_use_signed_offline_handoff_bundle(**args)
         self.assertTrue(result["signed_actual_OCI_leaf_and_full_archive_verified"])
         self.assertFalse(result["production_ready"])
+        self.original_result=result
         return args
 
-    def rehearse(self,args,*,cert=None,token=None,job=None,original_id=_OLD_ID):
+    def independent_operator_approval(self,*,cert=None,job=None,
+                                      original_id=_OLD_ID,
+                                      receipt=None,modified_claim=None,
+                                      signer=None):
+        # The key exists only in this CI fixture, never in the Core/Runner
+        # image, Portainer request/Compose, HMAC journal or operator code.
+        signed=self.original_result if receipt is None else receipt
+        self.assertIsNotNone(signed)
+        root=self.root if job is None else job
+        existing=(
+            hashlib.sha256(_canonical(self.server.legacy)).hexdigest(),
+            hashlib.sha256(self.server.legacy_compose.encode()).hexdigest(),
+        )
+        name="postmaster-v10-ci-"+hashlib.sha256(
+            (signed["hmac_sha256"]+root.name).encode("ascii")
+        ).hexdigest()[:20]
+        claim=original_v10_operator_approval_claim(
+            receipt=signed,
+            existing_v9_sha256=existing,
+            original_v9_stack_id=original_id,
+            endpoint_id=_EID,
+            local_tls_CA_sha256=hashlib.sha256(
+                (self.cert if cert is None else cert).read_bytes()
+            ).hexdigest(),
+            local_tls_port=self.server.server_address[1],
+            candidate_name=name,
+            one_use_job_name=root.name,
+        )
+        if modified_claim is not None:
+            claim={**claim,**modified_claim}
+        sign=self.approver if signer is None else signer
+        raw=_SIGNED_DOMAIN+_canonical(claim)
+        payload={
+            "claim":claim,
+            "signature_ed25519_base64":base64.b64encode(
+                sign.sign(raw)
+            ).decode("ascii"),
+        }
+        self.approval_file.write_bytes(_canonical(payload))
+        self.approval_file.chmod(0o600)
+        return claim
+
+    def rehearse(self,args,*,cert=None,token=None,job=None,
+                 original_id=_OLD_ID,sign_approval=True):
+        if sign_approval:
+            self.independent_operator_approval(
+                cert=cert,job=job,original_id=original_id,
+            )
         kwargs=dict(
             handoff_arguments=args,
             owner_private_tls_CA=self.cert if cert is None else cert,
             owner_private_api_key_file=self.token if token is None else token,
             exclusive_journal_root=self.root if job is None else job,
             journal_hmac_key=self.hmac_key,
+            operator_public_key_file=self.public_file,
+            signed_operator_approval_file=self.approval_file,
+            independently_pinned_operator_public_key_sha256=self.operator_pin,
             localhost_portainer_port=self.server.server_address[1],
             endpoint_id=_EID,
             original_v9_stack_id=original_id,
@@ -141,6 +210,7 @@ class RealOriginalSignedIsolatedPortainerLifecycleTests(unittest.TestCase):
                 independently_pinned_v9_metadata_sha256=intent["v9_metadata_sha256"],
                 independently_pinned_v9_compose_sha256=intent["v9_compose_sha256"],
                 independently_pinned_signed_candidate_yaml_sha256=intent["candidate_sha256"],
+                independently_pinned_operator_approval_sha256=intent["operator_approval_sha256"],
                 independently_pinned_new_candidate_name=intent["candidate_stack_name"],
                 explicit_offline_preproduction_only=True,
             )
