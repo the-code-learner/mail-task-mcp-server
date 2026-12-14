@@ -138,6 +138,7 @@ def select_original_v10_runnable_from_remote_index(
             _deny()
         _INDEX_PHASE="classify-original-index-child"
         if platform=={"os":"linux","architecture":"amd64"}:
+            _INDEX_PHASE="verify-linux-amd64-config-and-layers"
             if (
                 runnable is not None
                 or type(cobj.get("config")) is not dict
@@ -150,13 +151,20 @@ def select_original_v10_runnable_from_remote_index(
             runnable=(desc["digest"],child)
             _INDEX_PHASE="runnable-linux-amd64-child-selected"
         elif platform=={"os":"unknown","architecture":"unknown"}:
+            _INDEX_PHASE="verify-attestation-descriptor-annotations"
             annotation=desc.get("annotations")
             if (
                 type(annotation) is not dict
-                or set(annotation)!={
+                or not {
                     "vnd.docker.reference.type",
                     "vnd.docker.reference.digest",
-                }
+                }.issubset(annotation)
+                or len(annotation)>12
+                or any(
+                    type(k) is not str or len(k)>128
+                    or type(v) is not str or len(v)>512
+                    for k,v in annotation.items()
+                )
                 or annotation.get("vnd.docker.reference.type")
                     !="attestation-manifest"
                 or type(annotation.get("vnd.docker.reference.digest"))
@@ -202,6 +210,7 @@ def select_original_v10_runnable_from_remote_index(
             attestations.append(desc["digest"])
             _INDEX_PHASE="attestation-linked-to-runtime"
         else:
+            _INDEX_PHASE="reject-other-platform-or-foreign-index-child"
             _deny()
     _INDEX_PHASE="verify-one-runnable-and-attestation-source-reference"
     if runnable is None or any(ref!=runnable[0] for ref in references):
