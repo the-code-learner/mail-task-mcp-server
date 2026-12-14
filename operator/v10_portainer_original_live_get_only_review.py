@@ -86,6 +86,7 @@ def _filtered_ids(rows:list[dict[str,Any]],*,old_id:int,
 def _docker_engine_ci_snapshot(
     client:_LocalPortainer,*,old_name:str,candidate_name:str,
     expected_candidate_image_id:str,candidate_visible:bool,
+    expected_candidate_terminal_exit_code:int|None=None,
 )->tuple[tuple[str,str,str],tuple[str,str,str]|None]:
     """Bounded Portainer-proxied actual Docker GET; NO runtime health grant.
 
@@ -144,6 +145,16 @@ def _docker_engine_ci_snapshot(
                 )!=project
                 or details["State"].get("Status")!=state
                 or details["State"].get("Running") is not (state=="running")
+                or (project==candidate_name
+                    and expected_candidate_terminal_exit_code is not None
+                    and (
+                        state!="exited"
+                        or type(details["State"].get("ExitCode")) is not int
+                        or details["State"]["ExitCode"]!=
+                            expected_candidate_terminal_exit_code
+                        or details["State"].get("Restarting") is not False
+                        or details["State"].get("OOMKilled") is not False
+                    ))
                 or type(details.get("RestartCount")) is not int
                 or details["RestartCount"]!=0
             ):
@@ -189,6 +200,7 @@ def review_original_v10_portainer_live_crash_status_get_only(
     owner_private_api_key_file:Path,
     localhost_portainer_port:int,
     explicit_offline_preproduction_only:bool=False,
+    independently_pinned_candidate_terminal_exit_code:int|None=None,
 )->dict[str,Any]:
     """HMAC journal FIRST, then real pinned TLS GETs only, no Docker.
 
@@ -216,6 +228,8 @@ def review_original_v10_portainer_live_crash_status_get_only(
             or not _NAME.fullmatch(expected_original_v9_stack_name)
             or type(independently_pinned_private_tls_CA_sha256) is not str
             or _SHA.fullmatch(independently_pinned_private_tls_CA_sha256) is None
+            or independently_pinned_candidate_terminal_exit_code
+                not in (None,0,71)
             or type(independently_pinned_candidate_docker_image_id) is not str
             or re.fullmatch(
                 r"sha256:[a-f0-9]{64}",
@@ -324,6 +338,8 @@ def review_original_v10_portainer_live_crash_status_get_only(
             candidate_name=independently_pinned_new_candidate_name,
             expected_candidate_image_id=independently_pinned_candidate_docker_image_id,
             candidate_visible=present,
+            expected_candidate_terminal_exit_code=
+                independently_pinned_candidate_terminal_exit_code,
         )
         # Second read detects obvious v9 mutations and candidate
         # modifications during the GET-only observation interval. It
@@ -347,6 +363,8 @@ def review_original_v10_portainer_live_crash_status_get_only(
             candidate_name=independently_pinned_new_candidate_name,
             expected_candidate_image_id=independently_pinned_candidate_docker_image_id,
             candidate_visible=present,
+            expected_candidate_terminal_exit_code=
+                independently_pinned_candidate_terminal_exit_code,
         )
         if docker_before!=docker_after:
             _deny()
@@ -371,6 +389,10 @@ def review_original_v10_portainer_live_crash_status_get_only(
             "current_original_v9_docker_container_running_verified":True,
             "current_original_v9_docker_get_only_snapshot_not_atomic":True,
             "current_candidate_docker_image_SHA_verified_if_visible":present,
+            "original_candidate_terminal_exit_0_or_71_verified_if_visible":
+                present and independently_pinned_candidate_terminal_exit_code
+                    is not None,
+            "original_candidate_terminal_exit_code_health_not_claimed":True,
             "current_candidate_docker_state_not_a_Core_health_certificate":True,
             "current_docker_engine_proxy_GET_only_two_snapshots_verified":True,
             "actual_disposable_Portainer_CE_GET_over_pinned_TLS_verified":True,
