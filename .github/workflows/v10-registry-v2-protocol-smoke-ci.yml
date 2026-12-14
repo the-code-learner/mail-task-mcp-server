@@ -1,0 +1,62 @@
+name: v10 real ephemeral Registry v2 protocol GET by digest smoke without full Core rebuild
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/v10-registry-v2-protocol-smoke-ci.yml'
+      - 'ci/v10_local_registry_real_host_rehearsal.py'
+      - 'ci/v10_local_registry_exact_image_identity.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-temporary-registry-v2-manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned official registry serves an actual Docker pushed image by tag AND raw remote digest
+        run: |
+          set -euo pipefail
+          REG='registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373'
+          REF='127.0.0.1:50417/postmaster-v10-local-ci-only:oci-rehearsal'
+          cid=''
+          cleanup() {
+            docker image rm "$REF" >/dev/null 2>&1 || true
+            if test -n "$cid"; then
+              docker rm -f "$cid" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+          docker pull --quiet "$REG"
+          cid="$(docker run --detach --rm --pull=never \
+            --network bridge --publish 127.0.0.1:50417:5000 \
+            --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges:true \
+            --pids-limit=64 --memory=768m \
+            --tmpfs /tmp:rw,nosuid,nodev,size=33554432,mode=1777 \
+            --tmpfs /var/lib/registry:rw,nosuid,nodev,size=268435456,mode=0700 \
+            "$REG")"
+          for i in $(seq 1 50); do
+            if curl -fsS --noproxy '*' \
+              http://127.0.0.1:50417/v2/ >/dev/null; then break; fi
+            sleep .20
+          done
+          curl -fsS --noproxy '*' http://127.0.0.1:50417/v2/ >/dev/null
+          docker tag "$REG" "$REF"
+          docker push "$REF" >/dev/null
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci python - <<'PY'
+          import re,sys
+          import v10_local_registry_real_host_rehearsal as host
+          try:
+              actual=host._head_remote()
+              assert re.fullmatch("sha256:[0-9a-f]{64}",actual)
+          except BaseException:
+              print("synthetic loopback Registry v2 probe denied at "+host._PHASE)
+              sys.exit(1)
+          print("REAL ephemeral Docker Registry v2 raw tag and immutable digest content match; no GHCR or v9")
+          PY
