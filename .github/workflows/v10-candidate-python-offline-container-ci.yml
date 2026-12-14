@@ -1216,7 +1216,7 @@ jobs:
             src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py \
             operator/v10_offline_handoff_cli.py \
             tests/test_v10_actual_owner_file_core_activation.py
-          LOG="/tmp/v10-real-file-approved-Core-activation-$GITHUB_RUN_ID.log"
+          LOG="/tmp/v10-real-original-oci-handoff-owner-activation-$GITHUB_RUN_ID.log"
           trap 'rm -f "$LOG"' EXIT
           set +e
           timeout --signal=TERM --kill-after=10s 780s \
@@ -1239,6 +1239,7 @@ jobs:
           if test "$code" -ne 0; then
             # Emit bounded failure names only, never source, trust or mail data.
             grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
+            python ci/v10_redacted_original_oci_failure_frames.py "$LOG" || true
             exit "$code"
           fi
           grep -Eq '^Ran 12 tests in ' "$LOG"
