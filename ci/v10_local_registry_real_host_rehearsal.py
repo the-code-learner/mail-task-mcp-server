@@ -67,6 +67,7 @@ def _try_call(*args:str)->None:
 
 
 def _head_remote()->str:
+    global _PHASE
     """GET tag, hash raw remote manifest, GET by THAT digest, compare bytes.
 
     Do not trust an optional registry HEAD digest header or infer a Docker
@@ -95,11 +96,15 @@ def _head_remote()->str:
         if not 1<=len(body)<=1048576:
             _deny()
         return body,header
+    _PHASE="registry-v2-GET-tag-manifest"
     body,optional_header=get("oci-rehearsal")
+    _PHASE="registry-v2-tag-manifest-header-vs-raw-sha"
     digest="sha256:"+hashlib.sha256(body).hexdigest()
     if optional_header is not None and optional_header!=digest:
         _deny()
+    _PHASE="registry-v2-GET-immutable-manifest-address"
     pinned,independent_header=get(digest)
+    _PHASE="registry-v2-immutable-manifest-byte-equality"
     if pinned!=body or (
         independent_header is not None and independent_header!=digest
     ):
