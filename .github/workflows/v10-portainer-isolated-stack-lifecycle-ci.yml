@@ -84,7 +84,7 @@ jobs:
           original=Path("tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py").read_text()
           workflow=Path(".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
           assert fast.count("    def test_")==13
-          assert original.count("    def test_")==17
+          assert original.count("    def test_")==18
           for fragment in (
               "verify_v10_one_use_signed_offline_handoff_bundle(",
               "ssl.create_default_context(cafile=str(ca_file))",
@@ -105,7 +105,7 @@ jobs:
               assert fragment in code,fragment
           for fragment in (
               "test_v10_actual_original_portainer_isolated_stack_lifecycle.RealOriginalSignedIsolatedPortainerLifecycleTests",
-              "Ran 17 tests in ",
+              "Ran 18 tests in ",
               "--network=none --read-only --cap-drop=ALL",
               "/operator,target=/opt/postmaster/operator,readonly",
           ):
@@ -128,6 +128,7 @@ jobs:
           approval=Path("operator/v10_portainer_operator_approval.py").read_text()
           approval_tests=Path("ci/test_v10_portainer_operator_approval_real_ed25519.py").read_text()
           assert approval_tests.count("    def test_")==15
+          assert "policy.public_ed25519_key" in code
           assert "original_v10_operator_approval_claim(" in code
           assert "verify_original_v10_external_operator_approval(" in code
           assert '"operator_approval_sha256":approval[' in code
