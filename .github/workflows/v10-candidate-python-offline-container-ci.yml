@@ -700,6 +700,9 @@ jobs:
             # Synthetic data only; never disclose host source, keys,
             # original mail contents, TAR metadata or full traceback.
             grep -E '^(Ran [0-9]+ tests|FAILED |FAIL:|ERROR:)' "$LOG" || true
+            # Only synthetic first-party test file basenames/line numbers
+            # and exception CLASS; NEVER the traceback, values or paths.
+            python ci/v10_redacted_original_oci_failure_frames.py "$LOG" || true
             rm -f "$LOG"
             exit "$REAL_TEST_STATUS"
           fi
