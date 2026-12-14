@@ -29,6 +29,9 @@ from v10_portainer_isolated_stack_rehearsal import (
     V10OriginalPortainerIsolatedLifecycleDenied,
     rehearse_original_signed_v10_disposable_Portainer_stack,
 )
+from v10_portainer_isolated_journal_recovery import (
+    verify_original_v10_portainer_one_use_crash_journal,
+)
 
 from v10_isolated_portainer_tls_simulator import (
     _FakePortainer,_OLD_ID,_EID,_OLD_NAME,_KEY,_PASS,
@@ -120,6 +123,27 @@ class RealOriginalSignedIsolatedPortainerLifecycleTests(unittest.TestCase):
         env={"POSTMASTER_V10_OPERATOR_CI_ONLY":"1"}
         with patch.dict(os.environ,env):
             return rehearse_original_signed_v10_disposable_Portainer_stack(**kwargs)
+
+    def independent_journal_readback(self):
+        # Recovery is genuinely separate from Portainer: only 0600
+        # previously committed HMAC receipts, no API access or retries.
+        intent=json.loads(
+            (self.root/"one-use-portainer"/"intent.v1.json").read_bytes()
+        )
+        with patch.dict(os.environ,{
+            "POSTMASTER_V10_OPERATOR_CI_ONLY":"1",
+        }):
+            return verify_original_v10_portainer_one_use_crash_journal(
+                exclusive_journal_root=self.root,
+                journal_hmac_key=self.hmac_key,
+                expected_original_v9_stack_id=_OLD_ID,
+                expected_endpoint_id=_EID,
+                independently_pinned_v9_metadata_sha256=intent["v9_metadata_sha256"],
+                independently_pinned_v9_compose_sha256=intent["v9_compose_sha256"],
+                independently_pinned_signed_candidate_yaml_sha256=intent["candidate_sha256"],
+                independently_pinned_new_candidate_name=intent["candidate_stack_name"],
+                explicit_offline_preproduction_only=True,
+            )
 
     def assert_v9_original(self):
         self.assertEqual((json.dumps(self.server.legacy,sort_keys=True),
@@ -230,6 +254,40 @@ class RealOriginalSignedIsolatedPortainerLifecycleTests(unittest.TestCase):
         self.assertEqual(
             [x[0] for x in self.server.requests].count("POST"),0,
         )
+        self.assert_v9_original()
+
+
+    def test_REAL_UPGRADE_original_signed_v9_to_Portainer_completed_HMAC_journal_readback(self):
+        args=self.make_installed_original("upgrade")
+        receipt=self.rehearse(args)
+        before=len(self.server.requests)
+        audited=self.independent_journal_readback()
+        self.assertEqual(len(self.server.requests),before)
+        self.assertTrue(audited["hmac_chained_one_use_journal_physically_verified"])
+        self.assertEqual(audited["last_journal_record_count"],4)
+        self.assertFalse(audited["resume_create_or_delete_automatically_authorized"])
+        self.assertFalse(audited["original_v9_live_state_reverified_now"])
+        self.assertFalse(audited["live_cutover_authorized"])
+        self.assertEqual(receipt["new_v10_stack_id_deleted"],58)
+        self.assert_v9_original()
+
+    def test_REAL_UPGRADE_ambiguous_Portainer_POST_source_HMAC_journal_classifies_no_replay(self):
+        args=self.make_installed_original("upgrade")
+        self.server.ambiguous_create=True
+        with self.assertRaises(V10OriginalPortainerIsolatedLifecycleDenied):
+            self.rehearse(args)
+        before=len(self.server.requests)
+        audited=self.independent_journal_readback()
+        self.assertEqual(len(self.server.requests),before)
+        self.assertEqual(
+            audited["previous_process_journal_stage"],
+            "create_outcome_unknown_manual_only",
+        )
+        self.assertTrue(audited["manual_operator_review_required"])
+        self.assertFalse(audited["candidate_id_known_from_durable_host_receipt"])
+        self.assertFalse(audited["resume_create_or_delete_automatically_authorized"])
+        self.assertTrue(audited["candidate_creation_might_have_occurred"])
+        self.assertNotIn("DELETE",[x[0] for x in self.server.requests])
         self.assert_v9_original()
 
 
