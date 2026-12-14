@@ -94,7 +94,7 @@ def _transport_policy(
             or os.geteuid() == 0
             or Path("/data").exists()
             or ci_loopback_ca_file is None
-            or type(ci_loopback_ca_file) is not Path
+            or not isinstance(ci_loopback_ca_file, Path)
             or authority.partition(":")[0] != "127.0.0.1"
             or authority.count(":") != 1
         ):
