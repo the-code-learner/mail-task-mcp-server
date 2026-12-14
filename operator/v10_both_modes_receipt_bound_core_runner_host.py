@@ -221,7 +221,7 @@ class OriginalV10BothModesReceiptBoundHost:
         except BaseException:
             _deny()
 
-    def _check(self)->dict[str,Any]:
+    def _check(self,*,after_clean_stop:bool=False)->dict[str,Any]:
         if os.getpid()!=self._owner_pid:
             _deny()
         data=_signed_receipt(**self._args)
@@ -234,7 +234,21 @@ class OriginalV10BothModesReceiptBoundHost:
                 !=self._source_witness
         ):
             _deny()
-        self._prove_exact_host_and_signed_source()
+        if after_clean_stop and self.mode=="fresh":
+            # The first-party fresh service has already CLOSED its
+            # originally writable Core databases and released all
+            # kernel locks. Never re-open/construct it for readback:
+            # reuse the genuine frozen offline install verifier and
+            # demand the original lifetime's clean stopped identity.
+            if (
+                self._host.runtime._phase!="stopped"
+                or not self._host.core._closed
+                or self._host.runner_pid is not None
+            ):
+                _deny()
+            self._host.runtime._signed_install_only_after_stop()
+        else:
+            self._prove_exact_host_and_signed_source()
         return data
 
     def preflight_by_host(self)->dict[str,Any]:
@@ -272,7 +286,7 @@ class OriginalV10BothModesReceiptBoundHost:
         self._started=True
         try:
             done=await self._host.serve()
-            final=self._check()
+            final=self._check(after_clean_stop=True)
             if (
                 done.get("install_mode")!=self.mode
                 or done.get("real_original_first_party_signed_Core_Rust_TLS_same_lifetime")
