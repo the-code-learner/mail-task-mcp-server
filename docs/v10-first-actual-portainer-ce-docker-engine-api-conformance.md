@@ -48,9 +48,12 @@ The original restricted `_LocalPortainer` X-API-Key client then:
    actual Docker container continues running.
 5. DELETEs **only** the new ID with `removeVolumes=false` and verifies
    its real Docker container and Portainer stack are absent.
-6. Re-verifies original v9 metadata and its real container, then deletes
-   **only the unrelated synthetic v9 fixture** in CI cleanup, confirming
-   no test container remains. Portainer CE container is removed at end.
+6. Re-verifies original v9 metadata and its real container and **never
+   calls Portainer DELETE on that original stack ID**, even if synthetic.
+   Only afterward the GitHub runner destroys its own synthetic old-v9
+   Docker container directly as a test-fixture cleanup. It also removes
+   the disposable Portainer CE container and ephemeral state; no
+   production Portainer or customer stack is ever contacted.
 
 All generated credentials/certificates live inside a 0700 private
 temporary test directory and never get logged. The signed OCI release
@@ -73,3 +76,16 @@ Issues #130, #133, #381, #394, #405 remain OPEN.
 All v10 preproduction artifacts retain production_ready=false and
 live_cutover_authorized=false; no GitHub v9 feed, live v9 machine,
 Portainer API credentials or original DATA+CODE are accessed.
+
+**Real CE integration finding:** the first actual Portainer CE run exposed
+its `ptr_` API token uses standard Base64 `+`, `/` and final `=`
+padding. The original security-restricted client now accepts only that
+explicit form (and its existing synthetic token shape) while rejecting
+headers with whitespace/CRLF, non-ASCII and interior padding. Seven
+new test cases cover this real wire format. A subsequent real run proved
+the candidate was created, Docker-health-checked, read back and
+destroyed while the synthetic prior v9 remained unchanged; the
+legacy-fixture API DELETE exceeded the test timeout. The old synthetic
+fixture is consequently removed by the disposable CI runner only,
+and **the original deployment controller no longer issues any DELETE
+against a protected preexisting stack ID even during CI teardown.**
