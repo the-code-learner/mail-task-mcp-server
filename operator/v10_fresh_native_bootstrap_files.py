@@ -19,7 +19,7 @@ from v10_owner_file_first_party_runtime_profile import _identity, _disjoint
 _RUNNER=Path("/opt/postmaster/bin/postmaster-plugin-runner")
 _KEYS=("fresh-witness","knowledge-event","scheduler-event","outside-head")
 _ANCHOR="v10-outside-fresh-head-native"
-_FILES=frozenset(("runner.sha256","tls.pem","tls.key","ipc",_ANCHOR,
+_FILES=frozenset(("runner.sha256","tls.pem","tls.key",_ANCHOR,
                   *(name+".key" for name in _KEYS)))
 
 
@@ -38,6 +38,7 @@ def _sha(raw:bytes)->str:
 @dataclass(repr=False)
 class FreshNativeBootstrap:
     root:Path
+    ipc_root:Path
     identities:dict[str,tuple[int,int]]
     keys:dict[str,bytes]
     runner_sha:str
@@ -46,9 +47,9 @@ class FreshNativeBootstrap:
     def assert_first_boot_by_host(self,workspace:Path,job_id:str)->None:
         if (
             _identity(self.root)!=self.identities["root"]
-            or _identity(self.root/"ipc")!=self.identities["ipc"]
+            or _identity(self.ipc_root)!=self.identities["ipc"]
             or _identity(self.root/_ANCHOR)!=self.identities["outside_head"]
-            or tuple((self.root/"ipc").iterdir())
+            or tuple((self.ipc_root).iterdir())
             or tuple((self.root/_ANCHOR).iterdir())
             or (workspace/("fresh-first-party-native-core-"+job_id)).exists()
         ):
@@ -65,7 +66,7 @@ class FreshNativeBootstrap:
     def runner_args(self)->dict:
         return dict(
             runner_binary=_RUNNER,expected_original_runner_sha256=self.runner_sha,
-            runner_private_directory=self.root/"ipc",
+            runner_private_directory=self.ipc_root,
             startup_signed_wit_identity=VerifiedArtifact(
                 "com.postmaster.smoke","inst_smoke123",
                 _sha(b"\0asm\r\0\x01\0"),
@@ -78,14 +79,17 @@ class FreshNativeBootstrap:
 
 
 def load_fresh_native_bootstrap_by_host(
-    *,root:Path,excluded_roots:tuple[Path,...],
+    *,root:Path,ipc_root:Path,excluded_roots:tuple[Path,...],
 )->FreshNativeBootstrap:
     try:
         _require_ci()
-        identities={"root":_identity(root),"ipc":_identity(root/"ipc"),
+        identities={"root":_identity(root),"ipc":_identity(ipc_root),
                     "outside_head":_identity(root/_ANCHOR)}
         if (
-            any(not _disjoint(root,other) for other in excluded_roots)
+            ipc_root.parent!=Path("/tmp")
+            or not _disjoint(root,ipc_root)
+            or any(not _disjoint(path,other) for path in (root,ipc_root)
+                   for other in excluded_roots)
             or set(p.name for p in root.iterdir())!=_FILES
             or len(set(identities.values()))!=3
             or not _RUNNER.is_file() or _RUNNER.is_symlink()
@@ -110,7 +114,7 @@ def load_fresh_native_bootstrap_by_host(
         file_hashes["runner.sha256"]=_sha(pin)
         if (
             _identity(root)!=identities["root"]
-            or _identity(root/"ipc")!=identities["ipc"]
+            or _identity(ipc_root)!=identities["ipc"]
             or _identity(root/_ANCHOR)!=identities["outside_head"]
             or set(p.name for p in root.iterdir())!=_FILES
         ):
@@ -123,6 +127,6 @@ def load_fresh_native_bootstrap_by_host(
             ).encode("ascii")),
             "first_party_native_fresh_initial_boot_only":True,
         }
-        return FreshNativeBootstrap(root,identities,keys,digest,claim)
+        return FreshNativeBootstrap(root,ipc_root,identities,keys,digest,claim)
     except BaseException:
         _deny()
