@@ -14,6 +14,11 @@ on:
       - 'ci/v10_*'
   pull_request:
     paths:
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - '.github/workflows/v10-local-registry-identity-source-ci.yml'
+      - 'ci/v10_local_registry_exact_image_identity.py'
+      - 'ci/test_v10_local_registry_exact_image_identity.py'
+      - 'ci/v10_local_registry_real_host_rehearsal.py'
       - 'ci/v10-python312-trixie-amd64-base.pin.json'
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'ci/v10_offline_image_archive_gate.py'
@@ -727,6 +732,35 @@ jobs:
           test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
           rm -f "$ARCHIVE"
           echo 'Original v10 source-pinned Docker-save image verified, deleted and re-imported identically; all downstream networkless OCI tests now boot ONLY re-imported bytes'
+      - name: Actual host-only temporary pinned Registry v2 push, independent remote config/source SHA readback and immutable original Core Rust pull (zero GHCR publishing)
+        env:
+          POSTMASTER_V10_DEV_ONLY: '1'
+          POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+        run: |
+          set -euo pipefail
+          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py
+          RECEIPT="$(python ci/v10_local_registry_real_host_rehearsal.py --ci)"
+          python - "$RECEIPT" <<'PY'
+          import json,sys
+          row=json.loads(sys.argv[1])
+          assert row["kind"]=="postmaster.v10.preproduction.real-loopback-registry-manifest.v1"
+          for name in (
+              "actual_disposable_docker_registry_push_get_and_digest_pull",
+              "original_complete_Docker_save_archive_verified_before_registry",
+              "same_original_source_built_rust_core_image_after_remote_pull",
+              "actual_remote_registry_manifest_content_sha256_verified",
+              "actual_remote_registry_config_blob_sha256_verified",
+              "original_source_built_image_config_id_equal_remote_config",
+          ):
+              assert row[name] is True,name
+          for name in (
+              "actual_GHCR_publisher_identity_proven",
+              "actual_offhost_registry_artifact_published",
+              "production_ready","live_cutover_authorized",
+          ):
+              assert row[name] is False,name
+          PY
+
       - name: ACTUAL SOURCE-BUILT one-image Core/offline roles, 15 UID65532 negative/positive tests, CI continuity and denied premature cutover
         run: |
           set -euo pipefail
