@@ -13,7 +13,7 @@ import tempfile
 import threading
 import unittest
 
-from test_v10_actual_original_portainer_isolated_stack_lifecycle import (
+from v10_isolated_portainer_tls_simulator import (
     _FakePortainer, _OLD_ID, _OLD_NAME, _EID, _KEY, _PASS,
 )
 from test_v10_owner_signed_https_registry_readback import _issue_server_cert
