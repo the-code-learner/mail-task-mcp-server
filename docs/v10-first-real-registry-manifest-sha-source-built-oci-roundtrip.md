@@ -33,18 +33,28 @@ and no credentials. It is not GitHub Container Registry.
 1. The host checks the original immutable Docker Image ID (its complete
    configuration blob SHA-256), source revision label, nonroot UID65532,
    disabled cutover, and verified original runtime entrypoint.
-2. It tags **that exact pre-audited actual source-built image**, pushes it
-   into a new temporary registry namespace and requests its actual remote
-   Docker-Content-Digest via the Registry API. It never makes the assumption
-   that the remote manifest SHA equals the local Docker-save OCI primary leaf.
-3. The independent Python auditor performs actual loopback-only Registry v2
-   GET requests for both the remote manifest and its referenced configuration
-   blob. It hashes the **raw transmitted bytes**, rejects schema-v1,
-   foreign/duplicate layers, rogue media types, modified blobs and JSON
-   duplicate keys. It binds the config digest to the **pre-push original
-   Docker Image ID**, verifies all uncompressed rootfs diff IDs, first-party
-   source label, exact Python entrypoint, nonroot user, original no-deploy
-   OCI status, no ports/volumes and no provider/Portainer credentials.
+2. It tags **that exact pre-audited actual source-built image** and
+   pushes it into a new temporary registry namespace. Registry v2 GET
+   negotiates OCI index, Docker manifest list and executable manifests.
+   The SHA-256 is calculated from the actual raw root manifest bytes and
+   the same root bytes MUST be available again via a fresh immutable
+   GET-by-digest. Any reported Docker-Content-Digest HTTP header must match.
+   The remote top index SHA is NEVER assumed to equal either its selected
+   executable child SHA or the signed Docker-save OCI primary leaf.
+3. The independent Python auditor performs actual loopback-only Registry
+   v2 GET requests. It supports a simple runnable manifest OR an actual
+   **top-level OCI image index** with precisely one runnable linux/amd64
+   child; any second child must be an explicitly labeled nonrunnable
+   in-toto attestation referring to that exact executable manifest.
+   The index, child runnable manifest, original image config blob, in-toto
+   attestation manifest, attestation config and in-toto layer are SHA-256
+   checked independently. Unknown architectures, multiple runnable images,
+   foreign attestations, ambiguous indices and duplicate JSON keys fail
+   closed. The selected runnable config digest must equal the **original
+   pre-push Docker Image ID**; the auditor also verifies the rootfs diff
+   IDs, original Git source, exact Python entrypoint, nonroot user,
+   no-deploy OCI status, absent exposed ports/volumes and no embedded
+   provider/Portainer credentials. No unsigned "verified" field is trusted.
 4. The host removes the mutable pushed tag, then explicitly pulls the remote
    image by **the verified immutable registry digest**. Both the pulled
    image's config SHA/Image ID and Git revision must equal the original
@@ -55,7 +65,7 @@ and no credentials. It is not GitHub Container Registry.
    including on failure. No image is published to GHCR, GitHub Releases or
    any operator-visible distribution namespace.
 
-Sixteen focused positive/negative tests independently exercise digest header
+Sixteen focused verifier tests plus thirteen index/attestation integrity tests independently exercise digest header
 substitution, post-hash payload changes, mutated config, source mismatch,
 root images, changed runtime entrypoints, forbidden provider credentials,
 exposed ports, arbitrary volumes, foreign registries, legacy schema 1,
