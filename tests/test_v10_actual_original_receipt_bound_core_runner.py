@@ -374,7 +374,10 @@ class RealOriginalCanonicalBeforeCoreConstructorTests(unittest.TestCase):
         self.assertEqual(report["signed_original_clean_generation"],1)
         self.assertFalse(report["live_cutover_authorized"])
         self.assertIsNone(base.first.supervisor.runner_pid)
-        source_stage.signed.base.assert_original_untouched()
+        # source_stage belongs to receipt_authorized_build's private scope;
+        # the canonical factory must also prove the fixture's original v9
+        # source and rollback stayed unchanged after clean Core+Rust stop.
+        base.fixture.original.stage.signed.base.assert_original_untouched()
 
 
 if __name__=="__main__":
