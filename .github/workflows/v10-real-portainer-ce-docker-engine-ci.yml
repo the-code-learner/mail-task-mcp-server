@@ -4,6 +4,8 @@ on:
     paths:
       - 'ci/v10_actual_portainer_ce_docker_engine_compatibility.py'
       - 'ci/test_v10_real_portainer_api_token_wire_safety.py'
+      - 'ci/test_v10_actual_portainer_original_oci_image_admission.py'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - 'operator/v10_portainer_isolated_stack_rehearsal.py'
       - '.github/workflows/v10-real-portainer-ce-docker-engine-ci.yml'
   workflow_dispatch:
@@ -80,6 +82,51 @@ jobs:
           docker compose version
           docker pull portainer/portainer-ce:2.39.0 >/dev/null
           docker pull busybox:1.36.1 >/dev/null
+      - name: Eight original source-built Core+Rust image identity, runtime refusal and no-volume real CE admission regressions
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys,unittest
+          sys.path[:0]=['ci','operator']
+          name='test_v10_actual_portainer_original_oci_image_admission.SourceLockedPortainerCERealImageAdmissibilityTests'
+          suite=unittest.defaultTestLoader.loadTestsFromName(name)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==8
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Required ORIGINAL built/OCI-signed Core+Rust image executed by REAL Portainer CE after original full migration tests
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          code=Path('ci/v10_actual_portainer_ce_docker_engine_compatibility.py').read_text()
+          tests=Path('ci/test_v10_actual_portainer_original_oci_image_admission.py').read_text()
+          workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert tests.count('    def test_')==8
+          for fragment in (
+              'expected_source_built_commit:str|None=None',
+              'POSTMASTER_V10_CE_ORIGINAL_SOURCE_BUILT',
+              'PREPRODUCTION-NOT-DEPLOYABLE',
+              'org.opencontainers.image.revision',
+              'postmaster-v10-local-ci-only:smoke',
+              'pull_policy: never',
+              "command: ['--ci-synthetic-smoke']",
+              'source_built_original_Core_Rust_CI_smoke_exited_zero',
+              'original_v10_production_core_unapproved_entrypoint_denied',
+              'original_source_built_same_image_id_verified_in_real_Portainer_CE',
+          ):
+              assert fragment in code,fragment
+          for fragment in (
+              'ACTUAL Portainer CE and Docker Engine execute EXACT previously OCI-HMAC-signed original Core+Rust image',
+              'expected_source_built_commit=source',
+              'original_v10_production_core_unapproved_entrypoint_denied',
+              'docker image inspect postmaster-v10-local-ci-only:smoke',
+              'REAL original signed v9 nine-service and first-install HMAC OCI bundle',
+          ):
+              assert fragment in workflow,fragment
+          assert 'real_original_v9_upgrade_tested_in_Portainer_CE":False' in code
+          assert 'removeVolumes=true' not in code
+          PY
       - name: ACTUAL REAL Portainer CE + Docker image+stack create/read/health/delete and synthetic v9 immutable
         run: |
           set -euo pipefail
