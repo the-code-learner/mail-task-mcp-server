@@ -771,7 +771,7 @@ jobs:
           set -euo pipefail
           python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py
           test -n "${POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA:-}" && test -n "${POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA:-}"
-          RECEIPT="$(python ci/v10_local_registry_real_host_rehearsal.py --ci)"
+          RECEIPT="$(PYTHONPATH=ci:src:scripts python ci/v10_local_registry_real_host_rehearsal.py --ci)"
           python - "$RECEIPT" <<'PY'
           import json,sys
           row=json.loads(sys.argv[1])
@@ -780,6 +780,10 @@ jobs:
               "actual_disposable_docker_registry_push_get_and_digest_pull",
               "original_complete_Docker_save_archive_verified_before_registry",
               "same_original_source_built_rust_core_image_after_remote_pull",
+              "actual_ephemeral_loopback_registry_OCI_bytes_verified_against_both_owner_test_signatures",
+              "original_verified_Docker_save_archive_and_leaf_retained_in_signed_release",
+              "private_atomic_four_file_dual_signature_release_reopened",
+              "requested_immutable_image_ref_matches_real_local_registry_namespace_port",
               "actual_remote_registry_manifest_content_sha256_verified",
               "actual_remote_registry_config_blob_sha256_verified",
               "original_host_pinned_complete_rootfs_diffids_match_remote",
@@ -791,6 +795,8 @@ jobs:
           for name in (
               "actual_GHCR_publisher_identity_proven",
               "actual_offhost_registry_artifact_published",
+              "actual_external_registry_or_GHCR_publisher_verified",
+              "real_operator_signing_key_used",
               "production_ready","live_cutover_authorized",
           ):
               assert row[name] is False,name
