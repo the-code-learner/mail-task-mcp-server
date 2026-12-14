@@ -1,0 +1,97 @@
+"""Independent first-boot process for the signed original v9 upgrade Core.
+
+Explicit CI only. No installer, live v9 writer, provider, plugin dispatch,
+restart, Docker/Portainer API or production --core role.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+from pathlib import Path
+import sys
+
+from v10_offline_handoff_cli import _require_ci
+from v10_owner_file_bound_core_activation import (
+    _canonical, assemble_original_v10_owner_file_core_activation_by_host,
+    preview_original_v10_owner_file_core_activation_by_host,
+)
+
+_PATH_ARGS=(
+    "intent_file","trusted_release_root_file","operator_public_key_file",
+    "ledger_root","runtime_profile_file","runtime_profile_key_root",
+    "runtime_profile_state_root","upgrade_native_bootstrap_root","upgrade_native_ipc_root",
+)
+
+
+async def _serve(activation)->dict:
+    service=asyncio.create_task(activation.serve())
+    ready=asyncio.create_task(activation.wait_until_ready())
+    try:
+        finished,_=await asyncio.wait(
+            (service,ready),timeout=120,return_when=asyncio.FIRST_COMPLETED,
+        )
+        if ready not in finished or service.done():
+            raise PermissionError("upgrade Core did not reach readiness")
+        port=ready.result()
+        if type(port) is not int or not 1<=port<=65535:
+            raise PermissionError("upgrade Core readiness refused")
+        # No credentials or private paths. Readiness is distinct from a
+        # clean generation receipt; the parent must still authenticate TLS.
+        print(_canonical({
+            "event":"ready","loopback_port":port,"production_ready":False,
+            "live_cutover_authorized":False,
+        }).decode("ascii"),flush=True)
+        return await service
+    finally:
+        for task in (service,ready):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(service,ready,return_exceptions=True)
+
+
+def main(argv=None)->int:
+    parser=argparse.ArgumentParser(description="Signed upgrade Core process (CI only)")
+    parser.add_argument("action",choices=("preview","serve"))
+    for name in _PATH_ARGS:
+        parser.add_argument("--"+name.replace("_","-"),type=Path,required=True)
+    parser.add_argument("--independent-operator-key-sha256",required=True)
+    parser.add_argument("--signed-operator-approval-file",type=Path)
+    parser.add_argument("--explicit-preproduction-only",action="store_true",required=True)
+    args=vars(parser.parse_args(argv))
+    try:
+        _require_ci()
+        action=args.pop("action")
+        approval=args.pop("signed_operator_approval_file")
+        if action=="preview":
+            if approval is not None:
+                raise PermissionError("approval not needed for preview")
+            claim=preview_original_v10_owner_file_core_activation_by_host(**args)
+            if claim.get("mode")!="upgrade" or claim.get(
+                "first_party_native_upgrade_initial_boot_only"
+            ) is not True:
+                raise PermissionError("upgrade native bootstrap required")
+            print(_canonical(claim).decode("ascii"),flush=True)
+        else:
+            if approval is None:
+                raise PermissionError("independent owner approval required")
+            activation=assemble_original_v10_owner_file_core_activation_by_host(
+                signed_operator_approval_file=approval,**args,
+            )
+            report=asyncio.run(_serve(activation))
+            if (
+                report.get("install_mode")!="upgrade"
+                or report.get("clean_process_signal_shutdown_by_host") is not True
+                or report.get("first_party_native_upgrade_loaded_from_signed_files") is not True
+                or report.get("production_ready") is not False
+                or report.get("live_cutover_authorized") is not False
+            ):
+                raise PermissionError("upgrade service clean receipt refused")
+            print(_canonical({"event":"clean_stop",**report}).decode("ascii"),flush=True)
+        return 0
+    except BaseException:
+        print("v10 upgrade owner-file service refused; no deployment",file=sys.stderr)
+        return 71
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
