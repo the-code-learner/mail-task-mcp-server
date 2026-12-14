@@ -111,7 +111,7 @@ jobs:
           assert result.wasSuccessful() and result.testsRun==12
           assert not result.skipped and not result.expectedFailures
           PY
-      - name: Twenty-five physical HMAC, real Engine-proxy GET-only image/runtime, and Portainer manual review safety regressions
+      - name: Thirty-two original Core 0/71, physical HMAC, real Docker Engine GET-only and Portainer review regressions
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -120,7 +120,7 @@ jobs:
           name='test_v10_portainer_live_get_only_review.OriginalOneUseRealCELiveGetOnlyReviewTests'
           suite=unittest.defaultTestLoader.loadTestsFromName(name)
           result=unittest.TextTestRunner(verbosity=2).run(suite)
-          assert result.wasSuccessful() and result.testsRun==25
+          assert result.wasSuccessful() and result.testsRun==32
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Required ORIGINAL built/OCI-signed Core+Rust image executed by REAL Portainer CE after original full migration tests
@@ -137,12 +137,14 @@ jobs:
           crash_review=Path('operator/v10_portainer_original_live_get_only_review.py').read_text()
           client=Path('operator/v10_portainer_isolated_stack_rehearsal.py').read_text()
           crash_tests=Path('ci/test_v10_portainer_live_get_only_review.py').read_text()
-          assert crash_tests.count('    def test_')==25
+          assert crash_tests.count('    def test_')==32
           assert 'verify_original_v10_portainer_one_use_crash_journal(' in crash_review
           assert 'review_original_v10_portainer_live_crash_status_get_only(' in crash_review
           assert 'independently_pinned_private_tls_CA_sha256' in crash_review
           assert 'independently_pinned_candidate_docker_image_id' in crash_review
           assert '_docker_engine_ci_snapshot(' in crash_review
+          assert 'independently_pinned_candidate_terminal_exit_code' in crash_review
+          assert 'original_candidate_terminal_exit_0_or_71_verified_if_visible' in crash_review
           assert 'current_docker_engine_proxy_GET_only_two_snapshots_verified' in crash_review
           assert 'current_candidate_docker_container_absence_verified":False' in crash_review
           assert 'candidate_not_listed_but_docker_absence_unproven_manual_only' in crash_review
@@ -188,6 +190,8 @@ jobs:
           ):
               assert fragment in workflow,fragment
           assert 'independently_pinned_candidate_docker_image_id=(' in code
+          assert 'original_source_built_Core_Rust_image_and_exit_bound_to_real_CE_Docker_GET_only' in code
+          assert 'original_source_built_failed_Core_exit_71_CE_Docker_GET_only_manual' in code
           assert 'real_original_v9_upgrade_tested_in_Portainer_CE":False' in code
           assert 'removeVolumes=true' not in code
           PY
