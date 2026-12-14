@@ -57,7 +57,7 @@ def _call(*args:str,timeout:int=40,output:bool=False)->str:
         _deny()
     if not output:
         return ""
-    if len(result.stdout)>4096:
+    if len(result.stdout)>16384:
         _deny()
     return result.stdout.decode("utf-8").strip()
 
@@ -176,6 +176,27 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
                      output=True)!="NO-AUTO-UPDATE"
         ):
             _deny()
+        # Bind the actual original source-built image *before* pushing.
+        # Docker OCI image-index push may change the encoded config SHA,
+        # but may NEVER change any uncompressed layer or runnable
+        # configuration. Full ordered rootfs SHA + execution contract
+        # independently pinned from the already-signed physical image.
+        local_rootfs=json.loads(_call(
+            "docker","image","inspect",_IMAGE,
+            "--format","{{json .RootFS.Layers}}",output=True,
+        ))
+        local_runtime=json.loads(_call(
+            "docker","image","inspect",_IMAGE,
+            "--format","{{json .Config}}",output=True,
+        ))
+        if (
+            type(local_rootfs) is not list
+            or not 1<=len(local_rootfs)<=256
+            or any(type(d) is not str or _SHA.fullmatch(d) is None
+                   for d in local_rootfs)
+            or type(local_runtime) is not dict
+        ):
+            _deny()
         # This is the EXACT Docker-save TAR verified, deleted and reimported
         # by the preceding original physical OCI CI step. No image build,
         # new source inputs or mutable base tags may intervene here.
@@ -229,6 +250,8 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
             reviewed=run_only_ephemeral_local_registry_readback(
                 original_image_id=image_id,source_commit=source,
                 docker_inspect_repository_digest=immutable,
+                pinned_original_rootfs_diff_ids=local_rootfs,
+                pinned_original_runtime_config=local_runtime,
                 explicit_ci_only=True,
             )
         except V10RealRegistryIdentityDenied:
@@ -273,7 +296,9 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
                 is not True
             or reviewed.get("actual_remote_registry_config_blob_sha256_verified")
                 is not True
-            or reviewed.get("original_source_built_image_config_id_equal_remote_config")
+            or reviewed.get("original_host_pinned_complete_rootfs_diffids_match_remote")
+                is not True
+            or reviewed.get("original_host_pinned_runtime_config_matches_remote")
                 is not True
             or reviewed.get("actual_GHCR_publisher_identity_proven") is not False
             or reviewed.get("production_ready") is not False
@@ -287,7 +312,22 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
         _call("docker","pull",immutable,timeout=480)
         if (
             _call("docker","image","inspect",immutable,
-                  "--format","{{.Id}}",output=True)!=image_id
+                  "--format","{{.Id}}",output=True)!=reviewed[
+                      "actual_remote_registry_config_sha256"
+                  ]
+            or json.loads(_call(
+                "docker","image","inspect",immutable,
+                "--format","{{json .RootFS.Layers}}",output=True,
+            ))!=local_rootfs
+            or any(
+                json.loads(_call(
+                    "docker","image","inspect",immutable,
+                    "--format","{{json .Config}}",output=True,
+                )).get(field)!=local_runtime.get(field)
+                for field in (
+                    "User","Entrypoint","Cmd","WorkingDir","Env","Labels",
+                )
+            )
             or _call("docker","image","inspect",immutable,
                      "--format","{{.Config.User}}",output=True)!="65532:65532"
             or _call("docker","image","inspect",immutable,
@@ -302,6 +342,9 @@ def rehearse_original_real_OCI_registry(*,explicit_ci_only:bool=False)->dict:
             "actual_disposable_docker_registry_push_get_and_digest_pull":True,
             "original_complete_Docker_save_archive_verified_before_registry":True,
             "same_original_source_built_rust_core_image_after_remote_pull":True,
+            "original_complete_uncompressed_rootfs_diffid_chain_kept":True,
+            "original_executable_runtime_config_kept":True,
+            "docker_push_may_reencode_config_SHA_without_rootfs_change":True,
             "real_external_registry_or_GHCR_published":False,
             "automatic_image_switch_performed":False,
             "production_ready":False,
