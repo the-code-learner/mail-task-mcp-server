@@ -222,12 +222,36 @@ class FirstPartyRuntimeProfile:
 def load_first_party_runtime_profile_by_host(
     *,profile_file:Path,key_root:Path,state_root:Path,
     excluded_roots:tuple[Path,...],
+    upgrade_workspace:Path|None=None,upgrade_job_id:str|None=None,
+    upgrade_protected_roots:tuple[Path,...]=(),
 )->FirstPartyRuntimeProfile:
     """Read/validate only. No SQL, file creation, network or identity adoption."""
     try:
         _require_ci()
         state_identity=_identity(state_root)
         key_identity=_identity(key_root)
+        # Original upgrade FileStore requires Settings under the private
+        # derivative workspace, but never inside original stage/backup or
+        # its sealed DB/blob copies. Fresh keeps the external state root.
+        state_exclusions=excluded_roots
+        if upgrade_workspace is not None:
+            if (
+                not isinstance(upgrade_workspace,Path)
+                or upgrade_workspace.resolve(strict=True)!=upgrade_workspace
+                or type(upgrade_job_id) is not str
+                or re.fullmatch(r"[a-zA-Z0-9_-]{1,128}",upgrade_job_id) is None
+                or state_root!=upgrade_workspace/(
+                    "v10-first-party-profile-state-"+upgrade_job_id
+                )
+                or upgrade_workspace not in excluded_roots
+                or not upgrade_protected_roots
+                or any(not isinstance(p,Path) or not _disjoint(state_root,p)
+                       for p in upgrade_protected_roots)
+            ):
+                _deny()
+            state_exclusions=tuple(p for p in excluded_roots if p!=upgrade_workspace)
+        elif upgrade_job_id is not None or upgrade_protected_roots:
+            _deny()
         if (
             not isinstance(profile_file,Path)
             or not profile_file.is_absolute()
@@ -235,8 +259,8 @@ def load_first_party_runtime_profile_by_host(
             or not _disjoint(state_root,key_root)
             or not _disjoint(profile_file,state_root)
             or not _disjoint(profile_file,key_root)
-            or any(not _disjoint(root,excluded)
-                   for root in (state_root,key_root) for excluded in excluded_roots)
+            or any(not _disjoint(state_root,p) for p in state_exclusions)
+            or any(not _disjoint(key_root,p) for p in excluded_roots)
             or any(not _disjoint(profile_file,excluded) for excluded in excluded_roots)
             or set(p.name for p in key_root.iterdir())!={n+".key" for n in _KEY_NAMES}
         ):
