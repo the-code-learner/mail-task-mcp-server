@@ -5,6 +5,7 @@ on:
       - 'operator/v10_portainer_isolated_stack_rehearsal.py'
       - 'tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py'
       - 'ci/test_v10_portainer_isolated_real_tls_api.py'
+      - 'ci/v10_isolated_portainer_tls_simulator.py'
       - '.github/workflows/v10-portainer-isolated-stack-lifecycle-ci.yml'
   workflow_dispatch:
 permissions:
@@ -56,7 +57,7 @@ jobs:
               '"127.0.0.1"',
               '"/api/stacks/create/standalone/string?endpointId="',
               '"/api/stacks"',
-              '"removeVolumes=false"',
+
               "original_v9_stack_metadata_and_compose_unchanged",
               "self.protected_original_v9_stack_id",
               "self._create_attempted=True",
@@ -82,6 +83,7 @@ jobs:
               "removeVolumes=true",
           ):
               assert forbidden not in code,forbidden
+          assert "removeVolumes=false" in code
           assert "POSTMASTER_V10_OPERATOR_CI_ONLY" in code
           assert "Path(\"/var/run/docker.sock\").exists()" in code
           assert "Path(\"/data\").exists()" in code
