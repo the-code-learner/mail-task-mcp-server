@@ -1,0 +1,72 @@
+name: v10 actual Registry v2 manifest identity from original source-built OCI (local only)
+on:
+  pull_request:
+    paths:
+      - 'ci/v10_local_registry_exact_image_identity.py'
+      - 'ci/test_v10_local_registry_exact_image_identity.py'
+      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
+      - '.github/workflows/v10-local-registry-identity-source-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v10-exact-local-registry-identity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  registry-regression-and-source-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Sixteen independent remote digest/source identity cases and exact OCI workflow wiring
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            ci/v10_local_registry_exact_image_identity.py \
+            ci/test_v10_local_registry_exact_image_identity.py
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ci \
+            python -m unittest -q \
+              test_v10_local_registry_exact_image_identity.RealRegistryOriginalImageIdentityUnitTests
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          code=Path('ci/v10_local_registry_exact_image_identity.py').read_text()
+          tests=Path('ci/test_v10_local_registry_exact_image_identity.py').read_text()
+          workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
+          assert len([
+              n for n in ast.parse(tests).body
+              if isinstance(n,ast.ClassDef)
+              for method in n.body if isinstance(method,ast.FunctionDef)
+              and method.name.startswith('test_')
+          ])==16
+          for token in (
+              'actual_remote_registry_manifest_content_sha256_verified',
+              'actual_remote_registry_config_blob_sha256_verified',
+              'original_source_built_image_config_id_equal_remote_config',
+              'actual_GHCR_publisher_identity_proven":False',
+              'live_cutover_authorized":False',
+              'urllib.request.ProxyHandler({})',
+              '127.0.0.1',
+          ):
+              assert token in code,token
+          for token in (
+              'v10_local_registry_exact_image_identity.py',
+              'docker push "$LOCAL_REF"',
+              'docker pull "$IMMUTABLE_REF"',
+              'registry@sha256:',
+              '127.0.0.1:50417',
+              'original_complete_Docker_save_archive_verified_before_registry',
+              'actual_GHCR_publisher_identity_proven',
+              '--read-only --cap-drop=ALL',
+          ):
+              assert token in workflow,token
+          for forbidden in ('ghcr.io/', 'docker login',
+                            'POSTMASTER_V10_REAL_PUBLISHER_KEY=',
+                            'docker compose up'):
+              assert forbidden not in code,forbidden
+          PY
