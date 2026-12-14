@@ -140,7 +140,28 @@ def _parse_anonymous_ghcr_token(raw: bytes) -> str:
     """Strictly bounded anonymous read token; never return it in a receipt."""
     if type(raw) is not bytes or not 1 <= len(raw) <= _PUBLIC_TOKEN_MAX:
         _deny()
-    data = _json_strict(raw)
+    # The unsigned GHCR token response is ordinary JSON, NOT the canonical
+    # bytes required of our independently signed release manifests. Still
+    # refuse duplicate keys, NaN, invalid UTF-8 and unbounded structures.
+    def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        data: dict[str, Any] = {}
+        for name, value in pairs:
+            if name in data:
+                _deny()
+            data[name] = value
+        return data
+
+    def no_constant(_value: str) -> None:
+        _deny()
+
+    try:
+        data = json.loads(
+            raw.decode("utf-8", errors="strict"),
+            object_pairs_hook=unique_pairs,
+            parse_constant=no_constant,
+        )
+    except (UnicodeError, ValueError, TypeError):
+        _deny()
     if (
         type(data) is not dict
         or set(data) - {"token", "access_token", "expires_in", "issued_at"}
