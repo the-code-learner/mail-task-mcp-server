@@ -675,6 +675,10 @@ def run_disposable_real_portainer_ce_compatibility(
                             _SYNTHETIC_IMAGE,limit=4096,
                         ).decode("ascii")
                     ),
+                    independently_pinned_candidate_terminal_exit_code=(
+                        (0 if candidate_scenario=="smoke" else 71)
+                        if expected_source_image_id is not None else None
+                    ),
                     owner_private_tls_CA=ca,
                     owner_private_api_key_file=private_key_file,
                     localhost_portainer_port=port,
@@ -704,6 +708,20 @@ def run_disposable_real_portainer_ce_compatibility(
             )
             new_id=created["Id"]
             if new_id==old_id:_deny()
+            if expected_source_image_id is not None and include_live_crash_review:
+                # The ORIGINAL source-compiled Core/Rust must reach its exact
+                # terminal CI exit before comparing two immutable physical
+                # Engine snapshots. The HMAC journal still contains INTENT
+                # only: remote POST outcome remains ambiguous after a crash.
+                # This is not permission to re-run Core or Portainer POST.
+                _original_actual_docker_smoke(
+                    name,expected_source_image_id,expected_source_built_commit,
+                    expected_exit_code=(
+                        0 if candidate_scenario=="smoke" else 71
+                    ),
+                )
+                if candidate_scenario=="smoke":
+                    _original_core_production_entrypoint_still_denied()
             if include_live_crash_review:
                 # The actual POST *did* create the candidate, but only
                 # INTENT was durable: if the previous process crashed
@@ -721,6 +739,8 @@ def run_disposable_real_portainer_ce_compatibility(
                     or observed["current_docker_engine_proxy_GET_only_two_snapshots_verified"] is not True
                     or observed["current_original_v9_docker_container_running_verified"] is not True
                     or observed["current_candidate_docker_image_SHA_verified_if_visible"] is not True
+                    or observed["original_candidate_terminal_exit_0_or_71_verified_if_visible"]
+                        is not (expected_source_image_id is not None)
                     or observed["resume_create_or_delete_automatically_authorized"]
                         is not False
                     or observed["new_portainer_mutating_request_executed_by_this_observer"]
@@ -740,6 +760,8 @@ def run_disposable_real_portainer_ce_compatibility(
                     or seen["durably_journaled_candidate_id_known"] is not True
                     or seen["current_candidate_signed_compose_verified_if_visible"]
                         is not True
+                    or seen["original_candidate_terminal_exit_0_or_71_verified_if_visible"]
+                        is not (expected_source_image_id is not None)
                     or seen["operator_manual_review_required"] is not True
                 ):
                     _deny()
@@ -752,7 +774,7 @@ def run_disposable_real_portainer_ce_compatibility(
                 or client.original(old_id,old_name)!=old_before
             ):
                 _deny()
-            if expected_source_image_id is not None:
+            if expected_source_image_id is not None and not include_live_crash_review:
                 _original_actual_docker_smoke(
                     name,expected_source_image_id,expected_source_built_commit,
                     expected_exit_code=(
@@ -778,6 +800,8 @@ def run_disposable_real_portainer_ce_compatibility(
                     or held["current_candidate_stack_visible_by_exact_name_and_id"]
                         is not True
                     or held["previous_process_delete_may_have_happened"] is not True
+                    or held["original_candidate_terminal_exit_0_or_71_verified_if_visible"]
+                        is not (expected_source_image_id is not None)
                 ):
                     _deny()
             client.request(
@@ -877,6 +901,11 @@ def run_disposable_real_portainer_ce_compatibility(
                     expected_source_image_id is not None
                     and candidate_scenario=="refused_core",
                 "real_original_v9_upgrade_tested_in_Portainer_CE":False,
+                "original_source_built_Core_Rust_image_and_exit_bound_to_real_CE_Docker_GET_only":
+                    include_live_crash_review and expected_source_image_id is not None,
+                "original_source_built_failed_Core_exit_71_CE_Docker_GET_only_manual":
+                    include_live_crash_review and expected_source_image_id is not None
+                    and candidate_scenario=="refused_core",
                 "real_disposable_Portainer_live_five_HMAC_crash_observations_GET_only":
                     include_live_crash_review,
                 "real_disposable_Portainer_INTENT_unknown_POST_observed_candidate":
