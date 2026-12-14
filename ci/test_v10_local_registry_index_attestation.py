@@ -142,6 +142,25 @@ class RealRegistryOriginalOCIIndexAttestationTests(unittest.TestCase):
         with self.assertRaises(V10RealRegistryIdentityDenied):
             self.verify(root=raw,digest=_SHA(raw))
 
+    def test_attestation_additional_bounded_OCI_annotation_is_metadata_only(self):
+        self._values()
+        self.index["manifests"][1]["annotations"][
+            "org.opencontainers.image.ref.name"
+        ]="preproduction-registry-rehearsal"
+        root=_json(self.index)
+        selected=self.verify(root=root,digest=_SHA(root))
+        self.assertTrue(selected.index_authenticated)
+        self.assertTrue(selected.original_in_toto_attestation_verified)
+
+    def test_attestation_unbounded_OCI_annotation_fails_closed(self):
+        self._values()
+        self.index["manifests"][1]["annotations"][
+            "org.opencontainers.image.ref.name"
+        ]="x"*513
+        root=_json(self.index)
+        with self.assertRaises(V10RealRegistryIdentityDenied):
+            self.verify(root=root,digest=_SHA(root))
+
     def test_in_toto_references_foreign_runnable_denied(self):
         self._values()
         self.index["manifests"][1]["annotations"][
