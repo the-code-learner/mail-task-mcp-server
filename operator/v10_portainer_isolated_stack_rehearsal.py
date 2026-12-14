@@ -246,15 +246,24 @@ def _inert_compose(compose:bytes,record:dict[str,Any])->None:
 
 class _LocalPortainer:
     """One exact TLS origin / endpoint API client, never arbitrary URL."""
-    def __init__(self,*,port:int,ca_file:Path,api_key:bytes,endpoint:int):
+    def __init__(
+        self,*,port:int,ca_file:Path,api_key:bytes,endpoint:int,
+        protected_original_v9_stack_id:int,
+    ):
         if (
             type(port) is not int or not 1<=port<=65535
             or type(endpoint) is not int or not 1<=endpoint<=2**31-1
             or type(api_key) is not bytes
             or _SECRET.fullmatch(api_key.decode("ascii","ignore")) is None
+            or type(protected_original_v9_stack_id) is not int
+            or not 1<=protected_original_v9_stack_id<=2**31-1
         ):
             _deny()
         self.endpoint=endpoint
+        self.protected_original_v9_stack_id=protected_original_v9_stack_id
+        self._create_attempted=False
+        self._created_id=None
+        self._delete_attempted=False
         self.port=port
         self.key=api_key.decode("ascii")
         if _private_bytes(ca_file,max_bytes=16*1024).startswith(b"-----BEGIN CERTIFICATE-----") is False:
@@ -280,6 +289,33 @@ class _LocalPortainer:
             )
         ):
             _deny()
+        # The transport itself is one-use and ID-bound, not just its
+        # higher-level caller. It can never update/delete the original v9
+        # stack, delete an unknown ID or issue a second POST/DELETE.
+        if method=="POST":
+            if (
+                self._create_attempted
+                or type(body) is not dict
+                or set(body)!={"Name","StackFileContent","Env"}
+                or body.get("Env")!=[]
+                or type(body.get("Name")) is not str
+                or not body["Name"].startswith("postmaster-v10-ci-")
+                or _NAME.fullmatch(body["Name"]) is None
+            ):
+                _deny()
+            self._create_attempted=True
+        if method=="DELETE":
+            allowed=(
+                f"/api/stacks/{self._created_id}?endpointId="
+                f"{self.endpoint}&removeVolumes=false"
+            )
+            if (
+                self._delete_attempted or self._created_id is None
+                or self._created_id==self.protected_original_v9_stack_id
+                or path!=allowed
+            ):
+                _deny()
+            self._delete_attempted=True
         serialized=_canonical(body) if body is not None else None
         if serialized is not None and len(serialized)>192*1024:
             _deny()
@@ -321,7 +357,19 @@ class _LocalPortainer:
                 return status,None
             if content_type!="application/json" or not raw:
                 _deny()
-            return status,_json(raw)
+            parsed=_json(raw)
+            if method=="POST":
+                if (
+                    type(parsed) is not dict
+                    or type(parsed.get("Id")) is not int
+                    or not 1<=parsed["Id"]<=2**31-1
+                    or parsed["Id"]==self.protected_original_v9_stack_id
+                    or parsed.get("Name")!=body["Name"]
+                    or parsed.get("EndpointId")!=self.endpoint
+                ):
+                    _deny()
+                self._created_id=parsed["Id"]
+            return status,parsed
         finally:
             connection.close()
 
@@ -394,6 +442,7 @@ def rehearse_original_signed_v10_disposable_Portainer_stack(
         client=_LocalPortainer(
             port=localhost_portainer_port,ca_file=owner_private_tls_CA,
             api_key=api_key,endpoint=endpoint_id,
+            protected_original_v9_stack_id=original_v9_stack_id,
         )
         before=client.original(original_v9_stack_id,original_v9_stack_name)
         _,all_stacks=client.request("GET","/api/stacks")
