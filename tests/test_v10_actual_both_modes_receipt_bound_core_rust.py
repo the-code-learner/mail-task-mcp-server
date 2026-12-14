@@ -260,6 +260,26 @@ class RealBothModesSignedOperatorReceiptHostTests(unittest.TestCase):
         self.assertIsNone(gate._host.runner_pid)
         self.unchanged()
 
+    def test_fresh_OS_signal_before_readiness_never_returns_clean_receipt(self):
+        self.attest()
+        gate=self.build()
+        saved={sig:signal.getsignal(sig) for sig in (signal.SIGTERM,signal.SIGINT)}
+
+        async def interrupted():
+            task=asyncio.create_task(gate.serve_with_process_signals_by_host())
+            # Yield once: the outer owner has installed its signal handlers
+            # and scheduled, but not yet awaited, the native startup task.
+            await asyncio.sleep(0)
+            self.assertNotEqual(signal.getsignal(signal.SIGTERM),saved[signal.SIGTERM])
+            os.kill(os.getpid(),signal.SIGTERM)
+            with self.assertRaises(V10BothModesReceiptHostDenied):
+                await asyncio.wait_for(task,timeout=120)
+
+        asyncio.run(interrupted())
+        self.assertEqual(saved,{sig:signal.getsignal(sig) for sig in saved})
+        self.assertIsNone(gate._host.runner_pid)
+        self.unchanged()
+
     def test_existing_original_upgrade_still_requires_SAME_signed_OCI_HMAC(self):
         upgrade=RealOriginalReceiptBoundLiveCoreRustTests(
             "test_real_signed_hmac_bound_live_core_rust_mcp_tls_and_clean_stop"
