@@ -1,4 +1,4 @@
-name: v10 owner signed real TLS registry origin+digest readback (draft)
+name: v10 signed HTTPS OCI origin and anonymous exact GHCR pull token (draft)
 on:
   pull_request:
     paths:
@@ -30,7 +30,7 @@ jobs:
           python-version: '3.12'
       - name: Pinned real Ed25519/X509 certificate library; no publisher auth
         run: python -m pip install 'cryptography==50.0.2'
-      - name: Mandatory 21 real loopback TLS/CA tests, no GHCR or Docker
+      - name: Mandatory 21 real loopback TLS/CA plus 11 GHCR anonymous token contract tests
         run: |
           set -euo pipefail
           python -m py_compile \
@@ -44,6 +44,12 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==21
           assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_owner_signed_https_registry_readback.AnonymousGHCRPublicPullTokenContractTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==11
+          assert not result.skipped and not result.expectedFailures
           PY
       - name: Deny signer, credential, release feed and deployment dependencies
         run: |
@@ -51,7 +57,7 @@ jobs:
           from pathlib import Path
           code=Path("src/postmaster/core_v10_owner_signed_https_registry_readback.py").read_text()
           tests=Path("tests/test_v10_owner_signed_https_registry_readback.py").read_text()
-          assert tests.count("    def test_")==21
+          assert tests.count("    def test_")==32
           for marker in (
             "verify_v10_independent_signed_registry_distribution_v2(",
             "verify_v10_owner_signed_registry_raw_readback(",
@@ -64,6 +70,11 @@ jobs:
             '"Docker-Content-Digest"',
             '"Accept-Encoding": "identity"',
             "require_docker_digest_header=True",
+            "_anonymous_public_ghcr_pull_token(",
+            "scope=repository:",
+            ":pull&service=ghcr.io",
+            "anonymous_ghcr_token=public_token",
+            '"anonymous_public_repository_pull_token_used": not loopback',
             '"actual_approved_registry_https_digest_bytes_verified": True',
             '"real_external_registry_or_GHCR_publisher_verified": False',
             '"production_ready": False',
@@ -73,10 +84,14 @@ jobs:
           for forbidden in (
             "Ed25519PrivateKey","os.system(", "subprocess.","docker run",
             "docker push","docker pull","smtplib.","urllib.request",
-            "requests.","httpx.", "Authorization", "Bearer ",
-            "GITHUB_TOKEN", "GHCR_TOKEN", "Portainer",
+            "requests.","httpx.", "Portainer",
           ):
             assert forbidden not in code, forbidden
+          assert 'headers["Authorization"] = "Bearer " + anonymous_ghcr_token' in code
+          assert '"ghcr.io", port=443' in code
+          assert '"/token?scope=repository:"' in code
+          assert "os.environ.get(\"GITHUB_TOKEN\")" not in code
+          assert "os.environ.get(\"GHCR_TOKEN\")" not in code
           assert Path("src/postmaster/core_v10_signed_release_feed.py").exists()
           assert not Path("src/postmaster/whatsapp_v990").exists()
           PY
