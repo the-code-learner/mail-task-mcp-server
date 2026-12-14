@@ -4,6 +4,8 @@ on:
     paths:
       - 'src/postmaster/core_v10_registry_distribution_readback.py'
       - 'tests/test_v10_signed_registry_raw_readback.py'
+      - 'tests/test_v10_signed_registry_port_namespace.py'
+      - 'src/postmaster/core_v10_signed_release_feed.py'
       - '.github/workflows/v10-signed-registry-raw-byte-bridge-ci.yml'
   workflow_dispatch:
 permissions:
@@ -29,7 +31,8 @@ jobs:
           set -euo pipefail
           python -m py_compile \
             src/postmaster/core_v10_registry_distribution_readback.py \
-            tests/test_v10_signed_registry_raw_readback.py
+            tests/test_v10_signed_registry_raw_readback.py \
+            tests/test_v10_signed_registry_port_namespace.py
           python - <<'PY'
           import unittest
           suite=unittest.defaultTestLoader.loadTestsFromName(
@@ -37,6 +40,12 @@ jobs:
           )
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==22
+          assert not result.skipped and not result.expectedFailures
+          ports=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_signed_registry_port_namespace.ExactOwnerApprovedRegistryPortTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(ports)
+          assert result.wasSuccessful() and result.testsRun==4
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Non-deployable pure-function security and independent legacy feed fence
