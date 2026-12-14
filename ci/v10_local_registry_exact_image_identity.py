@@ -102,6 +102,8 @@ def audit_original_v10_exact_remote_registry_manifest(
     remote_root_manifest_sha256:str|None=None,
     remote_index_authenticated:bool=False,
     remote_in_toto_attestation_verified:bool=False,
+    pinned_original_rootfs_diff_ids:list[str]|None=None,
+    pinned_original_runtime_config:dict[str,Any]|None=None,
     explicit_preproduction_ci_only:bool=False,
 )->dict[str,Any]:
     """Pure fail-closed verification; requires full real raw registry bytes.
@@ -164,7 +166,8 @@ def audit_original_v10_exact_remote_registry_manifest(
             "mediaType","digest","size","annotations"
         }
         or manifest["config"].get("mediaType") not in _CONFIG_MIMES
-        or manifest["config"].get("digest")!=expected_original_image_id
+        or type(manifest["config"].get("digest")) is not str
+        or _SHA256.fullmatch(manifest["config"]["digest"]) is None
         or type(manifest["config"].get("size")) is not int
         or manifest["config"]["size"]!=len(config_bytes)
         or (
@@ -192,7 +195,9 @@ def audit_original_v10_exact_remote_registry_manifest(
     actual_config_id="sha256:"+hashlib.sha256(config_bytes).hexdigest() if (
         type(config_bytes) is bytes
     ) else ""
-    if not hmac.compare_digest(actual_config_id,expected_original_image_id):
+    if not hmac.compare_digest(
+        actual_config_id,manifest["config"]["digest"]
+    ):
         _deny()
     config=_obj(config_bytes,_MAX_CONFIG)
     runtime=config.get("config")
@@ -217,6 +222,50 @@ def audit_original_v10_exact_remote_registry_manifest(
         or type(runtime.get("Labels")) is not dict
     ):
         _deny()
+    remote_config_reencoded=actual_config_id!=expected_original_image_id
+    if remote_config_reencoded or (
+        pinned_original_rootfs_diff_ids is not None
+        or pinned_original_runtime_config is not None
+    ):
+        # Some Docker Engine OCI registry paths materialize a different
+        # JSON config than the verified source-built local Docker-save
+        # Image ID. Never waive the ORIGINAL ID match based on labels
+        # alone: demand an independently host-pinned ORDERED complete
+        # rootfs diffID chain and all executable/security-sensitive
+        # config parameters. The remote digest is authenticated separately.
+        if (
+            type(pinned_original_rootfs_diff_ids) is not list
+            or type(pinned_original_runtime_config) is not dict
+            or not 1<=len(pinned_original_rootfs_diff_ids)<=256
+            or any(
+                type(item) is not str
+                or _SHA256.fullmatch(item) is None
+                for item in pinned_original_rootfs_diff_ids
+            )
+            or rootfs["diff_ids"]!=pinned_original_rootfs_diff_ids
+            or len(rootfs["diff_ids"])!=len(layers)
+        ):
+            _deny()
+        # Full original core execution contract: any change in
+        # command, environment, labels, shell, healthcheck, exposed
+        # ports, volumes or OS identity remains a hard refusal.
+        required=("User","Entrypoint","Cmd","WorkingDir",
+                  "Env","Labels")
+        optional=("ExposedPorts","Volumes","OnBuild",
+                  "StopSignal","Healthcheck","Shell")
+        if (
+            any(
+                runtime.get(field)!=pinned_original_runtime_config.get(field)
+                for field in required
+            )
+            or any(
+                runtime.get(field) not in (None,[],{})
+                if pinned_original_runtime_config.get(field) in (None,[],{})
+                else runtime.get(field)!=pinned_original_runtime_config.get(field)
+                for field in optional
+            )
+        ):
+            _deny()
     labels=runtime["Labels"]
     if (
         labels.get("org.opencontainers.image.revision")
@@ -259,7 +308,18 @@ def audit_original_v10_exact_remote_registry_manifest(
             expected_original_image_id,
         "actual_remote_registry_manifest_content_sha256_verified":True,
         "actual_remote_registry_config_blob_sha256_verified":True,
-        "original_source_built_image_config_id_equal_remote_config":True,
+        "original_source_built_image_config_id_equal_remote_config":
+            not remote_config_reencoded,
+        "original_host_pinned_complete_rootfs_diffids_match_remote":(
+            type(pinned_original_rootfs_diff_ids) is list
+            and rootfs["diff_ids"]==pinned_original_rootfs_diff_ids
+        ),
+        "original_host_pinned_runtime_config_matches_remote":(
+            type(pinned_original_runtime_config) is dict
+        ),
+        "registry_config_rematerialization_explicitly_detected":
+            remote_config_reencoded,
+        "actual_remote_registry_config_sha256":actual_config_id,
         "full_remote_registry_layer_descriptor_integrity_verified":True,
         "original_uid65532_runtime_entrypoint_and_source_sha_bound":True,
         "remote_registry_digest_distinct_from_archive_OCI_leaf_in_contract":True,
@@ -298,6 +358,8 @@ def _read_local(url:str,max_bytes:int)->tuple[bytes,Any]:
 def run_only_ephemeral_local_registry_readback(
     *,original_image_id:str,source_commit:str,
     docker_inspect_repository_digest:str,
+    pinned_original_rootfs_diff_ids:list[str]|None=None,
+    pinned_original_runtime_config:dict[str,Any]|None=None,
     explicit_ci_only:bool=False,
 )->dict[str,Any]:
     global _REGISTRY_PHASE
@@ -374,6 +436,10 @@ def run_only_ephemeral_local_registry_readback(
             root_bytes=manifest,root_digest=root_digest,
             expected_original_docker_image_id=original_image_id,
             fetch_manifest=get_manifest,fetch_blob=get_blob,
+            allow_registry_config_reencoding=(
+                type(pinned_original_rootfs_diff_ids) is list
+                and type(pinned_original_runtime_config) is dict
+            ),
         )
         _REGISTRY_PHASE="bind-single-runnable-config-SHA"
         runnable=_obj(selected.runnable_manifest_bytes,_MAX_MANIFEST)
@@ -381,7 +447,6 @@ def run_only_ephemeral_local_registry_readback(
         if (
             type(config_ref) is not dict
             or type(config_ref.get("digest")) is not str
-            or config_ref["digest"]!=original_image_id
             or _SHA256.fullmatch(config_ref["digest"]) is None
         ):
             _deny()
@@ -397,6 +462,8 @@ def run_only_ephemeral_local_registry_readback(
             remote_in_toto_attestation_verified=(
                 selected.original_in_toto_attestation_verified
             ),
+            pinned_original_rootfs_diff_ids=pinned_original_rootfs_diff_ids,
+            pinned_original_runtime_config=pinned_original_runtime_config,
             expected_original_image_id=original_image_id,
             expected_source_commit=source_commit,
             docker_inspect_repository_digest=docker_inspect_repository_digest,
