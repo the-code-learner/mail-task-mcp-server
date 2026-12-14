@@ -34,9 +34,10 @@ _SCHEMA="postmaster.v10.preproduction.disposable-portainer-rest-lifecycle.v1"
 _SHA=re.compile(r"[a-f0-9]{64}\Z")
 _NAME=re.compile(r"[a-z][a-z0-9-]{0,62}\Z")
 _VOLUME=re.compile(r"[a-z][a-z0-9_-]{0,127}\Z")
-# Real Portainer CE API keys are ptr_ tokens with terminal Base64 padding.
-# Retain the original bare synthetic CI token form; never allow interior '='.
-_SECRET=re.compile(r"(?:[A-Za-z0-9_-]{32,160}|ptr_[A-Za-z0-9_-]{28,156}={1,2})\Z")
+# Real Portainer CE ptr_ API keys use standard Base64 (+ /) and optional
+# terminal padding; retain the bare synthetic fixture and URL-safe variants.
+# No spaces, control bytes or interior '=' are accepted.
+_SECRET=re.compile(r"(?:[A-Za-z0-9_-]{32,160}|ptr_[A-Za-z0-9+/_-]{28,156}={0,2})\Z")
 _MAX=512*1024
 _FILES=("intent.v1.json","created.v1.json","rollback-intent.v1.json","completed.v1.json")
 
