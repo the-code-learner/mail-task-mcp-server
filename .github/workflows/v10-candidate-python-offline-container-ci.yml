@@ -1027,6 +1027,7 @@ jobs:
           ).strip()
           report=run_disposable_real_portainer_ce_compatibility(
               expected_source_built_commit=source,
+              include_live_crash_review=True,
           )
           required=(
               "actual_portainer_ce_docker_engine_executed",
@@ -1039,6 +1040,8 @@ jobs:
               "original_source_built_same_image_id_verified_in_real_Portainer_CE",
               "source_built_original_Core_Rust_CI_smoke_exited_zero",
               "original_v10_production_core_unapproved_entrypoint_denied",
+              "real_disposable_Portainer_live_five_HMAC_crash_observations_GET_only",
+              "original_source_built_Core_Rust_image_and_exit_bound_to_real_CE_Docker_GET_only",
           )
           assert all(report.get(k) is True for k in required)
           assert report.get("real_original_v9_upgrade_tested_in_Portainer_CE") is False
@@ -1056,6 +1059,7 @@ jobs:
           failed=run_disposable_real_portainer_ce_compatibility(
               expected_source_built_commit=source,
               candidate_scenario="refused_core",
+              include_live_crash_review=True,
           )
           for key in (
               "actual_portainer_ce_docker_engine_executed",
@@ -1070,6 +1074,9 @@ jobs:
               "real_original_core_refused_by_Portainer_CE_Docker_exit_71",
               "real_failed_original_candidate_never_auto_restarted",
               "real_failed_candidate_removed_only_its_own_stack_id",
+              "real_disposable_Portainer_live_five_HMAC_crash_observations_GET_only",
+              "original_source_built_Core_Rust_image_and_exit_bound_to_real_CE_Docker_GET_only",
+              "original_source_built_failed_Core_exit_71_CE_Docker_GET_only_manual",
           ):
               assert failed.get(key) is True,key
           for key in (
