@@ -37,6 +37,7 @@ _DENIAL="v10 isolated original Portainer stack lifecycle refused; no live cutove
 _SCHEMA="postmaster.v10.preproduction.disposable-portainer-rest-lifecycle.v1"
 _SHA=re.compile(r"[a-f0-9]{64}\Z")
 _NAME=re.compile(r"[a-z][a-z0-9-]{0,62}\Z")
+_VOLUME=re.compile(r"[a-z][a-z0-9_-]{0,127}\Z")
 _SECRET=re.compile(r"[A-Za-z0-9_-]{32,160}\Z")
 _MAX=512*1024
 _FILES=("intent.v1.json","created.v1.json","rollback-intent.v1.json","completed.v1.json")
@@ -238,7 +239,7 @@ def _inert_compose(compose:bytes,record:dict[str,Any])->None:
         if (
             type(vol) is not dict or vol.get("external") is not True
             or type(vol.get("name")) is not str
-            or not _NAME.fullmatch(vol["name"])
+            or not _VOLUME.fullmatch(vol["name"])
         ):
             _deny()
 
