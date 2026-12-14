@@ -140,6 +140,8 @@ on:
       - 'tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py'
       - 'operator/v10_portainer_isolated_stack_rehearsal.py'
       - 'operator/v10_portainer_isolated_journal_recovery.py'
+      - 'operator/v10_portainer_operator_approval.py'
+      - 'ci/test_v10_portainer_operator_approval_real_ed25519.py'
       - 'ci/test_v10_portainer_crash_journal_recovery.py'
       - 'ci/test_v10_portainer_isolated_real_tls_api.py'
       - 'tests/test_v10_actual_original_signed_stage_live_service.py'
@@ -943,13 +945,14 @@ jobs:
           grep -Eq '^Ran 7 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
           echo 'Seven real original nine-service first-install/upgrade + HMAC signed image/Compose handoff source OCI cases completed (no real deployment)'
-      - name: REAL original signed v9 nine-service and first-install HMAC OCI bundle to separate X509 Portainer REST CI isolated create/read/delete, 10 zero-skip tests
+      - name: REAL original signed v9 nine-service and first-install HMAC OCI bundle to separate X509 Portainer REST CI isolated create/read/delete, 17 zero-skip tests
         run: |
           set -euo pipefail
           IMAGE=postmaster-v10-local-ci-only:smoke
           python -m py_compile \
             operator/v10_portainer_isolated_stack_rehearsal.py \
             operator/v10_portainer_isolated_journal_recovery.py \
+            operator/v10_portainer_operator_approval.py \
             ci/v10_isolated_portainer_tls_simulator.py \
             tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py
           LOG="/tmp/v10-real-original-portainer-isolated-$GITHUB_RUN_ID.log"
@@ -989,9 +992,9 @@ jobs:
           PY
             exit "$code"
           fi
-          grep -Eq '^Ran 10 tests in ' "$LOG"
+          grep -Eq '^Ran 17 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
-          echo 'Ten ACTUAL signed original v9/fresh OCI owner HMAC-to-Portainer REAL TLS REST disposable create-read-delete cases passed: v9 untouched; not real Portainer, release or production'
+          echo 'Seventeen ACTUAL signed original v9/fresh OCI owner HMAC-to-Portainer REAL TLS REST disposable create-read-delete cases passed: v9 untouched; not real Portainer, release or production'
 
       - name: OWNER-PRIVATE FILE-BACKED CLI, actual original nine-service v9 upgrade and fresh offline OCI operator handoff, seven subprocess tests
         run: |
