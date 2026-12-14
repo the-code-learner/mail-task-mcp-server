@@ -246,6 +246,9 @@ def verify_original_source_built_registry_all_layers(
             or len(layers) != len(independently_pinned_original_rootfs_diffids)
         ):
             _deny()
+        # Validate the ENTIRE signed layer descriptor set before issuing
+        # ANY network request. An invalid later layer must not trigger a
+        # partial upstream download of earlier layers.
         compressed_total = 0
         decompressed_total = 0
         visited: set[str] = set()
@@ -265,6 +268,13 @@ def verify_original_source_built_registry_all_layers(
             ):
                 _deny()
             visited.add(descriptor["digest"])
+            compressed_total += descriptor["size"]
+        if compressed_total > _MAX_TOTAL_COMPRESSED:
+            _deny()
+        compressed_total = 0
+        for descriptor, diff_id in zip(
+            layers, independently_pinned_original_rootfs_diffids,
+        ):
             result = _registry_local_blob(
                 digest=descriptor["digest"],
                 expected_size=descriptor["size"],
