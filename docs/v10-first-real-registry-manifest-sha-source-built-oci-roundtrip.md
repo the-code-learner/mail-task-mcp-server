@@ -33,8 +33,12 @@ listens on **127.0.0.1:50417 only**, has a private disposable volume, a
 read-only container root, no Docker socket, all Linux capabilities dropped
 and no credentials. It is not GitHub Container Registry.
 
-1. The host checks the original immutable Docker Image ID (its complete
-   configuration blob SHA-256), source revision label, nonroot UID65532,
+1. The host records the original Docker Image ID, which can identify
+   the **OCI index/manifest** in Docker Engine's containerd image store
+   rather than the configuration blob SHA-256 used by older graphdrivers.
+   The independently verified physical Docker-save archive remains
+   the source of truth for the executable image contents. The host also
+   checks the source revision label, nonroot UID65532,
    disabled cutover, and verified original runtime entrypoint. It also
    independently records all ordered **SHA256 rootfs diff IDs** and the
    complete selected executable/security runtime config from that exact
@@ -58,17 +62,23 @@ and no credentials. It is not GitHub Container Registry.
    foreign attestations, ambiguous indices and duplicate JSON keys fail
    closed. The selected runnable remote config blob must have **its own
    exact SHA matching the remote descriptor**. If it differs from the
-   independently pinned original Docker Image ID, the verifier refuses
-   unless the entire **ordered rootfs SHA256 diff ID list** AND the
+   independently pinned original Docker Image ID, the verifier cannot
+   infer equivalence from those two SHA values alone; it requires
+   the entire **ordered rootfs SHA256 diff ID list** AND the
    executable/security runtime config match those captured before push.
    This includes source commit label, UID65532, all environment variables,
    Python entrypoint/command, volumes, exposed ports, shell, stop signal
    and other active runtime controls. No unsigned "verified" field is trusted.
-4. The host removes the mutable pushed tag, then explicitly pulls the remote
-   image by **the verified immutable registry digest**. Its Image ID
-   must equal the independently downloaded, SHA-verified **remote config**
-   digest. Its original rootfs diff ID list, command, environment, labels,
-   nonroot user and source revision must exactly match the original
+4. The host removes the mutable pushed tag, then explicitly pulls the
+   remote image by **the verified immutable top-level registry digest**.
+   The pulled image's **RepoDigests** must contain that exact
+   `127.0.0.1:50417/...@sha256:...` immutable reference. Docker
+   Engine's local pulled `.Id` may be a configuration, runnable manifest,
+   or OCI index SHA depending on the image store; it is allowed only if
+   it equals one of the independently validated source/index/child/config
+   digest identities. **Neither ID is sufficient by itself.** The
+   pulled image's entire ordered rootfs SHA256 diff ID list and complete
+   first-party executable/security runtime config must match the original
    source-built Core+Rust image. The original source-built tag remains
    intact for all subsequent owner HMAC, source migration, Rust
    supervision and SMTP no-replay regression tests.
@@ -76,14 +86,18 @@ and no credentials. It is not GitHub Container Registry.
    including on failure. No image is published to GHCR, GitHub Releases or
    any operator-visible distribution namespace.
 
-Twenty-three focused verifier tests plus fifteen index/attestation integrity tests (38 total) independently exercise digest header
+Twenty-three focused verifier cases, fifteen OCI index/attestation
+cases and eleven digest-pinned pull identity cases (**49 tests total**)
+independently exercise digest header
 substitution, post-hash payload changes, mutated config, source mismatch,
 root images, changed runtime entrypoints, forbidden provider credentials,
 exposed ports, arbitrary volumes, foreign registries, legacy schema 1,
 duplicate/foreign layers, JSON duplicate-key forgeries,
 reencoded registry config with missing original rootfs/runtime SHA pins,
-changed rootfs ordering, changed environment after a push and missing explicit
-admission. A separate fast source/AST/compile gate and the entire genuine
+changed rootfs ordering, changed environment after a push,
+missing immutable RepoDigest, unknown Docker local Image ID outside the
+audited OCI identity graph, changed pulled runtime/healthcheck/privileges
+and missing explicit admission. A separate fast source/AST/compile gate and the entire genuine
 source-built OCI integration suite must pass.
 
 ## Remaining production-release authority, not silently granted
