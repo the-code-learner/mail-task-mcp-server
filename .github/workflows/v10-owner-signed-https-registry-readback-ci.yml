@@ -9,6 +9,7 @@ on:
       - 'tests/test_v10_owner_signed_https_registry_readback.py'
       - 'tests/test_v10_ghcr_cdn_blob_readback.py'
       - 'tests/test_v10_owner_signed_https_full_layer_readback.py'
+      - 'tests/test_v10_ghcr_full_layer_cdn_stream.py'
       - 'src/postmaster/core_v10_owner_signed_https_full_layer_readback.py'
       - 'src/postmaster/core_v10_original_oci_layer_stream.py'
       - 'tests/test_v10_signed_registry_raw_readback.py'
@@ -35,7 +36,7 @@ jobs:
           python-version: '3.12'
       - name: Pinned real Ed25519/X509 certificate library; no publisher auth
         run: python -m pip install 'cryptography==50.0.2'
-      - name: Mandatory 62 signed real TLS registry/CDN and full compressed+unpacked layer cases
+      - name: Mandatory 70 signed real TLS Registry and GHCR-to-CDN original OCI full-material cases
         run: |
           set -euo pipefail
           python -m py_compile \
@@ -43,6 +44,7 @@ jobs:
             tests/test_v10_owner_signed_https_registry_readback.py \
             tests/test_v10_ghcr_cdn_blob_readback.py \
             tests/test_v10_owner_signed_https_full_layer_readback.py \
+            tests/test_v10_ghcr_full_layer_cdn_stream.py \
             src/postmaster/core_v10_original_oci_layer_stream.py \
             src/postmaster/core_v10_owner_signed_https_full_layer_readback.py \
             ci/v10_local_registry_real_tls_original_byte_relay.py
@@ -78,6 +80,12 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==10
           assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_ghcr_full_layer_cdn_stream.GHCRExactCDNFullOCIStreamingContractTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==8
+          assert not result.skipped and not result.expectedFailures
           PY
       - name: Deny signer, credential, release feed and deployment dependencies
         run: |
@@ -88,6 +96,7 @@ jobs:
           assert tests.count("    def test_")==37
           assert Path("tests/test_v10_ghcr_cdn_blob_readback.py").read_text().count("    def test_")==15
           assert Path("tests/test_v10_owner_signed_https_full_layer_readback.py").read_text().count("    def test_")==10
+          assert Path("tests/test_v10_ghcr_full_layer_cdn_stream.py").read_text().count("    def test_")==8
           for marker in (
             "verify_v10_independent_signed_registry_distribution_v2(",
             "verify_v10_owner_signed_registry_raw_readback(",
