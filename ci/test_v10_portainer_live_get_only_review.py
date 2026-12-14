@@ -1,4 +1,4 @@
-"""25 HMAC crash + Portainer and actual Docker GET-only reply cases.
+"""32 HMAC crash + Portainer and original Core Docker GET-only cases.
 
 No sockets/mock-network privilege is required for these tests; the
 separate real CE workflow sends actual pinned X509 GETs to disposable
@@ -25,7 +25,9 @@ class _ReadOnlyCEFixture:
                  drift=False,wrong_yaml=False,renamed=False,auto_create=False,
                  wrong_docker_image=False,missing_docker_candidate=False,
                  orphan_docker_candidate=False,stopped_old=False,
-                 changed_docker_inventory=False,unsafe_docker_host=False):
+                 changed_docker_inventory=False,unsafe_docker_host=False,
+                 candidate_exited=False,candidate_exit_code=0,
+                 candidate_restarting=False,candidate_oom=False):
         self.test=test
         self.visible=visible
         self.duplicates=duplicates
@@ -40,6 +42,10 @@ class _ReadOnlyCEFixture:
         self.stopped_old=stopped_old
         self.changed_docker_inventory=changed_docker_inventory
         self.unsafe_docker_host=unsafe_docker_host
+        self.candidate_exited=candidate_exited
+        self.candidate_exit_code=candidate_exit_code
+        self.candidate_restarting=candidate_restarting
+        self.candidate_oom=candidate_oom
         self.docker_lists=0
         self._create_attempted=auto_create
         self._delete_attempted=False
@@ -78,7 +84,8 @@ class _ReadOnlyCEFixture:
                 or self.orphan_docker_candidate
             ):
                 rows.append({
-                    "Id":new_id,"ImageID":new_image,"State":"running",
+                    "Id":new_id,"ImageID":new_image,
+                    "State":"exited" if self.candidate_exited else "running",
                     "Labels":{"com.docker.compose.project":new_project},
                 })
             if self.changed_docker_inventory and self.docker_lists>=2:
@@ -92,8 +99,15 @@ class _ReadOnlyCEFixture:
                 "Config":{"Labels":{"com.docker.compose.project":
                           old_project if old else new_project}},
                 "State":{"Status":(
-                    "exited" if old and self.stopped_old else "running"
-                ),"Running":not (old and self.stopped_old)},
+                    "exited" if (old and self.stopped_old)
+                    or (not old and self.candidate_exited) else "running"
+                ),
+                    "Running":not ((old and self.stopped_old)
+                                  or (not old and self.candidate_exited)),
+                    "ExitCode":self.candidate_exit_code if not old else 0,
+                    "Restarting":bool(not old and self.candidate_restarting),
+                    "OOMKilled":bool(not old and self.candidate_oom),
+                },
                 "RestartCount":0,
                 "HostConfig":{
                     "NetworkMode":"none","ReadonlyRootfs":True,
@@ -380,6 +394,72 @@ class OriginalOneUseRealCELiveGetOnlyReviewTests(unittest.TestCase):
             "independently_pinned_candidate_docker_image_id":"sha256:"+"x"*64,
         })
         self.assertEqual(fixture.calls,[])
+
+
+    def test_original_core_smoke_exit_zero_readback_through_two_engine_GETs(self):
+        self.sign(2)
+        fixture=_ReadOnlyCEFixture(self,candidate_exited=True,candidate_exit_code=0)
+        result,connection=self.audit(fixture=fixture,changes={
+            "independently_pinned_candidate_terminal_exit_code":0,
+        })
+        self.assertTrue(result["original_candidate_terminal_exit_0_or_71_verified_if_visible"])
+        self.assertTrue(result["original_candidate_terminal_exit_code_health_not_claimed"])
+        self.assertFalse(result["production_ready"])
+        self.assertEqual(connection.docker_lists,2)
+
+    def test_original_core_denial_exit_71_readback_remains_manual_only(self):
+        self.sign(3)
+        fixture=_ReadOnlyCEFixture(self,candidate_exited=True,candidate_exit_code=71)
+        result,_=self.audit(fixture=fixture,changes={
+            "independently_pinned_candidate_terminal_exit_code":71,
+        })
+        self.assertTrue(result["original_candidate_terminal_exit_0_or_71_verified_if_visible"])
+        self.assertTrue(result["operator_manual_review_required"])
+        self.assertFalse(result["live_cutover_authorized"])
+        self.assertFalse(result["resume_create_or_delete_automatically_authorized"])
+
+    def test_pinned_smoke_exit_zero_must_refuse_actual_failure_71(self):
+        self.sign(2)
+        self.denied(
+            fixture=_ReadOnlyCEFixture(self,candidate_exited=True,candidate_exit_code=71),
+            changes={"independently_pinned_candidate_terminal_exit_code":0},
+        )
+
+    def test_pinned_core_refusal_71_must_refuse_actual_zero(self):
+        self.sign(2)
+        self.denied(
+            fixture=_ReadOnlyCEFixture(self,candidate_exited=True,candidate_exit_code=0),
+            changes={"independently_pinned_candidate_terminal_exit_code":71},
+        )
+
+    def test_running_candidate_cannot_pass_pinned_terminal_outcome(self):
+        self.sign(1)
+        self.denied(
+            fixture=_ReadOnlyCEFixture(self,candidate_exited=False),
+            changes={"independently_pinned_candidate_terminal_exit_code":0},
+        )
+
+    def test_restarting_or_oom_killed_original_core_is_not_proof_of_terminal_refusal(self):
+        self.sign(2)
+        for override in ({"candidate_restarting":True},{"candidate_oom":True}):
+            with self.subTest(override=override):
+                self.denied(
+                    fixture=_ReadOnlyCEFixture(
+                        self,candidate_exited=True,candidate_exit_code=71,
+                        **override,
+                    ),
+                    changes={"independently_pinned_candidate_terminal_exit_code":71},
+                )
+
+    def test_invalid_expected_exit_type_refused_before_any_portainer_contact(self):
+        self.sign(1)
+        for bad in (True,False,0.0,71.0,1,-1,137,"71"):
+            with self.subTest(bad=repr(bad)):
+                fixture=_ReadOnlyCEFixture(self)
+                self.denied(fixture=fixture,changes={
+                    "independently_pinned_candidate_terminal_exit_code":bad,
+                })
+                self.assertEqual(fixture.calls,[])
 
 if __name__=="__main__":
     unittest.main()
