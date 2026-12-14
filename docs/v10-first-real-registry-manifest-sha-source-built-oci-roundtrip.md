@@ -13,7 +13,10 @@ There is one missing supply-chain bridge before any actual distribution:
 **Docker-save's primary OCI manifest digest and a registry's remotely
 distributed manifest digest are different address spaces.** A registry
 may use its own media type, compressed layer descriptors, manifests and
-SHA-256 without changing the runnable Docker image configuration. Merely
+SHA-256. Docker Engine's OCI push can also **reencode the runnable image
+configuration JSON**, changing its content SHA-256 without changing the
+complete ordered uncompressed rootfs layers or actual Core/Runner execution
+configuration. This case is never accepted based on a source label alone. Merely
 inserting the locally signed OCI manifest SHA into a
 registry.example.invalid/postmaster@sha256:... reference is not proof that
 this digest can be pulled from GHCR or that an owner-approved publisher
@@ -32,7 +35,10 @@ and no credentials. It is not GitHub Container Registry.
 
 1. The host checks the original immutable Docker Image ID (its complete
    configuration blob SHA-256), source revision label, nonroot UID65532,
-   disabled cutover, and verified original runtime entrypoint.
+   disabled cutover, and verified original runtime entrypoint. It also
+   independently records all ordered **SHA256 rootfs diff IDs** and the
+   complete selected executable/security runtime config from that exact
+   source-built image *before* any registry push.
 2. It tags **that exact pre-audited actual source-built image** and
    pushes it into a new temporary registry namespace. Registry v2 GET
    negotiates OCI index, Docker manifest list and executable manifests.
@@ -50,26 +56,33 @@ and no credentials. It is not GitHub Container Registry.
    attestation manifest, attestation config and in-toto layer are SHA-256
    checked independently. Unknown architectures, multiple runnable images,
    foreign attestations, ambiguous indices and duplicate JSON keys fail
-   closed. The selected runnable config digest must equal the **original
-   pre-push Docker Image ID**; the auditor also verifies the rootfs diff
-   IDs, original Git source, exact Python entrypoint, nonroot user,
-   no-deploy OCI status, absent exposed ports/volumes and no embedded
-   provider/Portainer credentials. No unsigned "verified" field is trusted.
+   closed. The selected runnable remote config blob must have **its own
+   exact SHA matching the remote descriptor**. If it differs from the
+   independently pinned original Docker Image ID, the verifier refuses
+   unless the entire **ordered rootfs SHA256 diff ID list** AND the
+   executable/security runtime config match those captured before push.
+   This includes source commit label, UID65532, all environment variables,
+   Python entrypoint/command, volumes, exposed ports, shell, stop signal
+   and other active runtime controls. No unsigned "verified" field is trusted.
 4. The host removes the mutable pushed tag, then explicitly pulls the remote
-   image by **the verified immutable registry digest**. Both the pulled
-   image's config SHA/Image ID and Git revision must equal the original
-   physical, source-built Core+Rust image. The original source-built tag
-   remains intact for all subsequent owner HMAC, source migration, Rust
+   image by **the verified immutable registry digest**. Its Image ID
+   must equal the independently downloaded, SHA-verified **remote config**
+   digest. Its original rootfs diff ID list, command, environment, labels,
+   nonroot user and source revision must exactly match the original
+   source-built Core+Rust image. The original source-built tag remains
+   intact for all subsequent owner HMAC, source migration, Rust
    supervision and SMTP no-replay regression tests.
 5. The registry container and private data volume are destroyed at the end,
    including on failure. No image is published to GHCR, GitHub Releases or
    any operator-visible distribution namespace.
 
-Sixteen focused verifier tests plus thirteen index/attestation integrity tests independently exercise digest header
+Twenty-three focused verifier tests plus fifteen index/attestation integrity tests (38 total) independently exercise digest header
 substitution, post-hash payload changes, mutated config, source mismatch,
 root images, changed runtime entrypoints, forbidden provider credentials,
 exposed ports, arbitrary volumes, foreign registries, legacy schema 1,
-duplicate/foreign layers, JSON duplicate-key forgeries and missing explicit
+duplicate/foreign layers, JSON duplicate-key forgeries,
+reencoded registry config with missing original rootfs/runtime SHA pins,
+changed rootfs ordering, changed environment after a push and missing explicit
 admission. A separate fast source/AST/compile gate and the entire genuine
 source-built OCI integration suite must pass.
 
@@ -84,7 +97,9 @@ live v9 global restart/writer fence, or crash-safe owner-confirmed rollback.
 
 The original offline signed TAR + primary leaf provenance remains mandatory.
 A real publisher must independently verify the **actual pushed GHCR digest**,
-bind it to the original source-built image configuration, then sign that
+bind it to the original **ordered rootfs layer identity and complete
+execution configuration** (including any declared registry reencoding),
+then sign that
 specific registry address with the separately held release key, without
 emitting v10 numeric releases into the installed v9 latest/beta feed.
 Neither this CI check nor an ephemeral test Ed25519 key can do that.
