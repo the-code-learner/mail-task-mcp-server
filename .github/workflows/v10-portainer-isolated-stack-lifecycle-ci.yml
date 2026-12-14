@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'operator/v10_portainer_isolated_stack_rehearsal.py'
+      - 'operator/v10_portainer_isolated_journal_recovery.py'
+      - 'ci/test_v10_portainer_crash_journal_recovery.py'
       - 'tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py'
       - 'ci/test_v10_portainer_isolated_real_tls_api.py'
       - 'ci/v10_isolated_portainer_tls_simulator.py'
@@ -32,13 +34,30 @@ jobs:
           python -m py_compile \
             operator/v10_portainer_isolated_stack_rehearsal.py \
             tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py \
-            ci/test_v10_portainer_isolated_real_tls_api.py
+            ci/test_v10_portainer_isolated_real_tls_api.py \
+            operator/v10_portainer_isolated_journal_recovery.py \
+            ci/test_v10_portainer_crash_journal_recovery.py
           python - <<'PY'
           import unittest
           name="test_v10_portainer_isolated_real_tls_api.LocalRealPortainerAPISecurityTests"
           suite=unittest.defaultTestLoader.loadTestsFromName(name)
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==13
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: 16 independent owner private HMAC fsync chain replay/ambiguous Portainer journal classifications
+        env:
+          POSTMASTER_V10_DEV_ONLY: '1'
+          POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+          POSTMASTER_V10_OPERATOR_CI_ONLY: '1'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import unittest
+          name="test_v10_portainer_crash_journal_recovery.OriginalPortainerCrashJournalRecoveryTests"
+          suite=unittest.defaultTestLoader.loadTestsFromName(name)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==16
           assert not result.skipped and not result.expectedFailures
           PY
       - name: Mandatory source audit requires actual original signed nine-service OCI test in heavy Docker CI
@@ -50,7 +69,7 @@ jobs:
           original=Path("tests/test_v10_actual_original_portainer_isolated_stack_lifecycle.py").read_text()
           workflow=Path(".github/workflows/v10-candidate-python-offline-container-ci.yml").read_text()
           assert fast.count("    def test_")==13
-          assert original.count("    def test_")==8
+          assert original.count("    def test_")==10
           for fragment in (
               "verify_v10_one_use_signed_offline_handoff_bundle(",
               "ssl.create_default_context(cafile=str(ca_file))",
@@ -71,7 +90,7 @@ jobs:
               assert fragment in code,fragment
           for fragment in (
               "test_v10_actual_original_portainer_isolated_stack_lifecycle.RealOriginalSignedIsolatedPortainerLifecycleTests",
-              "Ran 8 tests in ",
+              "Ran 10 tests in ",
               "--network=none --read-only --cap-drop=ALL",
               "/operator,target=/opt/postmaster/operator,readonly",
           ):
@@ -83,6 +102,14 @@ jobs:
               "removeVolumes=true",
           ):
               assert forbidden not in code,forbidden
+          recovery=Path("operator/v10_portainer_isolated_journal_recovery.py").read_text()
+          replay=Path("ci/test_v10_portainer_crash_journal_recovery.py").read_text()
+          assert replay.count("    def test_")==16
+          assert 'verify_original_v10_portainer_one_use_crash_journal(' in original
+          assert '"resume_create_or_delete_automatically_authorized":False' in recovery
+          assert 'hmac.new(journal_hmac_key,_PREFIX+_canonical(record)' in recovery
+          assert '"original_v9_live_state_reverified_now":False' in recovery
+          assert 'new_portainer_mutating_request_executed_by_this_readback' in recovery
           assert "removeVolumes=false" in code
           assert "POSTMASTER_V10_OPERATOR_CI_ONLY" in code
           assert "Path(\"/var/run/docker.sock\").exists()" in code
