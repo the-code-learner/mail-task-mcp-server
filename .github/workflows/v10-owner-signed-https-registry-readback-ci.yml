@@ -7,6 +7,7 @@ on:
       - 'src/postmaster/core_v10_registry_distribution_feed.py'
       - 'src/postmaster/core_v10_signed_release_feed.py'
       - 'tests/test_v10_owner_signed_https_registry_readback.py'
+      - 'tests/test_v10_ghcr_cdn_blob_readback.py'
       - 'tests/test_v10_signed_registry_raw_readback.py'
       - 'ci/v10_local_registry_real_tls_original_byte_relay.py'
       - '.github/workflows/v10-owner-signed-https-registry-readback-ci.yml'
@@ -31,12 +32,13 @@ jobs:
           python-version: '3.12'
       - name: Pinned real Ed25519/X509 certificate library; no publisher auth
         run: python -m pip install 'cryptography==50.0.2'
-      - name: Mandatory 21 real loopback TLS/CA plus 13 GHCR token and 3 first-party OCI bridge tests
+      - name: Mandatory 37 original TLS/token/OCI plus 15 fully signed GHCR redirect-CDN digest/refusal tests
         run: |
           set -euo pipefail
           python -m py_compile \
             src/postmaster/core_v10_owner_signed_https_registry_readback.py \
             tests/test_v10_owner_signed_https_registry_readback.py \
+            tests/test_v10_ghcr_cdn_blob_readback.py \
             ci/v10_local_registry_real_tls_original_byte_relay.py
           python - <<'PY'
           import unittest
@@ -58,6 +60,12 @@ jobs:
           result=unittest.TextTestRunner(verbosity=2).run(suite)
           assert result.wasSuccessful() and result.testsRun==3
           assert not result.skipped and not result.expectedFailures
+          suite=unittest.defaultTestLoader.loadTestsFromName(
+            "test_v10_ghcr_cdn_blob_readback.GHCRAnonymousExactCDNBlobTests"
+          )
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==15
+          assert not result.skipped and not result.expectedFailures
           PY
       - name: Deny signer, credential, release feed and deployment dependencies
         run: |
@@ -66,6 +74,7 @@ jobs:
           code=Path("src/postmaster/core_v10_owner_signed_https_registry_readback.py").read_text()
           tests=Path("tests/test_v10_owner_signed_https_registry_readback.py").read_text()
           assert tests.count("    def test_")==37
+          assert Path("tests/test_v10_ghcr_cdn_blob_readback.py").read_text().count("    def test_")==15
           for marker in (
             "verify_v10_independent_signed_registry_distribution_v2(",
             "verify_v10_owner_signed_registry_raw_readback(",
@@ -95,6 +104,11 @@ jobs:
             "requests.","httpx.", "Portainer",
           ):
             assert forbidden not in code, forbidden
+          assert "_get_ghcr_cdn_digest_blob(" in code
+          assert "_cdn_target_ghcr_blob_only(" in code
+          assert "pkg-containers.githubusercontent.com" in code
+          assert 'response.status == 307 and kind == "blobs" and host == "ghcr.io"' in code
+          assert 'if anonymous_ghcr_token is not None:' in code
           assert 'headers["Authorization"] = "Bearer " + anonymous_ghcr_token' in code
           assert '"ghcr.io", port=443' in code
           assert '"/token?scope=repository:"' in code
