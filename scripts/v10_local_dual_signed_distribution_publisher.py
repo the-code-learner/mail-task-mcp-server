@@ -179,7 +179,7 @@ def _verify_dir(
 
 def _read_current(
     *,feed:Path,owner:OriginalV10SignedFeedOwnerPolicy,
-    pins:dict[str,Any],
+    pins:dict[str,Any]|None,
 )->dict[str,Any]|None:
     path=feed/_CURRENT
     if not path.exists() and not path.is_symlink():
@@ -222,7 +222,35 @@ def _read_current(
         if not all_rows or max(x for x,_ in all_rows)!=obj["sequence"]:
             _deny()
         folder=feed/obj["release_dir"]
-        evidence=_verify_dir(folder=folder,owner=owner,pins=pins)
+        current_owner=owner
+        if pins is None:
+            # Writer advance: independently authenticate PREVIOUS
+            # immutable signature under owner root, without forcing a
+            # new source SHA/OCI leaf onto a valid earlier release.
+            # The old signed bytes supply readback comparison pins;
+            # they become trusted only AFTER both signatures pass.
+            previous_link=_json_strict(_read_private(
+                folder/_FILES[2],_MAX[2],
+            ))
+            pins={
+                "independently_pinned_source_commit":
+                    previous_link.get("source_commit"),
+                "independently_pinned_archive_sha256":
+                    previous_link.get("original_archive_sha256"),
+                "independently_pinned_local_oci_leaf_sha256":
+                    previous_link.get("original_archive_primary_oci_leaf_sha256"),
+                "independently_pinned_original_store_id_sha256":
+                    previous_link.get("original_image_store_id_sha256"),
+                "independently_pinned_rootfs_diffids":
+                    previous_link.get("original_rootfs_diffids"),
+            }
+            current_owner=OriginalV10SignedFeedOwnerPolicy(
+                public_ed25519_key=owner.public_ed25519_key,
+                source_repository=owner.source_repository,
+                image_repository=owner.image_repository,
+                channel=owner.channel,sequence_floor=0,
+            )
+        evidence=_verify_dir(folder=folder,owner=current_owner,pins=pins)
         raw2=[_read_private(folder/n,lim) for n,lim in zip(_FILES,_MAX)]
         if any(
             hashlib.sha256(raw2[i]).hexdigest()!=obj[field]
@@ -352,7 +380,7 @@ def publish_v10_private_dual_signed_distribution(
             os.mkdir(feed,0o700)
             _sync(private_root)
         _owner_dir(feed)
-        previous=_read_current(feed=feed,owner=owner_policy,pins=pins)
+        previous=_read_current(feed=feed,owner=owner_policy,pins=None)
         if previous is not None and (
             signed["release_sequence"]<=previous["sequence"]
             or not _ordered_version(signed["release_version"])>
