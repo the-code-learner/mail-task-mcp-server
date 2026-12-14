@@ -388,8 +388,10 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         )
         def reap():
             if proc.poll() is None:
-                proc.kill()
-            proc.communicate(timeout=30)
+                os.killpg(proc.pid,signal.SIGKILL)
+                proc.wait(timeout=30)
+            if proc.stdout is not None:
+                proc.stdout.close()
         self.addCleanup(reap)
         deadline=time.monotonic()+120
         line=b""
