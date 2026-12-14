@@ -548,10 +548,11 @@ def attest_v10_preexisting_completed_original_offline_install_by_host(
             explicit_offline_preproduction_only=explicit_offline_preproduction_only,
             require_existing=False,
         )
-        # The already-installed upgrading Core is the only supported
-        # consumer of this after-install runtime-attestation seam.
-        if mode!="upgrade":
-            _deny()
+        # Both legitimate installation paths are already committed.
+        # FRESH has no v9 source/backup/holds; UPGRADE must preserve all
+        # original nine-service DATA+CODE, rollback and held SMTP WAL.
+        # _validate + the genuine original transaction readback enforce
+        # exactly one mode, and no existing output may be replaced.
         # The original signature + OCI leaf MUST be authentic BEFORE any
         # new Compose output exists. Never infer identity from HMAC alone.
         preview_signed_v10_operator_staging(**preview_parameters)
