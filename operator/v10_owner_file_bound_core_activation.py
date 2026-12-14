@@ -150,6 +150,7 @@ def _verified_material(
     runtime_profile_key_root:Path|None=None,
     runtime_profile_state_root:Path|None=None,
     fresh_native_bootstrap_root:Path|None=None,
+    fresh_native_ipc_root:Path|None=None,
     explicit_preproduction_only:bool=False,
 )->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int],
          FirstPartyRuntimeProfile|None,FreshNativeBootstrap|None]:
@@ -208,16 +209,18 @@ def _verified_material(
         ) if value is not None):
             _deny()
     native=None
-    if fresh_native_bootstrap_root is not None:
+    if fresh_native_bootstrap_root is not None or fresh_native_ipc_root is not None:
         if (
             preview["mode"]!="fresh" or profile is None
+            or not isinstance(fresh_native_bootstrap_root,Path)
+            or not isinstance(fresh_native_ipc_root,Path)
             or upgrade_host_parameters is not None
             or fresh_core_parameters is not None
             or fresh_runner_parameters is not None
         ):
             _deny()
         native=load_fresh_native_bootstrap_by_host(
-            root=fresh_native_bootstrap_root,
+            root=fresh_native_bootstrap_root,ipc_root=fresh_native_ipc_root,
             excluded_roots=(
                 intent_file.parent,stage["workspace"],compose.parent,
                 trusted_release_root_file.parent,operator_public_key_file.parent,
@@ -439,7 +442,10 @@ def assemble_original_v10_owner_file_core_activation_by_host(
             ))
         ):
             _deny()
-        if native is not None and not _disjoint(approval,native.root):
+        if native is not None and (
+            not _disjoint(approval,native.root)
+            or not _disjoint(approval,native.ipc_root)
+        ):
             _deny()
         signed=_verify_approval(claim=claim,public=public,approval_file=approval)
         if native is not None:
