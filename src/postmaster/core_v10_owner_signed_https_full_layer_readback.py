@@ -146,6 +146,8 @@ def _get_full_layer(
             uncompressed_diffid=original_diffid,
             media_type=media_type,
         )
+    except BaseException:
+        _deny()
     finally:
         if cdn is not None:
             cdn.close()
