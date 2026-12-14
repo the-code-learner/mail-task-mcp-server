@@ -19,7 +19,7 @@ from v10_owner_file_bound_core_activation import (
 _PATH_ARGS=(
     "intent_file","trusted_release_root_file","operator_public_key_file",
     "ledger_root","runtime_profile_file","runtime_profile_key_root",
-    "runtime_profile_state_root","fresh_native_bootstrap_root",
+    "runtime_profile_state_root","fresh_native_bootstrap_root","fresh_native_ipc_root",
 )
 
 
