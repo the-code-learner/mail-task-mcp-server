@@ -326,8 +326,8 @@ def _verify_clones(directory:Path,records:dict,hashes:dict,*,native_ninth=False)
         db=sqlite3.connect(uri,uri=True,timeout=0.25)
         try:
             db.execute("PRAGMA query_only=ON")
-            db.execute("PRAGMA trusted_schema=OFF")
             if name=="structured_data":
+                db.execute("PRAGMA trusted_schema=OFF")
                 from v10_original_structured_data_backup import _schema
                 _schema(db)
             if (
