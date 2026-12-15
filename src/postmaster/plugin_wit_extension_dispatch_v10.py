@@ -25,6 +25,7 @@ from .plugin_permissions_v10 import (
 )
 from .plugin_runner_ipc_v10 import (
     RunnerIPCError, RunnerIPCRejected, RunnerProbeClient,
+    NativeEventPayloadV10,NATIVE_EVENT_SCHEMA_SHA256,
 )
 from .plugin_scoped_permissions_v10 import (
     ScopedPermissionBroker, ScopedInstallation,
@@ -48,6 +49,8 @@ class ExtensionProposal:
     tenant_id: str
     installation_id: str
     scalar_value: int
+    typed_payload_sha256: str | None = None
+    typed_result_u64: int | None = None
 
 
 class CoreWitExtensionDispatcher:
@@ -110,6 +113,7 @@ class CoreWitExtensionDispatcher:
         surface_kind: str,
         resource_id: str,
         scalar_input: int,
+        native_event: NativeEventPayloadV10 | None = None,
     ) -> ExtensionProposal:
         """Call pure WIT guest once after Core checks; revalidate after await.
 
@@ -130,6 +134,22 @@ class CoreWitExtensionDispatcher:
         # Host caller + registered kind + tenant + persisted installation
         # are checked BEFORE running potentially malicious guest code.
         point = self._authorize_surface(caller, entry, surface_kind, resource_id)
+        # A reviewed native event ABI must never downgrade to the old
+        # numeric smoke path. The full source proof is verified separately
+        # by the native bridge before/after the durable one-use arm.
+        typed=point.schema_digest==NATIVE_EVENT_SCHEMA_SHA256
+        if typed!=(native_event is not None):
+            raise SurfaceDenied("native event schema requires exact typed payload")
+        if typed:
+            if (type(native_event) is not NativeEventPayloadV10
+                or surface_kind!="event" or point.phase!="after_commit"
+                or native_event.event_name!=point.name
+                or native_event.resource_handle!=resource_id):
+                raise SurfaceDenied("native event scope or ABI mismatch")
+            try:
+                native_event.words()
+            except ValueError as exc:
+                raise SurfaceDenied("malformed typed native event") from exc
         capability = point.required_capability
         try:
             service, operation = capability.rsplit(".", 1)
@@ -149,15 +169,30 @@ class CoreWitExtensionDispatcher:
         except (AuthorityDenied, PluginPermissionDenied, ValueError, KeyError) as exc:
             raise SurfaceDenied("Core session, actor or scoped permission denied") from exc
 
+        typed_result=None
+        payload_sha=None
         try:
-            proposed = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self._runner.evaluate_extension, entry.identity,
-                    runner_generation=self._generation,
-                    surface_kind=surface_kind, input_value=scalar_input,
-                ),
-                timeout=self._timeout,
-            )
+            if typed:
+                typed_result=await asyncio.wait_for(asyncio.to_thread(
+                    self._runner.evaluate_native_event_v1,entry.identity,
+                    runner_generation=self._generation,payload=native_event,
+                ),timeout=self._timeout)
+                if (type(typed_result) is not int
+                    or typed_result!=native_event.expected_fixture_result()):
+                    raise ExtensionProposalRejected("typed WIT fixture result differs")
+                payload_sha=native_event.sha256()
+                # Legacy receipt scalar is only a bounded compatibility
+                # projection; the full u64 and typed hash are also sealed.
+                proposed=typed_result & 127
+            else:
+                proposed = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._runner.evaluate_extension, entry.identity,
+                        runner_generation=self._generation,
+                        surface_kind=surface_kind, input_value=scalar_input,
+                    ),
+                    timeout=self._timeout,
+                )
         except (RunnerIPCError, RunnerIPCRejected, asyncio.TimeoutError) as exc:
             # The async timeout refuses output, but cannot forcibly kill a
             # blocked host thread or replace Linux cgroup/runtime supervision.
@@ -196,6 +231,7 @@ class CoreWitExtensionDispatcher:
             tenant_id=caller.tenant_id,
             installation_id=entry.identity.installation_id,
             scalar_value=proposed,
+            typed_payload_sha256=payload_sha,typed_result_u64=typed_result,
         )
 
 

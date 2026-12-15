@@ -2054,7 +2054,9 @@ jobs:
           assert row["original_and_fresh_remote_signed_HEAD_CAS_host_only_available"] is True
           assert row["original_upgrade_remote_Ed25519_signed_two_Core_Rust_generations"] is True
           assert row["original_upgrade_OUTSIDE_host_HEAD_two_real_Core_Rust_generations"] is True
-          assert row["real_original_first_party_native_WIT_same_host_cases"]==7
+          assert row["real_original_first_party_native_WIT_same_host_cases"]==8
+          assert row["original_native_typed_WIT_payload_and_schema_bound_receipt"] is True
+          assert row["original_unreviewed_native_WIT_schema_denied_before_arm"] is True
           assert row["original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound"] is True
           assert row["original_live_host_never_activates_unpublished_signed_image"] is True
           assert row["real_first_source_free_signed_fresh_native_core_cases"]==35
