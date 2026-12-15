@@ -72,17 +72,29 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
                         explicit_development_opt_in=True,
                     )
                 fixture.assertFalse(root.exists())
+                self.multi=self._testMethodName=="test_hmac_account_binding_corruption_revokes_ALL_signed_core_domains"
+                bindings=[{
+                    "signed_principal":fixture.sdk.fixture.admin_principal,
+                    "signed_tenant":"tenant-a","account_id":self.account,
+                }]
+                if self.multi:
+                    other=source._mount._stores["mail_accounts"].connection.execute(
+                        "SELECT id FROM mail_accounts WHERE id!=? ORDER BY id LIMIT 1",(self.account,)
+                    ).fetchone()
+                    fixture.assertIsNotNone(other)
+                    bindings.append({**bindings[0],"account_id":other[0]})
+                    with fixture.assertRaises(OriginalV10MailboxCoreDenied):
+                        approve_original_v10_mailbox_accounts_by_host(
+                            source=source,root=root,host_key=self.host_key,bindings=bindings,
+                            explicit_development_opt_in=True)
+                    fixture.assertFalse(root.exists())
                 self.manifest=approve_original_v10_mailbox_accounts_by_host(
-                    source=source,root=root,host_key=self.host_key,
-                    bindings=[{
-                        "signed_principal":fixture.sdk.fixture.admin_principal,
-                        "signed_tenant":"tenant-a",
-                        "account_id":self.account,
-                    }],
-                    explicit_development_opt_in=True,
+                    source=source,root=root,host_key=self.host_key,bindings=bindings,
+                    explicit_development_opt_in=True,multi_account_by_host=self.multi,
                 )
                 fixture.addCleanup(self.manifest.close)
             changes.setdefault("approved_mailbox_accounts_by_host",self.manifest)
+            if self.multi:changes["approved_native_catalog_by_host"]=True
             return original_open(**changes)
 
         fixture.open_core=approved_open
@@ -218,13 +230,16 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
                 "action":"messages","mailbox":"INBOX",
             },forged,604)
             self.assertNotIn("Source-migrated private mailbox subject",other.text)
-            # SDK must never drop an attacker account_id silently before
-            # the signed host's exact JSON-RPC whitelist inspects it.
-            direct=await self.rpc(client,"v10_core_mailbox",{
-                "action":"messages","mailbox":"INBOX",
-                "account_id":self.account,
+            explicit=await self.rpc(client,"v10_core_mailbox",{
+                "action":"messages","mailbox":"INBOX","account_id":self.account,
             },headers,605)
-            self.assertEqual(direct.status_code,403,direct.text[:200])
+            self.assertEqual(explicit.status_code,200,explicit.text[:200])
+            self.assertIn("Source-migrated private mailbox subject",explicit.text)
+            denied=await self.rpc(client,"v10_core_mailbox",{
+                "action":"messages","mailbox":"INBOX","account_id":self.other_account,
+            },headers,6051)
+            self.assertTrue(denied.json()["result"].get("isError"),denied.text[:200])
+            self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",denied.text)
             for name,args in (
                 ("v10_core_files",{"action":"list"}),
                 ("v10_core_knowledge",{"action":"list"}),
@@ -240,11 +255,35 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
     def test_hmac_account_binding_corruption_revokes_ALL_signed_core_domains(self):
         fixture=self.fixture
         async def run(client):
-            initial=await self.rpc(client,"v10_core_mailbox",{
-                "action":"messages","mailbox":"INBOX",
-            },fixture.headers,611)
-            self.assertEqual(initial.status_code,200,initial.text[:200])
-            self.assertIn("Source-migrated private mailbox subject",initial.text)
+            import json
+            def decode(response):
+                self.assertEqual(response.status_code,200,response.text[:200])
+                r=response.json()["result"]
+                self.assertFalse(r.get("isError"),str(r)[:200])
+                return r.get("structuredContent") or json.loads(next(
+                    c["text"] for c in r["content"] if c["type"]=="text"))
+            catalog=decode(await self.rpc(client,"postmaster_catalog",{},fixture.headers,610))
+            ops={op["operation_id"]:op for op in catalog["operations"]}
+            async def call(op,arguments):
+                return await self.rpc(client,"postmaster_execute",{
+                    "operation_id":op,"arguments":arguments,
+                    "expected_schema_digest":ops[op]["schema_digest"],
+                },fixture.headers,611)
+            accounts=decode(await call("mail.accounts",{}))
+            self.assertEqual({a["account_id"] for a in accounts["accounts"]},
+                             {self.account,self.other_account})
+            ambiguous=await call("mail.messages",{"mailbox":"INBOX"})
+            self.assertTrue(ambiguous.json()["result"].get("isError"))
+            initial=decode(await call("mail.messages",{"mailbox":"INBOX","account_id":self.account}))
+            self.assertEqual(initial["account_id"],self.account)
+            self.assertIn("Source-migrated private mailbox subject",str(initial))
+            self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",str(initial))
+            second=decode(await call("mail.messages",{"mailbox":"INBOX","account_id":self.other_account}))
+            self.assertEqual(second["account_id"],self.other_account)
+            self.assertIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",str(second))
+            self.assertNotIn("Source-migrated private mailbox subject",str(second))
+            denied=await call("mail.message",{"mailbox":"INBOX","uid":"203","account_id":"unapproved-account"})
+            self.assertTrue(denied.json()["result"].get("isError"))
             # A signed host-account mapping that disappears or changes
             # invalidates the entire original ASGI/MCP Core immediately.
             self.manifest.path.write_bytes(
