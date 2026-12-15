@@ -17,6 +17,8 @@ from test_v10_portainer_packaged_service_plan import public
 from v10_portainer_isolated_stack_rehearsal import _FILES,_write_once
 from v10_portainer_packaged_service_plan import canonical
 from v10_portainer_active_custody_readback import _SCHEMA
+from v10_active_portainer_custody_keeper import retain_checkpoint_via_exec,verify_checkpoint_via_exec
+from unittest.mock import patch
 
 _CLI=Path(__file__).resolve().parents[1]/"operator/v10_portainer_active_custody_readback.py"
 _RUN="123"
@@ -129,3 +131,54 @@ class IndependentActiveCustodyRecoveryTests(unittest.TestCase):
                 stale=run()
                 self.assertNotEqual(stale.returncode,0)
                 self.assertEqual(stale.stdout,b"")
+
+    def test_separate_keeper_and_reader_real_processes_on_complete_signed_journal(self):
+        # Use the same signed plan fixture and real write-once journal format,
+        # without requiring Docker for the independent custody process gate.
+        with tempfile.TemporaryDirectory(prefix="v10-ci-actual-core-container-"+_RUN+"-",dir="/tmp") as parent, tempfile.TemporaryDirectory(
+                prefix="v10-ci-active-portainer-pins-"+_RUN+"-",dir="/tmp") as pins, patch.dict(
+                os.environ,{"GITHUB_ACTIONS":"true","GITHUB_RUN_ID":_RUN}):
+            root=Path(parent)/"external-controller"
+            root.mkdir(mode=0o700)
+            journal=root/"v10-stack-fresh-serve-keeper"
+            journal.mkdir(mode=0o700)
+            helper=plan_tests.ActivePackagedServicePlanTests()
+            signer,owner,publisher=(Ed25519PrivateKey.generate() for _ in range(3))
+            compose=helper.compose()
+            claim={"schema":"postmaster.v10.preproduction.packaged-service-stack-approval.v1",
+                   "decision":"APPROVE_ONE_ISOLATED_CORE_STACK_CREATE_AND_OWN_DELETE_ONLY",
+                   "job":journal.name,"name":"postmaster-v10-ci-abc",
+                   "active_compose_sha256":hashlib.sha256(compose).hexdigest(),
+                   "old_stack_id":1,"endpoint_id":2,
+                   "old_stack_metadata_sha256":"a"*64,"old_stack_compose_sha256":"b"*64,
+                   "production_ready":False,"live_cutover_authorized":False}
+            approval=helper.approval(signer,claim)
+            for name,data in (("active-compose.yml",compose),("controller-approval.json",approval),
+                              ("controller.pub",public(signer))):
+                _durable(journal/name,data)
+            key=os.urandom(32)
+            intent=dict(v9_metadata_sha256="a"*64,v9_compose_sha256="b"*64,
+                candidate_sha256=claim["active_compose_sha256"],v9_stack_id=1,
+                endpoint_id=2,candidate_stack_name=claim["name"],
+                operator_approval_sha256=hashlib.sha256(approval).hexdigest())
+            bodies=[intent,{"stack_id":3},{"stack_id":3},
+                    {"stack_id":3,"v9_metadata_sha256":"a"*64,"v9_compose_sha256":"b"*64}]
+            receipts=[]
+            mac="0"*64
+            for i,(name,body) in enumerate(zip(_FILES,bodies)):
+                mac=_write_once(journal,name,body,key,mac)
+                checkpoint={"schema":_SCHEMA,"run":_RUN,"journal":str(journal),
+                    "expected_claim":claim,"controller_public_sha":hashlib.sha256(public(signer)).hexdigest(),
+                    "owner_public_hex":public(owner).hex(),"publisher_public_hex":public(publisher).hex(),
+                    "journal_key_hex":key.hex(),"retained_count":i+1,"retained_mac":mac}
+                receipt=retain_checkpoint_via_exec(checkpoint=checkpoint,pin_root=Path(pins))
+                receipts.append(receipt)
+                self.assertEqual(verify_checkpoint_via_exec(receipt)["record_count"],i+1)
+            from v10_active_portainer_custody_keeper import finish_successful_custody
+            self.assertEqual(len(list(Path(pins).iterdir())),4)
+            for receipt in receipts:
+                self.assertEqual(verify_checkpoint_via_exec(receipt)["record_count"],4)
+            finish_successful_custody(pin_root=Path(pins),receipts=receipts)
+            self.assertFalse(Path(pins).exists())
+            self.assertTrue(all(not Path(x["custody_file"]).exists() for x in receipts))
+

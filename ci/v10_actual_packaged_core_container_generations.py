@@ -306,8 +306,10 @@ def _main(*,via_portainer=False):
                 _deny()
             remove(owner)
             print("Actual isolated "+mode+(" Portainer CE " if via_portainer else " Docker ")+"init/Core/Rust generations 1 and 2, no replay, original fixture preserved",flush=True)
-        if controller is not None and controller.active:
-            _deny()
+        if controller is not None:
+            if controller.active:
+                _deny()
+            controller.finish_custody()
         completed=True
         return True
     except BaseException as exc:

@@ -23,6 +23,10 @@ from v10_actual_portainer_ce_docker_engine_compatibility import (
     _server_certificate,_request,_multipart,_compose,_container_health,
 )
 from v10_portainer_isolated_stack_rehearsal import _LocalPortainer,_write_once
+from v10_portainer_active_custody_readback import _SCHEMA as _CUSTODY_SCHEMA
+from v10_active_portainer_custody_keeper import (
+    new_pin_root,retain_checkpoint_via_exec,verify_checkpoint_via_exec,finish_successful_custody,
+)
 from v10_portainer_packaged_service_plan import (
     _DOMAIN,canonical,review_isolated_packaged_service_stack,ActivePackagedPlanDenied,
     verify_isolated_packaged_service_stack_approval,readback_isolated_packaged_service_journal,
@@ -62,6 +66,8 @@ class IsolatedPortainerServiceController:
         self.pub=self.owner.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
         self.pub_pin=hashlib.sha256(self.pub).hexdigest()
         self.journal_key=secrets.token_bytes(32)
+        self.custody_pin_root=new_pin_root()
+        self.custody_receipts={}
         try:
             self._open()
         except BaseException:
@@ -201,6 +207,17 @@ class IsolatedPortainerServiceController:
                 or result["candidate_stack_id"]!=stack
                 or result["automatic_create_or_delete_authorized"] is not False):
                 _deny()
+            identity=(job,count)
+            if identity in self.custody_receipts:
+                if verify_checkpoint_via_exec(self.custody_receipts[identity])["record_count"]!=count:
+                    _deny()
+                return
+            checkpoint={"schema":_CUSTODY_SCHEMA,"run":self.run,"journal":str(journal),
+                "expected_claim":expected,"controller_public_sha":self.pub_pin,
+                "owner_public_hex":core_pub.hex(),"publisher_public_hex":publisher.hex(),
+                "journal_key_hex":self.journal_key.hex(),"retained_count":count,"retained_mac":mac}
+            self.custody_receipts[identity]=retain_checkpoint_via_exec(
+                checkpoint=checkpoint,pin_root=self.custody_pin_root)
         verify_journal(1,prior)
         self.diagnostic_stage="portainer-create"
         _,created=client.request("POST",f"/api/stacks/create/standalone/string?endpointId={self.endpoint}",
@@ -258,6 +275,16 @@ class IsolatedPortainerServiceController:
         verify_journal(4,final_mac,stack_id)
         del self.active[cid]
         self.diagnostic_stage="deleted-and-verified"
+
+    def finish_custody(self):
+        if self.active or len(self.attempted)!=4 or len(self.custody_receipts)!=16:
+            _deny()
+        jobs={job for job,_ in self.custody_receipts}
+        if len(jobs)!=4 or set(self.custody_receipts)!={(job,n) for job in jobs for n in range(1,5)}:
+            _deny()
+        finish_successful_custody(pin_root=self.custody_pin_root,
+            receipts=tuple(self.custody_receipts.values()))
+        print("Actual isolated Portainer 4 lifetimes: 16 separately retained custody prefixes reverified",flush=True)
 
     def report_refusal(self,exc):
         stages={"open","one-use-identity","protected-old-stack","review-exact-owner-grant",
