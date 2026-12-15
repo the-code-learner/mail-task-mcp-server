@@ -80,7 +80,8 @@ class UnifiedHostSurveyTests(unittest.TestCase):
         before={cid:run("inspect","--format","{{.State.Status}}/{{.RestartCount}}",cid)
                 for cid in (active,stopped,readonly)}
         report=s.survey(**self.args)
-        self.assertTrue(report["both_observations_completed"])
+        self.assertTrue(report["both_observations_completed"],
+                        (report["observation_refusals"],report["refusal_phases"]))
         self.assertFalse(report["observation_refusals"])
         self.assertFalse(report["visible_checks_passed"])
         observed=report["observations"]["docker"]

@@ -49,6 +49,7 @@ def survey(*,source,data,code,backup,candidate,minimum_backup_bytes,
         _denied()
     results={}
     failures=[]
+    refusal_phases={}
     try:
         results["storage"]=storage.observe(source=source,data=data,code=code,
             backup=backup,candidate=candidate,minimum_backup_bytes=minimum_backup_bytes,
@@ -57,6 +58,9 @@ def survey(*,source,data,code,backup,candidate,minimum_backup_bytes,
         failures.append("STORAGE_OBSERVATION_REFUSED")
     try:
         results["docker"]=docker.observe(data=data,code=code,explicit_readonly_observation=True)
+    except docker.DockerObservationDenied as exc:
+        failures.append("DOCKER_OBSERVATION_REFUSED")
+        refusal_phases["docker"]=exc.phase
     except PermissionError:
         failures.append("DOCKER_OBSERVATION_REFUSED")
     # Cross-component drift invalidates both reports. Do not retry
@@ -69,6 +73,7 @@ def survey(*,source,data,code,backup,candidate,minimum_backup_bytes,
     if not stable:
         results={}
         failures=["HOST_TOPOLOGY_CHANGED_DURING_SURVEY"]
+        refusal_phases={}
     checks=(("storage","visible_topology_checks_passed"),
             ("docker","visible_inventory_checks_passed"))
     blockers=list(failures)
@@ -77,7 +82,8 @@ def survey(*,source,data,code,backup,candidate,minimum_backup_bytes,
             if results[name].get(key) is not True:
                 blockers.extend(results[name]["blocking_observations"])
     return {"kind":_KIND,"observations":results,
-            "observation_refusals":failures,"blocking_observations":sorted(set(blockers)),
+            "observation_refusals":failures,"refusal_phases":refusal_phases,
+            "blocking_observations":sorted(set(blockers)),
             "both_observations_completed":set(results)=={"storage","docker"},
             "cross_component_topology_stable":stable,
             "visible_checks_passed":not blockers and set(results)=={"storage","docker"},

@@ -21,7 +21,8 @@ It reads no source payloads or container environment, and makes no
 host or Docker mutations. It retains directory identities, mountinfo
 and namespace observations across both components; if they change,
 both reports are discarded. A component refusal is explicit and the
-other successful observation remains visible. Output is redacted JSON
+other successful observation remains visible. Docker refusals include
+only a fixed diagnostic phase, never raw exception text or API content. Output is redacted JSON
 on stdout. Exit 0 means only visible checks passed; 72 means observed
 blockers; 71 means a refused/incomplete observation. A running v9 will
 normally report blockers. This is diagnostic only, never authorization

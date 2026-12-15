@@ -7,7 +7,8 @@ conventional rootful local Docker Unix socket (/run/docker.sock):
 
 The paths are examples. Do not grant Docker access to new users or expose
 the Docker API over TCP. This command makes two bounded GET-only container
-list calls, including stopped containers. It does not inspect container
+list calls (fixed API v1.44), including stopped containers. A daemon
+that does not support this version is refused; no unversioned fallback. It does not inspect container
 environment, enter containers, stop anything or touch source payloads.
 It projects visible mount aliases using filesystem coordinates and reports
 only counts and fixed blocker codes, not names, paths or labels.

@@ -73,8 +73,9 @@ class DockerWriterObservationTests(unittest.TestCase):
     def test_two_snapshots_changed_refused(self):
         with patch.object(s,"_socket_identity",return_value=(1,2,3,4,5)), \
              patch.object(s,"_inventory",side_effect=[[],[self.row(1,self.data)]]):
-            with self.assertRaises(PermissionError):
+            with self.assertRaises(s.DockerObservationDenied) as cm:
                 s.observe(data=self.data,code=self.code,explicit_readonly_observation=True)
+            self.assertEqual(cm.exception.phase,"snapshot-drift")
 
     def test_real_unix_http_exact_get_and_no_inspect(self):
         path=self.root/"test.sock"
@@ -106,4 +107,4 @@ class DockerWriterObservationTests(unittest.TestCase):
             self.assertEqual(s._inventory(),json.loads(body))
         worker.join(6)
         self.assertFalse(worker.is_alive())
-        self.assertEqual(requests,[b"GET /containers/json?all=1 HTTP/1.1"])
+        self.assertEqual(requests,[b"GET /v1.44/containers/json?all=1 HTTP/1.1"])

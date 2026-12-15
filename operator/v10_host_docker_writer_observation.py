@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only local Docker writer observation. No deployment authority.
 
-Only GET /containers/json?all=1 on the conventional local rootful Docker
+Only GET /v1.44/containers/json?all=1 on the conventional local rootful Docker
 Unix socket. No inspect (which returns environment secrets), exec, stop,
 pull or remote endpoint. Mount aliases are projected via Linux mountinfo.
 This is a bounded observation, not proof of global writer quiescence.
@@ -28,10 +28,19 @@ _LIMIT=8*1024*1024
 _MAX_CONTAINERS=1024
 _ID=re.compile(r"[0-9a-f]{64}")
 _DENIAL="v10 host Docker read-only writer observation refused"
+_PHASES=frozenset(("validation","source-paths","socket-identity","socket-peer",
+    "mountinfo","HTTP-request","HTTP-status","HTTP-headers","HTTP-body",
+    "HTTP-JSON","projection","snapshot-drift"))
 
 
-def _deny():
-    raise PermissionError(_DENIAL) from None
+class DockerObservationDenied(PermissionError):
+    def __init__(self,phase):
+        self.phase=phase if phase in _PHASES else "validation"
+        super().__init__(_DENIAL)
+
+
+def _deny(phase="validation"):
+    raise DockerObservationDenied(phase) from None
 
 
 def _unique(pairs):
@@ -62,7 +71,7 @@ class _LocalConnection(http.client.HTTPConnection):
             _,uid,_=struct.unpack("3i",sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,
                                                        struct.calcsize("3i")))
             if uid!=0:
-                _deny()
+                _deny("socket-peer")
             self.sock=sock
         except BaseException:
             sock.close()
@@ -72,20 +81,29 @@ class _LocalConnection(http.client.HTTPConnection):
 def _inventory():
     conn=_LocalConnection()
     try:
-        conn.request("GET","/containers/json?all=1",headers={
+        conn.request("GET","/v1.44/containers/json?all=1",headers={
             "Accept":"application/json","Accept-Encoding":"identity","Connection":"close"})
         r=conn.getresponse()
-        if (r.status!=200 or r.getheader("Location") is not None
+        if r.status!=200:
+            _deny("HTTP-status")
+        if (r.getheader("Location") is not None
             or r.getheader("Content-Encoding","identity").lower()!="identity"
             or (r.getheader("Content-Type") or "").split(";",1)[0].strip().lower()!="application/json"):
-            _deny()
+            _deny("HTTP-headers")
         n=r.getheader("Content-Length")
         if n is not None and (not n.isascii() or not n.isdecimal() or int(n)>_LIMIT):
-            _deny()
+            _deny("HTTP-body")
         raw=r.read(_LIMIT+1)
         if len(raw)>_LIMIT or (n is not None and len(raw)!=int(n)):
-            _deny()
-        return json.loads(raw,object_pairs_hook=_unique)
+            _deny("HTTP-body")
+        try:
+            return json.loads(raw,object_pairs_hook=_unique)
+        except (ValueError,PermissionError):
+            _deny("HTTP-JSON")
+    except DockerObservationDenied:
+        raise
+    except Exception:
+        _deny("HTTP-request")
     finally:
         conn.close()
 
@@ -191,27 +209,36 @@ def _report(view):
 
 
 def observe(*,data,code,explicit_readonly_observation=False):
+    phase="validation"
     try:
         if sys.platform!="linux" or explicit_readonly_observation is not True:
             _deny()
+        phase="source-paths"
         data,code=map(_path,(data,code))
         if _overlap(data,code):
             _deny()
+        phase="socket-identity"
         socket_marker=_socket_identity(_SOCKET)
+        phase="source-paths"
         roots=(data,code)
         identities=tuple(_identity(p) for p in roots)
         if identities[0][:2]==identities[1][:2]:
             _deny()
+        phase="mountinfo"
         mount_bytes=_mountinfo()
         mounts=parse_mountinfo(mount_bytes)
+        phase="projection"
         first=_projection(_inventory(),roots,mounts)
         second=_projection(_inventory(),roots,mounts)
+        phase="snapshot-drift"
         if (first!=second or _mountinfo()!=mount_bytes or _socket_identity(_SOCKET)!=socket_marker
             or tuple(_identity(_path(p)) for p in roots)!=identities):
-            _deny()
+            _deny(phase)
         return _report(second)
+    except DockerObservationDenied as exc:
+        _deny(phase if exc.phase=="validation" else exc.phase)
     except Exception:
-        _deny()
+        _deny(phase)
 
 
 def main(argv=None):
@@ -223,8 +250,8 @@ def main(argv=None):
         report=observe(**vars(p.parse_args(argv)))
         print(json.dumps(report,sort_keys=True,separators=(",",":")))
         return 0 if report["visible_inventory_checks_passed"] else 72
-    except PermissionError:
-        print(_DENIAL,file=sys.stderr)
+    except DockerObservationDenied as exc:
+        print(_DENIAL+"; phase="+exc.phase,file=sys.stderr)
         return 71
 
 
