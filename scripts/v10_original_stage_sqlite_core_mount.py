@@ -378,6 +378,7 @@ class OriginalV10MountedNineSQLiteSource:
             or set(self._stores)!=set(_NAMES)|{"structured_data"}
             or len({s.relative for s in self._stores.values()})!=9
             or len({s.identity[:2] for s in self._stores.values()})!=9
+            or any(self._stores[n] is not self._eight._stores[n] for n in _NAMES)
             or self._stores["structured_data"] is not self._native.stage_store):_deny()
         self._eight.audit_by_core()
         self._native.prove_unchanged()
