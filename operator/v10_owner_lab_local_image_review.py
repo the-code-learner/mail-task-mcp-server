@@ -187,7 +187,14 @@ def _read_root(path,limit):
         s=os.fstat(f.fileno())
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or s.st_nlink!=1 or stat.S_IMODE(s.st_mode) not in (0o400,0o600) or not 1<=s.st_size<=limit:_deny()
         data=f.read(limit+1)
-        if len(data)!=s.st_size or os.fstat(f.fileno())!=s:_deny()
+        after=os.fstat(f.fileno())
+        # Reading may legitimately update atime; compare stable identity and
+        # modification metadata instead. A changed inode, size, mode, owner,
+        # link count, ctime or mtime is still a hard refusal.
+        def fingerprint(st):
+            return (st.st_dev,st.st_ino,st.st_mode,st.st_uid,st.st_gid,
+                    st.st_nlink,st.st_size,st.st_ctime_ns,st.st_mtime_ns)
+        if len(data)!=s.st_size or fingerprint(after)!=fingerprint(s):_deny()
         return data
 
 def review_local_host(*,bundle,expected_envelope_sha256,expected_public_sha256,explicit_local_image_review_only=False):
