@@ -44,6 +44,31 @@ _REL={
     "signed_live_admission":"opt/postmaster/scripts/v10_original_signed_install_live_host_admission.py",
     "fresh_upgrade_boot":"opt/postmaster/scripts/v10_both_modes_original_host_boot.py",
 }
+# Explicit allowlist used by the build context AND the signed layer audit.
+# No Portainer client, deployment controller or operator signing key is baked.
+PACKAGED_OWNER_MODULES=(
+    "v10_both_modes_receipt_bound_core_runner_host.py",
+    "v10_original_receipt_bound_core_runner_host.py",
+    "v10_offline_handoff_cli.py",
+    "v10_single_offline_handoff_bundle.py",
+    "v10_signed_runtime_compose_materializer.py",
+    "v10_fresh_native_bootstrap_files.py",
+    "v10_upgrade_native_bootstrap_files.py",
+    "v10_owner_file_bound_core_activation.py",
+    "v10_owner_file_first_party_runtime_profile.py",
+    "v10_owner_file_clean_profile_state.py",
+    "v10_owner_file_remote_head_files.py",
+    "v10_owner_file_fresh_service_cli.py",
+    "v10_owner_file_upgrade_service_cli.py",
+    "v10_owner_packaged_runtime_image.py",
+)
+_OWNER_REL={
+    **{"owner_"+name.removesuffix(".py"):"opt/postmaster/operator/"+name
+       for name in PACKAGED_OWNER_MODULES},
+    "rootfs_verifier":"opt/postmaster/ci/v10_original_oci_rootfs_runtime_binding.py",
+    "archive_gate":"opt/postmaster/ci/v10_offline_image_archive_gate.py",
+    "signed_archive_pair":"opt/postmaster/ci/v10_signed_image_archive_binding.py",
+}
 _RUNTIME_ROOT=Path("/opt/postmaster")
 
 
@@ -87,14 +112,14 @@ def _normal_member(raw:str)->str:
     return p.as_posix()
 
 
-def _is_relevant(path:str)->bool:
-    for target in _REL.values():
+def _is_relevant(path:str,targets=None)->bool:
+    for target in (_REL.values() if targets is None else targets):
         if target==path or target.startswith(path+"/"):
             return True
     return False
 
 
-def _whiteout_intersects(path:str)->bool:
+def _whiteout_intersects(path:str,targets=None)->bool:
     """Any whiteout that could invalidate our original runtime identities."""
     base=PurePosixPath(path)
     name=base.name
@@ -102,16 +127,16 @@ def _whiteout_intersects(path:str)->bool:
         ancestor=base.parent.as_posix()
         return any(
             t==ancestor or t.startswith(ancestor+"/")
-            for t in _REL.values()
+            for t in (_REL.values() if targets is None else targets)
         )
     if name.startswith(".wh."):
         removed=(base.parent/name[4:]).as_posix()
-        return _is_relevant(removed)
+        return _is_relevant(removed,targets)
     return False
 
 
 def _current_rootfs_digests(
-    *, archive:Path,
+    *, archive:Path,require_packaged_owner_runtime:bool=False,
 )->dict[str,tuple[str,int,int,int,int]]:
     """One read-only streaming walk over ORDERED, independently audited layers.
 
@@ -119,6 +144,7 @@ def _current_rootfs_digests(
     source SHA as publisher identity. Layer ordering comes from the already
     fully validated Docker-save manifest and its OCI SHA-addressed graph.
     """
+    targets=frozenset({**_REL,**(_OWNER_REL if require_packaged_owner_runtime else {})}.values())
     state:dict[str,tuple[str,int,int,int,int]]={}
     try:
         with tarfile.open(archive,mode="r:") as outer:
@@ -166,10 +192,10 @@ def _current_rootfs_digests(
                         # Avoid accepting a hardlink/symlink for any component
                         # of a selected path. In particular a malicious
                         # /opt/postmaster parent alias is not followed.
-                        if _is_relevant(path):
+                        if _is_relevant(path,targets):
                             if member.issym() or member.islnk():
                                 _deny()
-                            if path in _REL.values():
+                            if path in targets:
                                 if path in seen or not member.isfile():
                                     _deny()
                                 if (
@@ -192,11 +218,11 @@ def _current_rootfs_digests(
                                 seen.add(path)
                             elif not member.isdir():
                                 _deny()
-                        elif _whiteout_intersects(path):
+                        elif _whiteout_intersects(path,targets):
                             _deny()
     except (OSError,ValueError,TypeError,KeyError,tarfile.TarError,OverflowError):
         _deny()
-    if set(state)!=set(_REL.values()):
+    if set(state)!=targets:
         _deny()
     return state
 
@@ -204,7 +230,7 @@ def _current_rootfs_digests(
 def prove_actual_signed_image_matches_running_core_and_rust(
     *,archive:Path,expected_archive_sha256:str,
     expected_source_sha:str, expected_runnable_oci_manifest_sha256:str,
-    explicit_preproduction_only:bool=False,
+    explicit_preproduction_only:bool=False,require_packaged_owner_runtime:bool=False,
 )->dict[str,Any]:
     """Prove image layer final bytes = actual source-built Core and Runner.
 
@@ -214,6 +240,7 @@ def prove_actual_signed_image_matches_running_core_and_rust(
     try:
         if (
             explicit_preproduction_only is not True
+            or type(require_packaged_owner_runtime) is not bool
             or os.name!="posix" or os.geteuid()!=65532
             or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
@@ -245,7 +272,8 @@ def prove_actual_signed_image_matches_running_core_and_rust(
             or verified.get("production_ready") is not False
         ):
             _deny()
-        state=_current_rootfs_digests(archive=archive)
+        selected={**_REL,**(_OWNER_REL if require_packaged_owner_runtime else {})}
+        state=_current_rootfs_digests(archive=archive,require_packaged_owner_runtime=require_packaged_owner_runtime)
         if state[_REL["source_commit"]][1] not in (
             len(expected_source_sha),len(expected_source_sha)+1,
         ):
@@ -256,7 +284,7 @@ def prove_actual_signed_image_matches_running_core_and_rust(
             (expected_source_sha+"\n").encode("ascii"),
         ):
             _deny()
-        for key,path in _REL.items():
+        for key,path in selected.items():
             current=Path("/"+path)
             if (
                 current.is_symlink() or not current.is_file()
@@ -285,7 +313,8 @@ def prove_actual_signed_image_matches_running_core_and_rust(
             "runtime_entrypoint_and_source_commit_match_signed_image":True,
             "original_signed_core_and_both_install_modes_source_match_signed_image":True,
             "rootfs_link_whiteout_and_overlay_aliases_refused":True,
-            "runtime_identical_file_count":len(_REL),
+            "runtime_identical_file_count":len(selected),
+            "packaged_owner_runtime_modules_match_signed_image":require_packaged_owner_runtime,
             "publisher_registry_provenance_verified":False,
             "real_v9_global_writer_fence_proved":False,
             "live_cutover_authorized":False,
