@@ -54,7 +54,7 @@ def _under(state,value):
     if type(value) is not str:
         _deny()
     p=_safe(Path(value))
-    if str(p)!=value or not p.is_relative_to(Path("/tmp")) or len(p.parts)<4:
+    if str(p)!=value or not p.is_relative_to(Path("/tmp")) or len(p.parts)<3:
         _deny()
     host=_path(str(state/p.relative_to("/tmp")))
     if not host.is_relative_to(state):
@@ -245,7 +245,7 @@ def materialize_from_owner_intent(*,intent_file:Path,expected_intent_sha256:str,
         return {"kind":"postmaster.v10.preproduction.witnessed-owner-lab-compose.v1",
             "yaml_sha256":_digest(body),"registry_root_ref":service["image"],
             "local_OCI_leaf_sha256":report["local_signed_OCI_leaf_sha256"],
-            "signed_owner_approval_subset_checked":True,"complete_activation_claim_verified_in_runtime_only":True,
+            "signed_owner_approval_subset_checked":True,"complete_activation_claim_reverification_required_in_runtime":True,
             "production_ready":False,"live_cutover_authorized":False,"docker_called":False}
     except Exception:
         _deny()
