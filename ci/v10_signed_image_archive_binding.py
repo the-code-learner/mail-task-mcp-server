@@ -49,6 +49,7 @@ def verify_original_v10_signed_archive_pair(
         or type(expected_original_source_sha) is not str
         or _SHA1.fullmatch(expected_original_source_sha) is None
         or not isinstance(archive,Path)
+        or (expected_candidate_version is not None and type(expected_candidate_version) is not str)
     ):
         _deny()
     try:
@@ -77,6 +78,8 @@ def verify_original_v10_signed_archive_pair(
         local_digest=audited.get("actual_oci_image_manifest_sha256")
         if (
             audited["modern_oci_layout_digests_verified"] is not True
+            or (expected_candidate_version is not None and
+                audited.get("candidate_version_config_label_verified") is not True)
             or type(local_digest) is not str
             or _SHA256.fullmatch(local_digest) is None
             or not hmac.compare_digest(

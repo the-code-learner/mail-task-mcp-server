@@ -112,6 +112,11 @@ class WitnessedOfflineInstallPreflightTests(unittest.TestCase):
         self.assertEqual(len(self.f.image.server.requests),5)
 
     def test_REAL_validly_signed_other_release_sequence_cannot_install(self):
+        # Valid detached signature, but the original fixture has no version
+        # label. Explicit beta preflight must refuse before network I/O.
+        with self.assertRaises(PermissionError):
+            self.verify(expected_candidate_version="10.0.0-beta.2")
+        self.assertEqual(self.f.image.server.requests,[])
         different=self.offline_manifest(version="v10.0.0-beta.3",sequence=3)
         with self.assertRaises(PermissionError):
             self.verify(offline_manifest_bytes=different,
