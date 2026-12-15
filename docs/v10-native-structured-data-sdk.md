@@ -116,3 +116,19 @@ remain unfinished. The existing actual upgrade and fresh signed restart
 tests now check restoration, stale rejection, foreign access denial and
 persistence of the restored revision. Direct grouped tools still exist
 for transition; no release or live v9 changes.
+
+## Native Tasks agenda and calendar reads
+
+The shared signed Scheduler handler and progressive catalog now expose
+scoped status, individual task details, due registry entries, history
+metadata, schedule preview and bounded calendar date-range reads. The
+calendar reads existing native jobs (including completed occurrence dates),
+not synthetic recurrence expansion. No separate calendar records or new
+execution, worker, mail effects or job state mutations. History strips
+opaque provider results, scheduler payloads and private error details.
+Strict action-specific fields, explicit offset-aware date bounds and
+bounded paging prevent accidental broad queries. Actual fresh restart
+and original upgrade SDK regressions cover the new operations and cross-
+scope refusal. Lifecycle actions and recurring calendar expansion remain
+blocked on the existing signed scheduler journal (created-only) and
+independent approval policy; no attempt to weaken either.

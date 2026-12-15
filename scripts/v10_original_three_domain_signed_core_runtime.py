@@ -19,6 +19,9 @@ automatic restart/rollback is enabled by this source candidate.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime,timezone as utc_timezone
+from zoneinfo import ZoneInfo
+from postmaster.scheduler_engine import VALID_JOB_STATUSES,VALID_SCHEDULE_TYPES
 import asyncio
 import hashlib
 import json
@@ -111,7 +114,8 @@ _STRICT_MAILBOX_FIELDS=frozenset({
     "action","mailbox","uid","subject","text","page","unread_only",
 })
 _STRICT_TASK_FIELDS=frozenset({
-    "action","name","title","when_utc",
+    "action","name","title","when_utc","job_id","status","limit","offset",
+    "start_utc","end_utc","schedule_type","schedule_value","timezone","count",
 })
 _STRICT_FILE_FIELDS=frozenset({
     "action","file_id","native_file_id","filename","description",
@@ -806,11 +810,22 @@ def _bind_authenticated_multi_domain_tools(
             _deny()
 
     def v10_core_projects_tasks(
-        action:Literal["projects","jobs","create_project","create_reminder"],
+        action:Literal["projects","jobs","create_project","create_reminder",
+                       "inspect_job","due_jobs","job_history","calendar","preview_schedule","status"],
         ctx:Context,
         name:str|None=None,
         title:str|None=None,
         when_utc:str|None=None,
+        job_id:str|None=None,
+        status:str|None=None,
+        limit:int|None=None,
+        offset:int|None=None,
+        start_utc:str|None=None,
+        end_utc:str|None=None,
+        schedule_type:str|None=None,
+        schedule_value:str|None=None,
+        timezone:str|None=None,
+        count:int|None=None,
     )->dict[str,Any]:
         """Manage YOUR signed project and manual task registry; never send mail.
 
@@ -831,7 +846,45 @@ def _bind_authenticated_multi_domain_tools(
                 and (type(when_utc) is not str or not 10<=len(when_utc)<=64))
         ):
             _deny()
+        # Strict action-specific field admission also protects direct
+        # grouped calls retained during the catalog transition.
+        values={"name":name,"title":title,"when_utc":when_utc,"job_id":job_id,
+                "status":status,"limit":limit,"offset":offset,"start_utc":start_utc,
+                "end_utc":end_utc,"schedule_type":schedule_type,
+                "schedule_value":schedule_value,"timezone":timezone,"count":count}
+        fields={
+            "projects":set(),"create_project":{"name"},
+            "create_reminder":{"title","when_utc"},"jobs":{"status","limit"},
+            "inspect_job":{"job_id"},"due_jobs":{"limit"},
+            "job_history":{"job_id","limit"},"calendar":{"start_utc","end_utc","limit","offset"},
+            "preview_schedule":{"schedule_type","schedule_value","timezone","count"},
+            "status":set(),
+        }.get(action)
+        if fields is None or any(v is not None and k not in fields for k,v in values.items()):_deny()
+        if (
+            (job_id is not None and (type(job_id) is not str or _ID.fullmatch(job_id) is None))
+            or (status is not None and status not in VALID_JOB_STATUSES)
+            or (limit is not None and (type(limit) is not int or not 1<=limit<=100))
+            or (offset is not None and (type(offset) is not int or not 0<=offset<=100000))
+            or (count is not None and (type(count) is not int or not 1<=count<=20))
+        ):_deny()
         scheduler=host.projects.scheduler
+        # Historical mail and provider payloads, result_json, execution
+        # identities and last_error never leave this read projection.
+        safe_fields=("id","title","action_type","status","next_run_utc",
+                     "scheduled_for_utc","completed_at_utc","approval_mode",
+                     "created_at","updated_at","schedule_type","timezone")
+        def safe_job(job):
+            _owned(job,(owner,project))
+            return {k:job[k] for k in safe_fields if k in job}
+        def instant(value):
+            if type(value) is not str or not 10<=len(value)<=64:_deny()
+            try:
+                dt=datetime.fromisoformat(value)
+                if dt.tzinfo is None or dt.utcoffset() is None:_deny()
+                return dt.astimezone(utc_timezone.utc)
+            except (ValueError,OverflowError,TypeError):
+                _deny()
         with (
             router._original_session_guard(identity),
             scheduler._lock,
@@ -851,18 +904,71 @@ def _bind_authenticated_multi_domain_tools(
                 # every project belonging to the historical v9 owner.
                 return {"projects":[row for row in scheduler.list_projects(owner)
                                     if row.get("id")==project]}
-            if action=="jobs":
-                if any(x is not None for x in (name,title,when_utc)):
+            if action in ("jobs","due_jobs"):
+                size=limit or 50
+                if action=="jobs":
+                    jobs=scheduler.list_jobs(owner_id=owner,project_id=project,status=status,limit=size+1)
+                else:
+                    jobs=scheduler.list_due_jobs(owner_id=owner,project_id=project,limit=size+1)
+                return {"jobs":[safe_job(job) for job in jobs[:size]],
+                        "truncated":len(jobs)>size,"execution_enabled":False}
+            if action=="status":
+                with scheduler._connect(read_only=True) as db:
+                    counts={r[0]:r[1] for r in db.execute(
+                        "SELECT status,COUNT(*) FROM jobs WHERE owner_id=? AND project_id=? GROUP BY status",
+                        (owner,project))}
+                return {"counts":counts,"total":sum(counts.values()),"execution_enabled":False}
+            if action in ("inspect_job","job_history"):
+                if job_id is None:_deny()
+                job=scheduler.get_job(job_id)
+                safe=safe_job(job)
+                if action=="inspect_job":return {"job":safe}
+                size=limit or 30
+                history=scheduler.get_job_history(job_id,limit=size+1)
+                # History metadata only; opaque original result can
+                # include SMTP recipients or another historical identity.
+                return {"job_id":job_id,"events":[
+                    {k:r[k] for k in ("id","job_id","occurred_at_utc","event_type") if k in r}
+                    for r in history[:size]],"truncated":len(history)>size}
+            if action=="calendar":
+                start,end=instant(start_utc),instant(end_utc)
+                if end<=start or (end-start).total_seconds()>93*86400:_deny()
+                size=limit or 50
+                skip=offset or 0
+                # Native scheduled/completed occurrence, not a projection
+                # of future recurring executions. Same job ID, one row.
+                # julianday normalizes old ISO representations and offsets.
+                with scheduler._connect(read_only=True) as db:
+                    db.row_factory=__import__("sqlite3").Row
+                    rows=db.execute(
+                        """SELECT * FROM jobs WHERE owner_id=? AND project_id=?
+                           AND julianday(CASE WHEN status='completed' THEN completed_at_utc
+                               ELSE next_run_utc END)>=julianday(?)
+                           AND julianday(CASE WHEN status='completed' THEN completed_at_utc
+                               ELSE next_run_utc END)<julianday(?)
+                           ORDER BY julianday(CASE WHEN status='completed' THEN completed_at_utc
+                               ELSE next_run_utc END),id LIMIT ? OFFSET ?""",
+                        (owner,project,start.isoformat(),end.isoformat(),size+1,skip)).fetchall()
+                return {"jobs":[safe_job(dict(r)) for r in rows[:size]],
+                        "start_utc":start.isoformat(),"end_utc":end.isoformat(),
+                        "next_offset":skip+size if len(rows)>size else None,
+                        "snapshot_across_pages":False,"recurrences_expanded":False}
+            if action=="preview_schedule":
+                if (schedule_type not in VALID_SCHEDULE_TYPES
+                    or type(schedule_value) is not str or not 1<=len(schedule_value)<=120
+                    or (timezone is not None and (type(timezone) is not str or not 1<=len(timezone)<=64))):_deny()
+                tz=timezone or "UTC"
+                try:
+                    ZoneInfo(tz)
+                    if schedule_type=="interval" and not 60<=int(schedule_value)<=366*86400:_deny()
+                    # This preview does not accept extended cron syntax
+                    # with year/seconds or unbounded provider expressions.
+                    if schedule_type=="cron" and (len(schedule_value.split())!=5
+                        or re.fullmatch(r"[0-9*/,\- \t]+",schedule_value) is None):_deny()
+                    return scheduler.preview_schedule(schedule_type=schedule_type,
+                        schedule_value=schedule_value,timezone=tz,count=count or 5)
+                except Exception:
                     _deny()
-                jobs=scheduler.list_jobs(
-                    owner_id=owner,project_id=project,limit=50,
-                )
-                # Historic mail payloads can contain recipient/provider
-                # details; never serialize them back to v10 tool results.
-                allowed=("id","title","action_type","status","next_run_utc",
-                         "approval_mode","created_at")
-                return {"jobs":[{k:job[k] for k in allowed if k in job}
-                                for job in jobs]}
             if action=="create_project":
                 if name is None or title is not None or when_utc is not None:
                     _deny()

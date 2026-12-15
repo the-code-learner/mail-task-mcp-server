@@ -347,6 +347,24 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             self.assertIn("Future manual no-send original task",listed.text)
             self.assertNotIn("payload_json",listed.text)
             self.assertNotIn("password",listed.text.lower())
+            job=self.runtime.projects.scheduler.list_jobs(owner_id=owner,project_id="tenant-a")[0]
+            for action,args,marker in (
+                ("inspect_job",{"job_id":job["id"]},job["id"]),
+                ("job_history",{"job_id":job["id"]},"created"),
+                ("calendar",{"start_utc":"2032-01-01T00:00:00Z","end_utc":"2032-01-02T00:00:00Z"},job["id"]),
+                ("preview_schedule",{"schedule_type":"once","schedule_value":"2032-01-01T10:00:00Z","timezone":"UTC"},"occurrences_utc"),
+                ("status",{},"scheduled"),("due_jobs",{},"execution_enabled"),
+            ):
+                response=await self.rpc(client,"v10_core_projects_tasks",{"action":action,**args},self.headers,335)
+                self.assertEqual(response.status_code,200)
+                self.assertFalse(response.json().get("result",{}).get("isError"),response.text[:200])
+                self.assertIn(marker,response.text)
+                self.assertNotIn("payload_json",response.text)
+                self.assertNotIn("result_json",response.text)
+            other={**self.headers,"Cf-Access-Jwt-Assertion":self.sdk.fixture.sign(subject="person-2")}
+            denied=await self.rpc(client,"v10_core_projects_tasks",{"action":"job_history","job_id":job["id"]},other,336)
+            self.assertNotIn(job["id"],denied.text)
+            self.assertTrue(denied.json().get("error") or denied.json().get("result",{}).get("isError"))
             project2=await self.rpc(
                 client,"v10_core_projects_tasks",{
                     "action":"projects",
