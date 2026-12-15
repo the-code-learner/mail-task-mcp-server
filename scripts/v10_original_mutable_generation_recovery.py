@@ -593,6 +593,12 @@ def _seal_original_clean_mutable_generation_by_host(
         core.source,root_db,root_blobs,candidate,journal,host_key,True,
         generation=generation,previous_sha256=previous_sha,
     )
+    if core.source._native_ninth_by_host:
+        # The same two initial receipts must remain pinned from boot
+        # through all requests, checkpoint and the final seal.
+        core.files._active()
+        expected=dict(zip(("db","blobs"),(pin for _,pin in core.files.native_initial_manifests)))
+        if payload["first_copy_hmac_manifest_sha256"]!=expected:_deny()
     raw_payload=_canonical(payload)
     signed=_canonical({
         "payload":payload,
