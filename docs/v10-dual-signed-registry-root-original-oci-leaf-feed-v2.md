@@ -100,3 +100,19 @@ can then persist both already-signed artifacts atomically; it cannot
 perform the external GHCR upload, prove publisher provenance, authorize
 host v9 freeze or open the production Core entrypoint. The pure v2
 encoder never loads signing keys or contacts any registry.
+
+## Verify registry material before witnessed publication
+
+The new `publish_verified_witnessed_release` entrypoint verifies both
+owner signatures, independently supplied source pins, previous local
+pointer and signed remote HEAD, then streams every immutable registry
+layer and verifies full compressed digest and uncompressed diffIDs.
+It holds the witnessed publisher lease through the check, rechecks the
+previous pointer and remote HEAD after streaming, then commits the
+four local files and advances the remote CAS once. A bad registry,
+invalid signature or changed HEAD before commit cannot publish the new
+local pointer. Uncertain local/remote commit remains manual quarantine.
+The old metadata-only fixture path remains separate. Four real two-TLS
+cases are mandatory. This still does not upload an image, demonstrate
+external publisher provenance or authorize deployment. The existing
+client/authority is loopback-only; actual off-host custody remains open.

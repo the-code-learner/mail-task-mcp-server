@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/v10_witnessed_release_feed.py'
+      - 'tests/test_v10_verified_witnessed_release_publication.py'
       - 'scripts/v10_witnessed_complete_registry_admission.py'
       - 'scripts/v10_witnessed_offline_install_preflight.py'
       - 'tests/test_v10_witnessed_offline_install_preflight.py'
@@ -54,7 +55,7 @@ jobs:
           for name in core_v10_signed_release_feed core_v10_registry_distribution_feed core_v10_registry_distribution_readback core_v10_owner_signed_https_registry_readback core_v10_owner_signed_https_full_layer_readback core_v10_original_oci_layer_stream; do
             sudo install -o 65532 -g 65532 -m 0600 "src/postmaster/$name.py" "$stage/src/postmaster/$name.py"
           done
-          for name in test_v10_ci_remote_monotonic_head_authority test_v10_signed_registry_distribution_v2 test_v10_local_dual_signed_distribution_publisher test_v10_witnessed_release_feed test_v10_signed_registry_raw_readback test_v10_owner_signed_https_registry_readback test_v10_owner_signed_https_full_layer_readback test_v10_witnessed_complete_registry_admission test_v10_ci_offline_image_archive_gate test_v10_witnessed_offline_install_preflight; do
+          for name in test_v10_ci_remote_monotonic_head_authority test_v10_signed_registry_distribution_v2 test_v10_local_dual_signed_distribution_publisher test_v10_witnessed_release_feed test_v10_signed_registry_raw_readback test_v10_owner_signed_https_registry_readback test_v10_owner_signed_https_full_layer_readback test_v10_witnessed_complete_registry_admission test_v10_ci_offline_image_archive_gate test_v10_witnessed_offline_install_preflight test_v10_verified_witnessed_release_publication; do
             sudo install -o 65532 -g 65532 -m 0600 "tests/$name.py" "$stage/tests/$name.py"
           done
           sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
@@ -72,3 +73,8 @@ jobs:
                 PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$stage" PINNED_PYTHON="$(command -v python)" \
                 PYTHONPATH="$stage/src:$stage/scripts:$stage/tests" \
             bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName(\"test_v10_witnessed_offline_install_preflight.WitnessedOfflineInstallPreflightTests\"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==4 and not r.skipped and not r.expectedFailures"'
+          sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
+            env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+                PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$stage" PINNED_PYTHON="$(command -v python)" \
+                PYTHONPATH="$stage/src:$stage/scripts:$stage/tests" \
+            bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName(\"test_v10_verified_witnessed_release_publication.VerifiedWitnessedPublicationTests\"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==4 and not r.skipped and not r.expectedFailures"'
