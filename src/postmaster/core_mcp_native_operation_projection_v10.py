@@ -71,6 +71,7 @@ _PROJECTIONS=(
     NativeProjection("events.knowledge","v10_core_events",(("domain","knowledge"),),(),("cursor","limit"),"Read signed Knowledge events.",("eventi","memorie")),
     NativeProjection("events.scheduler","v10_core_events",(("domain","scheduler"),),(),("cursor","limit"),"Read signed Scheduler events.",("eventi","task")),
     _p("mail.accounts","v10_core_mailbox","accounts",(),(),"List host-approved original cached mailbox account IDs.",("account","posta")),
+    _p("mail.aggregate","v10_core_mailbox","aggregate",("folder_role",),("account_id","subject","text","page","unread_only"),"Read a globally ordered cached mail page for one logical folder role across all approved accounts, or filter to one.",("inbox","posta","tutti account","ricevuta","cartelle")),
     _p("mail.folders","v10_core_mailbox","folders",(),("account_id",),"List folders for one approved account; explicit ID required if several.",("cartelle","posta")),
     _p("mail.messages","v10_core_mailbox","messages",("mailbox",),("account_id","subject","text","page","unread_only"),"List cached email metadata for one approved account.",("email","posta")),
     _p("mail.message","v10_core_mailbox","message",("mailbox","uid"),("account_id",),"Read one cached email in the selected approved account.",("leggi","email")),
