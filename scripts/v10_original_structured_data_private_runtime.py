@@ -76,7 +76,7 @@ def open_verified_original_structured_data_private(*,backup:Path,stage:Path,
                         return False
                     # Keep source custody live while the private service
                     # handles an operation, not merely at copy/exit.
-                    mounted.prove_unchanged()
+                    mounted.prove_physical_unchanged()
                     return True
                 except Exception:
                     return False
