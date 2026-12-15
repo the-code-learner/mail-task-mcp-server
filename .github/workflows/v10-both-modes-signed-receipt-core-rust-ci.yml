@@ -10,6 +10,8 @@ on:
       - 'operator/v10_owner_file_bound_core_activation.py'
       - 'operator/v10_fresh_native_bootstrap_files.py'
       - 'operator/v10_owner_file_fresh_service_cli.py'
+      - 'operator/v10_owner_file_upgrade_service_cli.py'
+      - 'operator/v10_upgrade_native_bootstrap_files.py'
       - 'operator/v10_owner_file_first_party_runtime_profile.py'
       - 'src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py'
       - 'operator/v10_offline_handoff_cli.py'
@@ -47,6 +49,8 @@ jobs:
             operator/v10_owner_file_bound_core_activation.py \
             operator/v10_fresh_native_bootstrap_files.py \
             operator/v10_owner_file_fresh_service_cli.py \
+            operator/v10_owner_file_upgrade_service_cli.py \
+            operator/v10_upgrade_native_bootstrap_files.py \
             operator/v10_owner_file_first_party_runtime_profile.py \
             src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py \
             operator/v10_offline_handoff_cli.py \
@@ -129,11 +133,11 @@ jobs:
           for forbidden in ('subprocess.run','importlib','os.system','docker compose','SMTP('):
               assert forbidden not in activation,forbidden
           activation_tests=Path('tests/test_v10_actual_owner_file_core_activation.py').read_text()
-          assert activation_tests.count('    def test_')==12
+          assert activation_tests.count('    def test_')==15
           assert 'test_REAL_fresh_file_approval_before_native_ctor_TLS_and_no_replay' in activation_tests
           assert 'test_REAL_upgrade_file_approval_before_first_private_Core_and_TLS' in activation_tests
           assert 'test_v10_actual_owner_file_core_activation.RealOwnerFileCoreActivationTests' in workflow
-          assert 'Twelve real independent owner-file Core activation cases PASS' in workflow
+          assert 'Fifteen real independent owner-file Core activation cases PASS' in workflow
           assert 'test_failed_native_constructor_retains_durable_consumption' in activation_tests
           assert entry.index('_consume_once(')<entry.index('construct_wiring_by_host(')
           assert entry.index('construct_wiring_by_host(')<entry.index('assemble_original_v10_both_modes_receipt_bound_host_by_host(')
@@ -162,4 +166,14 @@ jobs:
           assert 'close_fds=True,start_new_session=True' in activation_tests
           for forbidden in ('importlib', 'subprocess.', 'os.system(', 'requests.', 'httpx.'):
               assert forbidden not in native and forbidden not in cli,forbidden
+          upgrade_native=Path('operator/v10_upgrade_native_bootstrap_files.py').read_text()
+          upgrade_cli=Path('operator/v10_owner_file_upgrade_service_cli.py').read_text()
+          assert entry.index('_consume_once(')<entry.index('construct_upgrade_by_host(')<entry.index('assemble_original_v10_both_modes_receipt_bound_host_by_host(')
+          assert 'derive_private_original_eight_sqlite(**db_args)' in upgrade_native
+          assert 'derive_private_original_file_blobs(**blob_args)' in upgrade_native
+          assert 'open_original_migrated_eight_sqlite_in_core(' in upgrade_native
+          assert 'first_party_native_upgrade_initial_boot_only' in upgrade_cli
+          assert 'test_REAL_upgrade_cli_independent_exec_TLS_clean_HEAD_and_original_rollback' in activation_tests
+          assert 'test_REAL_upgrade_cli_SIGKILL_no_clean_receipt_no_restart_and_original_untouched' in activation_tests
+          assert 'test_upgrade_cli_missing_approval_changed_key_and_existing_derivative_refused' in activation_tests
           PY

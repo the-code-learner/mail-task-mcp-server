@@ -28,6 +28,9 @@ from v10_owner_file_first_party_runtime_profile import (
 from v10_fresh_native_bootstrap_files import (
     FreshNativeBootstrap, load_fresh_native_bootstrap_by_host,
 )
+from v10_upgrade_native_bootstrap_files import (
+    UpgradeNativeBootstrap, load_upgrade_native_bootstrap_by_host,
+)
 from v10_both_modes_receipt_bound_core_runner_host import (
     _signed_receipt, OriginalV10BothModesReceiptBoundHost,
     assemble_original_v10_both_modes_receipt_bound_host_by_host,
@@ -151,9 +154,11 @@ def _verified_material(
     runtime_profile_state_root:Path|None=None,
     fresh_native_bootstrap_root:Path|None=None,
     fresh_native_ipc_root:Path|None=None,
+    upgrade_native_bootstrap_root:Path|None=None,
+    upgrade_native_ipc_root:Path|None=None,
     explicit_preproduction_only:bool=False,
 )->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int],
-         FirstPartyRuntimeProfile|None,FreshNativeBootstrap|None]:
+         FirstPartyRuntimeProfile|None,FreshNativeBootstrap|UpgradeNativeBootstrap|None]:
     if explicit_preproduction_only is not True:
         _deny()
     raw,preview,stage,planned,compose,receipt=load_private_install_intent_by_host(
@@ -191,6 +196,26 @@ def _verified_material(
     signed=_signed_receipt(**args)
     paths=(runtime_profile_file,runtime_profile_key_root,runtime_profile_state_root)
     profile=None
+    native=None
+    if upgrade_native_bootstrap_root is not None or upgrade_native_ipc_root is not None:
+        if (
+            preview["mode"]!="upgrade" or not all(isinstance(p,Path) for p in paths)
+            or not isinstance(upgrade_native_bootstrap_root,Path)
+            or not isinstance(upgrade_native_ipc_root,Path)
+            or any(p is not None for p in (upgrade_host_parameters,fresh_core_parameters,
+                       fresh_runner_parameters,fresh_native_bootstrap_root,fresh_native_ipc_root))
+        ):
+            _deny()
+        native=load_upgrade_native_bootstrap_by_host(
+            root=upgrade_native_bootstrap_root,ipc_root=upgrade_native_ipc_root,
+            workspace=stage["workspace"],excluded_roots=(
+                intent_file.parent,compose.parent,trusted_release_root_file.parent,
+                operator_public_key_file.parent,ledger_root,runtime_profile_file.parent,
+                runtime_profile_key_root,runtime_profile_state_root,stage["original_backup"],
+                stage["candidate_environment"],stage["old_environment"],
+            ),
+        )
+        upgrade_host_parameters={**native.runner_args(),**native.layout()}
     if any(p is not None for p in paths):
         if not all(isinstance(p,Path) for p in paths):
             _deny()
@@ -227,7 +252,13 @@ def _verified_material(
             stage.get("no_send_host_key"),stage.get("adoption_host_key"),
         ) if value is not None):
             _deny()
-    native=None
+    if isinstance(native,UpgradeNativeBootstrap):
+        other_keys=tuple(profile._keys.values())+tuple(k for k in (
+            preview["host_evidence_key"],stage["admission_host_key"],
+            stage.get("no_send_host_key"),stage.get("adoption_host_key"),
+        ) if k is not None)
+        if any(key in other_keys for key in native.keys.values()):
+            _deny()
     if fresh_native_bootstrap_root is not None or fresh_native_ipc_root is not None:
         if (
             preview["mode"]!="fresh" or profile is None
@@ -361,7 +392,7 @@ class OriginalV10OwnerFileCoreActivation:
         self,*,host:OriginalV10BothModesReceiptBoundHost,
         material_parameters:dict[str,Any],approval_file:Path,
         expected_claim:dict[str,Any],expected_approval:bytes,
-        marker:Path,marker_bytes:bytes,
+        marker:Path,marker_bytes:bytes,owned_source_mount=None,
     ):
         self._host=host
         self._owner=os.getpid()
@@ -372,6 +403,7 @@ class OriginalV10OwnerFileCoreActivation:
         self._marker=marker
         self._marker_bytes=marker_bytes
         self._started=False
+        self._owned_source_mount=owned_source_mount
 
     def _verify(self)->None:
         if os.getpid()!=self._owner:
@@ -395,10 +427,12 @@ class OriginalV10OwnerFileCoreActivation:
             _deny()
 
     async def serve(self)->dict[str,Any]:
+        owns_lifetime=False
         try:
             if self._started:
                 _deny()
             self._started=True
+            owns_lifetime=True
             self._verify()
             done=await self._host.serve_with_process_signals_by_host()
             self._verify()
@@ -414,7 +448,9 @@ class OriginalV10OwnerFileCoreActivation:
                     "first_party_runtime_identity_loaded_from_signed_profile":
                         "first_party_runtime_profile_sha256" in self._claim,
                     "first_party_native_fresh_loaded_from_signed_files":
-                        "first_party_native_fresh_bootstrap_sha256" in self._claim}
+                        "first_party_native_fresh_bootstrap_sha256" in self._claim,
+                    "first_party_native_upgrade_loaded_from_signed_files":
+                        "first_party_native_upgrade_bootstrap_sha256" in self._claim}
         except BaseException:
             # Approval may fail after construction but before native
             # start. Retire only the unstarted owned candidate; never
@@ -432,6 +468,9 @@ class OriginalV10OwnerFileCoreActivation:
             except BaseException:
                 pass
             _deny()
+        finally:
+            if owns_lifetime and self._owned_source_mount is not None:
+                self._owned_source_mount.close()
 
     async def wait_until_ready(self)->int:
         if os.getpid()!=self._owner:
@@ -444,6 +483,7 @@ def assemble_original_v10_owner_file_core_activation_by_host(
 )->OriginalV10OwnerFileCoreActivation:
     """Consume external operator approval BEFORE the canonical native ctor."""
     host=None
+    owned_mount=None
     try:
         claim,args,public,identity,profile,native=_verified_material(**parameters)
         ledger=parameters["ledger_root"]
@@ -479,7 +519,7 @@ def assemble_original_v10_owner_file_core_activation_by_host(
         upgrade=parameters.get("upgrade_host_parameters")
         fresh=parameters.get("fresh_core_parameters")
         runner=parameters.get("fresh_runner_parameters")
-        if native is not None:
+        if isinstance(native,FreshNativeBootstrap):
             fresh=native.core_args()
             runner=native.runner_args()
         if profile is not None:
@@ -487,6 +527,11 @@ def assemble_original_v10_owner_file_core_activation_by_host(
                 consumed_claim_sha256=_sha(_canonical(claim)),
             )
             if args["mode"]=="upgrade":
+                if isinstance(native,UpgradeNativeBootstrap):
+                    upgrade,owned_mount=native.construct_upgrade_by_host(
+                        preview=args["preview_parameters"],stage=args["offline_install_parameters"],
+                        settings=wiring["settings"],
+                    )
                 upgrade={**upgrade,**wiring}
             else:
                 fresh={**fresh,**wiring}
@@ -499,7 +544,7 @@ def assemble_original_v10_owner_file_core_activation_by_host(
         result=OriginalV10OwnerFileCoreActivation(
             host=host,material_parameters=dict(parameters),approval_file=approval,
             expected_claim=claim,expected_approval=signed,marker=marker,
-            marker_bytes=body,
+            marker_bytes=body,owned_source_mount=owned_mount,
         )
         result._verify()
         return result
@@ -511,6 +556,11 @@ def assemble_original_v10_owner_file_core_activation_by_host(
                         host._host.core.close()
                     else:
                         host._host.host.close_unstarted_by_host()
+            except BaseException:
+                pass
+        if owned_mount is not None:
+            try:
+                owned_mount.close()
             except BaseException:
                 pass
         _deny()
