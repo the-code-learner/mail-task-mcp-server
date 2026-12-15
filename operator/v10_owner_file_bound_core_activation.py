@@ -640,8 +640,12 @@ def assemble_fresh_owner_file_recovery_by_host(
         fresh={**native.core_args(),**wiring,
                "externally_pinned_fresh_head_sha256":expected_clean_head_sha256,
                "expected_prior_clean_fresh_generation":expected_clean_generation}
+        runner=native.runner_args()
+        runner["runner_private_directory"]=lease.new_runner_directory_by_host(
+            profile,_sha(_canonical(claim)),
+        )
         host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
-            **args,fresh_core_parameters=fresh,fresh_runner_parameters=native.runner_args(),
+            **args,fresh_core_parameters=fresh,fresh_runner_parameters=runner,
             explicit_preproduction_only=True,
         )
         marker=parameters["ledger_root"]/(claim["original_handoff_receipt_hmac_sha256"]+".consumed.json")

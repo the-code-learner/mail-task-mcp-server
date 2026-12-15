@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import signal
 import select
+import shutil
 import subprocess
 import sys
 import time
@@ -523,6 +524,11 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         f,files,root,command,approval=self._fresh_cli_material()
         install=files.claim["original_handoff_receipt_hmac_sha256"]
         initial_marker=files.ledger/(install+".consumed.json")
+        claim_sha=hashlib.sha256(_canonical(files.claim)).hexdigest()
+        for generation in (2,3):
+            new_ipc=Path("/tmp")/("v10-recovery-ipc-"+claim_sha[:32]+f"-{generation:08d}")
+            self.assertFalse(new_ipc.exists())
+            self.addCleanup(shutil.rmtree,new_ipc,ignore_errors=True)
         recovery_file=files.approval.parent/"recovery-approval.json"
         def action(name,report):
             return [*command[:3],name,*command[4:],*approval,
@@ -583,6 +589,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         sign_recovery(preview,files.signer)
         proc,port=self._fresh_cli_ready(recover+extra)
         self.assertTrue(spent1.is_file())
+        self.assertTrue((Path("/tmp")/("v10-recovery-ipc-"+claim_sha[:32]+"-00000002")).is_dir())
         spent1_bytes=spent1.read_bytes()
         self.assertIn(title,knowledge(port,"search",query="persistent fresh recovery"))
         title2="Synthetic second generation recovery record"
