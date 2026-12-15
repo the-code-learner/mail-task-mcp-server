@@ -66,3 +66,8 @@ UID (mailbox + UIDVALIDITY matters), and calendar items may be derived
 from jobs/invites rather than a standalone table. Those two kinds remain
 explicitly not_mapped. The plan carries per-domain coverage and remains
 full_migration_verified=false; absence does not prove zero resources.
+
+The original v983 persisted file-link discriminator is `stored_file`, not
+`file`. The integrated original-store fixture caught the mismatch; the
+preview now accepts the exact original discriminator and continues to
+refuse unrecognized target types.

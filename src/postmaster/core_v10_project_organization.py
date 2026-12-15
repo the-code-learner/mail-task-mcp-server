@@ -214,7 +214,7 @@ def preview_legacy_organization(*,scheduler,knowledge,files,contacts=None,
             else:
                 for rid,owner,project,target in _rows(analytics,
                         "SELECT id,owner_id,project_id,target_type FROM generic_tracking_links ORDER BY id"):
-                    if target not in ("url","file"):_deny()
+                    if target not in ("url","stored_file"):_deny()
                     native("tracked_url" if target=="url" else "tracked_file",rid,owner,project)
                 covered.extend(("tracked_url","tracked_file"))
                 coverage["tracked_links"]="mapped"
