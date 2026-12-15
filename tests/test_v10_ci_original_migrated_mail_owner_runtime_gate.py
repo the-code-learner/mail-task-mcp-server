@@ -234,11 +234,15 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
             tls,
         )
         self.assertIn(
-            "review.signed_original_cross_wal_recovery_counts",
+            "review.signed_original_cross_wal_recovery_view",
             tls,
         )
         self.assertIn("self._trusted_recovery(headers={",html)
         self.assertIn("Uncertain jobs for manual review: ",html)
+        self.assertIn("source_owned_recovery_rows",html)
+        self.assertIn("self._authority._digest_grant(grant)",html)
+        self.assertIn("Historical consent (not send authority)",html)
+        self.assertIn("Recovery status: uncertain, manual review only",html)
         self.assertIn("Automatic delivery and replay are disabled",html)
         for prohibited in (
             "SchedulerEngine(", "ScheduledEmailService(",

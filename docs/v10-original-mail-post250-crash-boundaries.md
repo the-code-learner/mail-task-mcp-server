@@ -28,3 +28,11 @@ No external SMTP, actual operator data, real provider credentials, new
 operation authorization or production release. The wider #381 release
 blocker stays open for independent provider outcome and signed NEW
 operation policy and actual cutover/reconciliation deployment.
+
+The actual signed HTTPS recovery view now binds each per-job status to the
+same independently authenticated full source grant (host-only digest),
+validates state totals, and labels previous consent as historical, not send
+authority. An incomplete scheduler job with local SMTP accepted state is
+still uncertain; the page must not label it confirmed or delivered. The
+counts-only observer API remains unchanged. No raw job ID or internal digest
+is rendered. Existing real TLS crash tests enforce these distinctions.

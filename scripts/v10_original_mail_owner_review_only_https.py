@@ -162,7 +162,7 @@ class OriginalV10OwnerReviewOnlyASGI:
             csrf_host_key=csrf_host_key,
             review_only_mode=True,
             trusted_signed_cross_wal_recovery=(
-                review.signed_original_cross_wal_recovery_counts
+                review.signed_original_cross_wal_recovery_view
             ),
             explicit_development_opt_in=True,
         )
