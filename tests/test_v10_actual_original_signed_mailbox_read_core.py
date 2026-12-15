@@ -153,6 +153,19 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             },
             flags=[],size_bytes=128,header_bytes=b"foreign-synthetic-source-cache",
         )
+        # The same IMAP UID is meaningful only inside its account/mailbox.
+        native.upsert_header(
+            account_id=self.other_account,mailbox="INBOX",uid="203",
+            uidvalidity=202,
+            row={
+                "message_id":"<other-same-uid-203@example.invalid>",
+                "date":"2030-01-03T00:00:00+00:00",
+                "from":"Other Sender <other@example.invalid>",
+                "to":"Other Recipient <other2@example.invalid>",
+                "subject":"OTHER-ACCOUNT-SAME-UID-203",
+            },
+            flags=[],size_bytes=128,header_bytes=b"other-account-same-uid-203",
+        )
         native.store_body(
             self.account,"INBOX","203",
             b"From: Private Sender <private@example.invalid>\r\n"
@@ -282,6 +295,13 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             self.assertEqual(second["account_id"],self.other_account)
             self.assertIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",str(second))
             self.assertNotIn("Source-migrated private mailbox subject",str(second))
+            first_detail=decode(await call("mail.message",{
+                "mailbox":"INBOX","uid":"203","account_id":self.account}))
+            second_detail=decode(await call("mail.message",{
+                "mailbox":"INBOX","uid":"203","account_id":self.other_account}))
+            self.assertIn("First-party private original mail body",str(first_detail))
+            self.assertNotIn("First-party private original mail body",str(second_detail))
+            self.assertIn("OTHER-ACCOUNT-SAME-UID-203",str(second_detail))
             denied=await call("mail.message",{"mailbox":"INBOX","uid":"203","account_id":"unapproved-account"})
             self.assertTrue(denied.json()["result"].get("isError"))
             # A signed host-account mapping that disappears or changes
