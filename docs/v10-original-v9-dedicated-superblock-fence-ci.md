@@ -26,8 +26,11 @@ inotify guard, pre/post physical source hashes and global writer inventories.
 The DATA, CODE and env trees share the same dedicated filesystem and are
 byte/inode/metadata checked; no source SQLite connection is created by
 the barrier. The original source full regression remains mandatory.
-Only the disposable test-owned tmpfs is remounted RW for cleanup; plain
-unmount, no lazy/forced unmount or recursive deletion of its contents.
+The cooperative lock is outside the dedicated filesystem. The source remains
+RO even after controller release and on a failed verification; cleanup uses
+only plain unmount, never remount RW, lazy/forced unmount or recursive deletion
+of its contents. A separately exec'd native UID0 probe must also receive EROFS
+through both direct and alias paths.
 
 **Limits:** tmpfs proves kernel enforcement for a dedicated filesystem,
 not persistence or compatibility with existing Docker volumes sharing a

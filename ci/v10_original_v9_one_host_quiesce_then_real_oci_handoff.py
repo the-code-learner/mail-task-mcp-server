@@ -134,7 +134,11 @@ def _host(*,synthetic_superblock_fence=None)->dict:
         _deny()
     # Lock belongs to the CI host outside DATA+CODE. This flock is
     # cooperative, NOT a global host authority or a privileged file lock.
-    lock_path=root/"synthetic-one-host-quiesce.lock"
+    # Dedicated superblock mode keeps the cooperative lock OUTSIDE the
+    # frozen filesystem, so it remains RO even after the test controller
+    # releases its lease. The ordinary fixture retains its original path.
+    lock_path=(root/"synthetic-one-host-quiesce.lock" if synthetic_superblock_fence is None
+               else root.parent/(root.name+".synthetic-one-host-quiesce.lock"))
     if lock_path.exists() or lock_path.is_symlink():
         _deny()
     lock=os.open(

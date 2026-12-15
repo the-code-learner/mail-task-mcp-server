@@ -133,6 +133,25 @@ class _Fence:
             if p.stat().st_dev!=self.device or not _readonly(p):
                 _deny()
 
+    def _prove_new_native_writer(self):
+        code="""import errno,os,pathlib,sys
+assert os.geteuid()==0
+for value in sys.argv[1:]:
+    p=pathlib.Path(value)
+    assert os.statvfs(p).f_flag & os.ST_RDONLY
+    try:
+        fd=os.open(p/"analytics.db",os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC)
+    except OSError as exc:
+        assert exc.errno==errno.EROFS
+    else:
+        os.close(fd)
+        raise AssertionError("write open admitted")
+print("KERNEL_EROFS_NEW_NATIVE_ROOT_WRITER")
+"""
+        result=_run(sys.executable,"-c",code,str(self.root/"data"),str(self.alias))
+        if result.stdout.strip()!="KERNEL_EROFS_NEW_NATIVE_ROOT_WRITER":
+            _deny()
+
     def _prove_new_docker_rw_alias(self,workspace,image):
         # A NEW process is deliberately admitted with a nominal RW bind.
         # Its mount is not marked readonly by the Docker command. The
@@ -180,6 +199,7 @@ class _Fence:
             self.assert_readonly()
             _write_denied(root/"data")
             _write_denied(self.alias)
+            self._prove_new_native_writer()
             self._prove_new_docker_rw_alias(workspace,image)
             self.assert_readonly()
             if inspect_running_writer_mounts(roots)!=0:
@@ -192,15 +212,10 @@ class _Fence:
             if tuple(_entry_digest(p) for p in roots)!=before:
                 _deny()
         finally:
-            # Synthetic fixture cleanup only, never automatic production
-            # rollback. _host owns a known test-only lock inside root.
-            # The outer owner verifies the mount identity before unmount.
-            current=_mountinfo(root)
-            if current[:3]!=self.original_mount[:3] or current[4:6]!=self.original_mount[4:6]:
-                _deny()
-            _run("mount","-o","remount,rw",str(root))
-            if _readonly(root) or _readonly(self.alias):
-                _deny()
+            # Keep source RO even on failure. The lock is outside this
+            # filesystem. The outer fixture owner can only unmount it,
+            # never reopen it RW or repair a questionable original state.
+            self.assert_readonly()
 
 
 def _main():
@@ -249,6 +264,7 @@ def _main():
         alias_mount=_mountinfo(alias)
         fence=_Fence(root,alias)
         evidence=_host(synthetic_superblock_fence=fence.freeze)
+        fence.assert_readonly()
         if (
             evidence.get("dedicated_source_superblock_readonly_during_original_OCI") is not True
             or evidence.get("original_DATA_CODE_inode_metadata_raw_bytes_stable") is not True
@@ -258,6 +274,8 @@ def _main():
         return {**evidence,
                 "whole_superblock_remount_refused_with_live_write_fd":True,
                 "existing_rw_bind_alias_write_open_denied_EROFS":True,
+                "new_independent_native_root_writer_denied_EROFS":True,
+                "source_remained_superblock_readonly_after_controller_release":True,
                 "new_nonroot_docker_rw_bind_alias_write_open_denied_EROFS":True,
                 "original_source_env_also_pinned_on_readonly_superblock":True,
                 "synthetic_superblock_only_not_production_mount":True}
