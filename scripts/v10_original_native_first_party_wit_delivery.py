@@ -1,12 +1,12 @@
-"""ONE original Core first-party native event -> REAL source-built Rust WIT.
+"""ONE original Core first-party native event -> REAL typed source-built Rust WIT.
 
-This is a nondeployable host-only PURE NUMERIC smoke acceptance bridge:
+This is a nondeployable host-only typed import-free acceptance bridge:
  * genuine signed JWT and first-party Knowledge/Scheduler source WAL event;
  * separately HMAC-attested native->generic outbox link;
  * reviewed, active tenant installation and owner selected resource scope;
  * same original Core-authority broker, original Core+kernel Runner parent;
  * irreversible generic WAL prepared->in_doubt BEFORE any Unix socket IPC;
- * one import-free numeric WIT proposal, result checks and terminal HMAC.
+ * one import-free typed WIT proposal, result checks and terminal HMAC.
 No auto-retry, SMTP/IMAP/network, worker, guest imports, Core SQL from guest
 or production plugin can be introduced through this fixture-only boundary.
 """
@@ -23,6 +23,7 @@ from postmaster.plugin_core_original_wit_event_bridge_v10 import (
     OriginalCorePureWitEventBridgeV10,OriginalPureWitEventReceiptV10,
 )
 from postmaster.plugin_extension_surfaces_v10 import ActiveContribution
+from postmaster.plugin_runner_ipc_v10 import NativeEventPayloadV10,NATIVE_EVENT_SCHEMA_SHA256
 from postmaster.plugin_tool_catalog_v10 import TrustedCaller
 from postmaster.plugin_wit_extension_dispatch_v10 import (
     CoreWitExtensionDispatcher,
@@ -114,6 +115,10 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
                 .assert_live_under_generic_arm_transaction_by_host
             )
             or not isinstance(contribution,ActiveContribution)
+            or type(proof.typed_payload) is not NativeEventPayloadV10
+            or proof.typed_payload.event_name!=proof.event_name
+            or proof.typed_payload.event_id!=generic_queued_event_id
+            or proof.typed_payload.resource_handle!=proof.resource_handle
             or proof.original_native_event_id!=original_native_event_id
             or proof.queued_event_id!=generic_queued_event_id
             or proof.external_effects_authorized is not False
@@ -190,7 +195,9 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
                 generic_queued_event_id=self.generic_queued_event_id,
                 cursor=self.source_cursor,
             )
-            if current!=self.proof:
+            if (current!=self.proof
+                or self._dispatcher._surfaces.surface(caller,self.proof.event_name).schema_digest
+                    !=NATIVE_EVENT_SCHEMA_SHA256):
                 _deny()
             if self.subscription_ledger.authorize_original_native_event_by_host(
                 identity=self.identity,contribution=contribution,
@@ -200,6 +207,23 @@ class OriginalNativeFirstPartyPureWitBridge(OriginalCorePureWitEventBridgeV10):
                 _deny()
         except BaseException:
             _deny()
+
+
+    async def _propose_after_arm_by_host(self,*,caller,contribution,
+                                        resource_id,scalar_input):
+        # The durable attempt was already burned. Re-audit exact source,
+        # schema and owner-selected scope immediately before typed IPC.
+        # Any mismatch leaves in_doubt, never falls back to numeric WIT.
+        self._assert_original_numeric_source(caller=caller,contribution=contribution,
+            event_id=self.generic_queued_event_id,resource_id=resource_id,
+            scalar_input=scalar_input)
+        payload=self.proof.typed_payload
+        result=await self._dispatcher.propose(caller,contribution,surface_kind="event",
+            resource_id=resource_id,scalar_input=scalar_input,native_event=payload)
+        if (result.typed_payload_sha256!=payload.sha256()
+            or result.typed_result_u64!=payload.expected_fixture_result()):
+            _deny()
+        return result
 
 
 async def dispatch_original_native_first_party_wit_once_by_host(
@@ -259,7 +283,9 @@ async def dispatch_original_native_first_party_wit_once_by_host(
             generic_queued_event_id=generic_queued_event_id,
             cursor=source_cursor,
         )
-        if contribution.declaration.surface_name!=proof.event_name:
+        if (contribution.declaration.surface_name!=proof.event_name
+            or dispatcher._surfaces.surface(identity.caller,proof.event_name).schema_digest
+                !=NATIVE_EVENT_SCHEMA_SHA256):
             _deny()
         if subscription_ledger.authorize_original_native_event_by_host(
             identity=identity,contribution=contribution,
@@ -289,6 +315,8 @@ async def dispatch_original_native_first_party_wit_once_by_host(
             not isinstance(result,OriginalPureWitEventReceiptV10)
             or result.source_event_id!=generic_queued_event_id
             or result.status!="accepted"
+            or result.typed_payload_sha256!=proof.typed_payload.sha256()
+            or result.typed_result_u64!=proof.typed_payload.expected_fixture_result()
             or result.external_effects_authorized is not False
             or result.auto_replay_allowed is not False
             or result.production_ready is not False

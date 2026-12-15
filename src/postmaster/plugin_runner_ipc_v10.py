@@ -7,7 +7,10 @@ No v9 production code imports or starts this module.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+from dataclasses import dataclass
 from pathlib import Path
 import socket
 import struct
@@ -18,6 +21,40 @@ from .plugin_tool_catalog_v10 import VerifiedArtifact
 MAX_REQUEST_BYTES: Final = 16_384
 MAX_RESPONSE_BYTES: Final = 65_536
 PROTOCOL_VERSION: Final = 1
+_NATIVE_EVENT_SCHEMA: Final = b"postmaster:native-events/opaque-event@1.0.0|kind:u32(1=knowledge.create,2=knowledge.update,3=knowledge.delete,4=scheduler.reminder.created)|event-id:u128|resource-handle:u128|source-context-sha256:u256|result:u64"
+NATIVE_EVENT_SCHEMA_SHA256: Final = hashlib.sha256(_NATIVE_EVENT_SCHEMA).hexdigest()
+_EVENT_KINDS: Final = {"knowledge.create":1,"knowledge.update":2,"knowledge.delete":3,
+                       "scheduler.reminder.created":4}
+
+
+@dataclass(frozen=True)
+class NativeEventPayloadV10:
+    """Bounded opaque source metadata; no source content, actor or secret."""
+    event_name: str
+    event_id: str
+    resource_handle: str
+    source_context_sha256: str
+
+    def words(self)->tuple[int,...]:
+        if (type(self.event_name) is not str or self.event_name not in _EVENT_KINDS
+            or type(self.event_id) is not str or re.fullmatch(r"evt_[0-9a-f]{32}",self.event_id) is None
+            or type(self.resource_handle) is not str or re.fullmatch(r"res_[0-9a-f]{32}",self.resource_handle) is None
+            or type(self.source_context_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}",self.source_context_sha256) is None):
+            raise ValueError("unrecognized native event payload")
+        raw=self.event_id[4:]+self.resource_handle[4:]+self.source_context_sha256
+        return (_EVENT_KINDS[self.event_name],*(int(raw[j:j+16],16) for j in range(0,len(raw),16)))
+
+    def sha256(self)->str:
+        words=self.words()
+        return hashlib.sha256(bytes.fromhex(NATIVE_EVENT_SCHEMA_SHA256)
+            +words[0].to_bytes(4,"big")+b"".join(v.to_bytes(8,"big") for v in words[1:])).hexdigest()
+
+    def expected_fixture_result(self)->int:
+        words=self.words()
+        result=words[0]
+        for word in words[1:]:
+            result=((result^word)*1099511628211)&0xffffffffffffffff
+        return result
 
 
 class RunnerIPCError(RuntimeError):
@@ -83,14 +120,24 @@ class RunnerProbeClient:
         engagement_level: int | None = None,
         surface_kind: str | None = None,
         input_value: int | None = None,
+        native_event: NativeEventPayloadV10 | None = None,
     ) -> dict:
         if not isinstance(identity, VerifiedArtifact):
             raise ValueError("verified host artifact identity required")
         if type(runner_generation) is not int or runner_generation <= 0:
             raise ValueError("positive runner generation required")
-        if operation not in {"probe", "propose", "extension"}:
+        if operation not in {"probe", "propose", "extension", "native_event_v1"}:
             raise ValueError("unsupported development IPC operation")
-        if operation == "propose":
+        if operation!="native_event_v1" and native_event is not None:
+            raise ValueError("native event cannot enter legacy IPC")
+        if operation=="native_event_v1":
+            if (type(native_event) is not NativeEventPayloadV10
+                or identity.plugin_id!="com.postmaster.extensions"
+                or engagement_level is not None or surface_kind is not None or input_value is not None
+                or self.expected_runner_pid is None):
+                raise ValueError("native event requires exact parent-pinned typed fixture")
+            native_event.words()
+        elif operation == "propose":
             if type(engagement_level) is not int or not 0 <= engagement_level <= 5:
                 raise ValueError("engagement level must be an integer in [0,5]")
             if surface_kind is not None or input_value is not None:
@@ -113,7 +160,10 @@ class RunnerProbeClient:
             "artifact_sha256": identity.artifact_sha256,
             "generation": runner_generation,
         }
-        if operation == "propose":
+        if operation=="native_event_v1":
+            message["schema_sha256"]=NATIVE_EVENT_SCHEMA_SHA256
+            message["event_words"]=native_event.words()
+        elif operation == "propose":
             message["engagement_level"] = engagement_level
         elif operation == "extension":
             message["surface_kind"] = surface_kind
@@ -223,4 +273,17 @@ class RunnerProbeClient:
         return result["extension_value"]
 
 
-__all__ = ["RunnerProbeClient", "RunnerIPCError", "RunnerIPCRejected"]
+    def evaluate_native_event_v1(self,identity:VerifiedArtifact,*,runner_generation:int,
+                                 payload:NativeEventPayloadV10)->int:
+        result=self._exchange(identity,runner_generation=runner_generation,
+                              operation="native_event_v1",native_event=payload)
+        if (set(result)!={"ok","generation","native_event_result","schema_sha256","capabilities"}
+            or result["ok"] is not True or result["schema_sha256"]!=NATIVE_EVENT_SCHEMA_SHA256
+            or type(result["native_event_result"]) is not int
+            or not 0<=result["native_event_result"]<=0xffffffffffffffff):
+            raise RunnerIPCError("invalid native event WIT result")
+        return result["native_event_result"]
+
+
+__all__ = ["RunnerProbeClient", "RunnerIPCError", "RunnerIPCRejected",
+           "NativeEventPayloadV10","NATIVE_EVENT_SCHEMA_SHA256"]
