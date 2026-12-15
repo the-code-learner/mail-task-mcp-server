@@ -589,6 +589,26 @@ def _register_native(private,invoke):
 def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
                 visible_by_host,existing_core_tools_by_host=(),
                 include_existing_native_catalog_by_host=False,explicit_development_opt_in=False):
+    """Attach the real private Structured Data service, optionally with native projections."""
+    if type(service) is not PrivateStructuredData:_deny()
+    return _attach_native_catalog(app,service=service,resolve_scope_by_host=resolve_scope_by_host,
+        visible_by_host=visible_by_host,existing_core_tools_by_host=existing_core_tools_by_host,
+        include_existing_native_catalog_by_host=include_existing_native_catalog_by_host,
+        explicit_development_opt_in=explicit_development_opt_in)
+
+
+def attach_existing_native_operation_catalog(app,*,existing_core_tools_by_host,
+                                             explicit_development_opt_in=False):
+    """Project only already registered handlers; never imply a ninth-store lease."""
+    return _attach_native_catalog(app,service=None,resolve_scope_by_host=None,
+        visible_by_host=None,existing_core_tools_by_host=existing_core_tools_by_host,
+        include_existing_native_catalog_by_host=True,
+        explicit_development_opt_in=explicit_development_opt_in)
+
+
+def _attach_native_catalog(app,*,service,resolve_scope_by_host,
+                visible_by_host,existing_core_tools_by_host,
+                include_existing_native_catalog_by_host,explicit_development_opt_in):
     """Attach to the existing signed FileStore ASGI integration app before startup.
 
     Four public gateway tools plus the native file tool and, during the
@@ -601,9 +621,13 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
     The host must provide the signed generation and lease; the adapter
     itself never opens a source or admits a generation.
     """
-    if (explicit_development_opt_in is not True or type(service) is not PrivateStructuredData
-        or not callable(resolve_scope_by_host) or not callable(visible_by_host)
+    if (explicit_development_opt_in is not True
         or type(include_existing_native_catalog_by_host) is not bool):_deny()
+    if service is None:
+        if (include_existing_native_catalog_by_host is not True
+            or resolve_scope_by_host is not None or visible_by_host is not None):_deny()
+    elif (type(service) is not PrivateStructuredData
+        or not callable(resolve_scope_by_host) or not callable(visible_by_host)):_deny()
     public=app.state.v10_core_mcp
     router=app.state.v10_core_files
     known_grouped={"v10_core_knowledge","v10_core_projects_tasks","v10_core_events",
@@ -667,13 +691,15 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
         except Exception:
             _deny()
 
-    _register_native(private,invoke)
-    if {t.name for t in private._tool_manager.list_tools()}!=set(NATIVE_NAMES):_deny()
-    bindings=tuple(OperationBinding("database."+n,n,"database",
-                     aliases=("dati strutturati","database",n.removeprefix("db_")),
-                     risk="read" if n in READ else "destructive" if n in DESTRUCTIVE else "write",
-                     approval_required=n in DESTRUCTIVE or n=="db_create_migration")
-                   for n in NATIVE_NAMES)
+    bindings=()
+    if service is not None:
+        _register_native(private,invoke)
+        if {t.name for t in private._tool_manager.list_tools()}!=set(NATIVE_NAMES):_deny()
+        bindings=tuple(OperationBinding("database."+n,n,"database",
+                         aliases=("dati strutturati","database",n.removeprefix("db_")),
+                         risk="read" if n in READ else "destructive" if n in DESTRUCTIVE else "write",
+                         approval_required=n in DESTRUCTIVE or n=="db_create_migration")
+                       for n in NATIVE_NAMES)
     projection=None
     if include_existing_native_catalog_by_host:
         projection=NativeOperationProjection(list_original=public.list_tools,
@@ -689,6 +715,7 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
     async def call_native(name,args,ctx):
         if projection is not None and projection.has(name):
             return await projection.call_tool(name,args,ctx)
+        if service is None:_deny()
         return await private.call_tool(name,args,ctx)
 
     def visible(ctx,b):
@@ -697,7 +724,7 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
             # Existing native handlers already enforce signed scope and
             # independent resource/effect policies. Discovery adds no grant.
             return True
-        return visible_by_host(current,b.sdk_name) is True
+        return service is not None and visible_by_host(current,b.sdk_name) is True
 
     def validate(ctx,b,args):
         if projection is not None and projection.has(b.sdk_name):
@@ -738,6 +765,7 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
         if projection is not None:
             result["scope"]="registered_native_operations_and_reviewed_plugin_metadata"
             result["full_v9_product_parity_verified"]=False
+            result["native_structured_data_attached"]=service is not None
             result["native_attachment_import_direct_tool"]=CORE_FILE_TOOL_NAME
         return result
 

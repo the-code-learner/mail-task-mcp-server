@@ -7,8 +7,10 @@ derivative and runtime consume this independently verified native store.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager, closing
+from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -93,14 +95,92 @@ def _schema(db):
     return {"native_tables":len(physical),"native_rows":row_count,"metadata_counts":counts}
 
 
-@contextmanager
-def verified_original_structured_data(*,backup:Path,stage:Path,expected_manifest_sha256:str,
-                                      old_environment,candidate_environment):
-    """Yield a query-only original source and redacted receipt, or None.
+@dataclass(frozen=True)
+class VerifiedNativeStructuredSource:
+    """One host-owned pair of original snapshot/stage handles.
 
-    Both roots must be the same externally pinned V3 snapshot/stage. The
-    original source remains immutable; consumers must not retain the
-    connection. No active runtime, no secret output, no writer creation.
+    The staged FD is also the only admitted source of the private byte
+    copy. This is not a full runtime mount or a signed generation.
+    """
+    backup_store:object
+    stage_store:object
+    owner_pid:int
+    schema_report:dict
+
+    def prove_physical_unchanged(self):
+        """FD/path proof safe for the original SDK's synchronous worker."""
+        if self.owner_pid!=os.getpid():_deny()
+        for store in (self.backup_store,self.stage_store):
+            _assert_pinned_store(store)
+
+    def prove_unchanged(self):
+        # SQLite handles remain owned by the opening Core thread. The
+        # service lease can use the physical proof in SDK worker threads;
+        # immutable native schema is checked on the owning thread.
+        self.prove_physical_unchanged()
+        for store in (self.backup_store,self.stage_store):
+            if _schema(store.connection)!=self.schema_report:_deny()
+        self.prove_physical_unchanged()
+
+
+def _assert_pinned_store(store):
+    # Reuse the exact original Core mount/derivative identity and digest
+    # vocabulary. Never let a verified name stand in for the kernel inode.
+    from v10_original_stage_sqlite_core_mount import _identity
+    from v10_original_eight_db_private_derivative import _fd_sha256
+    path=store.path
+    st=os.fstat(store.fd)
+    identity=(st.st_dev,st.st_ino,st.st_uid,st.st_mode,st.st_nlink,
+              st.st_size,st.st_ctime_ns,st.st_mtime_ns)
+    if (path.resolve(strict=True)!=path or identity!=store.identity
+        or _identity(path)!=store.identity
+        or any(path.with_name(path.name+suffix).exists()
+               or path.with_name(path.name+suffix).is_symlink()
+               for suffix in ("-wal","-shm","-journal"))
+        or _fd_sha256(store.fd,store.identity[5])!=store.physical_sha256
+        or _identity(path)!=store.identity):_deny()
+    st=os.fstat(store.fd)
+    if (st.st_dev,st.st_ino,st.st_uid,st.st_mode,st.st_nlink,
+        st.st_size,st.st_ctime_ns,st.st_mtime_ns)!=store.identity:_deny()
+
+
+@contextmanager
+def _open_pinned_native_store(path,relative,pin):
+    from v10_original_stage_sqlite_core_mount import _identity,_ImmutableStore
+    ident=_identity(path)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    db=None
+    try:
+        # SQLite opens its own handle. Check the original pathname and
+        # exact held descriptor before and after the read-only open.
+        from v10_original_eight_db_private_derivative import _fd_sha256
+        st=os.fstat(fd)
+        if ((st.st_dev,st.st_ino,st.st_uid,st.st_mode,st.st_nlink,
+             st.st_size,st.st_ctime_ns,st.st_mtime_ns)!=ident
+            or _identity(path)!=ident or _fd_sha256(fd,ident[5])!=pin):_deny()
+        db=sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        count=db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+        if type(count) is not int or count<1:_deny()
+        item=_ImmutableStore("structured_data",path,relative,pin,ident,fd,db,count)
+        _assert_pinned_store(item)
+        yield item
+    finally:
+        try:
+            if db is not None:db.close()
+        finally:
+            os.close(fd)
+
+
+@contextmanager
+def mount_verified_original_structured_data(*,backup:Path,stage:Path,expected_manifest_sha256:str,
+                                            old_environment,candidate_environment):
+    """Hold verified ninth-store snapshot and stage FDs for host-only use.
+
+    Absent implicit default is distinct from a malformed or missing explicit
+    store. No original writer or activation authority is created.
     """
     try:
         index=_pinned_backup_records(backup=backup,manifest_sha256=expected_manifest_sha256)
@@ -111,22 +191,70 @@ def verified_original_structured_data(*,backup:Path,stage:Path,expected_manifest
                         "runtime_admission_verified":False,"live_cutover_authorized":False}
             return
         src,dst,pin,logical=paths
-        with closing(sqlite3.connect(src.as_uri()+"?mode=ro&immutable=1",uri=True)) as a, \
-             closing(sqlite3.connect(dst.as_uri()+"?mode=ro&immutable=1",uri=True)) as b:
-            for db in (a,b):
-                db.execute("PRAGMA query_only=ON")
-                db.execute("PRAGMA trusted_schema=OFF")
-            report=_schema(a)
-            if report!=_schema(b):_deny()
+        relative=dst.relative_to(stage/"data").as_posix()
+        with _open_pinned_native_store(src,relative,pin) as a, \
+             _open_pinned_native_store(dst,relative,pin) as b:
+            if a.identity[:2]==b.identity[:2]:_deny()
+            report=_schema(a.connection)
+            if report!=_schema(b.connection):_deny()
+            mounted=VerifiedNativeStructuredSource(a,b,os.getpid(),report)
+            mounted.prove_unchanged()
             receipt={"state":"verified_native_snapshot_and_stage","physical_sha256":pin,
                      "logical_sha256":logical,**report,"runtime_admission_verified":False,
                      "live_cutover_authorized":False}
-            yield a,receipt
-            if _schema(a)!=report or _schema(b)!=report or _fingerprint(src)[0]!=pin or _fingerprint(dst)[0]!=pin:_deny()
+            try:
+                yield mounted,receipt
+            finally:
+                mounted.prove_unchanged()
     except Exception:
         _deny()
+
+
+@contextmanager
+def verified_original_structured_data(**kwargs):
+    """Compatibility query-only projection of the same pinned source mount."""
+    with mount_verified_original_structured_data(**kwargs) as (mounted,receipt):
+        yield (None if mounted is None else mounted.backup_store.connection),receipt
 
 
 def audit_original_structured_data_backup(**kwargs):
     with verified_original_structured_data(**kwargs) as (_,receipt):
         return receipt
+
+
+@contextmanager
+def mount_offline_staged_original_structured_data(*,offline_install_parameters,
+                                                  explicit_development_opt_in=False):
+    """Only a genuine ninth-stage HMAC transaction can enter this mount.
+
+    Does not change the existing eight-store boot/activation path. No
+    caller-provided database path, precomputed receipt or source override.
+    """
+    from v10_original_complete_offline_install_workflow import (
+        verify_original_v10_complete_offline_install,
+    )
+    from v10_external_config_audit import read_private_env_values
+    try:
+        if (explicit_development_opt_in is not True
+            or type(offline_install_parameters) is not dict
+            or offline_install_parameters.get("mode")!="upgrade"
+            or offline_install_parameters.get("native_ninth_staging_only") is not True):_deny()
+        p=dict(offline_install_parameters)
+        evidence=verify_original_v10_complete_offline_install(**p)
+        if (evidence.get("original_native_ninth_stage_verified") is not True
+            or evidence.get("original_9_service_and_unknown_secrets_verified") is not False
+            or evidence.get("native_ninth_runtime_admission_verified") is not False
+            or evidence.get("automatic_delivery_allowed") is not False
+            or evidence.get("production_ready") is not False):_deny()
+        stage=p["workspace"]/p["job_id"]/"candidate-v10"
+        with mount_verified_original_structured_data(
+            backup=p["original_backup"],stage=stage,
+            expected_manifest_sha256=p["pinned_manifest_sha256"],
+            old_environment=read_private_env_values(p["old_environment"]),
+            candidate_environment=read_private_env_values(p["candidate_environment"]),
+        ) as (mount,receipt):
+            if mount is None or evidence["structured_data_backup_receipt"]!=receipt:_deny()
+            yield mount,receipt
+            if verify_original_v10_complete_offline_install(**p)!=evidence:_deny()
+    except Exception:
+        _deny()

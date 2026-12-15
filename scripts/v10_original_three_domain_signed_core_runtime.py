@@ -137,6 +137,7 @@ def _check_exact_original_mcp_jsonrpc(
     fresh_mail_account_enabled:bool=False,
     native_event_enabled:bool=False,
     native_structured_data_enabled:bool=False,
+    native_progressive_catalog_enabled:bool=False,
 )->None:
     """Deny unrecognized agent JSON arguments BEFORE official SDK drops them."""
     try:
@@ -170,7 +171,8 @@ def _check_exact_original_mcp_jsonrpc(
             "postmaster_catalog":({"include_schemas"},set()),
         }
         if name in progressive_fields:
-            if native_structured_data_enabled is not True:_deny()
+            if (native_structured_data_enabled is not True
+                and native_progressive_catalog_enabled is not True):_deny()
             args=rpc["params"]["arguments"]
             permitted,required=progressive_fields[name]
             if set(args)-permitted or required-set(args):_deny()
@@ -268,12 +270,14 @@ class _PrivateSignedThreeDomainIngress:
         *,fresh_mail_account_enabled:bool=False,
         native_event_enabled:bool=False,
         native_structured_data_enabled:bool=False,
+        native_progressive_catalog_enabled:bool=False,
     ):
         self._app=original
         self._owner=owner
         self._fresh_mail_account_enabled=fresh_mail_account_enabled
         self._native_event_enabled=native_event_enabled
         self._native_structured_data_enabled=native_structured_data_enabled
+        self._native_progressive_catalog_enabled=native_progressive_catalog_enabled
         self.router=original.router
 
     async def __call__(self,scope,receive,send):
@@ -335,6 +339,7 @@ class _PrivateSignedThreeDomainIngress:
                     fresh_mail_account_enabled=self._fresh_mail_account_enabled,
                     native_event_enabled=self._native_event_enabled,
                     native_structured_data_enabled=self._native_structured_data_enabled,
+                    native_progressive_catalog_enabled=self._native_progressive_catalog_enabled,
                 )
             except BaseException:
                 from postmaster.core_v10_asgi_assembly import _reject
@@ -449,6 +454,9 @@ class OriginalV10ThreeDomainCore:
             "original_signed_progressive_catalog_metadata_only_enabled":
                 self.catalog is not None,
             "original_catalog_guest_invoke_or_install_enabled":False,
+            "original_native_progressive_catalog_enabled":
+                self.app._native_progressive_catalog_enabled,
+            "original_native_structured_data_attached":False,
             "original_signed_owner_session_reverified_each_domain_call":True,
             "kernel_directory_lock_generation_shared_across_three_domains":True,
             "legacy_smtp_and_automatic_worker_allowed":False,
@@ -1203,6 +1211,7 @@ def assemble_first_original_three_domain_signed_core(
     approved_original_scheduler_event_host_key:bytes|None=None,
     approved_plugin_catalog_by_host:ToolCatalog|None=None,
     recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
+    approved_native_catalog_by_host:bool=False,
     explicit_development_opt_in:bool=False,
 )->OriginalV10ThreeDomainCore:
     """ONE original v9 DATA+CODE→3 writable services→signed MCP/ASGI boot."""
@@ -1210,6 +1219,7 @@ def assemble_first_original_three_domain_signed_core(
     try:
         if (
             explicit_development_opt_in is not True
+            or type(approved_native_catalog_by_host) is not bool
             or os.name!="posix" or os.geteuid()==0
             or not isinstance(source,OriginalV10MigratedCoreReadOnlyFileStore)
             or not isinstance(settings,SystemSettingsV10)
@@ -1327,11 +1337,18 @@ def assemble_first_original_three_domain_signed_core(
             catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(runtime)
+        if approved_native_catalog_by_host:
+            from postmaster.core_mcp_structured_data_v10 import attach_existing_native_operation_catalog
+            registered=tuple(sorted(t.name for t in app.state.v10_core_mcp._tool_manager.list_tools()
+                                    if t.name!=CORE_FILE_TOOL_NAME))
+            attach_existing_native_operation_catalog(app,existing_core_tools_by_host=registered,
+                                                     explicit_development_opt_in=True)
         runtime.app=_PrivateSignedThreeDomainIngress(
             app,runtime,native_event_enabled=(
                 runtime.knowledge.event_journal is not None
                 and runtime.projects.event_journal is not None
             ),
+            native_progressive_catalog_enabled=approved_native_catalog_by_host,
         )
         runtime.recheck_by_host()
         return runtime

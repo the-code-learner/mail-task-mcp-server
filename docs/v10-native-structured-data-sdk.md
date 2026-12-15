@@ -132,3 +132,61 @@ and original upgrade SDK regressions cover the new operations and cross-
 scope refusal. Lifecycle actions and recurring calendar expansion remain
 blocked on the existing signed scheduler journal (created-only) and
 independent approval policy; no attempt to weaken either.
+
+## Original migrated Core progressive native catalog (explicit host opt-in)
+
+The actual original eight-store signed Core can now opt into the same
+four-tool gateway and action-specific projections, without allocating or
+claiming the not-yet-admitted ninth store. The shared attachment registers
+only the existing original SDK handlers and preserves their JWT, scope,
+resource and effect checks. Catalog explicitly reports that Structured Data
+is not attached; no database operation is advertised or dispatchable.
+The original strict wire ingress separately pins the native catalog opt-in;
+existing grouped endpoints remain transitional. The genuine original signed
+Scheduler SDK regression exercises this gateway over the same original
+native row, schema digest, nested identity/action refusal, unsigned and
+foreign-scope refusal, and original source invariance. This is not automatic
+production activation, ninth-store migration, or full v9 product parity.
+
+## Ninth native source mount and private-copy custody
+
+The original V3 Structured Data snapshot and stage now hold distinct
+kernel read-only FDs over the exact verified original native database.
+The stage FD from that verification is the same FD consumed by the
+existing one-use private derivative copy, rather than a second pathname
+open after source admission. Both sides retain immutable query-only SQL
+handles, exact inode/metadata/physical digest and native schema checks;
+sidecars or changed paths are refused. The private service lease rechecks
+this original mount before access and at exit. The real original backup
+fixture now rejects an identical-byte replacement of the staged inode
+while the mount is held; SDK fixture still exercises the same migrated row
+and private write. The absent implicit default remains distinct from an
+explicit missing store. This is shared source-custody infrastructure for
+ninth-store integration, not the complete offline installer/mutable
+generation admission. The existing eight-store activation gate stays
+unchanged until all consumers and recovery witnesses support the ninth.
+
+## Original complete offline installer ninth-store staging receipt
+
+Explicit host-only native_ninth_staging_only uses the real original
+one-use offline transaction, independent V3 backup/rollback, private
+configuration/crypto and held SMTP WAL, with exact nine-store native
+inventory and schema verification. The ninth-store preview receipt is
+bound inside the same HMAC completion record; the legacy eight-store
+runtime flag remains false and old callers/receipts are unchanged. A
+new mount adapter requires that exact complete signed transaction and
+compares its original native receipt to the held snapshot/stage FDs.
+The real original installer case now additionally stages a genuine
+native table/row, reopens the signed receipt, rejects legacy admission
+and wrong key, and mounts the staged database without writing it.
+Unknown plugin DBs remain refused before mail adoption. No live cutover,
+no ninth-store private generation activation or provider effects.
+
+The signed-stage mount also supplies the existing private Structured Data
+handoff directly. The new host-only entrypoint derives all source paths
+from the verified installer parameters and confines its one-use private
+copy to an independent directory in the same private workspace. The
+actual installer test reads and updates the same migrated row on that
+copy, checks the original receipt and source remain unchanged, and
+verifies lease revocation. No parallel service implementation or new
+journal authority; the original joint generation integration remains open.
