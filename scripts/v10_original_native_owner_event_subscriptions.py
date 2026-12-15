@@ -312,14 +312,14 @@ class OriginalOwnerNativeEventSubscriptionLedger:
         contribution:ActiveContribution,generation:int,
         queued_event_id:str,
     )->None:
-        """Atomic signed subscription consent fence with the in_doubt WAL.
+        """Atomic signed subscription consent fence with the handoff WAL.
 
         MUST be called only by trusted CoreGenericEventHandoffV10 under
         the original generic Core outbox SAME SQLite BEGIN IMMEDIATE that
-        writes one-use in_doubt, with PRAGMA synchronous=FULL. It does NOT
+        writes one-use in_doubt or accepted, with PRAGMA synchronous=FULL. It does NOT
         create a new JWT/broker connection, spawn a guest or perform an
         external effect. Concurrent owner revocation on this SAME WAL
-        cannot commit between this check and the durable arm transition.
+        cannot commit between this check and the durable arm/ack transition.
         """
         try:
             if (

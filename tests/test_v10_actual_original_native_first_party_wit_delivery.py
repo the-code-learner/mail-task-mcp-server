@@ -665,6 +665,66 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         asyncio.run(self.live(run))
 
 
+    def test_native_typed_real_WIT_revoke_before_terminal_commit_keeps_in_doubt(self):
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            row=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            ).forwarded[0]
+            args=dict(domain="knowledge",
+                original_native_event_id=row["original_native_event_id"],
+                generic_queued_event_id=row["generic_queued_event_id"])
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,**args)
+            self.grant(proof.resource_handle)
+            dispatch=self.dispatcher(proof.resource_handle)
+            consent=self.subscriptions.approve_selected_by_host(
+                identity=self.identity,contribution=self.contribution,
+                explicit_owner_approval=True,**args)
+            original_ack=self.handoff.acknowledge_only_after_verified_result_by_host
+            original_ipc=dispatch._runner.evaluate_native_event_v1
+            called=[]
+            def real_ipc(*pos,**kw):
+                result=original_ipc(*pos,**kw)
+                called.append(result)
+                return result
+            def revoke_immediately_before_terminal(**kwargs):
+                # The actual Rust call and every outer broker check succeeded.
+                self.assertEqual(called,[proof.typed_payload.expected_fixture_result()])
+                self.assertEqual(self.handoff.audit_all()["in_doubt"],1)
+                self.subscriptions.revoke_selected_by_host(
+                    identity=self.identity,contribution=self.contribution,
+                    subscription_id=consent.subscription_id,
+                    explicit_owner_approval=True,**args)
+                return original_ack(**kwargs)
+            async def deliver():
+                return await dispatch_original_native_first_party_wit_once_by_host(
+                    supervisor=self.supervisor,materializer=self.materializer,
+                    handoff=self.handoff,dispatcher=dispatch,
+                    subscription_ledger=self.subscriptions,
+                    signed_access_headers=self.headers,
+                    contribution=self.contribution,
+                    explicit_owner_approval=True,**args)
+            with patch.object(dispatch._runner,"evaluate_native_event_v1",
+                              side_effect=real_ipc), patch.object(
+                    self.handoff,"acknowledge_only_after_verified_result_by_host",
+                    side_effect=revoke_immediately_before_terminal) as ack:
+                with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                    await deliver()
+                self.assertEqual(ack.call_count,1)
+                self.assertEqual(self.handoff.audit_all()["accepted"],0)
+                self.assertEqual(self.handoff.audit_all()["in_doubt"],1)
+                self.assertEqual(self.subscriptions.audit_by_host()[
+                    "revoked_selected_subscriptions"],1)
+                with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                    await deliver()
+                self.assertEqual(called,[proof.typed_payload.expected_fixture_result()])
+            self.assertEqual(self.handoff.audit_all()["in_doubt"],1)
+            self.assertEqual(self.source.audit_all()["event_count"],1)
+            self.assertTrue(self.supervisor._runner.healthy_by_host())
+        asyncio.run(self.live(run))
+
     def test_scheduler_original_private_reminder_real_rust_WIT_one_use(self):
         """Actual original SchedulerEngine._record SQLite job+history+HMAC.
 
