@@ -228,9 +228,31 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             self.assertEqual(
                 self.runtime.knowledge.knowledge.get_item(item["id"])["revision"],2
             )
+            for action,marker in (("history","cryptogrove unique source-backed"),
+                                  ("audit","update")):
+                history=await self.rpc(client,"v10_core_knowledge",{
+                    "action":action,"item_id":item["id"],"limit":10,
+                },self.headers,316)
+                self.assertEqual(history.status_code,200)
+                self.assertIn(marker,history.text)
+            export=await self.rpc(client,"v10_core_knowledge",{"action":"export","limit":1},self.headers,317)
+            self.assertIn("postmaster-knowledge-v1",export.text)
+            self.assertIn(item["id"],export.text)
+            stale_restore=await self.rpc(client,"v10_core_knowledge",{
+                "action":"restore","item_id":item["id"],"revision":1,"expected_revision":1,
+            },self.headers,318)
+            self.assertNotIn("restored_from_revision",stale_restore.text)
+            restored=await self.rpc(client,"v10_core_knowledge",{
+                "action":"restore","item_id":item["id"],"revision":1,"expected_revision":2,
+            },self.headers,319)
+            self.assertEqual(restored.status_code,200)
+            self.assertIn("restored_from_revision",restored.text)
+            restored_row=self.runtime.knowledge.knowledge.get_item(item["id"])
+            self.assertEqual(restored_row["revision"],3)
+            self.assertEqual(restored_row["content"],item["content"])
             deleted=await self.rpc(
                 client,"v10_core_knowledge",{
-                    "action":"delete","item_id":item["id"],"expected_revision":2,
+                    "action":"delete","item_id":item["id"],"expected_revision":3,
                 },self.headers,315,
             )
             self.assertEqual(deleted.status_code,200,deleted.text[:250])
@@ -278,6 +300,15 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             )
             self.assertNotIn("secret-alpha-memory-only-tenant-a",forge.text)
             self.assertNotIn(mine[0]["id"],forge.text)
+            for action in ("history","audit","restore"):
+                args={"action":action,"item_id":mine[0]["id"]}
+                if action=="restore":args.update(revision=1,expected_revision=1)
+                denied=await self.rpc(client,"v10_core_knowledge",args,other_headers,324)
+                self.assertNotIn("secret-alpha-memory-only-tenant-a",denied.text)
+                self.assertNotIn(mine[0]["id"],denied.text)
+                self.assertTrue(denied.json().get("error") or denied.json().get("result",{}).get("isError"))
+            bundle=await self.rpc(client,"v10_core_knowledge",{"action":"export"},other_headers,325)
+            self.assertNotIn(mine[0]["id"],bundle.text)
             self.assertEqual(
                 self.runtime.knowledge.knowledge.get_item(mine[0]["id"])["owner_id"],
                 self.sdk.fixture.admin_principal,

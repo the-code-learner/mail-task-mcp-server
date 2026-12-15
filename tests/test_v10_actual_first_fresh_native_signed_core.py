@@ -751,9 +751,22 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                         return await call("postmaster_execute",{"operation_id":op,
                             "expected_schema_digest":operations[op]["schema_digest"],"arguments":args})
                     if create:
-                        await native("knowledge.create",kind="memory",title="Progressive native memory",content="persisted memory")
+                        created=await native("knowledge.create",kind="memory",title="Progressive native memory",content="persisted memory")
+                        iid=created["item"]["id"]
+                        await native("knowledge.update",item_id=iid,expected_revision=1,content="updated content")
+                        history=await native("knowledge.history",item_id=iid)
+                        self.assertEqual([r["revision"] for r in history["revisions"]],[2,1])
+                        restored=await native("knowledge.restore",item_id=iid,revision=1,expected_revision=2)
+                        self.assertEqual(restored["item"]["revision"],3)
+                        self.assertEqual(restored["item"]["content"],"persisted memory")
+                        audit=await native("knowledge.audit",item_id=iid)
+                        self.assertEqual(len(audit["events"]),3)
                         await native("tasks.create_reminder",title="Progressive native reminder",when_utc="2035-01-03T10:00:00+00:00")
                     self.assertIn("Progressive native memory",str(await native("knowledge.search",query="persisted memory")))
+                    self.assertEqual((await native("knowledge.status"))["memories"],1)
+                    bundle=await native("knowledge.export",limit=1)
+                    self.assertTrue(bundle["complete"])
+                    self.assertEqual(bundle["items"][0]["revision"],3)
                     self.assertIn("Progressive native reminder",str(await native("tasks.list")))
                     self.assertIn("files",await native("files.list"))
                     self.assertEqual((await native("mail_accounts.list"))["count"],0)

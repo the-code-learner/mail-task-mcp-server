@@ -42,12 +42,17 @@ def _p(op,source,action,required,optional,description,aliases,risk="read",approv
 # Fixed host-reviewed mappings. Do not synthesize operations from arbitrary
 # tool names or descriptions. File attachment import stays protocol-native.
 _PROJECTIONS=(
-    _p("knowledge.list","v10_core_knowledge","list",(),("kind",),"List scoped memories and skills.",("memorie","skills")),
+    _p("knowledge.list","v10_core_knowledge","list",(),("kind","limit","offset"),"List scoped memories and skills.",("memorie","skills")),
     _p("knowledge.search","v10_core_knowledge","search",("query",),(),"Search scoped Knowledge text.",("cerca","memorie")),
     _p("knowledge.inspect","v10_core_knowledge","inspect",("item_id",),(),"Read one scoped memory or skill.",("leggi","memoria")),
     _p("knowledge.create","v10_core_knowledge","create",("kind","title","content"),(),"Create a memory or skill.",("crea","memoria"),"write"),
     _p("knowledge.update","v10_core_knowledge","update",("item_id","expected_revision"),("title","content"),"Update a memory or skill at its exact revision.",("modifica","memoria"),"write"),
     _p("knowledge.delete","v10_core_knowledge","delete",("item_id","expected_revision"),(),"Delete a scoped memory or skill at its exact revision. Transitional original revision guard.",("elimina","memoria"),"destructive"),
+    _p("knowledge.status","v10_core_knowledge","status",(),(),"Count memories and skills in the current signed project.",("stato","memorie")),
+    _p("knowledge.history","v10_core_knowledge","history",("item_id",),("limit",),"Read scoped original revision snapshots.",("storico","revisioni")),
+    _p("knowledge.audit","v10_core_knowledge","audit",("item_id",),("limit",),"Read original audit events for one scoped item.",("audit","storico")),
+    _p("knowledge.restore","v10_core_knowledge","restore",("item_id","revision","expected_revision"),(),"Restore an authorized historical revision as a new revision without moving scope.",("ripristina","revisioni"),"write"),
+    _p("knowledge.export","v10_core_knowledge","export",(),("limit","offset"),"Export a bounded live page of scoped memories and skills.",("esporta","memorie")),
     _p("projects.list","v10_core_projects_tasks","projects",(),(),"List current signed project scope.",("progetti",)),
     _p("projects.create","v10_core_projects_tasks","create_project",("name",),(),"Create the current signed project scope.",("crea","progetto"),"write"),
     _p("tasks.list","v10_core_projects_tasks","jobs",(),(),"List scoped original scheduler jobs.",("task","agenda","calendario")),

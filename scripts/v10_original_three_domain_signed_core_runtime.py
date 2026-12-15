@@ -99,6 +99,7 @@ def _deny()->None:
 
 _STRICT_KNOWLEDGE_FIELDS=frozenset({
     "action","item_id","kind","query","title","content","expected_revision",
+    "revision","limit","offset",
 })
 _STRICT_PLUGIN_SEARCH_FIELDS=frozenset({
     "query","category","plugin_id","limit","cursor",
@@ -617,7 +618,8 @@ def _bind_authenticated_multi_domain_tools(
             _deny()
 
     def v10_core_knowledge(
-        action:Literal["list","search","inspect","create","update","delete"],
+        action:Literal["list","search","inspect","create","update","delete",
+                       "status","history","audit","restore","export"],
         ctx:Context,
         item_id:str|None=None,
         kind:Literal["memory","skill"]|None=None,
@@ -625,6 +627,9 @@ def _bind_authenticated_multi_domain_tools(
         title:str|None=None,
         content:str|None=None,
         expected_revision:int|None=None,
+        revision:int|None=None,
+        limit:int|None=None,
+        offset:int|None=None,
     )->dict[str,Any]:
         """Manage only YOUR verified v10 memories and skills, with original signed JWT.
 
@@ -648,6 +653,15 @@ def _bind_authenticated_multi_domain_tools(
                      or not 1<=expected_revision<=1000000000))
         ):
             _deny()
+        if (
+            (revision is not None and (action!="restore" or type(revision) is not int
+                                       or not 1<=revision<=1000000000))
+            or (limit is not None and (action not in ("history","audit","export","list")
+                                      or type(limit) is not int or not 1<=limit<=50))
+            or (offset is not None and (action not in ("export","list")
+                                       or type(offset) is not int or not 0<=offset<=10000000))
+        ):
+            _deny()
         owner,project=host.effective_scope_by_host(identity)
         knowledge=host.knowledge.knowledge
         with (
@@ -660,7 +674,7 @@ def _bind_authenticated_multi_domain_tools(
                 host.knowledge.event_journal.audit_all()[
                     "original_first_party_atomic_signed_event_count"
                 ] if host.knowledge.event_journal is not None
-                and action in ("create","update","delete") else None
+                and action in ("create","update","delete","restore") else None
             )
             def verify_committed_knowledge_event()->None:
                 if signed_event_before is not None and (
@@ -669,12 +683,39 @@ def _bind_authenticated_multi_domain_tools(
                     ] != signed_event_before+1
                 ):
                     _deny()
+            if action in ("status","export"):
+                if any(x is not None for x in (item_id,query,title,content,expected_revision,kind)):
+                    _deny()
+                if action=="status":
+                    # The v9 status() counts every owner/project and
+                    # returns its DB path. Use the same native tables but
+                    # exact authorized scope, not the global result.
+                    with knowledge._conn(read_only=True) as db:
+                        counts={r[0]:r[1] for r in db.execute(
+                            "SELECT kind,COUNT(*) FROM knowledge_items WHERE owner_id=? AND project_id=? GROUP BY kind",
+                            (owner,project))}
+                    return {"ok":True,"memories":counts.get("memory",0),
+                            "skills":counts.get("skill",0),"fts5":True,
+                            "scope":"current_signed_project"}
+                size=limit or 20
+                start=offset or 0
+                rows=knowledge.list_items(owner_id=owner,project_id=project,
+                    include_global=False,limit=size+1,offset=start)
+                for row in rows:_owned(row,(owner,project))
+                # Explicit live paginated export; never claim an atomic
+                # full-project snapshot across multiple requests.
+                result={"format":"postmaster-knowledge-v1","items":rows[:size],
+                        "offset":start,"next_offset":start+size if len(rows)>size else None,
+                        "complete":start==0 and len(rows)<=size,
+                        "snapshot_across_pages":False}
+                if len(json.dumps(result,ensure_ascii=True).encode("ascii"))>1024*1024:_deny()
+                return result
             if action=="list":
                 if any(x is not None for x in (item_id,query,title,content,expected_revision)):
                     _deny()
                 return {"items":knowledge.list_items(
                     kind=kind,owner_id=owner,project_id=project,
-                    include_global=False,limit=50,
+                    include_global=False,limit=limit or 50,offset=offset or 0,
                 )}
             if action=="search":
                 if query is None or any(x is not None for x in (
@@ -704,6 +745,21 @@ def _bind_authenticated_multi_domain_tools(
                 _deny()
             current=knowledge.get_item(item_id)
             _owned(current,(owner,project))
+            if action in ("history","audit"):
+                if any(x is not None for x in (title,content,expected_revision)):_deny()
+                if action=="history":
+                    rows=knowledge.revisions(item_id,limit=limit or 30)
+                    # A currently visible item may once have belonged to
+                    # another scope. Never disclose those snapshots.
+                    entries=[r for r in rows if isinstance(r.get("snapshot"),dict)
+                        and (r["snapshot"].get("owner_id"),r["snapshot"].get("project_id"))==(owner,project)]
+                    result={"item_id":item_id,"revisions":entries,"limit":limit or 30}
+                else:
+                    rows=knowledge.audit(item_id,limit=limit or 30)
+                    result={"item_id":item_id,"events":[r for r in rows
+                        if (r.get("owner_id"),r.get("project_id"))==(owner,project)],"limit":limit or 30}
+                if len(json.dumps(result,ensure_ascii=True).encode("ascii"))>1024*1024:_deny()
+                return result
             if action=="inspect":
                 if any(x is not None for x in (title,content,expected_revision)):
                     _deny()
@@ -713,6 +769,23 @@ def _bind_authenticated_multi_domain_tools(
                 or current["revision"]!=expected_revision
             ):
                 _deny()
+            if action=="restore":
+                if title is not None or content is not None or revision is None:_deny()
+                # Original restore_revision restores owner/project as
+                # well as content. Pin and authorize the exact historical
+                # snapshot first, under the same native lock and signed
+                # event/session guard. Never move an item across scopes.
+                with knowledge._conn(read_only=True) as db:
+                    row=db.execute("SELECT snapshot_json FROM knowledge_revisions WHERE item_id=? AND revision=?",
+                        (item_id,revision)).fetchone()
+                if row is None:_deny()
+                snapshot=json.loads(row[0])
+                if type(snapshot) is not dict or snapshot.get("id")!=item_id:_deny()
+                _owned(snapshot,(owner,project))
+                restored=knowledge.restore_revision(item_id,revision,actor="signed-core-mcp")
+                _owned(restored,(owner,project))
+                verify_committed_knowledge_event()
+                return {"item":restored,"restored_from_revision":revision}
             if action=="update":
                 if title is None and content is None:
                     _deny()

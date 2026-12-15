@@ -99,3 +99,20 @@ injection, and checks both Knowledge/Tasks and Structured Data after
 restart. Separate actual SDK schema-projection tests check typed arguments,
 fixed action, exact Context forwarding and original authorization refusal.
 The ninth database live recheck also now compares its pinned inode.
+
+## Original Knowledge history and recovery
+
+The shared signed native Knowledge handler (fresh and upgrade) and fresh
+progressive catalog now expose scoped status, original revision history,
+per-item audit, exact-revision restore and paginated export. The global
+v9 status/audit endpoints are not reused as unfiltered outputs. History
+and audit require current item access and filter historical scope. Restore
+pins the exact historical snapshot, refuses a different historical scope,
+requires the current revision, and uses the original restore_revision
+and same signed atomic update/audit/event transaction. Exports are bounded
+live pages, not an atomic full backup across requests. No new content
+store. Import, reindex, richer editing and true shared project activation
+remain unfinished. The existing actual upgrade and fresh signed restart
+tests now check restoration, stale rejection, foreign access denial and
+persistence of the restored revision. Direct grouped tools still exist
+for transition; no release or live v9 changes.

@@ -23,10 +23,10 @@ class NativeOperationProjectionTests(unittest.TestCase):
         self.calls=[]
         self.allowed=True
         @self.mcp.tool()
-        def v10_core_knowledge(action:Literal["list","search","inspect","create","update","delete"],
+        def v10_core_knowledge(action:Literal["list","search","inspect","create","update","delete","status","history","audit","restore","export"],
             ctx:Context,item_id:str|None=None,kind:Literal["memory","skill"]|None=None,
             query:str|None=None,title:str|None=None,content:str|None=None,
-            expected_revision:int|None=None)->dict:
+            expected_revision:int|None=None,revision:int|None=None,limit:int|None=None,offset:int|None=None)->dict:
             self.calls.append((action,ctx,query,title))
             if not self.allowed:raise PermissionError("original policy")
             return {"action":action,"query":query,"title":title}
@@ -39,7 +39,7 @@ class NativeOperationProjectionTests(unittest.TestCase):
 
     def test_exact_discovery_and_dispatch_no_action_injection(self):
         all_=self.go(self.facade.catalog(ctx=self.ctx))
-        self.assertEqual(all_["total"],6)
+        self.assertEqual(all_["total"],11)
         self.assertTrue(all_["complete"])
         by={row["operation_id"]:row for row in all_["operations"]}
         schema=by["knowledge.search"]["input_schema"]
@@ -57,6 +57,9 @@ class NativeOperationProjectionTests(unittest.TestCase):
         with self.assertRaises(ProgressiveCatalogDenied):
             call("knowledge.update",{"item_id":"id","expected_revision":1})
         self.assertEqual(len(self.calls),1)
+        self.assertEqual(set(by["knowledge.restore"]["input_schema"]["required"]),{"item_id","revision","expected_revision"})
+        for bad in ({"item_id":"x","revision":1},{"item_id":"x","revision":1,"expected_revision":2,"owner_id":"foreign"}):
+            with self.assertRaises(ProgressiveCatalogDenied):call("knowledge.restore",bad)
         self.allowed=False
         with self.assertRaises(Exception):call("knowledge.search",{"query":"denied"})
         self.assertEqual(self.calls[-1][1],self.ctx)
