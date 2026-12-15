@@ -98,6 +98,8 @@ on:
       - 'tests/test_v9_5_reliability.py'
       - 'ci/v10_original_v9_continuous_source_watch_handoff.py'
       - 'ci/v10_original_v9_one_host_quiesce_then_real_oci_handoff.py'
+      - 'ci/v10_original_v9_superblock_ro_fence_handoff.py'
+      - 'docs/v10-original-v9-dedicated-superblock-fence-ci.md'
       - 'docs/v10-original-v9-single-host-five-writer-cutover-source.md'
       - 'ci/v10_original_v9_docker_event_lifecycle_guard.py'
       - 'ci/test_v10_original_v9_docker_event_lifecycle_guard.py'
@@ -582,6 +584,19 @@ jobs:
             GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
             PYTHONPATH=ci \
             python3 ci/v10_original_v9_continuous_source_watch_handoff.py host
+      - name: REAL dedicated source superblock refuses late native and Docker RW aliases throughout full original nine-service upgrade
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/v10_original_v9_superblock_ro_fence_handoff.py
+          sudo env -i PATH=/usr/bin:/bin:/usr/local/bin \
+            GITHUB_ACTIONS=true \
+            POSTMASTER_V10_DEV_ONLY=1 \
+            POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            RUNNER_TEMP="${RUNNER_TEMP}" \
+            GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
+            PYTHONPATH=ci \
+            python3 ci/v10_original_v9_superblock_ro_fence_handoff.py host
       - name: Remove ONLY the isolated synthetic test volume on ephemeral runner
         if: always()
         run: |
