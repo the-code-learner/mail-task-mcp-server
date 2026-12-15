@@ -6,6 +6,7 @@ No recovery, v9 writer, provider, plugin or production authority.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
 import json
@@ -17,7 +18,8 @@ from v10_offline_handoff_cli import _private_bytes, _require_ci
 from v10_owner_file_first_party_runtime_profile import _identity, _disjoint
 from v10_original_stage_sqlite_core_mount import open_original_migrated_eight_sqlite_in_core
 from v10_original_migrated_file_store_core_binding import OriginalV10MigratedCoreReadOnlyFileStore
-from v10_original_eight_db_private_derivative import derive_private_original_eight_sqlite
+from v10_original_eight_db_private_derivative import derive_private_original_eight_sqlite, _locked_root
+from v10_original_host_generation_head_witness import load_original_v10_host_witness_bound_generation_by_host
 from v10_original_file_blobs_private_derivative import derive_private_original_file_blobs
 
 _RUNNER=Path("/opt/postmaster/bin/postmaster-plugin-runner")
@@ -95,6 +97,95 @@ class UpgradeNativeBootstrap:
             external_anchor_host_key=self.keys["outside-head"],
             explicit_development_opt_in=True,
         )
+
+    def _open_recovery_source(self,*,stage,settings,proof_only):
+        if (
+            stage["workspace"]!=self.workspace
+            or _identity(self.workspace)!=self.identities["workspace"]
+            or _identity(self.root)!=self.identities["root"]
+            or _identity(self.ipc_root)!=self.identities["ipc"]
+            or _identity(self.root/_ANCHOR)!=self.identities["outside_head"]
+            or tuple(self.ipc_root.iterdir())
+        ):
+            _deny()
+        for name in _ROOTS:
+            _identity(self.workspace/name)
+        mount=open_original_migrated_eight_sqlite_in_core(
+            offline_install_parameters=stage,explicit_readonly_core_opt_in=True,
+        )
+        try:
+            source=OriginalV10MigratedCoreReadOnlyFileStore(
+                mount=mount,offline_install_parameters=stage,
+                host_system_settings=settings,explicit_readonly_generation_proof=proof_only,
+                explicit_development_opt_in=True,
+            )
+            return mount,source
+        except BaseException:
+            mount.close()
+            _deny()
+
+    def _recover_proof(self,*,source,layout,generation,head):
+        gen=layout["generation_seal_host_parameters"]
+        witness=layout["host_head_witness_parameters"]
+        # The exact original private clone locks: same order as the canonical
+        # mutating FileStore. The actual constructor verifies again under them.
+        with ExitStack() as stack:
+            for root in sorted((gen["root_db"],gen["root_blobs"]),key=str):
+                stack.enter_context(_locked_root(root,exclusive=True))
+            proof=load_original_v10_host_witness_bound_generation_by_host(
+                source=source,root=witness["root"],witness_host_key=witness["witness_host_key"],
+                generation_root_db=gen["root_db"],generation_root_blobs=gen["root_blobs"],
+                generation_journal=gen["journal"],candidate=gen["candidate"],
+                generation_host_key=gen["host_key"],expected_generation=generation,
+                expected_host_witness_sha256=head,explicit_development_opt_in=True,
+            )
+            if proof.spent or proof.generation_index!=generation or (
+                proof.host_head_guard.expected_witness_sha256!=head
+            ):
+                _deny()
+            return proof
+
+    def verify_recovery_by_host(self,*,stage,generation,head):
+        """Read-only immutable source and clone proof, no profile SQL."""
+        mount=None
+        try:
+            mount,source=self._open_recovery_source(stage=stage,settings=None,proof_only=True)
+            self._recover_proof(source=source,layout=self.layout(),generation=generation,head=head)
+        except BaseException:
+            _deny()
+        finally:
+            if mount is not None:
+                mount.close()
+
+    def construct_recovered_upgrade_by_host(self,*,preview,stage,settings,generation,head):
+        """Only after durable owner recovery spend. Never derive new copies."""
+        mount=None
+        try:
+            mount,source=self._open_recovery_source(stage=stage,settings=settings,proof_only=False)
+            layout=self.layout()
+            gen=layout["generation_seal_host_parameters"]
+            witness=layout["host_head_witness_parameters"]
+            proof=self._recover_proof(source=source,layout=layout,generation=generation,head=head)
+            witness["previous_witness_sha256"]=head
+            db_args=dict(
+                mount=mount,preview_parameters=preview,offline_install_parameters=stage,
+                root=gen["root_db"],candidate_name=_CANDIDATE,
+                host_key=self.keys["database-derivative"],explicit_development_opt_in=True,
+            )
+            blob_args=dict(
+                store=source,database_derivative_parameters=db_args,root=gen["root_blobs"],
+                candidate_name=_CANDIDATE,host_key=self.keys["blob-derivative"],
+                explicit_development_opt_in=True,
+            )
+            return ({
+                **self.runner_args(),**layout,"source":source,
+                "blob_derivative_parameters":blob_args,
+                "recovered_clean_generation_by_host":proof,
+            },mount)
+        except BaseException:
+            if mount is not None:
+                mount.close()
+            _deny()
 
     def construct_upgrade_by_host(self,*,preview,stage,settings):
         """One first generation, after the signed activation marker exists."""

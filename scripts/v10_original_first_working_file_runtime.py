@@ -193,6 +193,7 @@ def open_first_working_original_v10_file_service(
             or os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
             or os.path.exists("/data") or os.path.exists("/var/run/docker.sock")
             or not isinstance(source,OriginalV10MigratedCoreReadOnlyFileStore)
+            or source._proof_only
             or source._owner_pid!=os.getpid()
             or not source._mount.open
             or type(blob_derivative_parameters) is not dict
