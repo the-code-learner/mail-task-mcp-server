@@ -12,6 +12,16 @@ label during the build and archive verification. The existing image
 remains CI-only, network-disabled and explicitly nondeployable. No
 promotion by changing its tag, version label, or a status boolean.
 
+## Mandatory approved product contract
+
+The operator-approved [product and architecture contract](v10-beta1-product-contract.md)
+and [134-operation baseline inventory](v10-beta1-v9-operation-inventory.json)
+are additional release gates. Infrastructure-only success does not establish
+functional parity or authorize release. Require exact-head end-to-end
+functional evidence for both fresh and upgrade and the full WebGUI/plugin
+contract; preserve all approved original capabilities and retire only
+explicitly approved organizational owner behavior.
+
 ## Gates still required before an installable beta
 
 1. Exact candidate CI (including real fresh and upgrade, rollback, SMTP
@@ -33,5 +43,5 @@ promotion by changing its tag, version label, or a status boolean.
 5. Owner-specific backup and restore plan, before any YAML replacement.
    Neither a code merge nor a beta release authorizes real migration.
 
-Only after gates 1–4 can the installable beta be published. Gate 5 and
+Only after the approved product contract gates AND gates 1–4 can the installable beta be published. Gate 5 and
 explicit operator approval are separate prerequisites to actual cutover.
