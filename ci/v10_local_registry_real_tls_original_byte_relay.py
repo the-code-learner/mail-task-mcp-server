@@ -192,6 +192,7 @@ def attest_original_source_built_registry_with_real_private_TLS(
     original_full_runtime_config: dict[str, Any],
     explicit_ephemeral_ci_only: bool = False,
     explicit_actual_registry_witnessed_layers: bool = False,
+    original_physical_archive: Path | None = None,
 ) -> dict[str, Any]:
     """The actual source-built image becomes two fresh signed HTTPS OCI bytes.
 
@@ -211,6 +212,7 @@ def attest_original_source_built_registry_with_real_private_TLS(
             or type(original_full_runtime_config) is not dict
             or type(original_diffids) is not list
             or type(explicit_actual_registry_witnessed_layers) is not bool
+            or (explicit_actual_registry_witnessed_layers is not (original_physical_archive is not None))
         ):
             _deny()
         for raw in (registry_root, registry_child, registry_config):
@@ -335,12 +337,23 @@ def attest_original_source_built_registry_with_real_private_TLS(
                         pre_signed_v2_link=v2, pre_signed_v2_signature=signer.sign(v2), **pins)
                     if explicit_actual_registry_witnessed_layers:
                         from v10_witnessed_release_feed import publish_witnessed_release
-                        from v10_witnessed_complete_registry_admission import verify_witnessed_complete_registry_admission
+                        from v10_witnessed_offline_install_preflight import preflight_witnessed_distribution_for_offline_install
                         published=publish_witnessed_release(remote=remote,
                             explicit_preproduction_only=True,**bundle)
-                        witnessed=verify_witnessed_complete_registry_admission(
-                            private_root=root,owner_policy=owner,remote=remote,**pins,
-                            independently_pinned_original_runtime_config=original_full_runtime_config,
+                        # Sign the local runnable leaf in its own manifest.
+                        # The registry-root signature is NOT interchangeable.
+                        offline=make_original_v10_canonical_manifest_for_offline_fixtures(
+                            version="v10.0.0-beta.2",channel="beta",sequence=2,
+                            source_commit=original_source_commit,image_repository=approved_repo,
+                            oci_sha256=original_oci_leaf_sha256,archive_sha256=original_archive_sha256)
+                        witnessed=preflight_witnessed_distribution_for_offline_install(
+                            archive=original_physical_archive,offline_manifest_bytes=offline,
+                            offline_detached_signature=signer.sign(offline),
+                            offline_owner_policy=owner,feed_owner_policy=owner,
+                            private_feed_root=root,remote=remote,
+                            independently_pinned_source_commit=original_source_commit,
+                            independently_pinned_archive_sha256=original_archive_sha256,
+                            independently_pinned_original_store_id_sha256=original_image_store_sha256,
                             ci_loopback_ca_file=certificate,explicit_ci_loopback_only=True,
                             explicit_preproduction_readonly_only=True)
                         if (published["trusted_release_witness_generation"]!=1
@@ -348,6 +361,9 @@ def attest_original_source_built_registry_with_real_private_TLS(
                             or witnessed["witnessed_current_release_and_complete_registry_material_verified"] is not True
                             or witnessed["same_local_artifacts_and_signed_remote_HEAD_reverified_after_stream"] is not True
                             or witnessed["layer_count"]!=len(original_diffids)
+                            or witnessed["original_signed_offline_archive_and_current_witnessed_release_match"] is not True
+                            or witnessed["original_archive_bytes_reverified_after_registry_stream"] is not True
+                            or witnessed["installer_invoked"] is not False
                             or witnessed["automatic_install_or_activation_authorized"] is not False):
                             _deny()
                     else:
@@ -403,6 +419,10 @@ def attest_original_source_built_registry_with_real_private_TLS(
                     "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures": True,
                     "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified": True,
                     "source_built_witnessed_release_full_TLS_layers_verified": bool(witnessed),
+                    "source_built_witnessed_original_offline_archive_verified": witnessed.get(
+                        "original_signed_offline_archive_and_current_witnessed_release_match",False),
+                    "source_built_witnessed_original_archive_rehashed_after_stream": witnessed.get(
+                        "original_archive_bytes_reverified_after_registry_stream",False),
                     "source_built_witnessed_release_layer_count": witnessed.get("layer_count",0),
                     "source_built_witnessed_release_compressed_bytes": witnessed.get("compressed_layer_bytes_verified",0),
                     "source_built_witnessed_release_uncompressed_bytes": witnessed.get("uncompressed_layer_bytes_verified",0),
