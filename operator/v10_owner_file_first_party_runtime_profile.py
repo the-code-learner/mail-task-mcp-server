@@ -110,7 +110,7 @@ class FirstPartyRuntimeProfile:
             "first_party_runtime_extensions_enabled":False,
         }
 
-    def construct_wiring_by_host(self,*,consumed_claim_sha256:str)->dict[str,Any]:
+    def construct_wiring_by_host(self,*,consumed_claim_sha256:str,recovery_lease=None)->dict[str,Any]:
         """Only called by the owner activation adapter after consumption."""
         try:
             if (
@@ -118,27 +118,35 @@ class FirstPartyRuntimeProfile:
                 or type(consumed_claim_sha256) is not str
                 or re.fullmatch(r"[a-f0-9]{64}",consumed_claim_sha256) is None
                 or _identity(self._state)!=self._identity
-                or tuple(self._state.iterdir())
+                or (recovery_lease is None and tuple(self._state.iterdir()))
             ):
                 _deny()
             self._constructed=True
             # Reserve this new private root before opening any database.
             # Do not unlink on a partial bootstrap or constructor failure.
+            if recovery_lease is not None:
+                from v10_owner_file_clean_profile_state import FreshProfileRecoveryLease
+                if type(recovery_lease) is not FreshProfileRecoveryLease:
+                    _deny()
+                recovery_lease.spend_profile_constructor(self,consumed_claim_sha256)
             fd=os.open(self._state,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
             marker=-1
             old_umask=os.umask(0o077)
             try:
                 st=os.fstat(fd)
-                if (st.st_dev,st.st_ino)!=self._identity or os.listdir(fd):
+                if (st.st_dev,st.st_ino)!=self._identity or (recovery_lease is None and os.listdir(fd)):
                     _deny()
-                marker=os.open("first-party-bootstrap.consumed",
-                    os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
-                    0o600,dir_fd=fd)
-                raw=consumed_claim_sha256.encode("ascii")
-                if os.write(marker,raw)!=len(raw):
+                if recovery_lease is None:
+                    marker=os.open("first-party-bootstrap.consumed",
+                        os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+                        0o600,dir_fd=fd)
+                    raw=consumed_claim_sha256.encode("ascii")
+                    if os.write(marker,raw)!=len(raw):
+                        _deny()
+                    os.fsync(marker)
+                    os.fsync(fd)
+                elif _private_bytes(str(self._state/"first-party-bootstrap.consumed"),limit=64,exact=64)!=consumed_claim_sha256.encode("ascii"):
                     _deny()
-                os.fsync(marker)
-                os.fsync(fd)
                 if _identity(self._state)!=self._identity:
                     _deny()
                 # Real original Core settings and authorization graph.
