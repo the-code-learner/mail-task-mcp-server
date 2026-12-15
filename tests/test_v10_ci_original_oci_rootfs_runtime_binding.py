@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 from v10_original_oci_rootfs_runtime_binding import (
-    _REL,_current_rootfs_digests,_normal_member,
+    _REL,_OWNER_REL,_current_rootfs_digests,_normal_member,
     V10OriginalOCIImageRuntimeBindingDenied,
 )
 
@@ -83,6 +83,28 @@ class OCIImageExactRuntimeRootfsOverlayTests(unittest.TestCase):
             self.assertEqual(result[path][0],hashlib.sha256(value).hexdigest())
             self.assertEqual(result[path][1],len(value))
             self.assertEqual(result[path][2:4],(65532,65532))
+
+    def test_packaged_owner_modules_mandatory_when_requested(self):
+        self._make([self._layer()])
+        with self.assertRaises(PermissionError):
+            _current_rootfs_digests(archive=self.archive,require_packaged_owner_runtime=True)
+        extra={path:(name+"-reviewed-baked").encode() for name,path in _OWNER_REL.items()}
+        self._make([self._layer(files={**self.original,**extra})])
+        result=_current_rootfs_digests(archive=self.archive,require_packaged_owner_runtime=True)
+        self.assertEqual(set(result),set(self.original)|set(extra))
+        for path,value in extra.items():
+            self.assertEqual(result[path][0],hashlib.sha256(value).hexdigest())
+
+    def test_packaged_owner_directory_whiteout_or_symlink_denied(self):
+        extra={path:b"baked" for path in _OWNER_REL.values()}
+        base=self._layer(files={**self.original,**extra})
+        for layer in (
+            self._layer(files={},other={"opt/postmaster/.wh.operator":tarfile.REGTYPE}),
+            self._layer(files={"opt/postmaster/operator":{"type":tarfile.SYMTYPE,"linkname":"/tmp"}}),
+        ):
+            self._make([base,layer])
+            with self.assertRaises(PermissionError):
+                _current_rootfs_digests(archive=self.archive,require_packaged_owner_runtime=True)
 
     def test_multiple_layers_choose_final_byte_not_older_rust_or_core(self):
         newer=b"replaced-after-base-in-actual-signed-runtime-rootfs"

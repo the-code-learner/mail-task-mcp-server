@@ -343,5 +343,96 @@ class RealExportedSourceImageOriginalV9OperatorTests(unittest.TestCase):
         fresh.unchanged()
 
 
+    def _exercise_packaged_owner_core_role(self,mode):
+        import signal
+        import ssl
+        import subprocess
+        import sys
+        import httpx
+        from test_v10_actual_owner_file_core_activation import RealOwnerFileCoreActivationTests
+        from test_v10_core_mcp_asgi_real_sdk import HOST
+        owner=RealOwnerFileCoreActivationTests(
+            "test_REAL_fresh_cli_independent_exec_TLS_signal_and_clean_HEAD")
+        owner.setUpClass()
+        self.addCleanup(owner.doCleanups)
+        real_image={
+            "expected_source_commit":self.source,
+            "owner_release_policy":self.fixture.tar.policy,
+            "signed_release_manifest":self.fixture.tar.manifest,
+            "detached_release_signature":self.fixture.tar.signature,
+            "archive_path":_ARCHIVE,
+            "expected_archive_sha256":self.sha,
+        }
+        if mode=="fresh":
+            f,files,root,direct,approval=owner._fresh_cli_material(real_image=real_image)
+            ca=f.ca
+            headers=f.fresh.sdk.headers
+            unchanged=f.unchanged
+        else:
+            original,sdk,ca,files,direct,approval=owner._upgrade_cli_material(real_image=real_image)
+            root=files.workspace
+            headers=sdk.headers
+            unchanged=original.base.assert_original_untouched
+        env={**os.environ,"PYTHONPATH":"/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci"}
+        entry=[sys.executable,"/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py","--core",mode]
+        flags=direct[4:]
+        def call(action,extra=(),*,ok=True):
+            result=subprocess.run(entry+[action]+flags+list(extra),stdin=subprocess.DEVNULL,
+                                  capture_output=True,timeout=300,close_fds=True,env=env)
+            if not ok:
+                self.assertEqual(result.returncode,71)
+                self.assertEqual(result.stdout,b"")
+                return None
+            self.assertEqual(result.returncode,0)
+            return json.loads(result.stdout)
+        # A previous valid host-only signature is not authorization for
+        # the baked Core role. No profile SQL or consumption on refusal.
+        old=files.claim
+        claim=call("preview")
+        self.assertTrue(claim["packaged_owner_runtime_image_bytes_verified"])
+        self.assertEqual(claim["packaged_owner_runtime_OCI_leaf_sha256"],self.leaf)
+        self.assertEqual(claim["source_commit"],self.source)
+        self.assertNotEqual(old,claim)
+        call("serve",approval,ok=False)
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        self.assertEqual(list(files.profile_state.iterdir()),[])
+        files.claim=claim
+        files.sign()
+        proc,port=owner._fresh_cli_ready(entry+["serve"]+flags+approval,env=env,
+                                         readiness_timeout=300)
+        with httpx.Client(verify=ssl.create_default_context(cafile=str(ca)),trust_env=False,
+                          base_url=f"https://127.0.0.1:{port}",timeout=30) as client:
+            response=client.post("/mcp",headers={**headers,"Host":HOST},json={
+                "jsonrpc":"2.0","id":5371,"method":"tools/list",
+            })
+            self.assertEqual(response.status_code,200)
+            self.assertIn("v10_core_knowledge",response.text)
+        proc.send_signal(signal.SIGTERM)
+        stdout,_=proc.communicate(timeout=300)
+        self.assertEqual(proc.returncode,0)
+        clean=json.loads(stdout)
+        self.assertEqual(clean["event"],"clean_stop")
+        self.assertTrue(clean["packaged_owner_runtime_image_bytes_verified"])
+        self.assertTrue(clean["first_party_profile_clean_state_verified"])
+        self.assertEqual(clean["install_mode"],mode)
+        self.assertEqual(clean["clean_signed_generation"],1)
+        self.assertFalse(clean["production_ready"])
+        self.assertFalse(clean["live_cutover_authorized"])
+        self.assertTrue(clean["original_held_mail_count_unchanged"])
+        verify=call("verify-stopped",approval+[
+            "--expected-clean-head-sha256",clean["trusted_independent_host_generation_head_sha256"],
+            "--expected-clean-profile-receipt-sha256",clean["first_party_profile_clean_receipt_sha256"],
+        ])
+        self.assertEqual(verify["event"],"verified_stopped")
+        self.assertTrue(verify["read_only_recovery_admission"])
+        unchanged()
+
+    def test_REAL_packaged_OCI_entrypoint_owner_signed_fresh_Core_role(self):
+        self._exercise_packaged_owner_core_role("fresh")
+
+    def test_REAL_packaged_OCI_entrypoint_owner_signed_upgrade_Core_role(self):
+        self._exercise_packaged_owner_core_role("upgrade")
+
+
 if __name__ == "__main__":
     unittest.main()
