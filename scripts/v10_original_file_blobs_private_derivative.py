@@ -312,6 +312,66 @@ def _read_manifest(path:Path)->dict:
     return doc
 
 
+def _initial_blob_payload(context,source):
+    return {
+        "kind":"postmaster.v10.preproduction.original-file-blobs-derivative.v1",
+        **context,
+        **source,
+        "original_file_store_source_untouched":True,
+        "source_v9_rollback_unmodified":True,
+        "new_file_upload_or_download_mcp_tools_enabled":False,
+        "smtp_or_imap_network_enabled":False,
+        "full_v10_writable_runtime_authorized":False,
+        "production_ready":False,
+        "live_cutover_authorized":False,
+    }
+
+
+def verify_nine_initial_blob_lineage_under_core_lock(*,store,root,candidate_name,
+        host_key,database_derivative_parameters,explicit_development_opt_in=False,
+        verified_db_manifest_sha256):
+    """Authenticate original blob lineage under both private writer locks."""
+    from v10_original_mutable_generation_recovery import _pinned_private_file,_unique_pairs
+    try:
+        db=database_derivative_parameters
+        if (explicit_development_opt_in is not True
+            or not isinstance(store,OriginalV10MigratedCoreReadOnlyFileStore)
+            or not store._native_ninth_by_host or not store._mount.open
+            or db.get("mount") is not store._mount
+            or db.get("candidate_name")!=candidate_name
+            or type(candidate_name) is not str or _NAME.fullmatch(candidate_name) is None
+            or root!=db["root"].parent/_ROOT_NAME
+            or type(host_key) is not bytes or len(host_key)<32
+            or type(verified_db_manifest_sha256) is not str
+            or _SHA.fullmatch(verified_db_manifest_sha256) is None
+            or any(type(key) is bytes and hmac.compare_digest(host_key,key)
+                   for key in (db.get("host_key"),
+                               db["offline_install_parameters"].get("admission_host_key"),
+                               db["offline_install_parameters"].get("no_send_host_key"),
+                               db["offline_install_parameters"].get("adoption_host_key"),
+                               db["preview_parameters"].get("host_evidence_key")))):
+            _deny()
+        if {p.name for p in root.iterdir()}!={candidate_name}:_deny()
+        candidate=root/candidate_name
+        _regular_private(candidate,directory=True)
+        if {p.name for p in candidate.iterdir()}!={"blobs","manifest.json"}:_deny()
+        _,source=_blob_inventory(store)
+        expected=_initial_blob_payload({
+            "nine_db_manifest_sha256":verified_db_manifest_sha256,
+            "original_file_store_first_party_proof_sha256":
+                source["source_file_metadata_integrity_sha256"],
+        },source)
+        raw=_pinned_private_file(candidate/"manifest.json",minimum=50,maximum=_MANIFEST_LIMIT)
+        doc=json.loads(raw,object_pairs_hook=_unique_pairs,parse_constant=lambda value:_deny())
+        if (type(doc) is not dict or set(doc)!={"payload","mac"}
+            or doc["payload"]!=expected or type(doc["mac"]) is not str
+            or not hmac.compare_digest(doc["mac"],
+                hmac.new(host_key,_canonical(expected),hashlib.sha256).hexdigest())):_deny()
+        return hashlib.sha256(raw).hexdigest()
+    except Exception:
+        _deny()
+
+
 def derive_private_original_file_blobs(
     *,store:OriginalV10MigratedCoreReadOnlyFileStore,
     database_derivative_parameters:dict[str,Any],
@@ -339,18 +399,7 @@ def derive_private_original_file_blobs(
             _verify_blob_clone_tree(target,source["blobs"])
             if _blob_inventory(store)[1]!=source:
                 _deny()
-            payload={
-                "kind":"postmaster.v10.preproduction.original-file-blobs-derivative.v1",
-                **context,
-                **source,
-                "original_file_store_source_untouched":True,
-                "source_v9_rollback_unmodified":True,
-                "new_file_upload_or_download_mcp_tools_enabled":False,
-                "smtp_or_imap_network_enabled":False,
-                "full_v10_writable_runtime_authorized":False,
-                "production_ready":False,
-                "live_cutover_authorized":False,
-            }
+            payload=_initial_blob_payload(context,source)
             mac=hmac.new(host_key,_canonical(payload),hashlib.sha256).hexdigest()
             _write_once(
                 pending/"manifest.json",
