@@ -28,7 +28,7 @@ from typing import Any
 from urllib.parse import quote
 
 from v10_original_eight_db_private_derivative import (
-    _file_sha256,_regular_private,_source_rows,_sync_dir,_write_once,
+    _file_sha256,_regular_private,_runtime_source_rows,_sync_dir,_write_once,
 )
 from v10_original_file_blobs_private_derivative import _blob_sha_from_fd
 from v10_original_migrated_file_store_core_binding import (
@@ -188,7 +188,7 @@ def _source_fingerprint(source:OriginalV10MigratedCoreReadOnlyFileStore)->str:
         or source._mount._owner_pid!=os.getpid()
     ):
         _deny()
-    records=_source_rows(source._mount)
+    records=_runtime_source_rows(source._mount)
     source.prove_migrated_original_source()
     return hashlib.sha256(_canonical({
         "stage":str(source._mount._stage),
@@ -247,7 +247,8 @@ def _admit(source,root_db,root_blobs,candidate,journal,host_key,explicit)->tuple
 
 
 def _db_inventory(source,data:Path)->tuple[dict,dict]:
-    return _db_inventory_for_stores(source._mount._stores,data)
+    return _db_inventory_for_stores(source._mount._stores,data,
+                                    native_ninth=source._native_ninth_by_host)
 
 
 def _db_inventory_for_stores(stores,data:Path,*,native_ninth=False)->tuple[dict,dict]:
@@ -618,8 +619,8 @@ def _seal_original_clean_mutable_generation_by_host(
         "previous_generation_sha256":previous_sha,
         "sha256":hashlib.sha256(signed).hexdigest(),
         "original_source_fingerprint":payload["original_source_fingerprint"],
-        "source_sqlite_stores_unchanged":8,
-        "working_first_party_domains_restorable":3,
+        "source_sqlite_stores_unchanged":len(core.source._mount._stores),
+        "working_first_party_domains_restorable":4 if core.source._native_ninth_by_host else 3,
         "sql_private_tables_verified":len(payload["db"]),
         "all_content_addressed_file_blobs_verified":len(payload["blobs"]),
         "original_v9_data_and_rollback_untouched":True,
