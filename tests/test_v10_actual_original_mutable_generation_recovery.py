@@ -211,7 +211,11 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
         from v10_original_migrated_file_store_core_binding import OriginalV10MigratedCoreReadOnlyFileStore
         from v10_original_file_blobs_private_derivative import derive_private_original_file_blobs
         from v10_original_signed_project_owner_adoption import approve_original_v10_owner_projects_by_host
-        from v10_original_three_domain_signed_core_runtime import assemble_first_original_three_domain_signed_core
+        from v10_both_modes_original_host_boot import (
+            assemble_original_v10_both_modes_core_runner_by_host,V10BothModesOriginalHostDenied,
+        )
+        from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
+        from v10_original_external_head_anchor import OriginalOutsideHostHead
         from v10_original_host_generation_head_witness import (
             load_original_v10_host_witness_bound_generation_by_host,OriginalV10HostGenerationWitnessDenied,
         )
@@ -260,6 +264,15 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
                  candidate=candidate,host_key=os.urandom(32))
         head=dict(root=workspace/"candidate-host-generation-head-witness",witness_host_key=os.urandom(32),
                   previous_witness_sha256=None)
+        anchor_tmp=tempfile.TemporaryDirectory(prefix="v10-outside-original-head-",dir="/tmp")
+        self.addCleanup(anchor_tmp.cleanup)
+        anchor_root=Path(anchor_tmp.name)
+        anchor_key=os.urandom(32)
+        runner_binary=Path("/opt/postmaster/bin/postmaster-plugin-runner")
+        self.assertTrue(runner_binary.is_file() and not runner_binary.is_symlink())
+        runner_sha=hashlib.sha256(runner_binary.read_bytes()).hexdigest()
+        wit=VerifiedArtifact("com.postmaster.smoke","inst_smoke123",
+                             hashlib.sha256(b"\0asm\r\0\x01\0").hexdigest())
         with open_original_migrated_nine_sqlite_in_core(
             offline_install_parameters=p,explicit_readonly_core_opt_in=True,
         ) as mount:
@@ -280,28 +293,48 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
             from v10_original_signed_project_owner_adoption import load_original_v10_owner_projects_by_host
             adoption=approve_original_v10_owner_projects_by_host(source=source,root=owner_root,
                 host_key=owner_key,bindings=binding,explicit_development_opt_in=True)
-            def open_core(adopt,recovered=None):
-                return assemble_first_original_three_domain_signed_core(
-                    source=source,blob_derivative_parameters=blob_params,settings=settings,
+            def open_core(adopt,recovered=None,previous=None,*,include_anchor=True,include_native=True):
+                ipc=tempfile.TemporaryDirectory(prefix="v10-nine-composite-runner-",dir="/tmp")
+                self.addCleanup(ipc.cleanup)
+                args=dict(source=source,blob_derivative_parameters=blob_params,settings=settings,
                     access_bridge=sdk.fixture.bridge,original_signed_gateway_factory=lambda store:sdk.fixture.new_gateway(
                         settings=settings,file_store_status=store.status,file_upload=store),
-                    public_host=HOST,approved_owner_adoption_by_host=adopt,approved_native_catalog_by_host=True,
+                    public_host=HOST,tls_cert_file=self.cert,tls_key_file=self.key,
+                    runner_binary=runner_binary,expected_original_runner_sha256=runner_sha,
+                    runner_private_directory=Path(ipc.name),startup_signed_wit_identity=wit,
+                    generation_seal_host_parameters=gen,
+                    host_head_witness_parameters={**head,"previous_witness_sha256":previous},
+                    approved_owner_adoption_by_host=adopt,approved_native_catalog_by_host=include_native,
                     recovered_clean_generation_by_host=recovered,explicit_development_opt_in=True)
+                if include_anchor:
+                    args.update(external_anchor_root=anchor_root,external_anchor_host_key=anchor_key)
+                return assemble_original_v10_both_modes_core_runner_by_host(mode="upgrade",
+                    preview_parameters=preview,offline_install_parameters=p,
+                    expected_source_commit=preview["expected_source_commit"],
+                    upgrade_host_parameters=args,explicit_development_opt_in=True)
             self.addCleanup(adoption.close)
-            core=open_core(adoption)
+            # Missing outside witness or explicit native grant must refuse
+            # BEFORE any private mutation or runner startup.
+            with self.assertRaises(V10BothModesOriginalHostDenied):
+                open_core(adoption,include_anchor=False)
+            with self.assertRaises(V10BothModesOriginalHostDenied):
+                open_core(adoption,include_native=False)
+            bundle=open_core(adoption)
+            core=bundle.core
             self.addCleanup(core.close)
             self.assertTrue(core.recheck_by_host()["original_native_structured_data_attached"])
             self.assertEqual(core.recheck_by_host()["actual_first_party_writable_core_domains"],4)
             self.assertEqual(core.structured_data.path,db_root/candidate/"data"/mount._stores["structured_data"].relative)
-            async def exercise(core,expected,mutate,head_params):
-                host=OriginalV10MutableCoreLoopbackTLS(core=core,tls_cert_file=self.cert,tls_key_file=self.key,
-                    generation_seal_host_parameters=gen,host_head_witness_parameters=head_params,
-                    explicit_development_opt_in=True)
-                await host.start()
+            async def exercise(bundle,expected,mutate):
+                task=asyncio.create_task(bundle.serve())
                 try:
+                    port=await asyncio.wait_for(bundle.wait_until_ready(),timeout=60)
+                    self.assertIsNotNone(bundle.runner_pid)
+                    self.assertNotEqual(bundle.runner_pid,os.getpid())
+                    self.assertTrue(bundle.host.supervisor._runner.healthy_by_host())
                     verify=ssl.create_default_context(cafile=str(self.ca))
                     async with httpx.AsyncClient(verify=verify,trust_env=False,
-                        base_url=f"https://127.0.0.1:{host.bound_port}",timeout=httpx.Timeout(30.0),http2=False) as client:
+                        base_url=f"https://127.0.0.1:{port}",timeout=httpx.Timeout(30.0),http2=False) as client:
                         async def call(name,args):
                             response=await self.rpc(client,name,args,901,headers)
                             self.assertEqual(response.status_code,200,response.text[:180])
@@ -324,10 +357,19 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
                             self.assertEqual(decode(await native_call("db_query"))["rows"][0]["amount"],29)
                         foreign=await native_call("db_query",project_id="foreign-project")
                         self.assertTrue(foreign.get("isError"))
+                    bundle.request_shutdown_by_host("operator")
+                    receipt=await asyncio.wait_for(task,timeout=60)
                 finally:
-                    await host.stop()
-                return host.clean_generation_receipt,host.clean_host_witness_receipt
-            sealed,witness=asyncio.run(exercise(core,7,True,head))
+                    if not task.done():
+                        task.cancel()
+                        await asyncio.gather(task,return_exceptions=True)
+                self.assertIsNone(bundle.runner_pid)
+                self.assertTrue(receipt["actual_compiled_rust_runner_exact_kernel_child_reaped"])
+                self.assertTrue(receipt["original_outside_host_HEAD_verified_and_published"])
+                self.assertTrue(receipt["original_first_party_four_writable_SQLite_domains"])
+                self.assertFalse(receipt["production_ready"])
+                return bundle.host.supervisor.clean_generation_receipt,bundle.host.supervisor.clean_host_witness_receipt
+            sealed,witness=asyncio.run(exercise(bundle,7,True))
             self.assertEqual(sealed["source_sqlite_stores_unchanged"],9)
             self.assertEqual(sealed["working_first_party_domains_restorable"],4)
             self.assertFalse(core.files.lease.active)
@@ -346,13 +388,17 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
             reopened=load_original_v10_owner_projects_by_host(source=source,root=owner_root,
                 host_key=owner_key,explicit_development_opt_in=True)
             self.addCleanup(reopened.close)
-            resumed=open_core(reopened,recovered)
-            self.addCleanup(resumed.close)
+            resumed=open_core(reopened,recovered,previous=witness["host_witness_sha256"])
+            self.addCleanup(resumed.core.close)
             self.assertTrue(recovered.spent)
-            second,second_head=asyncio.run(exercise(resumed,29,False,{**head,
-                "previous_witness_sha256":witness["host_witness_sha256"]}))
+            second,second_head=asyncio.run(exercise(resumed,29,False))
             self.assertEqual(second["generation"],2)
             self.assertEqual(second_head["prior_generation_head_sha256"],witness["host_witness_sha256"])
+            outside=OriginalOutsideHostHead(anchor_root=anchor_root,private_core_root=workspace,
+                expected_source_commit=preview["expected_source_commit"],
+                expected_archive_sha256=bound["signed_archive_sha256"],host_key=anchor_key)
+            try:self.assertEqual(outside.prior(),(2,second_head["host_witness_sha256"]))
+            finally:outside.close()
             with self.assertRaises(OriginalV10HostGenerationWitnessDenied):
                 load_original_v10_host_witness_bound_generation_by_host(**load_args)
             mount.audit_by_core()
