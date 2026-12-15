@@ -132,7 +132,9 @@ def _case(mode:str)->dict:
             op=db.execute(
                 "SELECT op_hash,status,revision FROM v10_mail_broker_dispatches"
             ).fetchone()
-        if op is None or op["revision"]!=(2 if mode=="accepted" else 1):
+        broker_accepted=mode in ("accepted","ci_sigkill_after_broker_commit")
+        expected_broker="accepted" if broker_accepted else "in_doubt"
+        if op is None or op["revision"]!=(2 if broker_accepted else 1):
             _deny("real broker durable one-shot SQL record absent")
         if (
             hashlib.sha256(fixture.source.frozen.read_bytes()).hexdigest()!=original_sha
@@ -152,9 +154,9 @@ def _case(mode:str)->dict:
                 _deny("original broker did not complete exact one-time fake acceptance")
         else:
             if (
-                exitcode!=(-signal.SIGKILL if mode=="sigkill" else 71)
+                exitcode!=(-signal.SIGKILL if mode in ("sigkill","ci_sigkill_after_250","ci_sigkill_after_broker_commit") else 71)
                 or fixture.source.receipt().state!="in_doubt"
-                or op["status"]!="in_doubt"
+                or op["status"]!=expected_broker
                 or fixture.source.status()=="completed"
                 or original_worker.process_once()
             ):
@@ -172,7 +174,7 @@ def _case(mode:str)->dict:
                 _deny("new host was allowed to replay crashed original broker")
         if broker_db.audit_original_without_ticket_for_host(
             grant=fixture.grant,
-        )!=("accepted" if mode=="accepted" else "in_doubt"):
+        )!=expected_broker:
             _deny("fresh host broker state not independently auditable")
         return {
             "mode":mode,
@@ -198,19 +200,26 @@ def run_actual_original_mail_kernel_broker()->dict:
     no_tls=_case("tls_no_starttls")
     bad_ca=_case("tls_untrusted_ca")
     wrong_host=_case("tls_wrong_hostname")
+    killed_after_250=_case("ci_sigkill_after_250")
+    killed_after_broker_commit=_case("ci_sigkill_after_broker_commit")
     six=(accepted,killed,dropped,no_tls,bad_ca,wrong_host)
+    eight=(*six,killed_after_250,killed_after_broker_commit)
     if (
-        len({item["child_pid"] for item in six})!=6
+        len({item["child_pid"] for item in eight})!=8
         or accepted["broker_wal_phase"]!="accepted"
         or any(item["broker_wal_phase"]!="in_doubt" for item in six[1:])
         or any(item["core_wal_phase"]!="in_doubt" for item in six[1:])
         or any(item["child_exit"]!=71 for item in (dropped,no_tls,bad_ca,wrong_host))
+        or any(item["child_exit"]!=-signal.SIGKILL for item in (killed_after_250,killed_after_broker_commit))
+        or killed_after_250["broker_wal_phase"]!="in_doubt"
+        or killed_after_broker_commit["broker_wal_phase"]!="accepted"
+        or any(item["core_wal_phase"]!="in_doubt" for item in (killed_after_250,killed_after_broker_commit))
     ):
-        _deny("six real original signed kernel broker failures not source-locked")
+        _deny("eight real original signed kernel broker outcomes not source-locked")
     return {
         "kind":"postmaster.v10.preproduction.ci-only-original-mail-broker-kernel.v1",
-        "real_original_v9_guarded_process_once_cases":6,
-        "distinct_actual_linux_broker_processes":6,
+        "real_original_v9_guarded_process_once_cases":8,
+        "distinct_actual_linux_broker_processes":8,
         "real_original_kernel_tls_negative_fail_closed_cases":3,
         "original_kernel_starttls_missing_denied":True,
         "original_kernel_untrusted_smtp_ca_denied":True,
@@ -225,6 +234,8 @@ def run_actual_original_mail_kernel_broker()->dict:
         "two_sqlite_wal_handoff_commits_before_fake_provider":True,
         "explicit_fake_provider_accepted_exactly_once":True,
         "crashed_broker_actually_sigkilled_after_durable_commit":True,
+        "actual_smtp_250_before_broker_receipt_SIGKILL_no_replay":True,
+        "actual_broker_receipt_before_core_ack_SIGKILL_no_replay":True,
         "fresh_host_cannot_replay_original_mail":True,
         "real_original_v9_source_unchanged":True,
         "compiled_original_kernel_launcher_sha256":pin,

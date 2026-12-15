@@ -594,6 +594,38 @@ class RealOriginalMigratedCoreOwnerMailRuntimeTests(unittest.TestCase):
         self.assertEqual(self.client.sent,[])
         self.unchanged()
 
+    def test_sigkill_before_scheduler_claim_retains_signed_unclaimed_without_restart(self):
+        runtime=self.build()
+        _,approved=self.browser(runtime,approve=True)
+        self.assertEqual(approved.status_code,200)
+        self.due(runtime)
+        def stop_before_claim():
+            def kill_before_claim():
+                if (runtime.scheduler.get_job(self.job)["status"]!="scheduled"
+                    or runtime.journal.read_original(original_job_id=self.job).state!="held"):
+                    os._exit(97)
+                os.kill(os.getpid(),signal.SIGKILL)
+            runtime.worker._claim=kill_before_claim
+            runtime.worker.process_once()
+        self.killed_child(stop_before_claim)
+        report=self.audit_restart()
+        self.assertEqual(report["scheduled_approved_unclaimed"],1)
+        self.assertEqual(report["quarantined_original_mail_count"],0)
+        self.assertFalse(report["automatic_restart_or_smtp_replay_allowed"])
+        review=self.review_only_reopen()
+        counts=review.signed_original_cross_wal_recovery_counts(headers=self.core.headers)
+        self.assertEqual(counts["held_without_transport"],1)
+        self.assertEqual(counts["uncertain_manual_review_only"],0)
+        self.assertFalse(counts["automatic_replay_allowed"])
+        # Even a definitely unclaimed job needs an explicit new
+        # operation; a crashed runtime cannot be reassembled and started.
+        with self.assertRaises(V10MigratedMailRuntimeDenied):
+            self.build()
+        self.assertEqual(runtime.scheduler.get_job(self.job)["status"],"scheduled")
+        self.assertEqual(runtime.journal.read_original(original_job_id=self.job).state,"held")
+        self.assertEqual(self.client.sent,[])
+        self.unchanged()
+
     def test_sigkill_after_scheduler_claim_before_core_mail_wal_is_quarantined(self):
         runtime=self.build()
         _,approval=self.browser(runtime,approve=True)

@@ -108,9 +108,9 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
         ):
             self.assertIn(marker,test)
 
-    def test_real_original_nine_service_37_integration_cases_cover_real_tls_owner_review(self):
+    def test_real_original_nine_service_38_integration_cases_cover_real_tls_owner_review(self):
         test=self.read("tests/test_v10_actual_original_migrated_mail_owner_runtime.py")
-        self.assertEqual(test.count("    def test_"),37)
+        self.assertEqual(test.count("    def test_"),38)
         for marker in (
             "RealOriginalCompleteOfflineInstallWorkflowTests",
             "test_durable_core_owner_revocation_refuses_fake_smtp_and_leaves_wal_held",
@@ -120,6 +120,7 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
             "test_no_background_worker_or_new_source_job_can_be_started",
             "test_modified_private_working_payload_is_denied_before_due_claim",
             "test_original_scheduled_instant_cannot_be_advanced_or_delayed",
+            "test_sigkill_before_scheduler_claim_retains_signed_unclaimed_without_restart",
             "test_sigkill_after_scheduler_claim_before_core_mail_wal_is_quarantined",
             "test_sigkill_after_durable_smtp_arm_before_provider_result_never_replays",
             "test_sigkill_after_server_accepted_before_local_scheduler_finish_never_replays",
@@ -291,12 +292,12 @@ class RealMigratedOwnerMailRuntimeSourceGate(unittest.TestCase):
                           ".send_email(", ".process_once("):
             self.assertNotIn(forbidden,src)
 
-    def test_reimported_isolated_oci_mandatory_37_zero_skip_and_no_operator_host(self):
+    def test_reimported_isolated_oci_mandatory_38_zero_skip_and_no_operator_host(self):
         boot=self.read("ci/v10_container_boot_probe.py")
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
         self.assertIn('["--ci-original-migrated-mail-owner-runtime"]',boot)
         self.assertIn("RealOriginalMigratedCoreOwnerMailRuntimeTests",boot)
-        self.assertIn("run.testsRun==37",boot)
+        self.assertIn("run.testsRun==38",boot)
         self.assertIn("instants[0]!=instants[2]",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("def start(self)->None:",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
         self.assertIn("status_for_grant(grant=grant)",self.read("scripts/v10_original_migrated_mail_owner_runtime.py"))
