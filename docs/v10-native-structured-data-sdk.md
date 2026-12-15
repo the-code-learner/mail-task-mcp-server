@@ -190,3 +190,19 @@ actual installer test reads and updates the same migrated row on that
 copy, checks the original receipt and source remain unchanged, and
 verifies lease revocation. No parallel service implementation or new
 journal authority; the original joint generation integration remains open.
+
+## Unified nine-store derivative and shared recovery inventory
+
+A separate host-only nine-source mount now holds all eight original staged
+SQLite handles plus the independently verified ninth native source handle.
+The legacy public eight-store mount still rejects a ninth staging receipt.
+One canonical private SQLite candidate root is populated atomically with
+all nine files, one HMAC initial derivative receipt, exact namespace and
+independent physical readback. The existing original clean-generation
+SQLite inventory now has a strict explicit nine-store variant using native
+schema validation and row/table counts (legitimate native table creation
+may change cardinality). The legacy inventory still requires eight.
+The actual installer fixture verifies nine-store copy, wrong-key rejection,
+extra-file rejection, native table creation and invalidated initial parity.
+This does not yet seal a joint signed clean generation or allow runtime
+activation; existing legacy bootstrap and external HEAD stay fail-closed.
