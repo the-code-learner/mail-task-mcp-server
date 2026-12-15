@@ -46,3 +46,33 @@ an installation grant. Use the existing owner-file verified publication
 command to independently stream every remote layer and advance the separate
 witness; use the signed offline pair for the read-only install preflight.
 No legacy v9 release feed or actual deployment change is implied.
+
+## Obtain the unsigned registry input on a separate read-only review host
+
+After approved upload, independently retain the immutable registry root digest
+(no mutable tag resolution). Run `operator/v10_owner_registry_signing_input.py`
+as UID65532 with the two development flags and PYTHONPATH=src:scripts:operator:ci.
+Use `--intent-file`, `--expected-intent-sha256` and
+`--explicit-preproduction-readonly-only`. The canonical JSON schema is
+`postmaster.v10.preproduction.owner-registry-review-intent.v1`, with exactly
+schema, archive, release_public_key_file, release_public_key_sha256, owner,
+version, review_pins, expected_registry_root_sha256 (64 lowercase hex without
+the sha256: prefix), output. Owner and review_pins use the signing schema above.
+The root digest and intent hash must be held separately from the received files.
+
+The command re-audits the physical source archive and embedded beta version,
+then fetches the exact registry root, its single Linux amd64 executable child
+and config by immutable digest, over the existing origin-locked HTTPS
+transport. Only the dedicated public v10 GHCR package is accepted. No private
+key, registry write credential, mutable tag, publisher token or arbitrary URL
+is accepted. Full runtime configuration and ordered diffIDs must equal those
+derived from the physical archive. It creates a new owner-only directory with
+root.json, runnable.json and config.json, and returns their independent hashes.
+These files and hashes populate the offline signer's registry object. Transfer
+the exact files and separately reviewed pins to the offline signer; do not
+copy any private signing key to this review host.
+
+This is unsigned acquisition, not signature verification, whole-layer proof,
+publisher provenance, installation authorization or release publication. The
+existing offline signer and witnessed publisher independently verify their own
+inputs, and the publisher still streams every compressed and uncompressed layer.
