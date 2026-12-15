@@ -188,6 +188,171 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
             self.assertIn("Real post-clean-reboot reminder",p.text)
         fixture.run_http(second_signed_app)
         fixture.untouched()
+        self._exercise_nine_native_signed_recovery()
+
+    def _exercise_nine_native_signed_recovery(self):
+        # Same actual installer, Ed25519 archive binding, canonical
+        # derivative roots, signed Access/FastMCP, drain, generation and
+        # separately keyed HEAD as the existing eight-store case above.
+        import hashlib
+        import json
+        import sqlite3
+        from contextlib import closing
+        from postmaster.structured_data_v980 import StructuredDataService
+        from postmaster.system_settings_v10 import SystemSettingsV10
+        from test_v10_actual_original_signed_install_bridge import ActualOriginalOfflineInstallSignedSourceBridgeTests
+        from test_v10_core_mcp_asgi_real_sdk import RealSDKCoreFileASGIAssemblyTests
+        from v10_migration_safety import create_offline_backup
+        from v10_operator_signed_staging_preview import (
+            verify_original_v10_complete_install_bound_to_signed_preview,V10OperatorSignedStagingDenied,
+        )
+        from v10_original_stage_sqlite_core_mount import open_original_migrated_nine_sqlite_in_core
+        from v10_original_nine_db_private_derivative import derive_private_original_nine_sqlite
+        from v10_original_migrated_file_store_core_binding import OriginalV10MigratedCoreReadOnlyFileStore
+        from v10_original_file_blobs_private_derivative import derive_private_original_file_blobs
+        from v10_original_signed_project_owner_adoption import approve_original_v10_owner_projects_by_host
+        from v10_original_three_domain_signed_core_runtime import assemble_first_original_three_domain_signed_core
+        from v10_original_host_generation_head_witness import (
+            load_original_v10_host_witness_bound_generation_by_host,OriginalV10HostGenerationWitnessDenied,
+        )
+        signed=ActualOriginalOfflineInstallSignedSourceBridgeTests(
+            "test_real_original_nine_service_upgrade_and_smtp_held_bind_signed_source")
+        signed.setUp()
+        self.addCleanup(signed.doCleanups)
+        base=signed.base
+        with closing(sqlite3.connect((base.backup/"data"/"scheduler.db").as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+            pair=db.execute("SELECT owner_id,id FROM projects WHERE active=1 ORDER BY id LIMIT 1").fetchone()
+        self.assertIsNotNone(pair)
+        owner,project=pair
+        original_path=base.old.data/"structured-data-v980.db"
+        native=StructuredDataService(original_path)
+        native.create_table(owner,project,"inventory",[{"name":"amount","type":"integer"}])
+        row=native.insert(owner,project,"inventory",{"amount":7})
+        original_path.chmod(0o600)
+        backup=base.old.root/"nine-native-signed-core-backup"
+        create_offline_backup({"data":base.old.data,"code":base.old.code},backup,stopped_confirmed=True)
+        pin=hashlib.sha256((backup/"postmaster-v9-backup-manifest.json").read_bytes()).hexdigest()
+        source_before=hashlib.sha256(original_path.read_bytes()).hexdigest()
+        job="nine-native-core-recovery"
+        base.call(job=job,backup=backup,pin=pin,native_ninth_staging_only=True)
+        p={**signed.stage("upgrade"),"job_id":job,"original_backup":backup,
+           "pinned_manifest_sha256":pin,"native_ninth_staging_only":True}
+        preview=signed.inputs("upgrade")
+        with self.assertRaises(V10OperatorSignedStagingDenied):
+            verify_original_v10_complete_install_bound_to_signed_preview(
+                preview_parameters=preview,offline_install_parameters=p)
+        bound=verify_original_v10_complete_install_bound_to_signed_preview(
+            preview_parameters=preview,offline_install_parameters=p,explicit_native_ninth_stage_by_host=True)
+        self.assertTrue(bound["original_native_ninth_signed_stage_verified"])
+        self.assertFalse(bound["original_nine_service_and_secret_admission_verified"])
+        workspace=base.workspace
+        db_root=workspace/"candidate-derived-v10-sqlite"
+        blob_root=workspace/"candidate-derived-v10-blobs"
+        db_root.mkdir(mode=0o700);blob_root.mkdir(mode=0o700)
+        candidate="candidate-nine-native"
+        settings=SystemSettingsV10(db_path=str(workspace/"nine-native-settings.db"),environment={})
+        sdk=RealSDKCoreFileASGIAssemblyTests("test_isolated_sdk_host_registers_one_schema_without_secret_fields")
+        sdk.setUp()
+        self.addCleanup(sdk.doCleanups)
+        headers={"Cf-Access-Jwt-Assertion":sdk.fixture.token,"Host":HOST,
+                 "Mcp-Protocol-Version":"2025-11-25","Accept":"application/json, text/event-stream"}
+        gen=dict(root_db=db_root,root_blobs=blob_root,journal=workspace/"candidate-mutable-generation-journal",
+                 candidate=candidate,host_key=os.urandom(32))
+        head=dict(root=workspace/"candidate-host-generation-head-witness",witness_host_key=os.urandom(32),
+                  previous_witness_sha256=None)
+        with open_original_migrated_nine_sqlite_in_core(
+            offline_install_parameters=p,explicit_readonly_core_opt_in=True,
+        ) as mount:
+            db_params=dict(mount=mount,preview_parameters=preview,offline_install_parameters=p,
+                root=db_root,candidate_name=candidate,host_key=os.urandom(32),explicit_development_opt_in=True)
+            derived=derive_private_original_nine_sqlite(**db_params)
+            self.assertTrue(derived["signed_original_archive_bound"])
+            source=OriginalV10MigratedCoreReadOnlyFileStore(mount=mount,offline_install_parameters=p,
+                host_system_settings=settings,explicit_native_ninth_by_host=True,explicit_development_opt_in=True)
+            blob_params=dict(store=source,database_derivative_parameters=db_params,root=blob_root,
+                candidate_name=candidate,host_key=os.urandom(32),explicit_development_opt_in=True)
+            self.assertTrue(derive_private_original_file_blobs(**blob_params)[
+                "original_nine_db_private_derivative_manifest_bound"])
+            owner_key=os.urandom(32)
+            owner_root=workspace/"candidate-owner-adoption"
+            binding=[{"signed_principal":sdk.fixture.admin_principal,"signed_tenant":"tenant-a",
+                      "original_owner":owner,"original_project":project}]
+            from v10_original_signed_project_owner_adoption import load_original_v10_owner_projects_by_host
+            adoption=approve_original_v10_owner_projects_by_host(source=source,root=owner_root,
+                host_key=owner_key,bindings=binding,explicit_development_opt_in=True)
+            def open_core(adopt,recovered=None):
+                return assemble_first_original_three_domain_signed_core(
+                    source=source,blob_derivative_parameters=blob_params,settings=settings,
+                    access_bridge=sdk.fixture.bridge,original_signed_gateway_factory=lambda store:sdk.fixture.new_gateway(
+                        settings=settings,file_store_status=store.status,file_upload=store),
+                    public_host=HOST,approved_owner_adoption_by_host=adopt,approved_native_catalog_by_host=True,
+                    recovered_clean_generation_by_host=recovered,explicit_development_opt_in=True)
+            core=open_core(adoption)
+            self.assertTrue(core.recheck_by_host()["original_native_structured_data_attached"])
+            self.assertEqual(core.recheck_by_host()["actual_first_party_writable_core_domains"],4)
+            self.assertEqual(core.structured_data.path,db_root/candidate/"data"/mount._stores["structured_data"].relative)
+            async def exercise(core,expected,mutate,head_params):
+                host=OriginalV10MutableCoreLoopbackTLS(core=core,tls_cert_file=self.cert,tls_key_file=self.key,
+                    generation_seal_host_parameters=gen,host_head_witness_parameters=head_params,
+                    explicit_development_opt_in=True)
+                await host.start()
+                try:
+                    verify=ssl.create_default_context(cafile=str(self.ca))
+                    async with httpx.AsyncClient(verify=verify,trust_env=False,
+                        base_url=f"https://127.0.0.1:{host.bound_port}",timeout=httpx.Timeout(30.0),http2=False) as client:
+                        async def call(name,args):
+                            response=await self.rpc(client,name,args,901,headers)
+                            self.assertEqual(response.status_code,200,response.text[:180])
+                            return response.json()["result"]
+                        def decode(result):
+                            self.assertFalse(result.get("isError"),str(result)[:180])
+                            return result.get("structuredContent") or json.loads(next(
+                                c["text"] for c in result["content"] if c["type"]=="text"))
+                        cat=decode(await call("postmaster_catalog",{}))
+                        ops={x["operation_id"]:x for x in cat["operations"]}
+                        async def native_call(op,**args):
+                            name="database."+op
+                            return await call("postmaster_execute",{"operation_id":name,
+                                "expected_schema_digest":ops[name]["schema_digest"],
+                                "arguments":{"project_id":project,"table":"inventory",**args}})
+                        value=decode(await native_call("db_query"))["rows"][0]
+                        self.assertEqual((value["_row_id"],value["amount"]),(row["row_id"],expected))
+                        if mutate:
+                            decode(await native_call("db_update",filters={"_row_id":row["row_id"]},values={"amount":29}))
+                            self.assertEqual(decode(await native_call("db_query"))["rows"][0]["amount"],29)
+                        foreign=await native_call("db_query",project_id="foreign-project")
+                        self.assertTrue(foreign.get("isError"))
+                finally:
+                    await host.stop()
+                return host.clean_generation_receipt,host.clean_host_witness_receipt
+            sealed,witness=asyncio.run(exercise(core,7,True,head))
+            self.assertEqual(sealed["source_sqlite_stores_unchanged"],9)
+            self.assertEqual(sealed["working_first_party_domains_restorable"],4)
+            self.assertFalse(core.files.lease.active)
+            self.assertTrue(witness["all_current_original_private_SQLite_and_blobs_reverified"])
+            load_args=dict(source=source,root=head["root"],witness_host_key=head["witness_host_key"],
+                generation_root_db=db_root,generation_root_blobs=blob_root,generation_journal=gen["journal"],
+                candidate=candidate,generation_host_key=gen["host_key"],expected_generation=1,
+                expected_host_witness_sha256=witness["host_witness_sha256"],explicit_development_opt_in=True)
+            with self.assertRaises(OriginalV10HostGenerationWitnessDenied):
+                load_original_v10_host_witness_bound_generation_by_host(**{**load_args,"expected_host_witness_sha256":"0"*64})
+            recovered=load_original_v10_host_witness_bound_generation_by_host(**load_args)
+            self.assertEqual(len(recovered.payload["db"]),9)
+            self.assertEqual(recovered.payload["rows"]["structured_data"],1)
+            # Original host adoption proof is independently reopened, not
+            # a reused closed service lease or cached session.
+            reopened=load_original_v10_owner_projects_by_host(source=source,root=owner_root,
+                host_key=owner_key,explicit_development_opt_in=True)
+            resumed=open_core(reopened,recovered)
+            self.assertTrue(recovered.spent)
+            second,second_head=asyncio.run(exercise(resumed,29,False,{**head,
+                "previous_witness_sha256":witness["host_witness_sha256"]}))
+            self.assertEqual(second["generation"],2)
+            self.assertEqual(second_head["prior_generation_head_sha256"],witness["host_witness_sha256"])
+            with self.assertRaises(OriginalV10HostGenerationWitnessDenied):
+                load_original_v10_host_witness_bound_generation_by_host(**load_args)
+            mount.audit_by_core()
+        self.assertEqual(hashlib.sha256(original_path.read_bytes()).hexdigest(),source_before)
 
     def test_unsealed_original_private_write_cannot_silently_resume_or_erase(self):
         fixture=self.fixture
