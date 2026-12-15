@@ -32,6 +32,8 @@ from v10_owner_file_clean_profile_state import (
     seal_first_party_clean_profile_by_host, verify_first_party_clean_profile_by_host,
     consume_fresh_profile_recovery_by_host,
 )
+from v10_owner_file_remote_head_files import load_optional_owner_remote_head_files_by_host
+from v10_remote_monotonic_head_authority import _MAX_GENERATIONS as _REMOTE_MAX_GENERATIONS
 from v10_upgrade_native_bootstrap_files import (
     UpgradeNativeBootstrap, load_upgrade_native_bootstrap_by_host,
 )
@@ -289,6 +291,16 @@ def _verified_material(
             _deny()
         fresh_core_parameters=native.core_args()
         fresh_runner_parameters=native.runner_args()
+    if native is not None:
+        native.remote_head=load_optional_owner_remote_head_files_by_host(
+            native_root=native.root,mode=args["mode"],stage=stage,
+            excluded_keys=tuple(native.keys.values())+tuple(profile._keys.values())+
+                tuple(k for k in (preview["host_evidence_key"],stage["admission_host_key"],
+                    stage.get("no_send_host_key"),stage.get("adoption_host_key")) if k is not None),
+            excluded_public_keys=(public,preview["owner_release_policy"].public_ed25519_key),
+        )
+        if native.remote_head is not None:
+            native.claim.update(native.remote_head.claim)
     wiring=_runtime_claim_fields(
         mode=preview["mode"],upgrade_host_parameters=upgrade_host_parameters,
         fresh_core_parameters=fresh_core_parameters,
@@ -464,6 +476,10 @@ class OriginalV10OwnerFileCoreActivation:
                 _deny()
             clean_profile={}
             if native is not None:
+                if native.remote_head is not None and done.get(
+                    "independent_signed_remote_monotonic_HEAD_committed"
+                ) is not True:
+                    _deny()
                 clean_profile=seal_first_party_clean_profile_by_host(
                     profile=profile,native=native,args=args,claim=claim,
                     signed=self._approval,marker=self._marker_bytes,
@@ -569,6 +585,7 @@ def _native_recovery_material(*,mode,signed_operator_approval_file,expected_clea
         or type(native) is not (FreshNativeBootstrap if mode=="fresh" else UpgradeNativeBootstrap)
         or profile is None
         or type(expected_clean_generation) is not int or not 1<=expected_clean_generation<10000
+        or (native.remote_head is not None and expected_clean_generation>=_REMOTE_MAX_GENERATIONS)
         or any(type(pin) is not str or _SHA.fullmatch(pin) is None for pin in (
             expected_clean_head_sha256,expected_clean_profile_receipt_sha256))
     ):
@@ -719,6 +736,9 @@ def assemble_original_v10_owner_file_core_activation_by_host(
                 args["offline_install_parameters"]["workspace"],
                 args["offline_install_parameters"]["job_id"],
             )
+            if native.remote_head is not None:
+                # Refuse stale/unavailable authority before consuming or opening profile SQL.
+                native.remote_head.client_by_host().assert_prior(None)
         marker,body=_consume_once(ledger_root=ledger,identity=identity,
                                   claim=claim,signed=signed)
         # File-backed profile mode eliminates caller-provided identity,

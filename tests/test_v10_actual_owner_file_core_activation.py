@@ -7,6 +7,7 @@ new adapter BEFORE native writable Core construction. CI source data only.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
 import json
@@ -20,10 +21,13 @@ import sys
 import time
 import ssl
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 import httpx
+from cryptography import x509
+from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -46,6 +50,8 @@ from test_v10_actual_original_signed_install_bridge import ActualOriginalOffline
 from test_v10_core_mcp_asgi_real_sdk import RealSDKCoreFileASGIAssemblyTests
 from v10_container_real_loopback_tls_core import _make_ephemeral_tls
 from v10_owner_file_first_party_runtime_profile import _SCHEMA,_KEY_NAMES,_WIRING_KEYS
+from v10_remote_monotonic_head_authority import V10RemoteMonotonicAuthority, V10RemoteMonotonicHTTPServer
+from v10_remote_monotonic_head_client import V10TrustedRemoteHeadClient, expected_remote_head_stream_for_host
 from v10_owner_file_bound_core_activation import (
     _DOMAIN,_canonical,V10OwnerFileCoreActivationDenied,
     preview_original_v10_owner_file_core_activation_by_host,
@@ -487,6 +493,163 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self._fresh_cli_denied(verify+pins)
         self.assertTrue(db.read_bytes().endswith(b"synthetic tamper"))
         self.assertEqual({p.name:p.read_bytes() for p in files.ledger.iterdir()},ledger)
+
+    def _remote_authority_for_cli(self,files,mode,core_root):
+        # The test parent is a different PID from the independent native Core
+        # processes. Only it retains the private remote receipt signer and DB.
+        temp=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-remote-file-authority-")
+        self.addCleanup(temp.cleanup)
+        server_root=Path(temp.name)
+        signer=Ed25519PrivateKey.generate()
+        tls_key=Ed25519PrivateKey.generate()
+        name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"localhost")])
+        now=datetime.now(timezone.utc)
+        cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name)
+              .public_key(tls_key.public_key()).serial_number(x509.random_serial_number())
+              .not_valid_before(now-timedelta(minutes=2)).not_valid_after(now+timedelta(days=1))
+              .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]),critical=False)
+              .add_extension(x509.BasicConstraints(ca=True,path_length=0),critical=True)
+              .sign(tls_key,algorithm=None))
+        def write_private(root,name,data):
+            path=root/name
+            path.write_bytes(data)
+            path.chmod(0o600)
+            return path
+        cert_bytes=cert.public_bytes(serialization.Encoding.PEM)
+        cert_path=write_private(server_root,"server.pem",cert_bytes)
+        key_path=write_private(server_root,"server.key",tls_key.private_bytes(
+            serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+        token=os.urandom(32).hex()
+        authority=V10RemoteMonotonicAuthority(directory=server_root,signer=signer,operator_token=token)
+        tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(str(cert_path),str(key_path))
+        server=V10RemoteMonotonicHTTPServer(authority=authority,tls=tls,operator_token=token)
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        def stop():
+            server.shutdown()
+            worker.join(timeout=10)
+            server.server_close()
+        self.addCleanup(stop)
+        remote=files.native_root/"remote-head"
+        remote.mkdir(mode=0o700)
+        url="https://localhost:"+str(server.server_address[1])
+        write_private(remote,"url.txt",url.encode("ascii"))
+        write_private(remote,"operator-token.hex",token.encode("ascii"))
+        write_private(remote,"signer.pub",signer.public_key().public_bytes(
+            serialization.Encoding.Raw,serialization.PublicFormat.Raw))
+        ca=write_private(remote,"ca.pem",cert_bytes)
+        client=V10TrustedRemoteHeadClient(url=url,operator_token=token,
+            trust_public_key=signer.public_key(),ca_file=ca,
+            expected_ca_sha256=hashlib.sha256(cert_bytes).hexdigest(),
+            stream=expected_remote_head_stream_for_host(mode=mode,private_core_root=core_root))
+        return client,remote
+
+    def _exercise_remote_native_file_lifecycle(self,mode):
+        if mode=="fresh":
+            f,files,root,command,approval=self._fresh_cli_material()
+            ca=f.ca
+            headers=f.fresh.sdk.headers
+            unchanged=f.unchanged
+        else:
+            original,sdk,ca,files,command,approval=self._upgrade_cli_material()
+            root=files.workspace
+            headers=sdk.headers
+            unchanged=original.base.assert_original_untouched
+        client,remote=self._remote_authority_for_cli(files,mode,root)
+        def run(args):
+            result=subprocess.run(args,stdin=subprocess.DEVNULL,capture_output=True,
+                                  timeout=90,close_fds=True)
+            self.assertEqual(result.returncode,0)
+            return json.loads(result.stdout)
+        def action(name,report):
+            return [*command[:3],name,*command[4:],*approval,
+                    "--expected-clean-generation",str(report["clean_signed_generation"]),
+                    "--expected-clean-head-sha256",report["trusted_independent_host_generation_head_sha256"],
+                    "--expected-clean-profile-receipt-sha256",report["first_party_profile_clean_receipt_sha256"]]
+        def clean_stop(proc,generation):
+            proc.send_signal(signal.SIGTERM)
+            stdout,_=proc.communicate(timeout=120)
+            self.assertEqual(proc.returncode,0)
+            receipt=json.loads(stdout)
+            self.assertEqual(receipt["clean_signed_generation"],generation)
+            self.assertTrue(receipt["independent_signed_remote_monotonic_HEAD_committed"])
+            self.assertTrue(receipt["independent_signed_remote_monotonic_HEAD_verified"])
+            self.assertFalse(receipt["production_ready"])
+            self.assertFalse(receipt["live_cutover_authorized"])
+            client.assert_prior((generation,receipt["trusted_independent_host_generation_head_sha256"]))
+            unchanged()
+            return receipt
+        def list_tools(port):
+            with httpx.Client(verify=ssl.create_default_context(cafile=str(ca)),trust_env=False,
+                              base_url=f"https://127.0.0.1:{port}",timeout=30) as http:
+                r=http.post("/mcp",headers={**headers,"Host":HOST},json={
+                    "jsonrpc":"2.0","id":5341,"method":"tools/list",
+                })
+                self.assertEqual(r.status_code,200)
+                self.assertIn("v10_core_knowledge",r.text)
+        # Adding the independent authority changes the exact owner claim;
+        # old approval may not silently opt into or out of it.
+        self._fresh_cli_denied(command+approval)
+        preview=[*command[:3],"preview",*command[4:]]
+        claim=run(preview)
+        self.assertTrue(claim["first_party_native_independent_remote_HEAD_required"])
+        self.assertNotEqual(claim,files.claim)
+        files.claim=claim
+        files.sign()
+        # Even a new owner signature for the wrong remote trust key cannot
+        # consume or initialize local profile state: TLS succeeds, Ed25519 fails.
+        signer_file=remote/"signer.pub"
+        correct_public=signer_file.read_bytes()
+        signer_file.write_bytes(Ed25519PrivateKey.generate().public_key().public_bytes(
+            serialization.Encoding.Raw,serialization.PublicFormat.Raw))
+        wrong_claim=run(preview)
+        files.sign(claim=wrong_claim)
+        self._fresh_cli_denied(command+approval)
+        self.assertEqual(list(files.profile_state.iterdir()),[])
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        signer_file.write_bytes(correct_public)
+        files.sign()
+        client.assert_prior(None)
+        claim_sha=hashlib.sha256(_canonical(claim)).hexdigest()
+        new_ipc=Path("/tmp")/("v10-recovery-ipc-"+claim_sha[:32]+"-00000002")
+        self.assertFalse(new_ipc.exists())
+        self.addCleanup(shutil.rmtree,new_ipc,ignore_errors=True)
+        proc,port=self._fresh_cli_ready(command+approval)
+        list_tools(port)
+        first=clean_stop(proc,1)
+        checked=run(action("verify-stopped",first))
+        self.assertTrue(checked["independent_signed_remote_monotonic_HEAD_verified"])
+        recovery=run(action("recovery-preview",first))
+        signature=files.signer.sign(_DOMAIN+_canonical(recovery))
+        recovery_file=files.approval.parent/"remote-recovery-approval.json"
+        recovery_file.write_bytes(_canonical({
+            "claim":recovery,"signature_ed25519_base64":base64.b64encode(signature).decode("ascii"),
+        }))
+        recovery_file.chmod(0o600)
+        proc,port=self._fresh_cli_ready(action("recover",first)+[
+            "--signed-recovery-approval-file",str(recovery_file)])
+        list_tools(port)
+        second=clean_stop(proc,2)
+        self.assertTrue(run(action("verify-stopped",second))["independent_signed_remote_monotonic_HEAD_verified"])
+        # A newer signed remote checkpoint now supersedes an otherwise
+        # valid, untouched local clean generation and its two correct pins.
+        before={p.name:p.read_bytes() for p in files.ledger.iterdir()}
+        profile_before={p.name:p.read_bytes() for p in files.profile_state.iterdir()}
+        next_head=hashlib.sha256(b"synthetic independently advanced checkpoint").hexdigest()
+        client.publish(generation=3,head_sha256=next_head,
+                       expected_previous_head_sha256=second["trusted_independent_host_generation_head_sha256"])
+        self._fresh_cli_denied(action("verify-stopped",second))
+        self._fresh_cli_denied(action("recovery-preview",second))
+        self.assertEqual({p.name:p.read_bytes() for p in files.ledger.iterdir()},before)
+        self.assertEqual({p.name:p.read_bytes() for p in files.profile_state.iterdir()},profile_before)
+        unchanged()
+
+    def test_REAL_fresh_cli_independent_signed_remote_monotonic_HEAD_lifecycle(self):
+        self._exercise_remote_native_file_lifecycle("fresh")
+
+    def test_REAL_upgrade_cli_independent_signed_remote_monotonic_HEAD_lifecycle(self):
+        self._exercise_remote_native_file_lifecycle("upgrade")
 
     def test_REAL_fresh_cli_independent_exec_TLS_signal_and_clean_HEAD(self):
         f,files,root,command,approval=self._fresh_cli_material()

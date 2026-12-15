@@ -320,6 +320,9 @@ class OriginalV10BothModesReceiptBoundHost:
                 "clean_signed_generation":generation,
                 "original_held_mail_count_unchanged":True,
                 "independent_host_generation_HEAD_sha256_verified":True,
+                "independent_signed_remote_monotonic_HEAD_committed":(
+                    done.get("independent_signed_remote_monotonic_HEAD_committed") is True
+                ),
                 "trusted_independent_host_generation_head_sha256":head_sha,
                 "automatically_restarted_or_legacy_mail_replayed":False,
                 "production_ready":False,

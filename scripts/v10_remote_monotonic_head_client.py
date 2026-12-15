@@ -18,12 +18,12 @@ import ssl
 import stat
 from typing import Any
 from urllib.parse import urlencode,urlsplit
-from urllib.request import build_opener,HTTPSHandler,ProxyHandler,Request
+from urllib.request import build_opener,HTTPSHandler,HTTPRedirectHandler,ProxyHandler,Request
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from v10_remote_monotonic_head_authority import _KIND,_HEX,_ZERO,_bytes,_head,_strict
+from v10_remote_monotonic_head_authority import _KIND,_HEX,_ZERO,_MAX_GENERATIONS,_bytes,_head,_strict
 
 
 class V10RemoteHeadClientDenied(PermissionError):
@@ -32,6 +32,12 @@ class V10RemoteHeadClientDenied(PermissionError):
 
 def _deny()->None:
     raise V10RemoteHeadClientDenied("trusted remote v10 HEAD receipt denied")
+
+
+class _RejectRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        # Never forward the private bearer or CAS to another URL.
+        _deny()
 
 
 def expected_remote_head_stream_for_host(*,mode:str,private_core_root:Path)->str:
@@ -61,6 +67,7 @@ class V10TrustedRemoteHeadClient:
         self,*,url:str,stream:str,operator_token:str,
         trust_public_key:Ed25519PublicKey,ca_file:Path,
         expected_remote_server_name:str="localhost",
+        expected_ca_sha256:str|None=None,
     )->None:
         if (
             os.name!="posix" or os.geteuid()==0
@@ -100,12 +107,40 @@ class V10TrustedRemoteHeadClient:
         ):
             _deny()
         try:
-            tls=ssl.create_default_context(cafile=str(ca_file))
+            if expected_ca_sha256 is None:
+                tls=ssl.create_default_context(cafile=str(ca_file))
+            else:
+                if type(expected_ca_sha256) is not str or _HEX.fullmatch(expected_ca_sha256) is None:
+                    _deny()
+                fd=os.open(ca_file,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
+                try:
+                    pinned=os.fstat(fd)
+                    if (
+                        (pinned.st_dev,pinned.st_ino)!=(st.st_dev,st.st_ino)
+                        or not stat.S_ISREG(pinned.st_mode) or pinned.st_uid!=os.geteuid()
+                        or pinned.st_nlink!=1 or stat.S_IMODE(pinned.st_mode) not in (0o600,0o400)
+                        or not 1<=pinned.st_size<=16384
+                    ):
+                        _deny()
+                    with os.fdopen(fd,"rb",closefd=False) as ca:
+                        data=ca.read(16385)
+                    after=os.fstat(fd)
+                    if (
+                        len(data)!=pinned.st_size
+                        or (after.st_size,after.st_mtime_ns,after.st_ctime_ns)!=(
+                            pinned.st_size,pinned.st_mtime_ns,pinned.st_ctime_ns
+                        )
+                        or not hmac.compare_digest(hashlib.sha256(data).hexdigest(),expected_ca_sha256)
+                    ):
+                        _deny()
+                    tls=ssl.create_default_context(cadata=data.decode("ascii"))
+                finally:
+                    os.close(fd)
             tls.check_hostname=True
             tls.verify_mode=ssl.CERT_REQUIRED
         except BaseException:
             _deny()
-        self._opener=build_opener(ProxyHandler({}),HTTPSHandler(context=tls))
+        self._opener=build_opener(ProxyHandler({}),HTTPSHandler(context=tls),_RejectRedirect())
         self._base=url.rstrip("/")
         self._stream=stream
         self._token=operator_token
@@ -161,7 +196,7 @@ class V10TrustedRemoteHeadClient:
             head=signed["head"]
             checkpoint=signed["checkpoint"]
             if (
-                type(gen) is not int or not 0<=gen<=128
+                type(gen) is not int or not 0<=gen<=_MAX_GENERATIONS
                 or (head is None)!=(gen==0)
                 or (head is not None and (
                     type(head) is not str or _HEX.fullmatch(head) is None

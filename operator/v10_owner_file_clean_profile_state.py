@@ -148,6 +148,7 @@ def _outside(native,args,claim):
         expected_source_commit=args["expected_source_commit"],
         expected_archive_sha256=claim["original_signed_archive_sha256"],
         host_key=runner["external_anchor_host_key"],
+        remote_monotonic_client_by_host=runner.get("remote_monotonic_head_client_by_host"),
     )
     try:
         yield anchor
@@ -344,6 +345,10 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
                         )
                     ):
                         _deny()
+                    if anchor._remote is not None:
+                        # Re-attest the exact signed remote HEAD at the final
+                        # admission boundary, before any recovery spend.
+                        anchor._remote.assert_prior((generation,head))
                     if spend is not None:
                         _write_once(ledger_fd,spent_path.name,spend)
                         if not hmac.compare_digest(_private_bytes(str(spent_path),limit=8192),spend):
@@ -354,6 +359,7 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
                         "trusted_independent_host_generation_head_sha256":head,
                         "clean_signed_generation":generation,
                         "profile_database_count":3,
+                        "independent_signed_remote_monotonic_HEAD_verified":anchor._remote is not None,
                         "fresh_full_Core_generation_read_only_verified":not seal and args["mode"]=="fresh",
                         "upgrade_full_Core_generation_read_only_verified":not seal and args["mode"]=="upgrade",
                         "automatic_recovery_authorized":False,
