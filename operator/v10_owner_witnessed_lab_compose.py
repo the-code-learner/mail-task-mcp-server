@@ -119,7 +119,8 @@ def materialize_from_owner_intent(*,intent_file:Path,expected_intent_sha256:str,
         _owner_dir(output.parent)
         feed=_path(pre["feed_root"])
         for p in (intent_file,preflight,archive.parent,feed,output.parent,
-                  *(_path(pre[k]) for k in ("release_public_key_file","offline_manifest_file","offline_signature_file"))):
+                  *(_path(pre[k]) for k in ("release_public_key_file","offline_manifest_file","offline_signature_file")),
+                  *(_path(pre["witness"][k]) for k in ("operator_token_file","pinned_public_key_file","pinned_tls_ca_file"))):
             if not _disjoint(state,p):
                 _deny()
         if not _disjoint(output,archive.parent) or not _disjoint(output,feed):

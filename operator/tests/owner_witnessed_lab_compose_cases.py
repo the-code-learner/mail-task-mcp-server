@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -96,6 +97,84 @@ class OwnerWitnessedLabComposeTests(unittest.TestCase):
         return materialize_from_owner_intent(intent_file=self.path,expected_intent_sha256=self.pin,
             explicit_isolated_lab_yaml_only=True,ci_loopback_ca_file=self.f.f.image.cert)
 
+    def assert_normalized_compose(self,expected_mode):
+        # Parsing only. No engine access (the test runs with Docker socket
+        # hidden and only loopback); do not change the generator's no-Docker contract.
+        p=subprocess.run(["docker","compose","--project-directory",str(self.output.parent),
+            "--env-file","/dev/null","--profile","operator-lab","-f",str(self.output),
+            "config","--format","json"],
+            env={"PATH":"/usr/bin:/bin","HOME":str(self.state),
+                 "DOCKER_HOST":"unix:///nonexistent-postmaster-v10-test.sock"},
+            capture_output=True,timeout=30,check=True)
+        self.assertLessEqual(len(p.stdout),65536)
+        row=json.loads(p.stdout)
+        self.assertEqual(set(row["services"]),{"core"})
+        core=row["services"]["core"]
+        self.assertEqual(core["image"],self.intent["expected_registry_root_ref"])
+        self.assertEqual(core["command"][:3],["--operator-core-lab",expected_mode,"serve"])
+        self.assertEqual(core["network_mode"],"none")
+        self.assertEqual(core["user"],"65532:65532")
+        self.assertEqual(core["pull_policy"],"never")
+        self.assertEqual(core["restart"],"no")
+        self.assertTrue(core["init"] and core["read_only"])
+        self.assertEqual(core["cap_drop"],["ALL"])
+        self.assertFalse(core.get("ports"))
+        self.assertFalse(core.get("privileged",False))
+        self.assertEqual({(v["source"],v["target"],v.get("read_only",False)) for v in core["volumes"]},
+            {(str(self.state),"/tmp",False),(str(Path(self.f.intent["archive"]).parent),"/mnt/v10-real-source-oci",True)})
+        return core
+
+    def as_upgrade(self):
+        detached=self.state/"detached"
+        detached.mkdir(mode=0o700)
+        # This is the generator's manifest-pin check only. The actual
+        # baked runtime performs the full detached V3 backup verification.
+        manifest=detached/"postmaster-v9-backup-manifest.json"
+        manifest.write_bytes(b'{"synthetic":"compose pin only"}')
+        manifest.chmod(0o600)
+        pin=sha(manifest.read_bytes())
+        self.local["mode"]="upgrade"
+        self.local["installation"].update(original_backup="/tmp/detached",pinned_manifest_sha256=pin)
+        raw=_canonical(self.local)
+        (self.state/"intent"/"intent.json").write_bytes(raw)
+        self.intent.update(mode="upgrade",backup_manifest_sha256=pin,installation_intent_sha256=sha(raw))
+        for suffix in ("bootstrap_root","ipc_root"):
+            self.intent["paths"]["upgrade_native_"+suffix]=self.intent["paths"].pop("fresh_native_"+suffix)
+        self.claim.update(mode="upgrade",installation_intent_sha256=sha(raw),
+            isolated_operator_lab_context_sha256=sha(_canonical({"mode":"upgrade","intent":sha(raw),
+                "release_key":self.intent["release_public_key_sha256"],"backup_manifest":pin})))
+        (self.state/"approval"/"approval.json").write_bytes(self.approval())
+        self.save()
+        return manifest
+
+    def test_REAL_upgrade_root_and_detached_backup_pin_normalize(self):
+        self.as_upgrade()
+        self.call()
+        core=self.assert_normalized_compose("upgrade")
+        command=core["command"]
+        self.assertIn("--explicit-detached-v9-backup-copy",command)
+        self.assertEqual(command[command.index("--expected-backup-manifest-sha256")+1],
+                         self.intent["backup_manifest_sha256"])
+        self.assertEqual(self.f.f.client().read()[:2],self.f.before)
+
+    def test_mutated_detached_backup_or_witness_secret_inside_state_denied_before_registry(self):
+        manifest=self.as_upgrade()
+        original=manifest.read_bytes()
+        manifest.write_bytes(original+b"changed")
+        with self.assertRaises(PermissionError):self.call()
+        manifest.write_bytes(original)
+        # A valid owner token must not be copied into the writable Core state.
+        token=self.state/"signed"/"witness.token"
+        token.write_bytes(Path(self.f.intent["witness"]["operator_token_file"]).read_bytes())
+        token.chmod(0o600)
+        self.f.intent["witness"]["operator_token_file"]=str(token)
+        self.f.write()
+        self.intent["preflight_intent_sha256"]=self.f.digest
+        self.save()
+        with self.assertRaises(PermissionError):self.call()
+        self.assertEqual(self.f.f.image.server.requests,[])
+        self.assertFalse(self.output.exists())
+
     def test_REAL_root_not_local_leaf_and_one_explicitly_profiled_service(self):
         receipt=self.call()
         self.assertFalse(receipt["docker_called"])
@@ -110,6 +189,7 @@ class OwnerWitnessedLabComposeTests(unittest.TestCase):
         self.assertTrue(core["init"] and core["read_only"])
         self.assertEqual({v["target"] for v in core["volumes"]},{"/tmp","/mnt/v10-real-source-oci"})
         self.assertFalse(obj["x-postmaster-deployment"]["live_cutover_authorized"])
+        self.assert_normalized_compose("fresh")
         self.assertEqual(self.f.f.client().read()[:2],self.f.before)
 
     def test_wrong_owner_approval_or_mount_denied_before_registry(self):

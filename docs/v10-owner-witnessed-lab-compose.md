@@ -45,3 +45,12 @@ validated by running a real external registry image or by Portainer.
 The existing isolated ingress/controller, source writer fence and provider
 authorization remain separate gates. The synthetic tests do not attest a
 real host state or a full runtime activation claim.
+
+The mandatory owner-lab suite also parses both fresh and upgrade output with
+the actual Docker Compose CLI (`config --format json` only; no daemon socket
+or usable Docker endpoint), and checks exact image, role, binds, resource
+isolation and upgrade pin. The witness token and trust files must reside
+outside writable Core state. A modified detached backup manifest or a witness
+token inside that state is refused before registry access. This validates
+Compose syntax and normalized isolation, not a running registry image, full
+backup contents, or a full activation claim.
