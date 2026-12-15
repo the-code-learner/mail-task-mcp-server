@@ -155,7 +155,12 @@ def _prepare(mode,*,operator_lab=False):
             _deny()
         files.sign()
         recovery_file=files.approval.parent/"container-recovery.json"
-        _write("probe.json",{"ca":str(ca),"headers":dict(headers),"mode":mode,"role":role})
+        # Public certificate pin comes from the independent synthetic owner,
+        # not from a connection to an untrusted relay endpoint.
+        cert=files.native_root/"tls.pem"
+        cert_sha=hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+        _write("probe.json",{"ca":str(ca),"headers":dict(headers),"mode":mode,"role":role,
+                             "tls_cert_sha256":cert_sha,"host":HOST})
         _write("launch.json",{"flags":flags,"approval":approval,"mode":mode,
                               "recovery_file":str(recovery_file),
                               "claim_sha256":hashlib.sha256(_canonical(files.claim)).hexdigest()})

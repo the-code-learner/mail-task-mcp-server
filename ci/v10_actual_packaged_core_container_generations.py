@@ -292,8 +292,17 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
             if _run("docker","exec",first,_PYTHON,_FIXTURE,"probe","1",str(port)).stdout.strip()!="SYNTHETIC_INIT_CORE_RUST_MCP_GENERATION_1":
                 _deny()
             _PHASE=mode+"-first-stop"
-            _run("docker","kill","--signal=TERM",first)
-            stop(first)
+            if operator_lab:
+                from v10_actual_packaged_private_ingress import prove_private_ingress_then_stop
+                def stop_through_ingress():
+                    _run("docker","kill","--signal=TERM",first)
+                    stop(first)
+                prove_private_ingress_then_stop(container_pid=_inspect(first)["State"]["Pid"],
+                    core_port=port,state=state,profile=_wait_file(control,"probe.json",owner),
+                    stop_core=stop_through_ingress)
+            else:
+                _run("docker","kill","--signal=TERM",first)
+                stop(first)
             lines=_logs(first)
             if len(lines)!=2:
                 _deny()
@@ -335,8 +344,17 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
             if _run("docker","exec",recovered,_PYTHON,_FIXTURE,"probe","2",str(port)).stdout.strip()!="SYNTHETIC_INIT_CORE_RUST_MCP_GENERATION_2":
                 _deny()
             _PHASE=mode+"-second-stop"
-            _run("docker","kill","--signal=TERM",recovered)
-            stop(recovered)
+            if operator_lab:
+                from v10_actual_packaged_private_ingress import prove_private_ingress_then_stop
+                def stop_through_ingress():
+                    _run("docker","kill","--signal=TERM",recovered)
+                    stop(recovered)
+                prove_private_ingress_then_stop(container_pid=_inspect(recovered)["State"]["Pid"],
+                    core_port=port,state=state,profile=_wait_file(control,"probe.json",owner),
+                    stop_core=stop_through_ingress)
+            else:
+                _run("docker","kill","--signal=TERM",recovered)
+                stop(recovered)
             lines=_logs(recovered)
             if len(lines)!=2:
                 _deny()

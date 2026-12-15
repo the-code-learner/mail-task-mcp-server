@@ -42,3 +42,17 @@ identity; stage separate least-privilege mounts and network policies;
 exercise original Core HTTPS/MCP through the relays in real Compose,
 including crash, recovery, invalid JWT, readiness loss and external proxy/TLS
 identity. No source writer fence, actual ingress or release is authorized.
+
+## Original packaged Core acceptance
+
+The existing mandatory both-mode owner-lab Docker generation harness now also
+checks the actual original TLS/MCP knowledge service through the same relay
+implementation, on both first and recovered generations, after the existing
+local PID/Runner and write/read checks. The independent synthetic owner retains
+the original public certificate pin. Root on the disposable CI runner only
+constructs namespaces; the stdlib-only relay runs UID65532, with the Docker
+socket hidden. An isolated client verifies the original TLS certificate,
+authenticated MCP read, unauthenticated refusal and failure after Core stop.
+This adds no network interfaces to Core; not yet a signed Compose ingress
+controller or real operator deployment. The test namespace and client are
+synthetic, and its credential files are not an operator trust architecture.

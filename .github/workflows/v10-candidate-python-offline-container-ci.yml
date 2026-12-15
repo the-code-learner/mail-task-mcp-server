@@ -41,6 +41,9 @@ on:
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'operator/v10_owner_packaged_runtime_image.py'
       - 'ci/v10_actual_packaged_core_container_generations.py'
+      - 'ci/v10_actual_packaged_private_ingress.py'
+      - 'ci/v10_actual_packaged_private_ingress_fixture.py'
+      - 'operator/v10_private_tls_ingress.py'
       - 'ci/v10_actual_packaged_core_portainer_controller.py'
       - 'operator/v10_portainer_packaged_service_plan.py'
       - 'operator/v10_portainer_active_custody_readback.py'
@@ -937,6 +940,11 @@ jobs:
             V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
             V10_CONTAINER_LEAF="$oci_leaf" \
             python3 ci/v10_actual_packaged_core_container_generations.py host
+          # Validate the exact host ingress launcher quickly, before actual Core.
+          sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+            GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            PYTHONDONTWRITEBYTECODE=1 \
+            python3 ci/v10_actual_packaged_private_ingress_fixture.py
           # Same actual image, both persistent modes, with no CI identity in
           # the serving/recovery containers; independent owner fixture only.
           sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
