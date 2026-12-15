@@ -228,9 +228,17 @@ def assemble_original_v10_both_modes_core_runner_by_host(
             )
         ):
             _deny()
+        ninth=offline_install_parameters.get("native_ninth_staging_only",False)
+        if type(ninth) is not bool or (ninth and (
+            mode!="upgrade"
+            or upgrade_host_parameters.get("approved_native_catalog_by_host") is not True
+            or upgrade_host_parameters.get("external_anchor_root") is None
+            or upgrade_host_parameters.get("external_anchor_host_key") is None
+        )):_deny()
         signed=verify_original_v10_complete_install_bound_to_signed_preview(
             preview_parameters=preview_parameters,
             offline_install_parameters=offline_install_parameters,
+            explicit_native_ninth_stage_by_host=ninth,
         )
         if (
             signed.get("install_mode")!=mode
@@ -250,7 +258,8 @@ def assemble_original_v10_both_modes_core_runner_by_host(
                 mode=="upgrade" and (
                     signed.get("original_v9_data_code_rollback_verified") is not True
                     or signed.get("original_nine_service_and_secret_admission_verified")
-                       is not True
+                       is not (not ninth)
+                    or (ninth and signed.get("original_native_ninth_signed_stage_verified") is not True)
                     or signed.get("legacy_volume_source_identity_verified")
                        is not True
                 )
