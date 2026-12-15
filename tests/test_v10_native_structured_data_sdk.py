@@ -281,6 +281,8 @@ class VerifiedBackupNativeSDKTests(unittest.TestCase):
         with open_verified_original_structured_data_private(**parameters) as (service,receipt):
             self.assertEqual(receipt["initial_physical_sha256"],before["physical_sha256"])
             self.assertTrue(receipt["private_copy_initial_parity_verified"])
+            self.assertTrue(receipt["same_verified_stage_fd_used_for_private_copy"])
+            self.assertTrue(receipt["source_mount_rechecked_during_private_lease"])
             self.assertFalse(receipt["signed_generation_integrated"])
             self.assertNotEqual(service.path.stat().st_ino,(source.stage/"data"/old_db.name).stat().st_ino)
             attach_native_structured_data_catalog(f.app,service=service,
