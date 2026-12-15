@@ -111,7 +111,7 @@ _STRICT_PLUGIN_DESCRIBE_FIELDS=frozenset({"tool_id"})
 _STRICT_FRESH_MAIL_ACCOUNT_FIELDS=frozenset({"action","account_id"})
 _STRICT_NATIVE_EVENTS_FIELDS=frozenset({"domain","cursor","limit"})
 _STRICT_MAILBOX_FIELDS=frozenset({
-    "action","mailbox","uid","subject","text","page","unread_only",
+    "action","mailbox","uid","subject","text","page","unread_only","account_id",
 })
 _STRICT_TASK_FIELDS=frozenset({
     "action","name","title","when_utc","job_id","status","limit","offset",
@@ -1012,8 +1012,9 @@ def _bind_authenticated_multi_domain_tools(
             _deny()
 
     def v10_core_mailbox(
-        action:Literal["folders","messages","message"],
+        action:Literal["accounts","folders","messages","message"],
         ctx:Context,
+        account_id:str|None=None,
         mailbox:str|None=None,
         uid:str|None=None,
         subject:str|None=None,
@@ -1023,9 +1024,9 @@ def _bind_authenticated_multi_domain_tools(
     )->dict[str,Any]:
         """Read ONLY a HOST-approved account's original v9 cached email.
 
-        No account_id, network, IMAP sync, provider credentials, raw MIME or
-        HTML active resources are exposed. Unapproved JWTs cannot select an
-        original account by guessing its ID, even if they own a project.
+        List approved stable account IDs or select exactly one approved
+        account. Multiple approved accounts require an explicit selector.
+        No network, IMAP sync, credentials, raw MIME or active HTML.
         """
         identity=require_signed(ctx)
         if (
@@ -1036,7 +1037,7 @@ def _bind_authenticated_multi_domain_tools(
             or any(
                 type(value) is not str or len(value)>200
                 or any(c in value for c in ("\x00","\r","\n"))
-                for value in (mailbox,subject,text) if value is not None
+                for value in (account_id,mailbox,subject,text) if value is not None
             )
             or (uid is not None and (
                 type(uid) is not str
@@ -1044,12 +1045,17 @@ def _bind_authenticated_multi_domain_tools(
             ))
         ):
             _deny()
-        account=host.mailbox_approval.resolve(
-            identity.caller.principal_id,identity.caller.tenant_id,
-        )
         reader=host.mailbox.reader
         with router._original_session_guard(identity),reader._lock:
             host.recheck_thread_safe_by_host()
+            principal=identity.caller.principal_id
+            tenant=identity.caller.tenant_id
+            if action=="accounts":
+                if (any(v is not None for v in (account_id,mailbox,uid,subject,text))
+                    or page!=1 or unread_only):_deny()
+                return {"accounts":[{"account_id":a} for a in
+                                    host.mailbox_approval.accounts(principal,tenant)]}
+            account=host.mailbox_approval.resolve(principal,tenant,account_id)
             if action=="folders":
                 if (
                     any(v is not None for v in (mailbox,uid,subject,text))
@@ -1057,7 +1063,7 @@ def _bind_authenticated_multi_domain_tools(
                 ):
                     _deny()
                 folders=reader.list_mailboxes(account)
-                return {"folders":folders[:100],"truncated":len(folders)>100}
+                return {"account_id":account,"folders":folders[:100],"truncated":len(folders)>100}
             if action=="messages":
                 if (
                     not mailbox or uid is not None
@@ -1077,6 +1083,7 @@ def _bind_authenticated_multi_domain_tools(
                 safe=("mailbox","uid","message_id","date","from","to",
                       "subject","seen","size_bytes","body_cached")
                 return {
+                    "account_id":account,
                     "messages":[
                         {k:value[k] for k in safe if k in value}
                         for value in result["messages"]
@@ -1095,7 +1102,7 @@ def _bind_authenticated_multi_domain_tools(
                     account,mailbox,uid,include_body=True,
                 )
                 if value is None:
-                    return {"message":None}
+                    return {"account_id":account,"message":None}
                 safe=("mailbox","uid","message_id","date","from","to",
                       "cc","subject","snippet","seen","size_bytes",
                       "body_cached","content_truncated")
@@ -1105,7 +1112,7 @@ def _bind_authenticated_multi_domain_tools(
                     _deny()
                 message["body"]=body[:16384]
                 message["body_response_truncated"]=len(body)>16384
-                return {"message":message}
+                return {"account_id":account,"message":message}
             _deny()
 
     mcp.add_tool(v10_core_knowledge,name=_ORIGINAL_KNOWLEDGE_TOOL)
