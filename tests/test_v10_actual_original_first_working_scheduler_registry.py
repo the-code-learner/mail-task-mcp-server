@@ -77,6 +77,22 @@ class RealOriginalFirstWorkingSchedulerRegistryTests(unittest.TestCase):
                 row[1:6],
             )
         self.assertEqual(state["original_job_ids_retained"],len(old_ids))
+        # The approved single-tenant preview uses the same real immutable
+        # original source mount. It retains all source resource IDs, including
+        # historical held jobs and secondary knowledge scopes, without
+        # inventing a security identity or activating the staged model.
+        from v10_original_project_organization_preview import preview_from_verified_original_mount
+        mount=self.parent.original.original.stage.mount
+        plan=preview_from_verified_original_mount(mount,explicit_development_opt_in=True)
+        self.assertEqual(plan,preview_from_verified_original_mount(mount,explicit_development_opt_in=True))
+        self.assertEqual({r["resource_id"] for r in plan["resources"] if r["kind"]=="task"},old_ids)
+        for db,table,kinds in (("knowledge","knowledge_items",("memory","skill")),("files","stored_files",("file",))):
+            original_ids={r[0] for r in mount._stores[db].connection.execute("SELECT id FROM "+table)}
+            self.assertEqual({r["resource_id"] for r in plan["resources"] if r["kind"] in kinds},original_ids)
+        scopes=mount._stores["knowledge"].connection.execute("SELECT COUNT(*) FROM knowledge_item_scopes").fetchone()[0]
+        self.assertEqual(sum(r["origin"]=="knowledge_scope" for r in plan["legacy_scopes"]),scopes)
+        self.assertFalse(plan["full_migration_verified"])
+        self.assertFalse(plan["live_cutover_authorized"])
         self.unchanged()
 
     def test_real_private_owner_and_project_crud_preserve_original_v9(self):
