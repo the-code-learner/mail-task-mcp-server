@@ -125,8 +125,12 @@ class PrivateStructuredData(StructuredDataService):
                     if trigger is not None:return sqlite3.SQLITE_DENY
                     if action in (sqlite3.SQLITE_SELECT,sqlite3.SQLITE_RECURSIVE):
                         return sqlite3.SQLITE_OK
-                    if action==sqlite3.SQLITE_READ and database=="main":
-                        if arg1 in physical or (arg1=="sd_tables" and self._lookup.get()):
+                    if action==sqlite3.SQLITE_READ:
+                        # SQLite reports database=None for COUNT(*) on a
+                        # table when no named column is actually read.
+                        if arg1 in physical and (database=="main" or (database is None and arg2=="")):
+                            return sqlite3.SQLITE_OK
+                        if database=="main" and arg1=="sd_tables" and self._lookup.get():
                             return sqlite3.SQLITE_OK
                     if action==sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() not in (
                         "load_extension","readfile","writefile","eval","fts3_tokenizer"):
