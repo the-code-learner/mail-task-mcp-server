@@ -1,8 +1,8 @@
 """Read-only admission witness for separately persisted first-party identity state.
 
-Only an already consumed, owner-signed native first boot and a genuinely
-clean original Core generation can publish one outside-profile receipt.
-No SQLite connection, database repair, restart or production authority.
+Only a genuinely clean original Core generation and a durably consumed
+owner-signed activation or recovery may publish an outside-profile receipt.
+No SQLite connection, database repair, automatic restart or production authority.
 """
 from __future__ import annotations
 
@@ -379,6 +379,7 @@ class FreshProfileRecoveryLease:
         self._lock=_locked(profile._state,profile._identity)
         self._fd=self._lock.__enter__()
         self._constructed=False
+        self._admitted=False
         self._closed=False
 
     @property
@@ -398,7 +399,7 @@ class FreshProfileRecoveryLease:
 
     def assert_spent(self,profile,claim_sha):
         self.checked_fd(profile)
-        if claim_sha!=self._claim_sha or not hmac.compare_digest(
+        if not self._admitted or claim_sha!=self._claim_sha or not hmac.compare_digest(
             _private_bytes(str(self._spent),limit=8192),self._raw
         ):
             _deny()
@@ -427,6 +428,7 @@ def consume_fresh_profile_recovery_by_host(*,profile,claim,ledger_root,generatio
                                         generation=generation,spend=spend)
         _witness(profile=profile,claim=claim,ledger_root=ledger_root,generation=generation,
                  lease=lease,spend=spend,**parameters)
+        lease._admitted=True
         lease.assert_spent(profile,_sha(_canonical(claim)))
         return lease
     except BaseException:
