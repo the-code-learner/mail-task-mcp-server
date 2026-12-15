@@ -57,3 +57,31 @@ pub fn require_clean_inherited_fds() -> Result<()> {
         Err(Error::msg("signed descriptor audit requires Linux /proc"))
     }
 }
+
+/// The persistent Core's fixed fixture Runner has no stdin WASM upload,
+/// stdout response or stderr sink. All three are independently required
+/// to be the original /dev/null character device, before confinement.
+pub fn require_null_stdio() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let null = std::fs::metadata("/dev/null")
+            .map_err(|_| Error::msg("original Runner null device unavailable"))?;
+        if !null.file_type().is_char_device() {
+            return Err(Error::msg("original Runner null device invalid"));
+        }
+        for fd in 0..=2 {
+            let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+            if unsafe {libc::fstat(fd,st.as_mut_ptr())} != 0 {
+                return Err(Error::msg("original Runner stdio audit refused"));
+            }
+            let st=unsafe {st.assume_init()};
+            if st.st_mode & libc::S_IFMT != libc::S_IFCHR || st.st_rdev as u64 != null.rdev() {
+                return Err(Error::msg("original Runner inherited non-null stdio"));
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    { Err(Error::msg("original Runner requires Linux null descriptor proof")) }
+}

@@ -103,6 +103,11 @@ fn external_worker_os_limits() -> Result<()> {
             return Err(Error::msg("cannot enforce signed Runner OS resource budget"));
         }
     }
+    enable_worker_kernel_filter()
+}
+
+#[cfg(target_os = "linux")]
+fn enable_worker_kernel_filter() -> Result<()> {
     let no_new_privs = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
     if no_new_privs != 0 {
         return Err(Error::msg("cannot enforce signed Runner no-new-privileges"));
@@ -111,6 +116,77 @@ fn external_worker_os_limits() -> Result<()> {
     // families before reading or compiling externally signed guest WASM.
     seccomp_v10::install_signed_worker_filter()?;
     Ok(())
+}
+
+/// Mandatory for the actual Core-owned fixture Runner, not an optional
+/// external worker experiment. The entire signed Core still uses a
+/// bounded fixture-only WIT surface, never arbitrary uploaded ZIPs.
+#[cfg(target_os = "linux")]
+fn enforce_original_parent_runner_kernel_policy(socket_path: &Path, parent: libc::pid_t) -> Result<()> {
+    fd_guard_v10::require_clean_inherited_fds()?;
+    fd_guard_v10::require_null_stdio()?;
+    if std::env::var("POSTMASTER_V10_REQUIRE_LANDLOCK").as_deref()!=Ok("1") {
+        return Err(Error::msg("actual Core Runner requires mandatory Landlock"));
+    }
+    // Prove the executable was genuinely readable before confinement.
+    // No original DATA, credentials, or other private files are opened.
+    let executable=std::env::current_exe()?;
+    drop(std::fs::File::open(&executable)?);
+    let no_regular_file=socket_path.parent()
+        .ok_or_else(|| Error::msg("original Core Runner missing IPC parent"))?
+        .join(".runner-kernel-probe-denied");
+    if std::fs::symlink_metadata(&no_regular_file).is_ok() {
+        return Err(Error::msg("original Core Runner unexpected probe path"));
+    }
+    // Long-lived parent-fenced smoke uses per-call Wasmtime fuel/memory
+    // and a bounded connection count, NOT a short worker's cumulative
+    // 30-second CPU or address-space limit. Cap descriptors and dumps.
+    for (resource, maximum) in [(libc::RLIMIT_NOFILE,64_u64),
+                                (libc::RLIMIT_FSIZE,8_u64*1024*1024),
+                                (libc::RLIMIT_CORE,0_u64)] {
+        let limits=libc::rlimit{rlim_cur:maximum as libc::rlim_t,rlim_max:maximum as libc::rlim_t};
+        if unsafe {libc::setrlimit(resource,&limits)}!=0 {
+            return Err(Error::msg("original Core Runner kernel resource limit refused"));
+        }
+    }
+    enable_worker_kernel_filter()?;
+    if !landlock_v10::enforce_if_requested(socket_path)? {
+        return Err(Error::msg("actual Core Runner Landlock not installed"));
+    }
+    parent_liveness_v10::assert_parent_still_armed(parent)?;
+    // Perform actual kernel negative checks before constructing Wasmtime.
+    // Even the same-UID readable ELF cannot be reopened; the sole
+    // directory exception permits socket creation, not regular files.
+    if !matches!(std::fs::File::open(&executable), Err(ref e) if e.kind()==std::io::ErrorKind::PermissionDenied)
+        || !matches!(std::fs::OpenOptions::new().write(true).create_new(true).open(&no_regular_file),
+                     Err(ref e) if e.kind()==std::io::ErrorKind::PermissionDenied)
+    {
+        return Err(Error::msg("original Core Runner Landlock negative checks failed"));
+    }
+    for domain in [libc::AF_INET,libc::AF_INET6] {
+        let fd=unsafe {libc::socket(domain,libc::SOCK_STREAM,0)};
+        let errno=std::io::Error::last_os_error().raw_os_error();
+        if fd>=0 {unsafe {libc::close(fd)};}
+        if fd!=-1 || errno!=Some(libc::EPERM) {
+            return Err(Error::msg("original Core Runner IP socket denial failed"));
+        }
+    }
+    // Signal 0 performs no effect on the actual parent, but a successful
+    // permission check would prove the same-UID Core can be signalled.
+    let signal_probe=unsafe {libc::kill(parent,0)};
+    if signal_probe!=-1 || std::io::Error::last_os_error().raw_os_error()!=Some(libc::EPERM) {
+        return Err(Error::msg("original Core Runner parent signal denial failed"));
+    }
+    let connect_probe=unsafe {libc::connect(-1,std::ptr::null(),0)};
+    if connect_probe!=-1 || std::io::Error::last_os_error().raw_os_error()!=Some(libc::EPERM) {
+        return Err(Error::msg("original Core Runner outbound IPC denial failed"));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn enforce_original_parent_runner_kernel_policy(_socket_path: &Path, _parent: libc::pid_t) -> Result<()> {
+    Err(Error::msg("actual Core Runner kernel policy requires Linux"))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -622,6 +698,9 @@ async fn main() -> Result<()> {
             };
             let allowed_uid: u32 = uid.parse().map_err(|_| Error::msg("invalid Core peer UID"))?;
             let count: usize = connections.parse().map_err(|_| Error::msg("invalid smoke connection count"))?;
+            if let Some(parent) = pinned_core_parent {
+                enforce_original_parent_runner_kernel_policy(Path::new(socket),parent)?;
+            }
             let (mut runner, _) = loaded_runner()?;
             load_crm_fixture(&mut runner)?;
             load_extension_fixture(&mut runner)?;

@@ -1456,7 +1456,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original Core-parent pinned Rust Runner SHA/UDS/UID+PID, bounded typed WIT, same-UID attacker denied, SIGKILL no-reuse (13 zero-skip)
+      - name: REAL original Core-parent pinned Rust Runner SHA/UDS/UID+PID, bounded typed WIT, same-UID attacker denied, mandatory kernel Landlock/seccomp+FD, SIGKILL no-reuse (16 zero-skip)
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1496,7 +1496,9 @@ jobs:
           assert len(lines)==1, "original Runner process host must emit one JSON"
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-core-parent-runner-host.v1"
-          assert row["real_original_runner_host_cases"]==13
+          assert row["real_original_runner_host_cases"]==16
+          assert row["actual_parent_runner_mandatory_landlock_seccomp_and_null_stdio"] is True
+          assert row["actual_parent_runner_missing_policy_or_inherited_descriptor_denied"] is True
           assert row["skips"]==0
           assert row["original_core_parent_kernel_uid_pid_authenticated"] is True
           assert row["actual_compiled_rust_wasmtime_probes_exercised"] is True

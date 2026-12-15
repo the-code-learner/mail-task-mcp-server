@@ -1548,18 +1548,20 @@ def main():
         run=unittest.TextTestRunner(
             stream=sink,verbosity=0,failfast=True,
         ).run(suite)
-        if not run.wasSuccessful() or run.testsRun!=13:
+        if not run.wasSuccessful() or run.testsRun!=16:
             failed=sorted({t.id().rsplit(".",1)[-1]
                            for t,_ in run.failures+run.errors})
             print("original parent pinned Runner test denied: "+
                   ",".join(failed[:10]),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==13
+        _require(run.wasSuccessful() and run.testsRun==16
                  and not run.skipped and not run.expectedFailures,
-                 "13 original parent-pinned compiled Rust Runner host checks unproven")
+                 "16 original parent-pinned compiled Rust Runner host checks unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-core-parent-runner-host.v1",
             "original_git_commit":source,
             "real_original_runner_host_cases":run.testsRun,
+            "actual_parent_runner_mandatory_landlock_seccomp_and_null_stdio":True,
+            "actual_parent_runner_missing_policy_or_inherited_descriptor_denied":True,
             "skips":len(run.skipped),
             "original_core_parent_kernel_uid_pid_authenticated":True,
             "actual_compiled_rust_wasmtime_probes_exercised":True,
