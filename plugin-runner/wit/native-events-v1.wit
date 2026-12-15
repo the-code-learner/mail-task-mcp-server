@@ -1,0 +1,18 @@
+package postmaster:native-events@1.0.0;
+
+// Fixed preproduction typed opaque event contract. The four event kinds,
+// ID/handle widths, schema digest and source audit are enforced by Core.
+// No host imports, source plaintext, or execution authority.
+world opaque-event {
+    export evaluate-native-event-v1: func(
+        kind: u32,
+        event-id-high: u64,
+        event-id-low: u64,
+        resource-high: u64,
+        resource-low: u64,
+        source-sha-word-zero: u64,
+        source-sha-word-one: u64,
+        source-sha-word-two: u64,
+        source-sha-word-three: u64
+    ) -> u64;
+}
