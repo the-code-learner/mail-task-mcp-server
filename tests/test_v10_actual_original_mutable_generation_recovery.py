@@ -357,6 +357,22 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
                             self.assertEqual(decode(await native_call("db_query"))["rows"][0]["amount"],29)
                         foreign=await native_call("db_query",project_id="foreign-project")
                         self.assertTrue(foreign.get("isError"))
+                        # A trusted host deactivation in the SAME private
+                        # registry revokes native database access even with
+                        # the previously valid signed project grant/digest.
+                        registry=bundle.core.projects.scheduler
+                        with registry._connect() as db:
+                            db.execute("UPDATE projects SET active=0 WHERE id=? AND owner_id=?",
+                                       (project,owner))
+                        try:
+                            inactive=await native_call("db_query")
+                            self.assertTrue(inactive.get("isError"))
+                        finally:
+                            with registry._connect() as db:
+                                db.execute("UPDATE projects SET active=1 WHERE id=? AND owner_id=?",
+                                           (project,owner))
+                        self.assertEqual(decode(await native_call("db_query"))["rows"][0]["amount"],
+                                         29 if mutate else expected)
                     bundle.request_shutdown_by_host("operator")
                     receipt=await asyncio.wait_for(task,timeout=60)
                 finally:
