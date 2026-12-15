@@ -247,13 +247,17 @@ def _admit(source,root_db,root_blobs,candidate,journal,host_key,explicit)->tuple
 
 
 def _db_inventory(source,data:Path)->tuple[dict,dict]:
-    # The entire private SQLite namespace must match the eight REAL
-    # original source database paths exactly. No hidden ninth DB, symlinks,
-    # SQLite journals, replacement inodes or extra user files are accepted.
-    expected={PurePosixPath(item.relative).as_posix()
-              for item in source._mount._stores.values()}
-    if len(expected)!=8:
-        _deny()
+    return _db_inventory_for_stores(source._mount._stores,data)
+
+
+def _db_inventory_for_stores(stores,data:Path,*,native_ninth=False)->tuple[dict,dict]:
+    # Exact shared private SQLite namespace. Legacy callers still require
+    # exactly eight, and may not silently recover a ninth.
+    from v10_original_stage_sqlite_core_mount import _NAMES
+    if type(native_ninth) is not bool:_deny()
+    names=set(_NAMES)|({"structured_data"} if native_ninth else set())
+    expected={PurePosixPath(item.relative).as_posix() for item in stores.values()}
+    if set(stores)!=names or len(expected)!=len(names):_deny()
     observed=set()
     for dirpath,dirs,files in os.walk(data,followlinks=False):
         for d in dirs:
@@ -266,7 +270,7 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
         _deny()
     manifest={}
     rows={}
-    for name,item in sorted(source._mount._stores.items()):
+    for name,item in sorted(stores.items()):
         path=data.joinpath(*PurePosixPath(item.relative).parts)
         _regular_private(path,directory=False)
         actual_sha=_file_sha256(path)
@@ -276,11 +280,13 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
         db=sqlite3.connect(uri,uri=True,timeout=.25)
         try:
             db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
             if (
                 db.execute("PRAGMA query_only").fetchone()[0]!=1
                 or db.execute("PRAGMA quick_check").fetchone()[0]!="ok"
-                or db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
-                     !=item.table_count
+                or (name!="structured_data" and db.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+                ).fetchone()[0]!=item.table_count)
             ):
                 _deny()
             if name=="files":
@@ -298,19 +304,28 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
                 ).fetchone()[0]
             elif name=="scheduler":
                 original_ids={x[0] for x in
-                              source._mount._stores["scheduler"].connection.execute(
+                              stores["scheduler"].connection.execute(
                                   "SELECT id FROM jobs")}
                 cloned_ids={x[0] for x in db.execute("SELECT id FROM jobs")}
                 if not original_ids.issubset(cloned_ids):
                     _deny()
                 rows["scheduler"]=len(cloned_ids)
+            elif name=="structured_data":
+                # Native tables can legitimately be created after initial
+                # handoff. Validate the real metadata/physical schema, not
+                # the source's frozen table count.
+                from v10_original_structured_data_backup import _schema
+                native=_schema(db)
+                rows["structured_data"]=native["native_rows"]
+                rows["structured_data_tables"]=native["native_tables"]
         finally:
             db.close()
         state=path.lstat()
         manifest[name]={"relative":item.relative,"sha256":actual_sha,
                         "bytes":state.st_size,
                         "inode_identity":list(_stat_identity(state))}
-    if set(rows)!={"files","knowledge","scheduler","mailbox_cache"}:
+    if set(rows)!=({"files","knowledge","scheduler","mailbox_cache"}|
+                  ({"structured_data","structured_data_tables"} if native_ninth else set())):
         _deny()
     return manifest,{"rows":rows,"references":file_rows}
 
