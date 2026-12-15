@@ -213,6 +213,57 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
                 self.assertEqual((row["_row_id"],row["amount"]),(original_row["row_id"],29))
         with self.assertRaises(NativeStructuredDataDenied):service._pin()
         self.assertEqual(self.reopen(**args),ninth)
+        from v10_original_stage_sqlite_core_mount import (
+            open_original_migrated_nine_sqlite_in_core,open_original_migrated_eight_sqlite_in_core,
+            V10OriginalStageDataMountDenied,
+        )
+        from v10_original_nine_db_private_derivative import (
+            derive_private_original_nine_sqlite,verify_private_original_nine_sqlite,
+        )
+        from v10_original_eight_db_private_derivative import OriginalV10EightDBDerivativeDenied
+        from v10_original_mutable_generation_recovery import _db_inventory_for_stores,OriginalV10GenerationRecoveryDenied
+        with self.assertRaises(V10OriginalStageDataMountDenied):
+            open_original_migrated_eight_sqlite_in_core(
+                offline_install_parameters=params,explicit_readonly_core_opt_in=True)
+        db_root=self.workspace/"candidate-derived-v10-sqlite"
+        db_root.mkdir(mode=0o700)
+        clone_args=dict(offline_install_parameters=params,root=db_root,
+            candidate_name="candidate-nine",host_key=os.urandom(32),explicit_development_opt_in=True)
+        initial=derive_private_original_nine_sqlite(**clone_args)
+        self.assertEqual(initial["actual_first_party_original_sqlite_copies_verified"],9)
+        self.assertEqual(initial["native_structured_rows"],1)
+        self.assertTrue(initial["shared_generation_inventory_verified"])
+        self.assertFalse(initial["signed_generation_integrated"])
+        self.assertEqual(verify_private_original_nine_sqlite(**clone_args),initial)
+        with self.assertRaises(OriginalV10EightDBDerivativeDenied):
+            verify_private_original_nine_sqlite(**{**clone_args,"host_key":os.urandom(32)})
+        data=db_root/"candidate-nine"/"data"
+        with open_original_migrated_nine_sqlite_in_core(
+            offline_install_parameters=params,explicit_readonly_core_opt_in=True,
+        ) as unified:
+            self.assertEqual(len(unified.names),9)
+            # Original recovery inventory must not accept a silently
+            # expanded namespace, nor a hidden tenth private file.
+            with self.assertRaises(OriginalV10GenerationRecoveryDenied):
+                _db_inventory_for_stores(unified._stores,data)
+            extra=data/"extra.db"
+            extra.write_bytes(b"fixture extra")
+            extra.chmod(0o600)
+            with self.assertRaises(OriginalV10GenerationRecoveryDenied):
+                _db_inventory_for_stores(unified._stores,data,native_ninth=True)
+            extra.unlink()
+            # Genuine native mutation changes the schema cardinality. The
+            # shared inventory accepts a valid native table but not the old
+            # initial byte-parity receipt.
+            clone=StructuredDataService(data/unified._stores["structured_data"].relative)
+            clone.create_table("user-a","project-a","new_table",[{"name":"amount","type":"integer"}])
+            clone.insert("user-a","project-a","new_table",{"amount":17})
+            dbs,sql=_db_inventory_for_stores(unified._stores,data,native_ninth=True)
+            self.assertEqual(len(dbs),9)
+            self.assertEqual(sql["rows"]["structured_data_tables"],2)
+            self.assertEqual(sql["rows"]["structured_data"],2)
+        with self.assertRaises(OriginalV10EightDBDerivativeDenied):
+            verify_private_original_nine_sqlite(**clone_args)
         self.assertEqual(hashlib.sha256(native_path.read_bytes()).hexdigest(),source_before)
         self.assert_original_untouched()
 
