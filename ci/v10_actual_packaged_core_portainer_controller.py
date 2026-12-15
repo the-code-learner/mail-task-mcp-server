@@ -146,9 +146,14 @@ class IsolatedPortainerServiceController:
         _,listed=client.request("GET","/api/stacks")
         if type(listed) is not list or any(x.get("Name")==name for x in listed if type(x) is dict):
             _deny()
+        def image_inspect():
+            images=json.loads(self.run_command("docker","image","inspect",self.image_id).stdout)
+            if type(images) is not list or len(images)!=1 or images[0].get("Id")!=self.image_id:
+                _deny()
+            return images[0]
         parameters=dict(name=name,mode=mode,action=action,args=args,state=state,archive=self.archive,
             run=self.run,source=self.source,archive_sha=self.archive_sha,leaf=self.leaf,
-            image_id=self.image_id,old_stack_id=self.old_id,old_hashes=self.old_hashes,
+            image_id=self.image_id,image_inspect=image_inspect(),old_stack_id=self.old_id,old_hashes=self.old_hashes,
             endpoint=self.endpoint,port=self.port,ca_sha=self.ca_sha,job=job)
         self.diagnostic_stage="review-exact-owner-grant"
         compose,claim,core_pub,publisher=review_isolated_packaged_service_stack(**parameters)
@@ -157,7 +162,8 @@ class IsolatedPortainerServiceController:
         # External controller re-reviews the exact immutable input and
         # verifies signature before touching the one-use TLS transport.
         self.diagnostic_stage="re-review-exact-owner-grant"
-        current,expected,current_core,current_publisher=review_isolated_packaged_service_stack(**parameters)
+        current,expected,current_core,current_publisher=review_isolated_packaged_service_stack(
+            **{**parameters,"image_inspect":image_inspect()})
         if current!=compose or current_core!=core_pub or current_publisher!=publisher:
             _deny()
         self.diagnostic_stage="verify-controller-signature"
@@ -244,7 +250,7 @@ class IsolatedPortainerServiceController:
                 "portainer-create","durable-created-id","portainer-readback","exact-engine-container",
                 "portainer-engine-readback","created-and-verified","delete-stopped-check",
                 "portainer-delete","deleted-and-verified"}
-        plan_phases={"environment","fixture-roots","controller-parameters","archive-config-id",
+        plan_phases={"environment","fixture-roots","controller-parameters","archive-image-graph",
                      "exact-cli-flags","owner-public-pins","owner-grant-envelope","owner-grant-binding",
                      "recovery-grant-binding","active-compose","validation"}
         stage=self.diagnostic_stage if self.diagnostic_stage in stages else "unknown"

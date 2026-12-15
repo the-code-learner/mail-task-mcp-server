@@ -3,12 +3,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import io
+import tarfile
 from pathlib import Path
 import unittest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from v10_portainer_packaged_service_plan import (
-    _DOMAIN,_compose,_flag_values,canonical,verify_isolated_packaged_service_stack_approval,
+    _DOMAIN,_compose,_flag_values,_archive_graph_identity,canonical,verify_isolated_packaged_service_stack_approval,
 )
 
 
@@ -71,6 +73,60 @@ class ActivePackagedServicePlanTests(unittest.TestCase):
         for changes in ({"image_id":"postmaster:latest"},{"name":"production-old-v9"},{"leaf":"0"*63}):
             with self.assertRaises(PermissionError):
                 self.compose(**changes)
+
+    def graph_fixture(self):
+        blobs={}
+        def blob(obj):
+            raw=canonical(obj)
+            digest=hashlib.sha256(raw).hexdigest()
+            blobs["blobs/sha256/"+digest]=raw
+            return {"digest":"sha256:"+digest,"size":len(raw)}
+        runtime={"User":"65532:65532","Entrypoint":["/opt/venv/bin/python","/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py"],
+                 "WorkingDir":"/opt/postmaster","Env":["A=B"],"Labels":{"source":"a"*40}}
+        diff=["sha256:"+"a"*64]
+        config=blob({"architecture":"amd64","os":"linux","config":runtime,"rootfs":{"type":"layers","diff_ids":diff}})
+        layer="sha256:"+"b"*64
+        leaf=blob({"schemaVersion":2,"config":config,"layers":[{"digest":layer}]})
+        attestation=blob({"schemaVersion":2,"config":config,"layers":[]})
+        attestation={**attestation,"annotations":{"vnd.docker.reference.type":"attestation-manifest",
+                     "vnd.docker.reference.digest":leaf["digest"]},
+                     "platform":{"os":"unknown","architecture":"unknown"}}
+        index=blob({"schemaVersion":2,"manifests":[leaf,attestation]})
+        blobs["index.json"]=canonical({"schemaVersion":2,"manifests":[index]})
+        blobs["manifest.json"]=canonical([{"Config":"blobs/sha256/"+config["digest"][7:],
+                                           "Layers":["blobs/sha256/"+layer[7:]]}])
+        image={"Id":index["digest"],"Os":"linux","Architecture":"amd64","RootFS":{"Type":"layers","Layers":diff},
+               "Config":runtime}
+        stream=io.BytesIO()
+        with tarfile.open(fileobj=stream,mode="w") as tar:
+            for name,raw in blobs.items():
+                m=tarfile.TarInfo(name)
+                m.size=len(raw)
+                tar.addfile(m,io.BytesIO(raw))
+        return stream.getvalue(),image,leaf["digest"][7:],config["digest"],attestation["digest"]
+
+    def graph_proof(self,raw,image,leaf):
+        with tarfile.open(fileobj=io.BytesIO(raw),mode="r:") as tar:
+            return _archive_graph_identity(tar,leaf=leaf,image=image)
+
+    def test_exact_index_manifest_or_config_id_and_complete_runtime(self):
+        raw,image,leaf,config,attestation=self.graph_fixture()
+        for identity in (image["Id"],"sha256:"+leaf,config):
+            proof=self.graph_proof(raw,{**image,"Id":identity},leaf)
+            self.assertEqual(proof["local_image_store_id"],identity)
+            self.assertEqual(proof["archived_config_sha256"],config[7:])
+            self.assertEqual(proof["archived_runnable_ancestor_sha256s"][-1],leaf)
+
+    def test_no_attestation_unknown_id_wrong_leaf_rootfs_or_runtime(self):
+        raw,image,leaf,config,attestation=self.graph_fixture()
+        for changes in ({"Id":attestation},{"Id":"sha256:"+"c"*64},
+                        {"RootFS":{"Type":"layers","Layers":["sha256:"+"d"*64]}},
+                        {"Config":{**image["Config"],"User":"0:0"}},
+                        {"Config":{**image["Config"],"Env":["A=changed"]}}):
+            with self.assertRaises(PermissionError):
+                self.graph_proof(raw,{**image,**changes},leaf)
+        with self.assertRaises(PermissionError):
+            self.graph_proof(raw,image,"c"*64)
 
     def approval(self,key,claim):
         return canonical({"claim":claim,"signature_ed25519_base64":

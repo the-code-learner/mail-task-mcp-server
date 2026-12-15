@@ -165,10 +165,135 @@ def _read_guest(state,value,limit):
         os.close(fd)
 
 
-def _archive_config_id(archive,expected_archive_sha):
-    # The preceding full archive audit already verified the signed OCI
-    # runnable leaf and layer graph. Bind its exact Docker config bytes
-    # to the local immutable image ID that Compose will use (not a tag).
+def _archive_graph_identity(tar,*,leaf,image):
+    """Authenticate the runnable ancestor chain, not arbitrary archive blobs.
+
+    Containerd Docker ImageInspect.Id can be a content-addressed index,
+    runnable manifest, or config. The earlier whole-archive gate already
+    checked all layer blobs, attestation and signature; this independent
+    readback additionally binds the actual Engine's ordered rootfs and
+    runtime config to the exact runnable leaf and config bytes.
+    """
+    if not _is_sha(leaf) or type(image) is not dict:
+        _deny()
+    members={}
+    for member in tar:
+        if (len(members)>=512 or member.name in members
+            or not (member.isfile() or member.isdir())):
+            _deny()
+        members[member.name]=member
+    def read(name,limit=1024*1024):
+        m=members.get(name)
+        if m is None or not m.isfile() or not 1<=m.size<=limit:
+            _deny()
+        with tar.extractfile(m) as stream:
+            raw=stream.read(limit+1)
+        if len(raw)!=m.size:
+            _deny()
+        return raw
+    def descriptor(desc):
+        if type(desc) is not dict or type(desc.get("digest")) is not str:
+            _deny()
+        digest=desc["digest"]
+        if re.fullmatch(r"sha256:[0-9a-f]{64}",digest) is None:
+            _deny()
+        raw=read("blobs/sha256/"+digest[7:])
+        if (type(desc.get("size")) is not int or len(raw)!=desc["size"]
+            or _sha(raw)!=digest[7:]):
+            _deny()
+        return digest,_unique(raw)
+    docker=json.loads(read("manifest.json",131072))
+    if type(docker) is not list or len(docker)!=1 or type(docker[0]) is not dict:
+        _deny()
+    item=docker[0]
+    name=item.get("Config")
+    if type(name) is not str or re.fullmatch(r"blobs/sha256/[0-9a-f]{64}",name) is None:
+        _deny()
+    raw=read(name)
+    config_id="sha256:"+_sha(raw)
+    if config_id[7:]!=name.rsplit("/",1)[1]:
+        _deny()
+    config=_unique(raw)
+    layers=item.get("Layers")
+    if (type(layers) is not list or not 1<=len(layers)<=256
+        or any(type(x) is not str or re.fullmatch(r"blobs/sha256/[0-9a-f]{64}",x) is None for x in layers)):
+        _deny()
+    index=_unique(read("index.json"))
+    if (index.get("schemaVersion")!=2 or type(index.get("manifests")) is not list
+        or len(index["manifests"])!=1):
+        _deny()
+    visited=set()
+    found=[]
+    def walk(desc,parents):
+        digest,node=descriptor(desc)
+        if digest in visited or len(visited)>=4 or len(parents)>3 or node.get("schemaVersion")!=2:
+            _deny()
+        visited.add(digest)
+        chain=(*parents,digest)
+        if "manifests" in node:
+            children=node["manifests"]
+            if (type(children) is not list or not 1<=len(children)<=4
+                or "config" in node or "layers" in node):
+                _deny()
+            for child in children:
+                walk(child,chain)
+            return
+        if digest!="sha256:"+leaf:
+            # The sole previously audited non-runnable in-toto attestation
+            # is NEVER an eligible local store identity.
+            ann=desc.get("annotations")
+            platform=desc.get("platform")
+            if (type(ann) is not dict or type(platform) is not dict
+                or ann.get("vnd.docker.reference.type")!="attestation-manifest"
+                or ann.get("vnd.docker.reference.digest")!="sha256:"+leaf
+                or platform.get("os")!="unknown" or platform.get("architecture")!="unknown"):
+                _deny()
+            return
+        conf=node.get("config")
+        manifest_layers=node.get("layers")
+        if (type(conf) is not dict or conf.get("digest")!=config_id
+            or conf.get("size")!=len(raw)
+            or type(manifest_layers) is not list
+            or [x.get("digest") if type(x) is dict else None for x in manifest_layers]!=
+                ["sha256:"+x.rsplit("/",1)[1] for x in layers]):
+            _deny()
+        found.append(chain)
+    walk(index["manifests"][0],())
+    if len(found)!=1 or image.get("Id") not in (*found[0],config_id):
+        _deny()
+    runtime=config.get("config")
+    rootfs=config.get("rootfs")
+    actual=image.get("Config")
+    actual_root=image.get("RootFS")
+    if (type(runtime) is not dict or type(rootfs) is not dict
+        or type(actual) is not dict or type(actual_root) is not dict
+        or rootfs.get("type")!="layers" or actual_root.get("Type")!="layers"
+        or type(rootfs.get("diff_ids")) is not list or len(rootfs["diff_ids"])!=len(layers)
+        or any(type(x) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}",x) is None for x in rootfs["diff_ids"])
+        or actual_root.get("Layers")!=rootfs["diff_ids"]
+        or image.get("Os")!=config.get("os") or image.get("Architecture")!=config.get("architecture")
+        or config.get("os")!="linux" or config.get("architecture")!="amd64"):
+        _deny()
+    for field in ("User","Entrypoint","Cmd","WorkingDir","Env","Labels",
+                  "ExposedPorts","Volumes","OnBuild","StopSignal","Healthcheck","Shell",
+                  "ArgsEscaped","NetworkDisabled","Hostname","Domainname","MacAddress",
+                  "AttachStdin","AttachStdout","AttachStderr","Tty","OpenStdin","StdinOnce"):
+        expected=runtime.get(field)
+        observed=actual.get(field)
+        if expected!=observed and not (
+            field not in ("User","Entrypoint","WorkingDir","Env","Labels")
+            and expected in (None,[],{},"",False) and observed in (None,[],{},"",False)
+        ):
+            _deny()
+    return {"local_image_store_id":image["Id"],"archived_config_sha256":config_id[7:],
+            "archived_runnable_ancestor_sha256s":[x[7:] for x in found[0]],
+            "archived_rootfs_diff_ids_sha256":_sha(canonical(rootfs["diff_ids"])),
+            "archived_runtime_config_sha256":_sha(canonical(runtime))}
+
+
+def _archive_image_identity(archive,expected_archive_sha,*,leaf,image):
+    # Rehash the whole private archive and use the exact same open
+    # descriptor for the independently authenticated graph readback.
     p=archive/"image.oci.tar"
     info=p.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid!=65532 or info.st_nlink!=1
@@ -193,24 +318,10 @@ def _archive_config_id(archive,expected_archive_sha):
             _deny()
         stream.seek(0)
         with tarfile.open(fileobj=stream,mode="r:") as tar:
-            rows=tar.getmembers()
-            members=[m for m in rows if m.name=="manifest.json"]
-            if len(members)!=1 or not members[0].isfile() or not 1<=members[0].size<=131072:
-                _deny()
-            manifest=json.loads(tar.extractfile(members[0]).read())
-            if type(manifest) is not list or len(manifest)!=1 or type(manifest[0]) is not dict:
-                _deny()
-            name=manifest[0].get("Config")
-            if type(name) is not str or re.fullmatch(r"blobs/sha256/[0-9a-f]{64}",name) is None:
-                _deny()
-            config=[m for m in rows if m.name==name]
-            if len(config)!=1 or not config[0].isfile() or not 1<=config[0].size<=1024*1024:
-                _deny()
-            digest=_sha(tar.extractfile(config[0]).read())
-            if (digest!=name.rsplit("/",1)[1] or pin(os.fstat(stream.fileno()))!=pin(info)
-                or pin(p.lstat())!=pin(info)):
-                _deny()
-            return "sha256:"+digest
+            proof=_archive_graph_identity(tar,leaf=leaf,image=image)
+        if pin(os.fstat(stream.fileno()))!=pin(info) or pin(p.lstat())!=pin(info):
+            _deny()
+        return proof
 
 
 def _compose(*,name,mode,action,args,state,archive,source,archive_sha,leaf,image_id):
@@ -246,13 +357,13 @@ def _compose(*,name,mode,action,args,state,archive,source,archive_sha,leaf,image
             ],
         }},
         "x-postmaster-deployment":{"mode":mode,"source_commit":source,"signed_OCI_leaf_sha256":leaf,
-            "original_archive_sha256":archive_sha,"local_image_config_id":image_id,
+            "original_archive_sha256":archive_sha,"local_image_store_id":image_id,
             "production_ready":False,"live_cutover_authorized":False},
     })+b"\n"
 
 
 def review_isolated_packaged_service_stack(*,name,mode,action,args,state,archive,run,source,
-        archive_sha,leaf,image_id,old_stack_id,old_hashes,endpoint,port,ca_sha,job):
+        archive_sha,leaf,image_id,image_inspect,old_stack_id,old_hashes,endpoint,port,ca_sha,job):
     """Pure review of exact input and Core owner grant; no network or writes."""
     phase="environment"
     try:
@@ -266,8 +377,9 @@ def review_isolated_packaged_service_stack(*,name,mode,action,args,state,archive
             or type(old_hashes) is not tuple or len(old_hashes)!=2 or not all(_is_sha(v) for v in (*old_hashes,ca_sha))
             or type(job) is not str or not re.fullmatch(r"v10-stack-[a-z0-9-]{1,80}",job)):
             _deny()
-        phase="archive-config-id"
-        if _archive_config_id(archive,archive_sha)!=image_id:
+        phase="archive-image-graph"
+        identity=_archive_image_identity(archive,archive_sha,leaf=leaf,image=image_inspect)
+        if identity["local_image_store_id"]!=image_id:
             _deny()
         phase="exact-cli-flags"
         flags=_flag_values(mode,action,args)
@@ -314,7 +426,7 @@ def review_isolated_packaged_service_stack(*,name,mode,action,args,state,archive
             "schema":"postmaster.v10.preproduction.packaged-service-stack-approval.v1",
             "decision":"APPROVE_ONE_ISOLATED_CORE_STACK_CREATE_AND_OWN_DELETE_ONLY",
             "name":name,"mode":mode,"action":action,"job":job,"source_commit":source,
-            "archive_sha256":archive_sha,"signed_OCI_leaf_sha256":leaf,"local_image_config_id":image_id,
+            "archive_sha256":archive_sha,"signed_OCI_leaf_sha256":leaf,**identity,
             "original_handoff_receipt_hmac_sha256":claim["original_handoff_receipt_hmac_sha256"],
             "inert_original_yaml_sha256":claim["immutable_compose_sha256"],
             "core_owner_grant_sha256":grant,"active_compose_sha256":_sha(compose),
