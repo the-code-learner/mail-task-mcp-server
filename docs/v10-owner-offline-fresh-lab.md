@@ -42,3 +42,23 @@ release private key or actual user data is exercised by these tests.
 This is an isolated operator staging entrypoint, not a claim of
 installable v10. Upgrade admission, persistent Core service, ingress,
 signed external publication and final Portainer YAML remain release gates.
+
+## Detached V3 backup upgrade laboratory
+
+The separate --operator-offline-upgrade-lab role uses the same arguments
+plus --expected-backup-manifest-sha256 and --explicit-detached-v9-backup-copy.
+Only a private, independently pinned V3 DATA+CODE backup **copy** under
+/tmp is admitted. Never bind a live source volume there. The copy must
+have its original inventory and metadata, no nested mount overlays, and
+no overlap with inspected source-volume names' mountpoints or the new
+workspace. The complete original backup validator runs before image
+admission, before staging, and after the original one-use assembler or
+read-only verifier. The existing original restoration and held-mail WAL
+checks remain mandatory. Three additional real cases cover the upgrade
+and no replay, wrong external backup pin / missing copy opt-in, and
+unmanifested source bytes. This is a detached copy rehearsal, not proof
+that the real v9 source is stopped, not an actual host writer fence, and
+not a real operator backup. A writable private copy is permitted for the
+lab; the receipt reports whether the mount was observed read-only. Real
+host cutover still requires independently established immutable source
+and writer/restart exclusion. Never authorize activation from this receipt.

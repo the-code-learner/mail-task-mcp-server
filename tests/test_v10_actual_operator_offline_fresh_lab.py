@@ -53,8 +53,8 @@ class RealOwnerOfflineFreshLabTests(unittest.TestCase):
                     "--expected-release-key-sha256",hashlib.sha256(c.trusted_key.read_bytes()).hexdigest(),
                     "--explicit-isolated-operator-lab"]
 
-    def call(self,action,flags=None,env=None):
-        return subprocess.run([sys.executable,_ENTRY,"--operator-offline-fresh-lab",
+    def call(self,action,flags=None,env=None,role="fresh"):
+        return subprocess.run([sys.executable,_ENTRY,"--operator-offline-"+role+"-lab",
             "--action",action,*(self.flags if flags is None else flags)],
             env=env,capture_output=True,timeout=300,check=False)
 
@@ -97,3 +97,50 @@ class RealOwnerOfflineFreshLabTests(unittest.TestCase):
     def test_REAL_upgrade_refused_before_any_original_stage(self):
         self.material("upgrade")
         self.deny("assemble")
+
+    def upgrade_flags(self):
+        return [*self.flags,"--expected-backup-manifest-sha256",
+            self.args["offline_install_parameters"]["pinned_manifest_sha256"],
+            "--explicit-detached-v9-backup-copy"]
+
+    def test_REAL_detached_backup_upgrade_verify_and_no_replay_without_CI_identity(self):
+        self.material("upgrade")
+        flags=self.upgrade_flags()
+        for action in ("assemble","verify"):
+            r=self.call(action,role="upgrade",flags=flags)
+            self.assertEqual(r.returncode,0,r.stderr[:160])
+            row=json.loads(r.stdout)
+            self.assertEqual(row["kind"],"postmaster.v10.preproduction.explicit-owner-offline-upgrade-lab.v1")
+            self.assertTrue(row["detached_v9_backup_copy_verified"])
+            self.assertTrue(row["independent_backup_manifest_pin_verified"])
+            self.assertTrue(row["original_v9_rollback_verified"])
+            self.assertTrue(row["packaged_owner_runtime_image_bytes_verified"])
+            for k in ("runtime_started","mail_replayed","production_ready",
+                      "live_cutover_authorized","real_v9_global_writer_fence_proved"):
+                self.assertFalse(row[k])
+        receipt=self.args["output_receipt"].read_bytes()
+        signed=json.loads(receipt)
+        self.assertEqual(signed["original_pending_mail_in_core_full_WAL_held"],1)
+        self.assertTrue(signed["all_original_v9_DATA_CODE_secrets_and_rollback_preserved"])
+        self.assertEqual(self.call("assemble",role="upgrade",flags=flags).returncode,71)
+        self.assertEqual(self.args["output_receipt"].read_bytes(),receipt)
+        self.exported.fixture.base.assert_original_untouched()
+
+    def test_REAL_upgrade_wrong_external_backup_pin_and_absent_copy_optin_refused(self):
+        self.material("upgrade")
+        flags=self.upgrade_flags()
+        wrong=flags.copy()
+        wrong[wrong.index("--expected-backup-manifest-sha256")+1]="0"*64
+        self.deny("assemble",role="upgrade",flags=wrong)
+        self.deny("assemble",role="upgrade",flags=flags[:-1])
+
+    def test_REAL_upgrade_backup_tamper_refused_before_any_new_stage(self):
+        self.material("upgrade")
+        backup=self.args["offline_install_parameters"]["original_backup"]
+        extra=backup/"data"/"unmanifested-synthetic-file"
+        extra.write_bytes(b"synthetic extra bytes")
+        try:
+            self.deny("assemble",role="upgrade",flags=self.upgrade_flags())
+            self.assertTrue(extra.exists())
+        finally:
+            extra.unlink()

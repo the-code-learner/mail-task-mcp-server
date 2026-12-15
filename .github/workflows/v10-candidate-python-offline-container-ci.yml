@@ -925,7 +925,7 @@ jobs:
             rm -f "$LOG"
             exit "$LAB_STATUS"
           fi
-          grep -Eq '^Ran 3 tests in ' "$LOG"
+          grep -Eq '^Ran 6 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
           rm -f "$LOG"
           # The same exported signed image now starts as actual Docker

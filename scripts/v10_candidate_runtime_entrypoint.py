@@ -350,6 +350,10 @@ def main(argv:list[str]|None=None)->int:
             _require_context()
             from v10_offline_handoff_cli import operator_fresh_lab_main
             return operator_fresh_lab_main(value[1:])
+        if value[0]=="--operator-offline-upgrade-lab":
+            _require_context()
+            from v10_offline_handoff_cli import operator_upgrade_lab_main
+            return operator_upgrade_lab_main(value[1:])
         if value==["--core"] or value==["--offline-migration"]:
             # The signed operator controller must provision the exact
             # immutable image and acquire the live v9 writer/restart
