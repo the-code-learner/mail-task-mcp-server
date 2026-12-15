@@ -66,3 +66,20 @@ this service nor the Core is authorized to replace v9/Portainer until the
 whole v10 runtime, signed OCI release, global writer quiescence, arbitrary
 plugin isolation, real provider mail and safe reversible migration are
 complete and approved.
+
+## Explicit private-network preproduction listener
+
+The existing loopback default is unchanged. An operator can provision a
+separate authority host/security and rollback domain with a dedicated token,
+Ed25519 identity, TLS certificate with the exact RFC1918 IPv4 SAN, and owner-only
+state. The service requires all four options together:
+`--explicit-private-network-preproduction --bind-private-ip <assigned RFC1918 IPv4>
+--bind-port <1024..65535> --allowed-stream <64 lowercase hex characters>`.
+A private-network client must explicitly opt in, pin that same literal IP,
+provide the exact independent SHA256 of the private CA file and use TLS 1.3.
+No DNS, public IP, wildcard listener, proxy, redirect, or other stream is allowed.
+Keep the endpoint restricted by operator-managed network/firewall policy; do
+not expose it to the Internet. This is not a production service or a guarantee
+of independent rollback domains. CI proves the private-IP protocol in one
+isolated network namespace on one runner, not two physical hosts. Existing
+Core bootstrap is unchanged. No automated provisioning or live deployment.

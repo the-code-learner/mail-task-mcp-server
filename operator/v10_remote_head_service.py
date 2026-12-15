@@ -3,8 +3,9 @@
 
 Explicit operator-run service separate from BOTH Postmaster Core and v9
 source, with its own 0700 storage root, Ed25519 signing key, pinned public
-trust anchor and confidential token. Real TLS on loopback only; an independent
-operator's TLS tunnel would be required to put this in another host domain.
+trust anchor and confidential token. Loopback by default; explicitly
+scoped RFC1918 TLS preproduction listener is available to the operator.
+An independent security and rollback domain must be provisioned separately.
 Never publish an OCI image, change Portainer, send mail or run a plugin.
 
 There is NO default daemon auto-start, no environment token/key, no guest
@@ -30,7 +31,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from v10_remote_monotonic_head_authority import (
-    V10RemoteMonotonicAuthority,V10RemoteMonotonicHTTPServer,
+    V10RemoteMonotonicAuthority,V10RemoteMonotonicHTTPServer,_private_ipv4,
 )
 
 _HEX=re.compile(r"[0-9a-f]{64}\Z")
@@ -108,6 +109,10 @@ def _run(argv:list[str])->int:
     parser.add_argument("--tls-server-cert",type=Path,required=True)
     parser.add_argument("--tls-private-key",type=Path,required=True)
     parser.add_argument("--explicit-development-opt-in",action="store_true")
+    parser.add_argument("--explicit-private-network-preproduction",action="store_true")
+    parser.add_argument("--bind-private-ip")
+    parser.add_argument("--bind-port",type=int)
+    parser.add_argument("--allowed-stream")
     args=parser.parse_args(argv)
     if (
         not args.explicit_development_opt_in
@@ -115,6 +120,15 @@ def _run(argv:list[str])->int:
         or os.getenv("POSTMASTER_V10_DEV_ONLY")!="1"
         or os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
     ):
+        _deny()
+
+    private=args.explicit_private_network_preproduction
+    if private:
+        if (not _private_ipv4(args.bind_private_ip)
+            or type(args.bind_port) is not int or not 1024<=args.bind_port<=65535
+            or type(args.allowed_stream) is not str or _HEX.fullmatch(args.allowed_stream) is None):
+            _deny()
+    elif any(x is not None for x in (args.bind_private_ip,args.bind_port,args.allowed_stream)):
         _deny()
 
     # Keys must be in separately operator-provisioned owner-only files.
@@ -150,6 +164,10 @@ def _run(argv:list[str])->int:
     )
     server=V10RemoteMonotonicHTTPServer(
         authority=authority,tls=tls,operator_token=token_str,
+        bind_host=args.bind_private_ip if private else "127.0.0.1",
+        bind_port=args.bind_port if private else 0,
+        allowed_stream=args.allowed_stream if private else None,
+        explicit_private_network_preproduction=private,
     )
     def request_shutdown(*_unused):
         # BaseServer.shutdown() must execute outside serve_forever thread.
@@ -161,8 +179,10 @@ def _run(argv:list[str])->int:
     signal.signal(signal.SIGINT,request_shutdown)
     try:
         print(json.dumps({
-            "kind":_KIND,"status":"loopback_tls_ready",
-            "loopback_port":server.server_address[1],
+            "kind":_KIND,"status":"private_network_tls_ready" if private else "loopback_tls_ready",
+            **({"private_network_port":server.server_address[1],
+                "single_stream_network_scope_enforced":True} if private else
+                {"loopback_port":server.server_address[1]}),
             "independent_authority_process_pid":os.getpid(),
             "private_signer_not_exposed":True,
             "original_v9_data_code_access_enabled":False,
