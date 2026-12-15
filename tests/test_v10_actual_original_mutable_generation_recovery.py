@@ -399,6 +399,27 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
             recovered=load_original_v10_host_witness_bound_generation_by_host(**load_args)
             self.assertEqual(len(recovered.payload["db"]),9)
             self.assertEqual(recovered.payload["rows"]["structured_data"],1)
+            # The signed previous generation does not substitute for the
+            # original blob HMAC authority. Reject the wrong derivative
+            # key under both locks BEFORE spending the clean proof.
+            from v10_original_first_working_file_runtime import (
+                open_first_working_original_v10_file_service,OriginalV10WorkingFileRuntimeDenied,
+            )
+            wrong_blob={**blob_params,"host_key":os.urandom(32)}
+            with self.assertRaises(OriginalV10WorkingFileRuntimeDenied):
+                open_first_working_original_v10_file_service(
+                    source=source,blob_derivative_parameters=wrong_blob,settings=settings,
+                    recovered_clean_generation_by_host=recovered,
+                    explicit_development_opt_in=True,
+                )
+            self.assertFalse(recovered.spent)
+            recovered.prove_unmodified_for_boot()
+            # Both initial receipt digests must match the exact bytes
+            # authenticated at boot and retained by the clean generation.
+            self.assertEqual(recovered.payload["first_copy_hmac_manifest_sha256"],{
+                "db":hashlib.sha256((db_root/candidate/"manifest.json").read_bytes()).hexdigest(),
+                "blobs":hashlib.sha256((blob_root/candidate/"manifest.json").read_bytes()).hexdigest(),
+            })
             # Original host adoption proof is independently reopened, not
             # a reused closed service lease or cached session.
             reopened=load_original_v10_owner_projects_by_host(source=source,root=owner_root,
