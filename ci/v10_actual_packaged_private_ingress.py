@@ -118,6 +118,8 @@ def _client(profile_path,ca_path,port,action):
     _phase("client-profile")
     profile=json.loads(Path(profile_path).read_bytes())
     context=ssl.create_default_context(cafile=str(ca_path))
+    # Match strict verification even on hosts predating Python 3.13 defaults.
+    context.verify_flags |= ssl.VERIFY_X509_STRICT
     class OriginalTLS(http.client.HTTPSConnection):
         def connect(self):
             _phase("client-tcp")

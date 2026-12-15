@@ -27,10 +27,26 @@ def main():
         os.chown(tls,65532,65532)
         ca=tls/"ca.pem"
         key=tls/"key.pem"
-        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1",
-            "-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1",
-            "-keyout",str(key),"-out",str(ca)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        for p in (ca,key):
+        cert=tls/"server.pem"
+        ca_key=tls/"ca.key"
+        csr=tls/"server.csr"
+        extensions=tls/"leaf.ext"
+        extensions.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n")
+        def openssl(*args):
+            subprocess.run(["openssl",*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        openssl("req","-x509","-newkey","rsa:2048","-nodes","-days","1",
+            "-subj","/CN=Postmaster disposable ingress CA",
+            "-addext","basicConstraints=critical,CA:TRUE,pathlen:0",
+            "-addext","keyUsage=critical,keyCertSign,cRLSign",
+            "-addext","subjectKeyIdentifier=hash","-keyout",str(ca_key),"-out",str(ca))
+        openssl("req","-new","-newkey","rsa:2048","-nodes","-subj","/CN=127.0.0.1",
+            "-keyout",str(key),"-out",str(csr))
+        openssl("x509","-req","-in",str(csr),"-CA",str(ca),"-CAkey",str(ca_key),
+            "-set_serial","1","-days","1","-extfile",str(extensions),"-out",str(cert))
+        openssl("verify","-x509_strict","-purpose","sslserver","-verify_ip","127.0.0.1",
+            "-CAfile",str(ca),str(cert))
+        ca_key.unlink()
+        for p in (ca,key,cert):
             p.chmod(0o600)
             os.chown(p,65532,65532)
         server=state/"server.py"
@@ -62,7 +78,7 @@ s.serve_forever()
                 time.sleep(.02)
             subprocess.run(["nsenter","--target",str(keeper.pid),"--net","ip","link","set","lo","up"],check=True)
             proc=subprocess.Popen(["nsenter","--target",str(keeper.pid),"--net","setpriv",
-                "--reuid=65532","--regid=65532","--clear-groups",sys.executable,str(server),str(ca),str(key)],
+                "--reuid=65532","--regid=65532","--clear-groups",sys.executable,str(server),str(cert),str(key)],
                 stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
             if not select.select([proc.stdout],[],[],8)[0]:raise PermissionError("fixture server refused")
             port=int(proc.stdout.readline())
@@ -71,7 +87,7 @@ s.serve_forever()
                 proc.wait(5)
             profile={"role":"--operator-core-lab","mode":"fresh","ca":"/tmp/tls/ca.pem",
                 "host":"core-v10.example.test","headers":{"Authorization":"Bearer synthetic-harness"},
-                "tls_cert_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(ca.read_text())).hexdigest()}
+                "tls_cert_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()}
             prove_private_ingress_then_stop(container_pid=keeper.pid,core_port=port,state=state,
                 profile=profile,stop_core=stop)
             print("Exact ingress harness stdlib TLS rehearsal passed",flush=True)
