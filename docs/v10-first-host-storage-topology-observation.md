@@ -38,3 +38,7 @@ blocker, never a successful host identity check. A running v9 should not be
 stopped or modified to satisfy this diagnostic. The real operator must
 review topology and arrange independent storage/writer/backup evidence
 before approving any subsequent action.
+
+Linux nsfs namespace handles (for example Docker network namespaces)
+are retained as mount entries, but are never accepted as storage path
+coordinates. Nested namespace mounts under the source remain blockers.

@@ -22,6 +22,14 @@ _MAX_MOUNTINFO=4*1024*1024
 _MAX_MOUNTS=16384
 _ESCAPES={"040":" ","011":"\t","012":"\n","134":"\\"}
 _DENIAL="v10 host storage topology observation refused"
+_NAMESPACE_ROOT=re.compile(r"(?:cgroup|ipc|mnt|net|pid|pid_for_children|time|time_for_children|user|uts):\[[0-9]+\]")
+
+
+class MountinfoDenied(PermissionError):
+    """Fixed parser stage only, never raw mountinfo, names or paths."""
+    def __init__(self,phase):
+        self.phase=phase
+        super().__init__("v10 mountinfo refused; phase="+phase)
 
 
 def _deny():
@@ -49,10 +57,16 @@ class Mount:
 
 def parse_mountinfo(raw):
     if type(raw) is not bytes or not 1<=len(raw)<=_MAX_MOUNTINFO:
-        _deny()
+        raise MountinfoDenied("size")
     rows=[]
     seen=set()
-    for line in raw.decode("utf-8",errors="strict").splitlines():
+    # Linux mountinfo is newline-delimited; splitlines would also
+    # interpret other Unicode characters as structural line breaks.
+    try:
+        lines=raw.decode("utf-8",errors="strict").rstrip("\n").split("\n")
+    except UnicodeError:
+        raise MountinfoDenied("encoding") from None
+    for line in lines:
         left,sep,right=line.partition(" - ")
         f=left.split(" ")
         g=right.split(" ")
@@ -60,19 +74,30 @@ def parse_mountinfo(raw):
             or not re.fullmatch(r"[0-9]+",f[0]) or not re.fullmatch(r"[0-9]+",f[1])
             or not re.fullmatch(r"[0-9]+:[0-9]+",f[2])
             or int(f[0]) in seen or int(f[0])<1):
-            _deny()
-        root,target=Path(_unescape(f[3])),Path(_unescape(f[4]))
-        if not root.is_absolute() or not target.is_absolute() or ".." in root.parts or ".." in target.parts:
-            _deny()
+            raise MountinfoDenied("fields")
+        try:
+            root_text,target_text=_unescape(f[3]),_unescape(f[4])
+        except PermissionError:
+            raise MountinfoDenied("escape") from None
+        root,target=Path(root_text),Path(target_text)
+        # nsfs bind mounts represent namespace handles as e.g.
+        # net:[4026531992], not filesystem-relative directory roots.
+        # Docker can install these on the host. Retain the entry for
+        # nested/alias detection but never use it as a storage coordinate.
+        opaque_namespace=(g[0]=="nsfs" and _NAMESPACE_ROOT.fullmatch(root_text) is not None)
+        if ((not root.is_absolute() and not opaque_namespace)
+            or not target.is_absolute() or ".." in root.parts or ".." in target.parts
+            or "\x00" in root_text or "\x00" in target_text):
+            raise MountinfoDenied("root-or-target")
         opts,superopts=frozenset(f[5].split(",")),frozenset(g[2].split(","))
         if len(opts&{"ro","rw"})!=1 or len(superopts&{"ro","rw"})!=1:
-            _deny()
+            raise MountinfoDenied("access-options")
         seen.add(int(f[0]))
         rows.append(Mount(int(f[0]),int(f[1]),f[2],root,target,opts,g[0],superopts))
         if len(rows)>_MAX_MOUNTS:
-            _deny()
+            raise MountinfoDenied("count")
     if not rows:
-        _deny()
+        raise MountinfoDenied("count")
     return tuple(rows)
 
 
@@ -105,7 +130,7 @@ def _cover(path,device,mounts):
         _deny()
     depth=max(len(m.target.parts) for m in matches)
     selected=[m for m in matches if len(m.target.parts)==depth]
-    if len(selected)!=1 or selected[0].device!=device:
+    if len(selected)!=1 or selected[0].device!=device or not selected[0].root.is_absolute() or selected[0].fs=="nsfs":
         _deny()
     return selected[0]
 

@@ -79,6 +79,9 @@ class UnifiedHostSurveyTests(unittest.TestCase):
         run("start",active,readonly)
         before={cid:run("inspect","--format","{{.State.Status}}/{{.RestartCount}}",cid)
                 for cid in (active,stopped,readonly)}
+        # Check actual live mountinfo independently so a future kernel
+        # grammar mismatch reports a fixed parser phase, not raw paths.
+        s.storage.parse_mountinfo(s.storage._mountinfo())
         report=s.survey(**self.args)
         self.assertTrue(report["both_observations_completed"],
                         (report["observation_refusals"],report["refusal_phases"]))

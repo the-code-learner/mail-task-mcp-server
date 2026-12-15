@@ -54,6 +54,23 @@ class HostStorageTopologyTests(unittest.TestCase):
         rows=s.parse_mountinfo(b"2 1 8:2 / /source\\040space ro - ext4 /dev/source ro\n")
         self.assertEqual(rows[0].target,Path("/source space"))
 
+    def test_namespace_handles_retained_but_never_storage_coordinates(self):
+        rows=self.fixtures("5 1 0:4 net:[4026531992] /run/docker/netns/test rw - nsfs nsfs rw\n")
+        self.assertEqual(rows[-1].root,Path("net:[4026531992]"))
+        self.assertTrue(self.classify(rows)["visible_topology_checks_passed"])
+        with self.assertRaises(PermissionError):
+            s._cover(Path("/run/docker/netns/test"),"0:4",rows)
+        nested=self.fixtures("5 2 0:4 net:[4026531992] /source/ns rw - nsfs nsfs rw\n")
+        self.assertIn("NESTED_SOURCE_MOUNTS_PRESENT",self.classify(nested)["blocking_observations"])
+        for bad in (
+            "5 1 0:4 net:[4026531992] /other rw - ext4 /dev/x rw\n",
+            "5 1 0:4 arbitrary /other rw - nsfs nsfs rw\n",
+            "5 1 0:4 net:[4026531992] relative rw - nsfs nsfs rw\n",
+        ):
+            with self.assertRaises(s.MountinfoDenied) as cm:
+                self.fixtures(bad)
+            self.assertEqual(cm.exception.phase,"root-or-target")
+
     def test_real_procfs_shared_tmp_storage_is_blocked_without_file_reads(self):
         with tempfile.TemporaryDirectory() as name:
             root=Path(name).resolve()
