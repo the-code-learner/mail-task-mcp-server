@@ -51,8 +51,14 @@ async def _serve(activation)->dict:
         await asyncio.gather(service,ready,return_exceptions=True)
 
 
-def main(argv=None)->int:
-    parser=argparse.ArgumentParser(description="Signed fresh Core process (CI only)")
+class _PrivateParser(argparse.ArgumentParser):
+    def error(self,message):
+        raise PermissionError("v10 private owner service arguments refused")
+
+
+def main(argv=None,*,require_packaged_image_binding:bool=False)->int:
+    parser=_PrivateParser(description="Signed fresh Core process (CI only)",allow_abbrev=False,
+                          add_help=not require_packaged_image_binding)
     parser.add_argument("action",choices=("preview","serve","verify-stopped","recovery-preview","recover"))
     for name in _PATH_ARGS:
         parser.add_argument("--"+name.replace("_","-"),type=Path,required=True)
@@ -63,9 +69,15 @@ def main(argv=None)->int:
     parser.add_argument("--expected-clean-generation",type=int)
     parser.add_argument("--signed-recovery-approval-file",type=Path)
     parser.add_argument("--explicit-preproduction-only",action="store_true",required=True)
-    args=vars(parser.parse_args(argv))
     try:
+        args=vars(parser.parse_args(argv))
         _require_ci()
+        if require_packaged_image_binding is True:
+            from v10_owner_packaged_runtime_image import bind_packaged_owner_runtime_image_by_host
+            args["packaged_runtime_image_pin"]=bind_packaged_owner_runtime_image_by_host(
+                mode="fresh",intent_file=args["intent_file"],
+                trusted_release_root_file=args["trusted_release_root_file"],
+            )
         action=args.pop("action")
         approval=args.pop("signed_operator_approval_file")
         head=args.pop("expected_clean_head_sha256")

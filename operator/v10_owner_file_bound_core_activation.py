@@ -162,6 +162,7 @@ def _verified_material(
     fresh_native_ipc_root:Path|None=None,
     upgrade_native_bootstrap_root:Path|None=None,
     upgrade_native_ipc_root:Path|None=None,
+    packaged_runtime_image_pin:tuple[str,str,str]|None=None,
     explicit_preproduction_only:bool=False,
 )->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int],
          FirstPartyRuntimeProfile|None,FreshNativeBootstrap|UpgradeNativeBootstrap|None]:
@@ -200,6 +201,14 @@ def _verified_material(
         expected_source_commit=preview["expected_source_commit"],
     )
     signed=_signed_receipt(**args)
+    packaged_claim={}
+    if packaged_runtime_image_pin is not None:
+        if (type(packaged_runtime_image_pin) is not tuple or len(packaged_runtime_image_pin)!=3
+            or packaged_runtime_image_pin!=(signed["source_commit"],signed["archive_sha256"],
+                signed["immutable_signed_OCI_image_ref"].rsplit("@sha256:",1)[1])):
+            _deny()
+        packaged_claim={"packaged_owner_runtime_image_bytes_verified":True,
+                        "packaged_owner_runtime_OCI_leaf_sha256":packaged_runtime_image_pin[2]}
     paths=(runtime_profile_file,runtime_profile_key_root,runtime_profile_state_root)
     profile=None
     native=None
@@ -317,7 +326,7 @@ def _verified_material(
         "independent_operator_public_key_sha256":independent_operator_key_sha256,
         "consumption_ledger_device":ledger_identity[0],
         "consumption_ledger_inode":ledger_identity[1],
-        **wiring,**(profile.claim if profile is not None else {}),
+        **packaged_claim,**wiring,**(profile.claim if profile is not None else {}),
         **(native.claim if native is not None else {}),
         "production_ready":False,"live_cutover_authorized":False,
     }
@@ -491,6 +500,8 @@ class OriginalV10OwnerFileCoreActivation:
             return {**done,**clean_profile,"independent_owner_file_activation_signature_verified":True,
                     "explicit_native_recovery_performed":self._recovery_lease is not None,
                     "one_use_activation_consumption_preserved":True,
+                    "packaged_owner_runtime_image_bytes_verified":self._claim.get(
+                        "packaged_owner_runtime_image_bytes_verified") is True,
                     "first_party_runtime_identity_loaded_from_signed_profile":
                         "first_party_runtime_profile_sha256" in self._claim,
                     "first_party_native_fresh_loaded_from_signed_files":
