@@ -289,7 +289,7 @@ class OriginalV10MutableCoreLoopbackTLS:
         ):
             _deny()
         if (
-            receipt.get("actual_first_party_writable_core_domains")!=3
+            receipt.get("actual_first_party_writable_core_domains")!=(4 if self.core.source._native_ninth_by_host else 3)
             or receipt.get("source_original_sqlite_stores_unchanged")!=(9 if self.core.source._native_ninth_by_host else 8)
             or receipt.get("legacy_smtp_and_automatic_worker_allowed") is not False
             or receipt.get("signed_rust_runner_supervision_enabled") is not False
