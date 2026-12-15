@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import hmac
+import json
 import os
 from pathlib import Path
 import secrets
@@ -20,10 +21,12 @@ from v10_original_stage_sqlite_core_mount import (
 )
 from v10_operator_signed_staging_preview import verify_original_v10_complete_install_bound_to_signed_preview
 from v10_original_eight_db_private_derivative import (
-    _canonical,_regular_private,_locked_root,_sync_dir,_write_once,_read_manifest,
+    _canonical,_regular_private,_locked_root,_sync_dir,_write_once,
     _records_from_source_stores,_verify_clones,_one_off_copy_fd,_deny,_NAME,_ROOT_NAME,
 )
-from v10_original_mutable_generation_recovery import _db_inventory_for_stores
+from v10_original_mutable_generation_recovery import (
+    _db_inventory_for_stores,_pinned_private_file,_unique_pairs,
+)
 
 _KIND="postmaster.v10.preproduction.original-nine-private-derivative.v1"
 _DOMAIN=b"postmaster.v10.original-nine-private-derivative.v1\0"
@@ -104,10 +107,13 @@ def _readback_locked(p,mount,root,candidate,key,signed=None,*,initial=True):
     if {x.name for x in target.iterdir()}!={"data","manifest.json"}:_deny()
     records=_records(mount)
     expected=_payload(p,mount,records,signed)
-    receipt=_read_manifest(target/"manifest.json")
-    if (receipt["payload"]!=expected or type(receipt["mac"]) is not str
+    raw=_pinned_private_file(target/"manifest.json",minimum=50,maximum=64*1024)
+    receipt=json.loads(raw,object_pairs_hook=_unique_pairs,parse_constant=lambda value:_deny())
+    if (type(receipt) is not dict or set(receipt)!={"payload","mac"}
+        or receipt["payload"]!=expected or type(receipt["mac"]) is not str
         or not hmac.compare_digest(receipt["mac"],_sign(key,expected))):_deny()
-    if not initial:return expected
+    if not initial:
+        return hashlib.sha256(raw).hexdigest()
     _verify_clones(target,records,expected["initial_derived_sha256"],native_ninth=True)
     # Same SQLite inventory used by the original clean generation, now
     # explicitly aware of native structured schema and rows.
