@@ -1,0 +1,27 @@
+name: v10 operator host storage topology read-only preflight
+on:
+  pull_request:
+    paths:
+      - 'operator/v10_host_storage_topology_preflight.py'
+      - 'operator/tests/test_v10_host_storage_topology_preflight.py'
+      - '.github/workflows/v10-host-storage-topology-preflight-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  topology:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Mandatory nine topology cases, including real procfs
+        env:
+          PYTHONPATH: operator:operator/tests
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -c 'import unittest; s=unittest.defaultTestLoader.loadTestsFromName("test_v10_host_storage_topology_preflight.HostStorageTopologyTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==9 and not r.skipped and not r.expectedFailures'

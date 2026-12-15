@@ -1,0 +1,30 @@
+name: v10 unified host read-only survey with real Docker Engine
+on:
+  pull_request:
+    paths:
+      - 'operator/v10_host_readonly_survey.py'
+      - 'operator/v10_host_storage_topology_preflight.py'
+      - 'operator/v10_host_docker_writer_observation.py'
+      - 'operator/tests/test_v10_host_readonly_survey.py'
+      - '.github/workflows/v10-unified-host-readonly-survey-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Disposable real Docker Engine fixture
+        run: docker pull busybox:1.36.1
+      - name: Four mandatory survey cases including actual Docker Engine
+        run: |
+          sudo env -i PATH=/usr/bin:/bin PYTHONPATH=operator:operator/tests PYTHONDONTWRITEBYTECODE=1 \
+            GITHUB_ACTIONS=true V10_EXPLICIT_DISPOSABLE_DOCKER_SURVEY=1 \
+            "$(command -v python)" -c 'import unittest; s=unittest.defaultTestLoader.loadTestsFromName("test_v10_host_readonly_survey.UnifiedHostSurveyTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==4 and not r.skipped and not r.expectedFailures'
