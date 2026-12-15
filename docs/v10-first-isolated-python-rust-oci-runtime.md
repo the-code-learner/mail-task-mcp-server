@@ -123,3 +123,26 @@ Manual dispatch requires this workflow to be available for dispatch in
 the repository's default-branch workflow configuration; do not merge
 unreviewed workflow code into v9 merely to enable dispatch. No artifact
 has been exported or published by this implementation alone.
+
+### Review-ref alternative without changing the v9 default branch
+
+The full workflow is not present on main, so manual dispatch cannot be
+assumed available. Once the retention implementation has been integrated
+and validated on the canonical branch, an operator may explicitly push
+a new review branch pointing at its exact reviewed tip (no source edits):
+```sh
+git fetch origin integration/v10-oss-consolidated-preproduction-20261212
+# Independently review the commit and set SHA to its full 40 hex characters.
+test "$(git rev-parse FETCH_HEAD)" = "$SHA"
+git push origin "$SHA:refs/heads/review/v10-oci-$SHA"
+```
+This is an opt-in Actions artifact export, not a deployment. Do not push
+the review branch until the owner authorizes export; do not use force push.
+The workflow validates the exact repository, event, ref suffix, checkout
+and current canonical tip before building and again before retaining the
+TAR. If canonical moves, fail closed. No ordinary canonical push or PR
+retains an archive. Push path filters were removed to allow a new branch
+at an already existing commit, so ordinary canonical pushes now run the
+full workflow even for documentation-only changes. The owner must
+independently verify the successful run and artifact hashes; this change
+does not itself create a review branch or export any bytes.
