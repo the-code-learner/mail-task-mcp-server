@@ -263,6 +263,7 @@ class _LocalPortainer:
         self._create_attempted=False
         self._created_id=None
         self._delete_attempted=False
+        self._last_http_status=None  # numeric status only, for isolated CI diagnostics
         self.port=port
         self.key=api_key.decode("ascii")
         if _private_bytes(ca_file,max_bytes=16*1024).startswith(b"-----BEGIN CERTIFICATE-----") is False:
@@ -343,6 +344,7 @@ class _LocalPortainer:
             connection.request(method,path,body=serialized,headers=headers)
             response=connection.getresponse()
             status=response.status
+            self._last_http_status=status
             if (
                 status not in statuses
                 or response.getheader("Location") is not None

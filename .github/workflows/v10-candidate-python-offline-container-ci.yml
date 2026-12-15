@@ -36,6 +36,8 @@ on:
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'operator/v10_owner_packaged_runtime_image.py'
       - 'ci/v10_actual_packaged_core_container_generations.py'
+      - 'ci/v10_actual_packaged_core_portainer_controller.py'
+      - 'operator/v10_portainer_packaged_service_plan.py'
       - 'tests/v10_packaged_container_handoff_fixture.py'
       - 'ci/v10_offline_image_archive_gate.py'
       - 'ci/v10_signed_image_archive_binding.py'
@@ -383,9 +385,9 @@ jobs:
 
   build-and-run-only-in-disposable-gha:
     needs: original-base-release-refusal
-    name: RFC3464 DSN20 no-replay + ORIGINAL signed AEAD/TLS E2E12 + secret race24 + broker IPC6 + Rust125
+    name: RFC3464 DSN20 no-replay + ORIGINAL signed AEAD/TLS E2E12 + secret race24 + broker IPC8 + Rust125
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 95
     env:
       PYTHONPATH: scripts
       PYTHONDONTWRITEBYTECODE: '1'
@@ -781,6 +783,16 @@ jobs:
             V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
             V10_CONTAINER_LEAF="$oci_leaf" \
             python3 ci/v10_actual_packaged_core_container_generations.py host
+          # Actual isolated Portainer CE + separately signed active YAML,
+          # same exported image and complete two-generation owner proof.
+          docker pull portainer/portainer-ce:2.39.0 >/dev/null
+          docker pull busybox:1.36.1 >/dev/null
+          python -m py_compile operator/v10_portainer_packaged_service_plan.py ci/v10_actual_packaged_core_portainer_controller.py
+          sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+            PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
+            V10_CONTAINER_LEAF="$oci_leaf" \
+            "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer
           restore_real_oci_archive
           trap - EXIT
           test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = "$DIGEST"
@@ -1467,7 +1479,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original Core-parent pinned Rust Runner SHA/UDS/UID+PID, bounded typed WIT, same-UID attacker denied, SIGKILL no-reuse (13 zero-skip)
+      - name: REAL original Core-parent pinned Rust Runner SHA/UDS/UID+PID, bounded typed WIT, same-UID attacker denied, mandatory kernel Landlock/seccomp+FD, SIGKILL no-reuse (16 zero-skip)
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -1507,7 +1519,9 @@ jobs:
           assert len(lines)==1, "original Runner process host must emit one JSON"
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-core-parent-runner-host.v1"
-          assert row["real_original_runner_host_cases"]==13
+          assert row["real_original_runner_host_cases"]==16
+          assert row["actual_parent_runner_mandatory_landlock_seccomp_and_null_stdio"] is True
+          assert row["actual_parent_runner_missing_policy_or_inherited_descriptor_denied"] is True
           assert row["skips"]==0
           assert row["original_core_parent_kernel_uid_pid_authenticated"] is True
           assert row["actual_compiled_rust_wasmtime_probes_exercised"] is True
@@ -2201,7 +2215,7 @@ jobs:
           assert row["production_ready"] is False
           assert row["live_cutover_authorized"] is False
           PY
-      - name: REAL original migrated nine-service signed owner Core mail runtime, private SchedulerEngine, exact RS256 owner approve/revoke, first-party same-WAL fake SMTP and suppression; after SIGKILL signed TLS query-only recovery without SchedulerEngine (37 zero-skip)
+      - name: REAL original migrated nine-service signed owner Core mail runtime, private SchedulerEngine, exact RS256 owner approve/revoke, first-party same-WAL fake SMTP and suppression; after SIGKILL signed TLS query-only recovery without SchedulerEngine (38 zero-skip)
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -2242,9 +2256,10 @@ jobs:
           assert len(lines)==1, "original migrated owner runtime needs one bounded receipt"
           row=json.loads(lines[0])
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-original-migrated-owner-scheduler.v1"
-          assert row["real_original_migrated_owner_runtime_cases"]==37
-          assert row["original_signed_owner_query_only_cross_wal_recovery_cases"]==6
+          assert row["real_original_migrated_owner_runtime_cases"]==38
+          assert row["original_signed_owner_query_only_cross_wal_recovery_cases"]==7
           assert row["native_crash_recovery_does_not_instantiate_scheduler"] is True
+          assert row["original_before_scheduler_claim_SIGKILL_no_automatic_restart"] is True
           assert row["skips"]==0
           assert row["real_full_v9_nine_service_mail_and_code_migrated"] is True
           assert row["original_scheduler_private_sqlite_copy_verified"] is True
@@ -2907,7 +2922,7 @@ jobs:
           assert row["live_cutover_authorized"] is False
           PY
 
-      - name: ACTUAL original signed SMTP owner → six-kernel-process egress broker via inherited IPC, same signed WAL, fake provider and REAL SIGKILL (18 zero-skip cases)
+      - name: ACTUAL original signed SMTP owner → eight-kernel-process egress broker via inherited IPC, same signed WAL, fake provider and REAL SIGKILL (18 zero-skip cases)
         run: |
           set -euo pipefail
           cid="$(docker create --init \
@@ -2970,8 +2985,8 @@ jobs:
           assert row["real_smtp_authenticated_tcp_tls_only_verified"] is True
           assert row["real_smtp_starttls_test_skips"]==0
           assert row["real_smtp_starttls_trust_and_post_ehlo_verified"] is True
-          assert row["real_original_v9_guarded_process_once_cases"]==6
-          assert row["distinct_actual_linux_broker_processes"]==6
+          assert row["real_original_v9_guarded_process_once_cases"]==8
+          assert row["distinct_actual_linux_broker_processes"]==8
           assert row["real_original_kernel_tls_negative_fail_closed_cases"]==3
           assert row["original_kernel_starttls_missing_denied"] is True
           assert row["original_kernel_untrusted_smtp_ca_denied"] is True
@@ -2986,6 +3001,8 @@ jobs:
           assert row["two_sqlite_wal_handoff_commits_before_fake_provider"] is True
           assert row["explicit_fake_provider_accepted_exactly_once"] is True
           assert row["crashed_broker_actually_sigkilled_after_durable_commit"] is True
+          assert row["actual_smtp_250_before_broker_receipt_SIGKILL_no_replay"] is True
+          assert row["actual_broker_receipt_before_core_ack_SIGKILL_no_replay"] is True
           assert row["fresh_host_cannot_replay_original_mail"] is True
           assert row["real_original_v9_source_unchanged"] is True
           assert len(row["compiled_original_kernel_launcher_sha256"])==64

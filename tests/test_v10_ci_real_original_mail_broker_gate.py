@@ -162,7 +162,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             '_case("accepted")',
             '_case("sigkill")',
             '_case("drop_after_data")',
-            'exitcode!=(-signal.SIGKILL if mode=="sigkill" else 71)',
+            'exitcode!=(-signal.SIGKILL if mode in ("sigkill","ci_sigkill_after_250","ci_sigkill_after_broker_commit") else 71)',
             "broker_db.audit_original_without_ticket_for_host(",
             "workroot=fixture.source.root",
             "fixture.source.frozen.is_relative_to(workroot)",
@@ -192,7 +192,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             '_case("tls_no_starttls")',
             '_case("tls_untrusted_ca")',
             '_case("tls_wrong_hostname")',
-            'len({item["child_pid"] for item in six})!=6',
+            'len({item["child_pid"] for item in eight})!=8',
             'any(item["broker_wal_phase"]!="in_doubt" for item in six[1:])',
             '"real_original_kernel_tls_negative_fail_closed_cases":3',
         ):
@@ -208,6 +208,19 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
             self.assertIn(needle,_B)
         self.assertIn('"tls_no_starttls","tls_untrusted_ca","tls_wrong_hostname"',_CHILD)
         self.assertIn("real_original_kernel_tls_negative_fail_closed_cases",_CI)
+
+    def test_two_post_250_crash_windows_are_actual_kernel_child_only(self):
+        self.assertIn('mode=request.get("fake_provider_mode")',_CHILD)
+        self.assertIn('OriginalMailBrokerDispatchAdmissionV10.confirm_simulated_provider_accepted=crash_at_receipt',_CHILD)
+        self.assertIn('request={**request,"fake_provider_mode":"accepted"}',_CHILD)
+        self.assertIn('killed_after_250=_case("ci_sigkill_after_250")',_PARENT)
+        self.assertIn('killed_after_broker_commit=_case("ci_sigkill_after_broker_commit")',_PARENT)
+        self.assertIn('killed_after_broker_commit["broker_wal_phase"]!="accepted"',_PARENT)
+        for marker in ("actual_smtp_250_before_broker_receipt_SIGKILL_no_replay",
+                       "actual_broker_receipt_before_core_ack_SIGKILL_no_replay"):
+            self.assertIn(marker,_PARENT)
+            self.assertIn(marker,_BOOT)
+            self.assertIn(marker,_CI)
 
     def test_18_real_original_jwt_owner_consent_wal_cases_exercised_in_docker(self):
         self.assertEqual(_T.count("    def test_"),18)
@@ -257,7 +270,7 @@ class OriginalKernelMailBrokerSourceAdmission(unittest.TestCase):
 
     def test_ci_docker_enforces_no_user_mount_network_privileges_or_real_mail(self):
         for needle in (
-            "ACTUAL original signed SMTP owner → six-kernel-process egress broker",
+            "ACTUAL original signed SMTP owner → eight-kernel-process egress broker",
             "network=none --read-only --cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
             "test_v10_ci_real_original_mail_broker_gate.py",

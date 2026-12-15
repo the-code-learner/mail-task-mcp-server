@@ -72,10 +72,17 @@ class OriginalMailReviewOnlyReopenV10:
     def signed_original_cross_wal_recovery_counts(
         self,*,headers:Mapping[str,str],
     )->dict[str,Any]:
-        """Signed owner-only, strictly observational post-SIGKILL recovery.
+        # Preserve the existing counts-only contract for host observers.
+        view=self.signed_original_cross_wal_recovery_view(headers=headers)
+        return {key:value for key,value in view.items() if key!="source_owned_recovery_rows"}
+
+    def signed_original_cross_wal_recovery_view(
+        self,*,headers:Mapping[str,str],
+    )->dict[str,Any]:
+        """Signed owner-only host view, strictly observational post-SIGKILL recovery.
 
         Never instantiate SchedulerEngine or ScheduledEmailService, start a
-        worker, return recipient/source identifiers, create a send ticket,
+        worker, return recipient/source identifiers to the browser, create a send ticket,
         alter the original scheduler or retry an uncertain SMTP operation.
         """
         try:
@@ -124,6 +131,14 @@ class OriginalMailReviewOnlyReopenV10:
                 held=report.held_without_transport
                 uncertain=report.ambiguous_manual_quarantine
                 accepted=report.acknowledged_read_only
+                ordered=tuple(sorted(grants,key=lambda grant:grant.original_job_id))
+                states=report.ordered_recovery_states
+                if (type(states) is not tuple or len(states)!=len(ordered)
+                    or states.count("held")!=held or states.count("quarantined")!=uncertain
+                    or states.count("acknowledged_read_only")!=accepted):
+                    _deny()
+                rows=tuple((self.consent._digest_grant(grant),state)
+                           for grant,state in zip(ordered,states))
                 if (
                     not report.no_cross_sqlite_atomicity_claimed
                     or not report.no_mail_or_provider_contact
@@ -133,6 +148,7 @@ class OriginalMailReviewOnlyReopenV10:
                     _deny()
             else:
                 held=uncertain=accepted=0
+                rows=()
             if (
                 self.consent.audit_all(
                     expected_source_manifest_sha256=
@@ -149,6 +165,9 @@ class OriginalMailReviewOnlyReopenV10:
                 "uncertain_manual_review_only":uncertain,
                 "accepted_observation_only":accepted,
                 "source_owned_job_count":len(grants),
+                # Host-only binding to the same full source grants. The
+                # HTML never renders these digests or any raw job ID.
+                "source_owned_recovery_rows":rows,
                 "automatic_replay_allowed":False,
                 "smtp_or_mail_worker_started":False,
                 "production_ready":False,

@@ -66,6 +66,8 @@ class OriginalCrossWalMailReview:
     unspecified_original_mail_retained:int
     journal_event_chain_sha256:str
     private_recovery_hmac_sha256:str
+    # Host-only classifications in sorted source job ID order. No IDs.
+    ordered_recovery_states:tuple[str,...]
     no_cross_sqlite_atomicity_claimed:bool=True
     no_mail_or_provider_contact:bool=True
     automatic_replay_allowed:bool=False
@@ -316,6 +318,7 @@ def review_original_scheduled_mail_cross_wal_by_host(
                 _deny()
         counts={kind:0 for kind in _NO_AUTOMATIC}
         private_items=[]
+        ordered_states=[]
         for job_id in sorted(original_seen):
             # lookup_original() creates NO claims, no ticket and no worker.
             receipt=journal.lookup_original(original_job_id=job_id)
@@ -361,6 +364,7 @@ def review_original_scheduled_mail_cross_wal_by_host(
                 _deny()
             state=_status(actual_states[job_id],receipt.state)
             counts[state]+=1
+            ordered_states.append(state)
             # HMAC only; never export original job ID or PII.
             private_items.append((
                 job_id,actual_states[job_id],receipt.state,
@@ -407,6 +411,7 @@ def review_original_scheduled_mail_cross_wal_by_host(
             unspecified_original_mail_retained=len(all_original)-len(original_seen),
             journal_event_chain_sha256=first["journal_event_chain_sha256"],
             private_recovery_hmac_sha256=digest,
+            ordered_recovery_states=tuple(ordered_states),
         )
     except BaseException:
         _deny()
