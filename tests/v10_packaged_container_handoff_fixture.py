@@ -79,7 +79,7 @@ def _wait(name,timeout=600):
     _deny()
 
 
-def _prepare(mode):
+def _prepare(mode,*,operator_lab=False):
     require_packaged_execution_context()
     if _CONTROL.exists() or _CONTROL.is_symlink():
         _deny()
@@ -93,6 +93,22 @@ def _prepare(mode):
     exported.setUp()
     owner.setUpClass()
     try:
+        if operator_lab:
+            from postmaster.core_v10_signed_release_feed import (
+                OriginalV10SignedFeedOwnerPolicy,make_original_v10_canonical_manifest_for_offline_fixtures,
+            )
+            policy=OriginalV10SignedFeedOwnerPolicy(
+                public_ed25519_key=exported.fixture.tar.policy.public_ed25519_key,
+                source_repository="the-code-learner/mail-task-mcp-server",
+                image_repository="ghcr.io/the-code-learner/postmaster-v10",
+                channel="beta",sequence_floor=0)
+            manifest=make_original_v10_canonical_manifest_for_offline_fixtures(
+                version="v10.0.0-beta.1",channel="beta",source_commit=exported.source,
+                sequence=1,image_repository=policy.image_repository,
+                oci_sha256=exported.leaf,archive_sha256=exported.sha)
+            exported.fixture.tar.policy=policy
+            exported.fixture.tar.manifest=manifest
+            exported.fixture.tar.signature=exported.signer.sign(manifest)
         exported_image={
             "expected_source_commit":exported.source,
             "owner_release_policy":exported.fixture.tar.policy,
@@ -113,9 +129,20 @@ def _prepare(mode):
         else:
             _deny()
         flags=direct[4:]
+        role="--operator-core-lab" if operator_lab else "--core"
+        env=os.environ.copy()
+        if operator_lab:
+            for name in ("POSTMASTER_V10_OPERATOR_CI_ONLY","GITHUB_ACTIONS","GITHUB_RUN_ID","RUNNER_OS"):
+                env.pop(name,None)
+            flags.extend(("--expected-intent-sha256",hashlib.sha256(files.intent.read_bytes()).hexdigest(),
+                "--expected-release-key-sha256",hashlib.sha256(files.release_key.read_bytes()).hexdigest(),
+                "--explicit-isolated-operator-lab"))
+            if mode=="upgrade":
+                pin=json.loads(files.intent.read_bytes())["installation"]["pinned_manifest_sha256"]
+                flags.extend(("--expected-backup-manifest-sha256",pin,"--explicit-detached-v9-backup-copy"))
         def cli(action,extra=()):
-            r=subprocess.run([sys.executable,_ENTRY,"--core",mode,action,*flags,*extra],
-                             stdin=subprocess.DEVNULL,capture_output=True,close_fds=True,timeout=300)
+            r=subprocess.run([sys.executable,_ENTRY,role,mode,action,*flags,*extra],
+                             env=env,stdin=subprocess.DEVNULL,capture_output=True,close_fds=True,timeout=500)
             if r.returncode!=0 or len(r.stdout)>65536:
                 _deny()
             return json.loads(r.stdout)
@@ -123,11 +150,12 @@ def _prepare(mode):
         # never approve a claim supplied by the serving container.
         files.claim=cli("preview")
         if (files.claim.get("packaged_owner_runtime_image_bytes_verified") is not True
-            or files.claim.get("packaged_owner_runtime_OCI_leaf_sha256")!=exported.leaf):
+            or files.claim.get("packaged_owner_runtime_OCI_leaf_sha256")!=exported.leaf
+            or ("isolated_operator_lab_context_sha256" in files.claim)!=operator_lab):
             _deny()
         files.sign()
         recovery_file=files.approval.parent/"container-recovery.json"
-        _write("probe.json",{"ca":str(ca),"headers":dict(headers),"mode":mode})
+        _write("probe.json",{"ca":str(ca),"headers":dict(headers),"mode":mode,"role":role})
         _write("launch.json",{"flags":flags,"approval":approval,"mode":mode,
                               "recovery_file":str(recovery_file),
                               "claim_sha256":hashlib.sha256(_canonical(files.claim)).hexdigest()})
@@ -172,8 +200,14 @@ def _prepare(mode):
 
 
 def _probe(generation,port):
-    require_packaged_execution_context()
     profile=_read("probe.json")
+    if profile["role"]=="--operator-core-lab":
+        from v10_owner_packaged_runtime_image import _require_baked_owner_runtime
+        _require_baked_owner_runtime()
+        if any(k in os.environ for k in ("POSTMASTER_V10_OPERATOR_CI_ONLY","GITHUB_ACTIONS","GITHUB_RUN_ID","RUNNER_OS")):
+            _deny()
+    else:
+        require_packaged_execution_context()
     if generation not in (1,2) or not 1<=port<=65535:
         _deny()
     # Match the existing signed Compose init:true contract. Do NOT
@@ -201,7 +235,7 @@ def _probe(generation,port):
             cmd=Path("/proc",pid,"cmdline").read_bytes().split(b"\0")
         except FileNotFoundError:
             continue
-        if cmd[:4]==[b"/opt/venv/bin/python",_ENTRY.encode(),b"--core",profile["mode"].encode()]:
+        if cmd[:4]==[b"/opt/venv/bin/python",_ENTRY.encode(),profile["role"].encode(),profile["mode"].encode()]:
             if len(cmd)<5 or cmd[4]!=(b"serve" if generation==1 else b"recover") or ppid(pid)!=1 or int(pid)<=1:
                 _deny()
             cores.append(pid)
@@ -237,6 +271,8 @@ if __name__=="__main__":
     try:
         if len(sys.argv)==3 and sys.argv[1]=="prepare" and sys.argv[2] in ("fresh","upgrade"):
             _prepare(sys.argv[2])
+        elif len(sys.argv)==3 and sys.argv[1]=="prepare-operator-lab" and sys.argv[2] in ("fresh","upgrade"):
+            _prepare(sys.argv[2],operator_lab=True)
         elif len(sys.argv)==4 and sys.argv[1]=="probe":
             _probe(int(sys.argv[2]),int(sys.argv[3]))
         else:

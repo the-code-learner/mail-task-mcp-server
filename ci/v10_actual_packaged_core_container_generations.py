@@ -127,8 +127,11 @@ def _wait_ready(cid,timeout=350):
     _deny()
 
 
-def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=False):
+def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=False,operator_lab=False):
     global _PHASE
+    if operator_lab and (via_portainer or crash_after_create or crash_after_delete):
+        _deny()
+    role="--operator-core-lab" if operator_lab else "--core"
     run=os.getenv("GITHUB_RUN_ID","")
     source=os.getenv("V10_CONTAINER_SOURCE","")
     sha=os.getenv("V10_CONTAINER_ARCHIVE_SHA","")
@@ -191,7 +194,11 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
                         _deny()
                     cid=controller.create(mode=mode,action=args[2],args=args[3:],state=state)
                 else:
-                    cid=_run("docker","run","--detach","--name",name,*common,"--init="+("true" if init else "false"),*override,_IMAGE,*args).stdout.strip()
+                    options=common.copy()
+                    if operator_lab and suffix!="owner":
+                        i=options.index("POSTMASTER_V10_OPERATOR_CI_ONLY=1")
+                        del options[i-1:i+1]
+                    cid=_run("docker","run","--detach","--name",name,*options,"--init="+("true" if init else "false"),*override,_IMAGE,*args).stdout.strip()
                 if not _CID.fullmatch(cid):
                     _deny()
                 owned.add(cid)
@@ -199,6 +206,7 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
                 hc=row["HostConfig"]
                 checks={
                     "image-id":row["Image"]==image_id,
+                    "no-ambient-ci":not operator_lab or suffix=="owner" or not any(v.partition("=")[0] in ("POSTMASTER_V10_OPERATOR_CI_ONLY","GITHUB_ACTIONS","GITHUB_RUN_ID","RUNNER_OS") for v in row["Config"]["Env"]),
                     "user":row["Config"]["User"]=="65532:65532",
                     "network":hc["NetworkMode"]=="none",
                     "readonly-root":hc["ReadonlyRootfs"] is True,
@@ -229,7 +237,7 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
                 elif _run("docker","rm",cid).stdout.strip()!=cid:
                     _deny()
                 owned.remove(cid)
-            owner=start("owner",[_FIXTURE,"prepare",mode],entry=_PYTHON)
+            owner=start("owner",[_FIXTURE,"prepare-operator-lab" if operator_lab else "prepare",mode],entry=_PYTHON)
             launch=_wait_file(control,"launch.json",owner)
             if launch.get("mode")!=mode or type(launch.get("flags")) is not list or type(launch.get("approval")) is not list:
                 _deny()
@@ -251,10 +259,10 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
                 print("Synthetic-only exact candidate container teardown; ambiguous journal and custody retained",flush=True)
                 return True
             def core(suffix,action,extra,*,init=True):
-                cid=start(suffix,["--core",mode,action,*flags,*extra],init=init)
+                cid=start(suffix,[role,mode,action,*flags,*extra],init=init)
                 row=_inspect(cid)
                 if (row["Path"]!=_PYTHON or row["Args"][:4]!=[
-                    "/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py","--core",mode,action]):
+                    "/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py",role,mode,action]):
                     _deny()
                 return cid
             # A real, otherwise valid approval must survive a misconfigured
@@ -265,6 +273,17 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
             if _logs(refused):
                 _deny()
             remove(refused)
+            if operator_lab:
+                _PHASE=mode+"-wrong-owner-intent-pin"
+                index=flags.index("--expected-intent-sha256")+1
+                saved=flags[index]
+                flags[index]="0"*64
+                wrong=core("wrong-pin","serve",approval)
+                stop(wrong,71)
+                if _logs(wrong):
+                    _deny()
+                remove(wrong)
+                flags[index]=saved
             _PHASE=mode+"-first-init-start"
             first=core("first","serve",approval)
             _PHASE=mode+"-first-readiness"
@@ -370,8 +389,9 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
 
 if __name__=="__main__":
     try:
-        if sys.argv[1:] not in (["host"],["portainer"],["portainer-crash"],["portainer-delete-crash"]) or _main(
-                via_portainer=sys.argv[1:]!=["host"],
+        if sys.argv[1:] not in (["host"],["host-operator-lab"],["portainer"],["portainer-crash"],["portainer-delete-crash"]) or _main(
+                via_portainer=sys.argv[1:] not in (["host"],["host-operator-lab"]),
+                operator_lab=sys.argv[1:]==["host-operator-lab"],
                 crash_after_create=sys.argv[1:]==["portainer-crash"],
                 crash_after_delete=sys.argv[1:]==["portainer-delete-crash"]) is not True:
             _deny()

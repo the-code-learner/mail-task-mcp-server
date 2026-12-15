@@ -14,7 +14,7 @@ import re
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from v10_offline_handoff_cli import _private_bytes, _require_ci
+from v10_offline_handoff_cli import _private_bytes, _require_owner_context
 from v10_owner_file_first_party_runtime_profile import _identity
 from v10_remote_monotonic_head_client import (
     V10TrustedRemoteHeadClient, expected_remote_head_stream_for_host,
@@ -65,7 +65,7 @@ class OwnerRemoteHeadFiles:
 def load_optional_owner_remote_head_files_by_host(*,native_root,mode,stage,
                                                   excluded_keys,excluded_public_keys):
     try:
-        _require_ci()
+        _require_owner_context()
         root=native_root/_REMOTE_DIR
         if not root.exists() and not root.is_symlink():
             return None

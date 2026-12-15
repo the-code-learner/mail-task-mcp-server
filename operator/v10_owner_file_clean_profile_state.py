@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import stat
 
-from v10_offline_handoff_cli import _private_bytes, _require_ci, _json_unique
+from v10_offline_handoff_cli import _private_bytes, _require_owner_context, _json_unique
 from v10_owner_file_first_party_runtime_profile import _identity
 from v10_fresh_external_head_anchor import FreshOutsideHostHead
 from v10_original_external_head_anchor import OriginalOutsideHostHead
@@ -286,7 +286,7 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
              generation,head,expected_receipt_sha256=None,seal=False,lease=None,spend=None):
     """Hold the actual outside-HEAD lease and both pinned private dir FDs."""
     try:
-        _require_ci()
+        _require_owner_context()
         install=claim["original_handoff_receipt_hmac_sha256"]
         if (
             _SHA.fullmatch(install) is None or type(head) is not str
