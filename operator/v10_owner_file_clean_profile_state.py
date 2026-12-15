@@ -418,6 +418,31 @@ class FreshProfileRecoveryLease:
             _deny()
         self._constructed=True
 
+    def new_runner_directory_by_host(self,profile,claim_sha):
+        """One short, exclusive /tmp sibling per consumed generation.
+
+        Never reuse or unlink a previous Runner socket; SIGTERM may leave
+        it behind just as SIGKILL does. Original runner requires /tmp parent.
+        """
+        self.assert_spent(profile,claim_sha)
+        if not self._constructed:
+            _deny()
+        path=Path("/tmp")/("v10-recovery-ipc-"+self._claim_sha[:32]+
+                          f"-{self._generation+1:08d}")
+        path.mkdir(mode=0o700)
+        ident=_identity(path)
+        with _locked(path,ident) as fd:
+            if os.listdir(fd):
+                _deny()
+            os.fsync(fd)
+        parent=os.open("/tmp",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+        self.assert_spent(profile,claim_sha)
+        return path
+
     def close(self):
         if not self._closed and os.getpid()==self._owner:
             self._closed=True

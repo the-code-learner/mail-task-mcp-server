@@ -639,12 +639,16 @@ def _assemble_native_owner_file_recovery_by_host(
         wiring=profile.construct_wiring_by_host(
             consumed_claim_sha256=_sha(_canonical(claim)),recovery_lease=lease,
         )
+        runner=native.runner_args()
+        runner["runner_private_directory"]=lease.new_runner_directory_by_host(
+            profile,_sha(_canonical(claim)),
+        )
         if mode=="fresh":
             fresh={**native.core_args(),**wiring,
                    "externally_pinned_fresh_head_sha256":expected_clean_head_sha256,
                    "expected_prior_clean_fresh_generation":expected_clean_generation}
             host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
-                **args,fresh_core_parameters=fresh,fresh_runner_parameters=native.runner_args(),
+                **args,fresh_core_parameters=fresh,fresh_runner_parameters=runner,
                 explicit_preproduction_only=True,
             )
         else:
@@ -654,7 +658,7 @@ def _assemble_native_owner_file_recovery_by_host(
                 head=expected_clean_head_sha256,
             )
             host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
-                **args,upgrade_host_parameters={**upgrade,**wiring},
+                **args,upgrade_host_parameters={**upgrade,**wiring,**runner},
                 explicit_preproduction_only=True,
             )
         marker=parameters["ledger_root"]/(claim["original_handoff_receipt_hmac_sha256"]+".consumed.json")

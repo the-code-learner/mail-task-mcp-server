@@ -105,7 +105,6 @@ class UpgradeNativeBootstrap:
             or _identity(self.root)!=self.identities["root"]
             or _identity(self.ipc_root)!=self.identities["ipc"]
             or _identity(self.root/_ANCHOR)!=self.identities["outside_head"]
-            or tuple(self.ipc_root.iterdir())
         ):
             _deny()
         for name in _ROOTS:
