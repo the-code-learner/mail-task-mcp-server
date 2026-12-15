@@ -179,6 +179,8 @@ def _original_separate_private_host_input(
 
 
 def _private_stage_parameters(args:argparse.Namespace)->dict[str,Any]:
+    ninth=getattr(args,"native_ninth_staging_only",False)
+    if type(ninth) is not bool or (ninth and args.mode!="upgrade"):_deny()
     root=_pinned_private_root(args.workspace)
     if type(args.job_id) is not str or _JOB.fullmatch(args.job_id) is None:
         _deny()
@@ -249,6 +251,8 @@ def _private_stage_parameters(args:argparse.Namespace)->dict[str,Any]:
         args.no_send_key_file,args.adoption_key_file,
     )):
         _deny()
+    if ninth:
+        params["native_ninth_staging_only"]=True
     return params
 
 
@@ -273,6 +277,7 @@ def run_offline_role(argv:list[str])->dict[str,Any]:
     parser.add_argument("--adoption-key-file",type=Path)
     parser.add_argument("--runtime-generation-sha256")
     parser.add_argument("--explicit-development-only",action="store_true")
+    parser.add_argument("--native-ninth-staging-only",action="store_true")
     try:
         args=parser.parse_args(argv)
         if args.explicit_development_only is not True:
@@ -305,6 +310,16 @@ def run_offline_role(argv:list[str])->dict[str,Any]:
                 args.mode=="fresh" and
                 report.get("fresh_has_zero_phantom_v9_mail") is not True
             )
+            or (args.native_ninth_staging_only and (
+                report.get("original_native_ninth_stage_verified") is not True
+                or report.get("original_9_service_and_unknown_secrets_verified") is not False
+                or report.get("native_ninth_runtime_admission_verified") is not False
+            ))
+            or (not args.native_ninth_staging_only and (
+                report.get("original_native_ninth_stage_verified",False) is not False
+                or (args.mode=="upgrade" and
+                    report.get("original_9_service_and_unknown_secrets_verified") is not True)
+            ))
         ):
             _deny()
         # Do not expose SQL paths/credential handles and do not claim a
@@ -318,6 +333,9 @@ def run_offline_role(argv:list[str])->dict[str,Any]:
             "v9_rollback_verified":args.mode=="upgrade",
             "original_smtp_effects_replayed":False,
             "runtime_Core_Rust_started":False,
+            **({"original_native_ninth_stage_verified":True,
+                "native_ninth_runtime_admission_verified":False}
+               if args.native_ninth_staging_only else {}),
             "live_cutover_authorized":False,
             "production_ready":False,
         }
