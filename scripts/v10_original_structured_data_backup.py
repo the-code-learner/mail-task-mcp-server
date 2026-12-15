@@ -107,12 +107,20 @@ class VerifiedNativeStructuredSource:
     owner_pid:int
     schema_report:dict
 
-    def prove_unchanged(self):
+    def prove_physical_unchanged(self):
+        """FD/path proof safe for the original SDK's synchronous worker."""
         if self.owner_pid!=os.getpid():_deny()
         for store in (self.backup_store,self.stage_store):
             _assert_pinned_store(store)
+
+    def prove_unchanged(self):
+        # SQLite handles remain owned by the opening Core thread. The
+        # service lease can use the physical proof in SDK worker threads;
+        # immutable native schema is checked on the owning thread.
+        self.prove_physical_unchanged()
+        for store in (self.backup_store,self.stage_store):
             if _schema(store.connection)!=self.schema_report:_deny()
-            _assert_pinned_store(store)
+        self.prove_physical_unchanged()
 
 
 def _assert_pinned_store(store):
