@@ -95,7 +95,7 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
 
     def call(self,*,job=None,mode="upgrade",candidate=None,old=None,
              backup=None,pin=None,key=None,no_send=None,adoption=None,
-             gen=None,uid=None):
+             gen=None,uid=None,native_ninth_staging_only=False):
         return complete_original_v10_offline_install(
             self.workspace,self.job if job is None else job,mode=mode,
             candidate_environment=self.candidate_env if candidate is None else candidate,
@@ -108,11 +108,12 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
             adoption_host_key=self.adoption_key if adoption is None else adoption,
             runtime_generation_sha256=self.generation if gen is None else gen,
             reliability_relative="analytics.db",
+            native_ninth_staging_only=native_ninth_staging_only,
         )
 
     def reopen(self,*,job=None,mode="upgrade",candidate=None,old=None,
                backup=None,pin=None,key=None,no_send=None,adoption=None,
-               gen=None,uid=None):
+               gen=None,uid=None,native_ninth_staging_only=False):
         return verify_original_v10_complete_offline_install(
             self.workspace,self.job if job is None else job,mode=mode,
             candidate_environment=self.candidate_env if candidate is None else candidate,
@@ -125,6 +126,7 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
             adoption_host_key=self.adoption_key if adoption is None else adoption,
             runtime_generation_sha256=self.generation if gen is None else gen,
             reliability_relative="analytics.db",
+            native_ninth_staging_only=native_ninth_staging_only,
         )
 
     def paths(self):
@@ -146,6 +148,51 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
         self.assertTrue((core/"v10-smtp-handoff-journal.sqlite3").is_file())
         self.assertTrue((self.workspace/self.job/"rollback-v9"/"code").is_dir())
         self.assertEqual(self.reopen(),record)
+        self.assert_original_untouched()
+
+        # Actual ninth-store fixture uses the SAME original complete
+        # installer/held mail transaction, not a second installer.
+        from postmaster.structured_data_v980 import StructuredDataService
+        from v10_original_structured_data_backup import mount_offline_staged_original_structured_data,OriginalStructuredDataDenied
+        native_path=self.old.data/"structured-data-v980.db"
+        native=StructuredDataService(native_path)
+        native.create_table("user-a","project-a","inventory",[{"name":"amount","type":"integer"}])
+        native.insert("user-a","project-a","inventory",{"amount":7})
+        native_path.chmod(0o600)
+        # Use the original fixture's independent private root.
+        backup=self.old.root/"ninth-source-backup"
+        create_offline_backup({"data":self.old.data,"code":self.old.code},backup,stopped_confirmed=True)
+        pin=hashlib.sha256((backup/"postmaster-v9-backup-manifest.json").read_bytes()).hexdigest()
+        source_before=hashlib.sha256(native_path.read_bytes()).hexdigest()
+        args=dict(job="full-v9-original-ninth",backup=backup,pin=pin,native_ninth_staging_only=True)
+        ninth=self.call(**args)
+        self.assertTrue(ninth["original_native_ninth_stage_verified"])
+        self.assertFalse(ninth["original_9_service_and_unknown_secrets_verified"])
+        self.assertFalse(ninth["native_ninth_runtime_admission_verified"])
+        self.assertEqual(ninth["original_pending_mail_in_core_full_wal_held"],1)
+        self.assertEqual(ninth["structured_data_backup_receipt"]["native_rows"],1)
+        self.assertEqual(self.reopen(**args),ninth)
+        with self.assertRaises(V10OriginalCompleteOfflineInstallDenied):
+            self.reopen(**{**args,"native_ninth_staging_only":False})
+        with self.assertRaises(V10OriginalCompleteOfflineInstallDenied):
+            self.reopen(**args,key=os.urandom(32))
+        params=dict(workspace=self.workspace,job_id=args["job"],mode="upgrade",
+            candidate_environment=self.candidate_env,runtime_uid=os.geteuid(),
+            admission_host_key=self.key,original_backup=backup,pinned_manifest_sha256=pin,
+            old_environment=self.old_env,no_send_host_key=self.no_send_key,
+            adoption_host_key=self.adoption_key,runtime_generation_sha256=self.generation,
+            reliability_relative="analytics.db",native_ninth_staging_only=True)
+        with mount_offline_staged_original_structured_data(
+            offline_install_parameters=params,explicit_development_opt_in=True,
+        ) as (mount,receipt):
+            self.assertEqual(receipt,ninth["structured_data_backup_receipt"])
+            mount.prove_unchanged()
+        with self.assertRaises(OriginalStructuredDataDenied):
+            with mount_offline_staged_original_structured_data(
+                offline_install_parameters={**params,"native_ninth_staging_only":False},
+                explicit_development_opt_in=True,
+            ):self.fail("eight-store receipt cannot mount ninth")
+        self.assertEqual(hashlib.sha256(native_path.read_bytes()).hexdigest(),source_before)
         self.assert_original_untouched()
 
     def test_real_native_core_wal_all_imports_held_zero_attempt_and_no_original_payloads(self):
@@ -245,6 +292,9 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
         stage,_=self.paths()
         self.assertTrue((stage/"data"/"old-plugin-opaque.db").is_file())
         self.assertFalse((stage/"v10-mail-adapter").exists())
+        with self.assertRaises(V10OriginalCompleteOfflineInstallDenied):
+            self.call(job="ninth-with-unknown-plugin",native_ninth_staging_only=True)
+        self.assertFalse((self.workspace/"ninth-with-unknown-plugin"/"candidate-v10"/"v10-mail-adapter").exists())
         self.assert_original_untouched()
 
     def test_tampered_original_stage_prevents_reopen_even_with_final_hmac_receipt(self):
