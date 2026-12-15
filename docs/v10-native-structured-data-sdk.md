@@ -1,0 +1,51 @@
+# Native Structured Data progressive signed SDK integration
+
+The 21 original v9 StructuredDataService operations are registered in a
+private SDK registry with the original typed arguments, minus the caller-
+supplied owner and actor. The public signed FileStore ASGI integration app
+exposes only the four approved gateway tools and its existing native file
+tool. The actual JWT identity supplies the audit actor, and a trusted
+host callback resolves the selected application project to the original
+storage namespace. The original native implementation is reused, not
+legacy runtime overlays. Hidden original names cannot be called directly
+on the public MCP transport. A host-provided private derivative lease and
+full namespace grant are mandatory. Native write transactions recheck
+authorization before commit under the original revocable session fence.
+Raw SQL gets a SQLite authorizer that only reads the authorized namespace
+and denies foreign physical tables even if the original logical rewrite
+misses a reference. No credentials or original SQL error details are
+returned.
+
+A real original StructuredDataService fixture and actual RS256-signed SDK
+HTTP test exercise all 21 actions, search/describe/catalog, schema and
+direct-call refusal, tenant and approval denial, SQL namespace isolation,
+and original authenticated audit actor. All data is disposable.
+
+This is a development-only attachment to the real signed Core ASGI app,
+not yet the original verified ninth-store boot, generation or production
+registry. For namespace-wide operations it still requires a grant for an entire old
+storage namespace; it does not authorize plugins. The current native import without conflict columns can commit
+row-by-row, as in v9; no claim of batch atomicity. Existing original
+migration rollback and destructive DDL restrictions are retained. The
+private runtime still requires a generation-integrated ninth-store copy,
+real resource-level sharing and an authoritative resolver/consent policy,
+wire admission and complete unified native/plugin catalog before release.
+
+## Shared native table IDs
+
+The new OrganizationSharedTableResolver resolves a stable original sd_tables.id through the actual project association metadata and a separate host resource/effect grant. The existing table argument accepts that ID on the limited path, translating it to the original logical name only inside Core. The native _table method checks the exact ID again. Single-table reads/writes keep the same physical data and row IDs regardless of selected project. Project-wide status, joins, raw SQL, creation and migration still require an independent full-namespace authorization; a partial grant cannot expand into those operations. The signed SDK regression exercises two associations, a write seen through both projects, denied sibling access even when associated, denied multi-table operations, and unlink without deletion. The host must serialize association/grant updates with effects; this is not cross-database atomicity or a production ninth-store boot.
+
+## Verified original backup-to-SDK handoff
+
+The new host-only one-use private handoff connects the full original
+native inventory preview to the actual Structured Data SDK service.
+It reuses the established derivative root lock, pinned kernel FD copy,
+physical digest and native schema readback. The exclusive lease closes
+permanently at context exit; existing or crash-partial roots are refused.
+The real original nine-service fixture adds the ninth DB, creates a new
+pinned V3 backup and stage, then exercises the original migrated row via
+the authenticated MCP API on its independent byte copy. Verify the same
+row ID, changed value on the copy, unchanged original and staged source,
+and refusal after lease revocation. No caller path or storage owner input.
+This is a one-use development handoff, not generation persistence or
+production runtime admission; no automatic resume or cleanup.
