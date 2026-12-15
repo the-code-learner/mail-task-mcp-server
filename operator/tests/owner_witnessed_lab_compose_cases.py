@@ -175,6 +175,32 @@ class OwnerWitnessedLabComposeTests(unittest.TestCase):
         self.assertEqual(self.f.f.image.server.requests,[])
         self.assertFalse(self.output.exists())
 
+    def test_REAL_witnessed_yaml_external_controller_signature_and_store_identity(self):
+        from v10_owner_lab_local_image_review import (canonical,_DOMAIN,verify_envelope,verify_inspected_image)
+        receipt=self.call()
+        claim=receipt["unsigned_external_controller_review_claim"]
+        signer=Ed25519PrivateKey.generate()
+        public=signer.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
+        envelope=canonical({"claim":claim,"signature_ed25519_base64":
+            base64.b64encode(signer.sign(_DOMAIN+canonical(claim))).decode("ascii")})
+        inputs=dict(envelope=envelope,expected_envelope_sha256=sha(envelope),public=public,
+            expected_public_sha256=sha(public),yaml_bytes=self.output.read_bytes(),ci_fixture=True)
+        self.assertEqual(verify_envelope(**inputs),claim)
+        # Exact signed config from real TLS readback, not a fabricated config.
+        config=json.loads(self.f.f.image.config)
+        row={"Id":"sha256:"+claim["registry_config_sha256"],"Os":"linux","Architecture":"amd64",
+            "RepoDigests":[claim["registry_root_ref"]],"RootFS":{"Type":"layers","Layers":config["rootfs"]["diff_ids"]},
+            "Config":config["config"]}
+        self.assertTrue(verify_inspected_image(claim=claim,row=row,ci_fixture=True)["local_store_graph_and_runtime_match"])
+        for bad in ({**row,"RepoDigests":[]},{**row,"Id":"sha256:"+"0"*64},
+                    {**row,"Architecture":"arm64"},{**row,"RootFS":{"Type":"layers","Layers":["sha256:"+"0"*64]}},
+                    {**row,"Config":{**row["Config"],"User":"0:0"}}):
+            with self.assertRaises(PermissionError):verify_inspected_image(claim=claim,row=bad,ci_fixture=True)
+        with self.assertRaises(PermissionError):verify_envelope(**{**inputs,"yaml_bytes":inputs["yaml_bytes"]+b" "})
+        with self.assertRaises(PermissionError):verify_envelope(**{**inputs,"expected_public_sha256":"0"*64})
+        with self.assertRaises(PermissionError):verify_envelope(**{**inputs,"ci_fixture":False})
+        self.assertEqual(self.f.f.client().read()[:2],self.f.before)
+
     def test_REAL_root_not_local_leaf_and_one_explicitly_profiled_service(self):
         receipt=self.call()
         self.assertFalse(receipt["docker_called"])

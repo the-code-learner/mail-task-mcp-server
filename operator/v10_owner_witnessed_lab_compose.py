@@ -231,12 +231,17 @@ def materialize_from_owner_intent(*,intent_file:Path,expected_intent_sha256:str,
                 "owner_approval_sha256":_digest(approval_raw),"production_ready":False,
                 "live_cutover_authorized":False,"full_runtime_claim_reverification_required":True}}
         body=_canonical(result)+b"\n"
+        from v10_owner_lab_local_image_review import make_claim
+        review=make_claim(report=report,yaml_bytes=body,mode=mode,approval_sha=_digest(approval_raw),
+            release_key_sha=x["release_public_key_sha256"],operator_key_sha=x["operator_public_key_sha256"],
+            ci_fixture=ci_loopback_ca_file is not None)
         _write_once(output,body,32768)
         _sync(output.parent)
         if _read(output,32768)[0]!=body:
             _deny()
         return {"kind":"postmaster.v10.preproduction.witnessed-owner-lab-compose.v1",
             "yaml_sha256":_digest(body),"registry_root_ref":service["image"],
+            "unsigned_external_controller_review_claim":review,
             "local_OCI_leaf_sha256":report["local_signed_OCI_leaf_sha256"],
             "signed_owner_approval_subset_checked":True,"complete_activation_claim_reverification_required_in_runtime":True,
             "production_ready":False,"live_cutover_authorized":False,"docker_called":False}
