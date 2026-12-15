@@ -111,7 +111,7 @@ _STRICT_PLUGIN_DESCRIBE_FIELDS=frozenset({"tool_id"})
 _STRICT_FRESH_MAIL_ACCOUNT_FIELDS=frozenset({"action","account_id"})
 _STRICT_NATIVE_EVENTS_FIELDS=frozenset({"domain","cursor","limit"})
 _STRICT_MAILBOX_FIELDS=frozenset({
-    "action","mailbox","uid","subject","text","page","unread_only","account_id",
+    "action","mailbox","uid","subject","text","page","unread_only","account_id","folder_role",
 })
 _STRICT_TASK_FIELDS=frozenset({
     "action","name","title","when_utc","job_id","status","limit","offset",
@@ -1012,9 +1012,10 @@ def _bind_authenticated_multi_domain_tools(
             _deny()
 
     def v10_core_mailbox(
-        action:Literal["accounts","folders","messages","message"],
+        action:Literal["accounts","folders","messages","message","aggregate"],
         ctx:Context,
         account_id:str|None=None,
+        folder_role:Literal["received","sent","spam","drafts","trash","archive","other"]|None=None,
         mailbox:str|None=None,
         uid:str|None=None,
         subject:str|None=None,
@@ -1024,8 +1025,8 @@ def _bind_authenticated_multi_domain_tools(
     )->dict[str,Any]:
         """Read ONLY a HOST-approved account's original v9 cached email.
 
-        List approved stable account IDs or select exactly one approved
-        account. Multiple approved accounts require an explicit selector.
+        List approved account IDs, select one account, or explicitly
+        aggregate a logical folder role across authorized accounts.
         No network, IMAP sync, credentials, raw MIME or active HTML.
         """
         identity=require_signed(ctx)
@@ -1051,10 +1052,41 @@ def _bind_authenticated_multi_domain_tools(
             principal=identity.caller.principal_id
             tenant=identity.caller.tenant_id
             if action=="accounts":
-                if (any(v is not None for v in (account_id,mailbox,uid,subject,text))
+                if (any(v is not None for v in (account_id,folder_role,mailbox,uid,subject,text))
                     or page!=1 or unread_only):_deny()
                 return {"accounts":[{"account_id":a} for a in
                                     host.mailbox_approval.accounts(principal,tenant)]}
+            if action=="aggregate":
+                # Never accept arbitrary account/mailbox pairs. Resolve
+                # each provider folder from its actual cached role and
+                # from the signed account grant while holding both guards.
+                if (folder_role not in ("received","sent","spam","drafts","trash","archive","other")
+                    or mailbox is not None or uid is not None or page>50):_deny()
+                granted=host.mailbox_approval.accounts(principal,tenant)
+                selected=(host.mailbox_approval.resolve(principal,tenant,account_id),) if account_id is not None else granted
+                pairs=[]
+                for account in selected:
+                    for folder in reader.list_mailboxes(account):
+                        if folder["role"]==folder_role:
+                            name=folder["name"]
+                            if not name or len(name)>1024 or any(c in name for c in ("\x00","\r","\n")):_deny()
+                            pairs.append((account,name))
+                            if len(pairs)>256:_deny()
+                result=reader.query_messages_across_accounts(
+                    account_mailboxes=pairs,page=page,page_size=20,
+                    subject=subject or "",text=text or "",unread_only=unread_only,since_days=-1)
+                safe=("account_id","mailbox","uid","message_id","date","from","to",
+                      "subject","seen","size_bytes","body_cached")
+                allowed=set(pairs)
+                if any((row.get("account_id"),row.get("mailbox")) not in allowed
+                       for row in result["messages"]):_deny()
+                # Revalidate signed account grant before releasing data.
+                if host.mailbox_approval.accounts(principal,tenant)!=granted:_deny()
+                return {"folder_role":folder_role,"account_id":account_id,
+                        "messages":[{k:row[k] for k in safe if k in row}
+                                    for row in result["messages"]],
+                        "total":result["total"],"page":page,"page_size":20}
+            if folder_role is not None:_deny()
             account=host.mailbox_approval.resolve(principal,tenant,account_id)
             if action=="folders":
                 if (
