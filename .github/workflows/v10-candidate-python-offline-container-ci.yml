@@ -775,6 +775,7 @@ jobs:
           # The same exported signed image now starts as actual Docker
           # namespace PID1, with independent owner process and persistent
           # disposable state across container replacement (both modes).
+          python -m py_compile ci/v10_actual_packaged_core_container_generations.py tests/v10_packaged_container_handoff_fixture.py
           sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
             GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \

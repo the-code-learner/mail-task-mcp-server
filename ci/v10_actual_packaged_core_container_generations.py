@@ -165,7 +165,7 @@ def _main():
             os.chown(state,65532,65532)
             state.chmod(0o1777)
             control=state/"v10-container-owner-control"
-            common=["--pull=never","--network=none","--read-only","--user","65532:65532",
+            common=["--pull=never","--network=none","--read-only","--init=false","--user","65532:65532",
                     "--cap-drop=ALL","--security-opt=no-new-privileges:true",
                     "--pids-limit=256","--memory=3g","--cpus=2","--restart=no",
                     "--mount",f"type=bind,source={state},target=/tmp",
@@ -189,6 +189,8 @@ def _main():
                     or hc["NetworkMode"]!="none" or not hc["ReadonlyRootfs"]
                     or hc.get("Init") is True or hc["RestartPolicy"]["Name"]!="no"
                     or hc["Privileged"] or hc.get("PortBindings")
+                    or hc.get("CapDrop")!=["ALL"]
+                    or "no-new-privileges:true" not in hc.get("SecurityOpt",[])
                     or {(m["Source"],m["Destination"],m["RW"]) for m in row["Mounts"]}!={
                         (str(state),"/tmp",True),(str(archive),_ARCHIVE_TARGET,False)}):
                     _deny()
@@ -271,7 +273,8 @@ def _main():
         # Only exact containers created here and the private disposable
         # fixture root. Never remove an arbitrary Docker name or volume.
         for cid in list(owned):
-            _run("docker","rm","--force",cid,timeout=30,check=False)
+            if _run("docker","rm","--force",cid,timeout=30).stdout.strip()!=cid:
+                _deny()
         if parent.parent!=Path("/tmp") or parent.is_symlink() or not parent.name.startswith("v10-ci-actual-core-container-"+run+"-"):
             _deny()
         shutil.rmtree(parent)

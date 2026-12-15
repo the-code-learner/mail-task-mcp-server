@@ -53,11 +53,16 @@ def _read(name):
 
 def _write(name,obj):
     data=_canonical(obj)
-    fd=os.open(_CONTROL/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+    dest=_CONTROL/name
+    temp=_CONTROL/(name+".owner-new")
+    if dest.exists() or dest.is_symlink():
+        _deny()
+    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
     with os.fdopen(fd,"wb") as f:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
+    os.rename(temp,dest)
     d=os.open(_CONTROL,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
         os.fsync(d)
@@ -160,8 +165,10 @@ def _prepare(mode):
             _deny()
         print("SYNTHETIC_OWNER_COMPLETE",flush=True)
     finally:
-        owner.doCleanups()
-        exported.doCleanups()
+        try:
+            owner.doCleanups()
+        finally:
+            exported.doCleanups()
 
 
 def _probe(generation,port):
