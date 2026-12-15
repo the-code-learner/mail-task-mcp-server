@@ -280,7 +280,7 @@ def _db_inventory_for_stores(stores,data:Path,*,native_ninth=False)->tuple[dict,
         db=sqlite3.connect(uri,uri=True,timeout=.25)
         try:
             db.execute("PRAGMA query_only=ON")
-            db.execute("PRAGMA trusted_schema=OFF")
+            if name=="structured_data":db.execute("PRAGMA trusted_schema=OFF")
             if (
                 db.execute("PRAGMA query_only").fetchone()[0]!=1
                 or db.execute("PRAGMA quick_check").fetchone()[0]!="ok"
