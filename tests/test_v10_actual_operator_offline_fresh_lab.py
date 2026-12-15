@@ -93,6 +93,50 @@ class RealOwnerOfflineFreshLabTests(unittest.TestCase):
             self.deny("assemble",flags=flags)
         self.deny("assemble",flags=self.flags[:-1])
         self.deny("assemble",env={**os.environ,"POSTMASTER_V10_OPERATOR_CI_ONLY":"1"})
+        # Deterministically replace a validated regular private file with a
+        # real Linux FIFO immediately before open; no writer ever opens it.
+        # An outer timeout catches any regression to a blocking open.
+        probe = r"""
+import os
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+from v10_offline_handoff_cli import _private_bytes, V10OwnerOfflineIntentDenied
+from v10_candidate_runtime_entrypoint import (
+    _owned_private_file, V10CandidateRuntimeEntrypointDenied,
+)
+
+for reader, denial in (
+    (lambda p: _private_bytes(str(p), limit=32, exact=32), V10OwnerOfflineIntentDenied),
+    (lambda p: _owned_private_file(p, max_bytes=32), V10CandidateRuntimeEntrypointDenied),
+):
+    with tempfile.TemporaryDirectory() as root:
+        path = Path(root) / "private"
+        path.write_bytes(b"x" * 32)
+        path.chmod(0o600)
+        assert reader(path) == b"x" * 32
+        original_open = os.open
+        swapped = []
+        def substitute_at_open(p, flags, *args, **kwargs):
+            if os.fspath(p) == str(path) and not swapped:
+                path.unlink()
+                os.mkfifo(path, 0o600)
+                swapped.append(True)
+            return original_open(p, flags, *args, **kwargs)
+        with patch("os.open", side_effect=substitute_at_open):
+            try:
+                reader(path)
+            except denial:
+                pass
+            else:
+                raise AssertionError("FIFO accepted")
+        assert swapped and path.is_fifo()
+"""
+        result = subprocess.run([sys.executable, "-c", probe],
+                                capture_output=True, timeout=15, check=False)
+        self.assertEqual(result.returncode, 0, "private FIFO race probe failed")
+        self.exported.fixture.base.assert_original_untouched()
+
 
     def test_REAL_upgrade_refused_before_any_original_stage(self):
         self.material("upgrade")

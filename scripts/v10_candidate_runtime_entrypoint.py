@@ -92,7 +92,7 @@ def _owned_private_file(path:Path,*,max_bytes:int)->bytes:
             or not 1<=before.st_size<=max_bytes
         ):
             _deny()
-        fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
         opened=os.fstat(fd)
         marker=lambda s:(
             s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,

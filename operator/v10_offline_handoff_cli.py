@@ -217,7 +217,7 @@ def _private_bytes(raw_path: Any, *, limit: int, exact: int | None = None) -> by
             or (exact is not None and before.st_size != exact)
         ):
             _deny()
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
         if marker(os.fstat(fd)) != marker(before):
             _deny()
         body = os.read(fd, limit + 1)
