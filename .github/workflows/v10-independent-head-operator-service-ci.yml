@@ -153,9 +153,14 @@ jobs:
       - name: Four offline owner-signer cases with physical archive and no network
         run: |
           set -euo pipefail
-          sudo --non-interactive unshare --net bash -c '
+          sudo --non-interactive unshare --mount --propagation private --net bash -c '
             set -euo pipefail
             ip link set lo up
+            # A network namespace alone still exposes the runner Docker socket.
+            # Hide /run only inside this private mount namespace, never on host.
+            mount -t tmpfs -o mode=0755,nosuid,nodev,noexec tmpfs /run
+            test ! -e /var/run/docker.sock
+            test ! -e /data
             cd "$1"
             exec setpriv --reuid=65532 --regid=65532 --clear-groups \
               env -i PATH=/usr/bin:/bin POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
