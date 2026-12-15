@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import tarfile
 import tempfile
@@ -80,7 +81,22 @@ class OfflineOwnerReleaseSignerTests(unittest.TestCase):
             signer_seed_file=self.seed,explicit_offline_owner_signing=True),**changes})
 
     def test_REAL_physical_archive_and_registry_root_signed_separately_and_no_replay(self):
-        r=self.call()
+        # Production errors are intentionally redacted. In this disposable
+        # fixture report only code locations/types, never exception values.
+        failures=[]
+        def trace(frame,event,arg):
+            name=Path(frame.f_code.co_filename).name
+            if event=="exception" and name.startswith(("v10_","core_v10_")):
+                failures.append((name,frame.f_lineno,arg[0].__name__))
+            return trace
+        old_trace=sys.gettrace()
+        try:
+            sys.settrace(trace)
+            r=self.call()
+        except PermissionError:
+            self.fail("Synthetic signer refusal frames: "+repr(failures[-20:]))
+        finally:
+            sys.settrace(old_trace)
         self.assertTrue(r["three_detached_signatures_verified"])
         self.assertFalse(r["registry_transport_or_layers_verified"])
         self.assertFalse(r["release_feed_published"])
