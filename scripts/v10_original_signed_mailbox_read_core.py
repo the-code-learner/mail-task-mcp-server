@@ -8,7 +8,8 @@ provider credential, SMTP sender, HTML renderer or background thread.
 An authorized Access JWT principal+tenant does NOT automatically own an
 original account ID. The trusted HOST must first approve the exact pair
 against a separately signed source-bound one-shot private account map.
-No account ID, mailbox identity or authorization comes from MCP arguments.
+An MCP account selector can only narrow an independently signed host grant.
+No mailbox authorization comes from MCP arguments.
 """
 from __future__ import annotations
 
@@ -103,14 +104,14 @@ def _source_account_inventory(source:OriginalV10MigratedCoreReadOnlyFileStore)->
 
 
 def _require_original_accounts(
-    source:OriginalV10MigratedCoreReadOnlyFileStore,bindings:dict[tuple[str,str],str],
+    source:OriginalV10MigratedCoreReadOnlyFileStore,bindings:dict[tuple[str,str],tuple[str,...]],
 )->None:
     actual=_source_account_inventory(source)
-    if not set(bindings.values()).issubset(actual):
+    if not {a for accounts in bindings.values() for a in accounts}.issubset(actual):
         _deny()
 
 
-def _entries(bindings:list)->dict[tuple[str,str],str]:
+def _entries(bindings:list,*,multi_account=False)->dict[tuple[str,str],tuple[str,...]]:
     if type(bindings) is not list or not 1<=len(bindings)<=128:
         _deny()
     result={}
@@ -125,13 +126,14 @@ def _entries(bindings:list)->dict[tuple[str,str],str]:
             _deny()
         identity=(entry["signed_principal"],entry["signed_tenant"])
         account=entry["account_id"]
-        # The signed mailbox account is bound to ONE authenticated project
-        # identity. A second owner needs an explicit separate host approval.
-        if identity in result or account in assigned:
+        # Legacy v1 admits one account per signed session identity.
+        # v2 permits multiple distinct accounts per identity, never an
+        # implicit grant to another identity or duplicate account.
+        if (identity in result and not multi_account) or account in assigned:
             _deny()
-        result[identity]=account
+        result.setdefault(identity,[]).append(account)
         assigned.add(account)
-    return result
+    return {identity:tuple(sorted(accounts)) for identity,accounts in result.items()}
 
 
 @dataclass
@@ -141,7 +143,7 @@ class OriginalV10ApprovedMailboxAccounts:
     fd:int
     signed_sha256:str
     source_fingerprint:str
-    bindings:dict[tuple[str,str],str]
+    bindings:dict[tuple[str,str],tuple[str,...]]
     owner_pid:int
     closed:bool=False
 
@@ -159,14 +161,21 @@ class OriginalV10ApprovedMailboxAccounts:
         except BaseException:
             _deny()
 
-    def resolve(self,principal:str,tenant:str)->str:
+    def accounts(self,principal:str,tenant:str)->tuple[str,...]:
         self.assert_active()
         if type(principal) is not str or type(tenant) is not str:
             _deny()
         value=self.bindings.get((principal,tenant))
-        if value is None:
-            _deny()
+        if not value:_deny()
         return value
+
+    def resolve(self,principal:str,tenant:str,account_id:str|None=None)->str:
+        accounts=self.accounts(principal,tenant)
+        if account_id is None:
+            if len(accounts)!=1:_deny()
+            return accounts[0]
+        if type(account_id) is not str or account_id not in accounts:_deny()
+        return account_id
 
     def close(self)->None:
         if not self.closed:
@@ -197,7 +206,10 @@ def load_original_v10_mailbox_accounts_by_host(
         if (
             type(payload) is not dict
             or set(payload)!={"schema","source_fingerprint","bindings"}
-            or payload["schema"]!="postmaster.v10.original-mailbox-approval.v1"
+            or payload["schema"] not in (
+                "postmaster.v10.original-mailbox-approval.v1",
+                "postmaster.v10.original-mailbox-approval.v2",
+            )
             or payload["source_fingerprint"]!=_fingerprint(source)
             or type(mac) is not str or _SHA.fullmatch(mac) is None
             or not hmac.compare_digest(
@@ -206,7 +218,9 @@ def load_original_v10_mailbox_accounts_by_host(
             )
         ):
             _deny()
-        entries=_entries(payload["bindings"])
+        entries=_entries(payload["bindings"],multi_account=(
+            payload["schema"]=="postmaster.v10.original-mailbox-approval.v2"
+        ))
         _require_original_accounts(source,entries)
         result=OriginalV10ApprovedMailboxAccounts(
             source=source,path=path,fd=fd,
@@ -225,18 +239,20 @@ def load_original_v10_mailbox_accounts_by_host(
 def approve_original_v10_mailbox_accounts_by_host(
     *,source:OriginalV10MigratedCoreReadOnlyFileStore,
     root:Path,host_key:bytes,bindings:list[dict[str,str]],
-    explicit_development_opt_in:bool=False,
+    explicit_development_opt_in:bool=False,multi_account_by_host:bool=False,
 )->OriginalV10ApprovedMailboxAccounts:
-    """Host alone authorizes known principal/tenant → original mailbox ID."""
+    """Host alone authorizes exact signed identity and original account pairs."""
     try:
         _host_bound(source,root,host_key,explicit_development_opt_in)
-        _require_original_accounts(source,_entries(bindings))
+        if type(multi_account_by_host) is not bool:_deny()
+        _require_original_accounts(source,_entries(bindings,multi_account=multi_account_by_host))
         if root.exists() or root.is_symlink():
             _deny()
         root.mkdir(mode=0o700)
         path=root/_NAME
         payload={
-            "schema":"postmaster.v10.original-mailbox-approval.v1",
+            "schema":"postmaster.v10.original-mailbox-approval.v2" if multi_account_by_host
+                else "postmaster.v10.original-mailbox-approval.v1",
             "source_fingerprint":_fingerprint(source),
             "bindings":bindings,
         }
