@@ -162,7 +162,7 @@ def _verified_material(
     fresh_native_ipc_root:Path|None=None,
     upgrade_native_bootstrap_root:Path|None=None,
     upgrade_native_ipc_root:Path|None=None,
-    packaged_runtime_image_pin:tuple[str,str,str]|None=None,
+    packaged_runtime_image_pin:Any|None=None,
     explicit_preproduction_only:bool=False,
 )->tuple[dict[str,Any],dict[str,Any],bytes,tuple[int,int,int,int,int],
          FirstPartyRuntimeProfile|None,FreshNativeBootstrap|UpgradeNativeBootstrap|None]:
@@ -203,12 +203,12 @@ def _verified_material(
     signed=_signed_receipt(**args)
     packaged_claim={}
     if packaged_runtime_image_pin is not None:
-        if (type(packaged_runtime_image_pin) is not tuple or len(packaged_runtime_image_pin)!=3
-            or packaged_runtime_image_pin!=(signed["source_commit"],signed["archive_sha256"],
-                signed["immutable_signed_OCI_image_ref"].rsplit("@sha256:",1)[1])):
+        from v10_owner_packaged_runtime_image import PackagedRuntimeImagePin
+        if type(packaged_runtime_image_pin) is not PackagedRuntimeImagePin:
             _deny()
+        leaf=packaged_runtime_image_pin.assert_matches_by_host(signed)
         packaged_claim={"packaged_owner_runtime_image_bytes_verified":True,
-                        "packaged_owner_runtime_OCI_leaf_sha256":packaged_runtime_image_pin[2]}
+                        "packaged_owner_runtime_OCI_leaf_sha256":leaf}
     paths=(runtime_profile_file,runtime_profile_key_root,runtime_profile_state_root)
     profile=None
     native=None

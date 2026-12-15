@@ -6,6 +6,7 @@ signed receipt must continue to match that pin at every lifecycle edge.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import sys
@@ -19,6 +20,7 @@ from v10_original_oci_rootfs_runtime_binding import (
 _ROOT=Path("/opt/postmaster")
 _PYTHONPATH="/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci"
 _ARCHIVE=Path("/mnt/v10-real-source-oci/image.oci.tar")
+_PROOF_MARKER=object()
 
 
 def _deny():
@@ -53,6 +55,28 @@ def require_packaged_execution_context():
             _deny()
 
 
+@dataclass(frozen=True,repr=False)
+class PackagedRuntimeImagePin:
+    _source:str
+    _archive_sha256:str
+    _leaf:str
+    _pid:int
+    _marker:object
+
+    def __post_init__(self):
+        if self._marker is not _PROOF_MARKER or self._pid!=os.getpid():
+            _deny()
+
+    def assert_matches_by_host(self,record):
+        require_packaged_execution_context()
+        if (self._marker is not _PROOF_MARKER or self._pid!=os.getpid()
+            or (self._source,self._archive_sha256,self._leaf)!=(
+                record["source_commit"],record["archive_sha256"],
+                record["immutable_signed_OCI_image_ref"].rsplit("@sha256:",1)[1])):
+            _deny()
+        return self._leaf
+
+
 def bind_packaged_owner_runtime_image_by_host(*,mode,intent_file,trusted_release_root_file):
     try:
         require_packaged_execution_context()
@@ -83,6 +107,6 @@ def bind_packaged_owner_runtime_image_by_host(*,mode,intent_file,trusted_release
             or proof.get("production_ready") is not False
             or proof.get("live_cutover_authorized") is not False):
             _deny()
-        return source,signed["archive_sha256"],leaf
+        return PackagedRuntimeImagePin(source,signed["archive_sha256"],leaf,os.getpid(),_PROOF_MARKER)
     except BaseException:
         _deny()
