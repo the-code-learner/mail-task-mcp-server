@@ -167,6 +167,8 @@ not the registry index. The archive must be owner-only mode 0400 or 0600.
 No supplied runtime configuration: the existing physical archive verifier
 derives it and ordered diffIDs from the actual signed TAR, verifies all
 remote layers and rechecks the witness and original bytes after streaming.
+The beta CLI also verifies the exact signed beta version against the actual
+OCI configuration version label (not just the filename or manifest version).
 The public CLI only accepts the dedicated v10 GHCR namespace and never
 a loopback registry. Three real CI cases exercise the private-address
 witness and separate TLS registry with a physical synthetic TAR.

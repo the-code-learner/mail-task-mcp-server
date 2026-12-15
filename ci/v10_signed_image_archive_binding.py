@@ -42,6 +42,7 @@ def verify_original_v10_signed_archive_pair(
     *, archive:Path, manifest_bytes:bytes, detached_signature:bytes,
     owner_policy:OriginalV10SignedFeedOwnerPolicy,
     expected_original_source_sha:str, explicit_ci_only:bool=False,
+    expected_candidate_version:str|None=None,
 )->dict[str,Any]:
     if (
         explicit_ci_only is not True
@@ -61,7 +62,8 @@ def verify_original_v10_signed_archive_pair(
         )
         if not hmac.compare_digest(
             signed["source_commit"],expected_original_source_sha
-        ):
+        ) or (expected_candidate_version is not None and
+              signed["release_version"]!="v"+expected_candidate_version):
             _deny()
         # The digest anchor MUST come from the already authenticated
         # detached manifest. No caller-supplied "expected archive" override.
@@ -70,6 +72,7 @@ def verify_original_v10_signed_archive_pair(
             expected_archive_sha256=signed["archive_sha256"],
             expected_source_sha=expected_original_source_sha,
             explicit_development_opt_in=True,
+            expected_candidate_version=expected_candidate_version,
         )
         local_digest=audited.get("actual_oci_image_manifest_sha256")
         if (
@@ -95,6 +98,8 @@ def verify_original_v10_signed_archive_pair(
         "signed_whole_archive_sha256_verified":True,
         "signed_primary_oci_manifest_digest_verified":True,
         "source_pinned_nonroot_image_config_and_layers_verified":True,
+        **({"candidate_version_config_label_verified":True}
+           if expected_candidate_version is not None else {}),
         "no_manifest_supplied_trust_anchor":True,
         "legacy_docker_save_without_primary_oci_manifest_denied":True,
         "docker_load_or_network_called":False,

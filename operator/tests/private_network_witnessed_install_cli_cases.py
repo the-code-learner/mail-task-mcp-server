@@ -24,7 +24,7 @@ class OwnerWitnessedInstallPreflightTests(unittest.TestCase):
         f=self.f=PrivateNetworkReleasePublicationTests()
         self.addCleanup(f.doCleanups)
         f.setUp()
-        WitnessedOfflineInstallPreflightTests._prepare_archive_and_release(self,f)
+        WitnessedOfflineInstallPreflightTests._prepare_archive_and_release(self,f,candidate_version='10.0.0-beta.2')
         self.offline_policy=f.image.owner
         offline=self.offline_manifest()
         h=f.network.base.fixture
@@ -63,6 +63,7 @@ class OwnerWitnessedInstallPreflightTests(unittest.TestCase):
         self.assertEqual(result["local_signed_OCI_leaf_sha256"],self.leaf)
         self.assertNotEqual(result["remote_signed_registry_root_ref"].rsplit("@sha256:",1)[1],self.leaf)
         self.assertTrue(result["original_signed_offline_archive_and_current_witnessed_release_match"])
+        self.assertTrue(result["candidate_version_config_label_verified"])
         self.assertFalse(result["installer_invoked"])
         self.assertFalse(result["live_cutover_authorized"])
         self.assertEqual(self.f.client().read()[:2],self.before)

@@ -32,10 +32,12 @@ class WitnessedOfflineInstallPreflightTests(unittest.TestCase):
         self.f=f
         self._prepare_archive_and_release(f)
 
-    def _prepare_archive_and_release(self,f):
+    def _prepare_archive_and_release(self,f,*,candidate_version=None):
         a=RealOfflineImageArchiveAdmissibilityTests()
         self.addCleanup(a.doCleanups)
         a.setUp()
+        if candidate_version is not None:
+            a.labels['org.opencontainers.image.version']=candidate_version
         self.archive=a.archive
         self.archive_sha=a._create_oci()
         self.archive.chmod(0o600)

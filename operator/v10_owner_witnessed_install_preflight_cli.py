@@ -94,6 +94,7 @@ def verify_from_owner_intent(*,intent_file:Path,expected_intent_sha256:str,
             manifest_bytes=data,detached_signature=sig,owner_policy=owner,
             explicit_offline_verification=True)
         if (type(sequence) is not int or sequence<1 or type(version) is not str
+            or owner.channel!="beta" or re.fullmatch(r"v10\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-beta\.[1-9][0-9]*",version) is None
             or offline["release_sequence"]!=sequence or offline["release_version"]!=version
             or offline["source_commit"]!=pins["independently_pinned_source_commit"]
             or offline["archive_sha256"]!=pins["independently_pinned_archive_sha256"]):
@@ -104,11 +105,12 @@ def verify_from_owner_intent(*,intent_file:Path,expected_intent_sha256:str,
             archive=archive,offline_manifest_bytes=data,offline_detached_signature=sig,
             offline_owner_policy=owner,feed_owner_policy=owner,private_feed_root=root,remote=remote,
             **pins,ci_loopback_ca_file=ci_loopback_ca_file,explicit_ci_loopback_only=ci,
-            explicit_preproduction_readonly_only=True)
+            explicit_preproduction_readonly_only=True,expected_candidate_version=version[1:])
         if (report.get("release_version")!=version or report.get("release_sequence")!=sequence
             or report.get("original_signed_offline_archive_and_current_witnessed_release_match") is not True
             or report.get("archive_derived_runtime_and_ordered_diffids_match_complete_registry") is not True
             or report.get("same_local_artifacts_and_signed_remote_HEAD_reverified_after_stream") is not True
+            or report.get("candidate_version_config_label_verified") is not True
             or report.get("installer_invoked") is not False
             or report.get("automatic_install_or_activation_authorized") is not False
             or report.get("production_ready") is not False or report.get("live_cutover_authorized") is not False):
