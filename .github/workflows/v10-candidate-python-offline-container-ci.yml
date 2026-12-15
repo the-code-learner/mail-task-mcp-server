@@ -9,6 +9,7 @@ on:
     # canonical commit without introducing any source change.
   pull_request:
     paths:
+      - 'VERSION'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - '.github/workflows/v10-local-registry-identity-source-ci.yml'
       - 'ci/v10_local_registry_exact_image_identity.py'
@@ -575,13 +576,16 @@ jobs:
       - name: Build CPython 3.12 original Git Core + Wasmtime candidate with ZERO Docker build RUN network access
         run: |
           set -euo pipefail
+          test "$(cat VERSION)" = 10.0.0-beta.1
           docker build --network=none --pull=false --platform=linux/amd64 \
             --build-arg "BASE_REF=$V10_BASE_REF" \
             --build-arg "SOURCE_SHA=$(git rev-parse --verify HEAD)" \
+            --build-arg "CANDIDATE_VERSION=$(cat VERSION)" \
             -f ci/v10-python-runtime-candidate.Dockerfile \
             -t postmaster-v10-local-ci-only:smoke \
             /tmp/v10-ci-offline-candidate-context
           test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{.Config.User}}')" = '65532:65532'
+          test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$(cat VERSION)"
           test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
       - name: EXPORT original source-locked v10 image, verify full Docker-save tar + SOURCE SHA/entrypoint/labels, REMOVE local image then import same bytes before all original OCI tests
         run: |
@@ -634,6 +638,7 @@ jobs:
             --archive "$ARCHIVE" \
             --expected-archive-sha256 "$DIGEST" \
             --expected-source-sha "$SOURCE" \
+            --expected-candidate-version "$(cat VERSION)" \
             --explicit-ci-only)"
           python - "$RECEIPT" "$SOURCE" <<'PY'
           import json,sys
@@ -641,6 +646,8 @@ jobs:
           assert row["kind"]=="postmaster.v10.preproduction.ci-only-offline-image-portability.v1"
           assert row["original_git_commit_sha"]==sys.argv[2]
           assert row["archive_sha256_verified"] is True
+          assert row["source_candidate_version"]=="10.0.0-beta.1"
+          assert row["candidate_version_config_label_verified"] is True
           assert row["docker_save_single_image_verified"] is True
           assert row["modern_oci_layout_digests_verified"] is True
           assert row["modern_oci_manifest_index_depth_verified"] is True

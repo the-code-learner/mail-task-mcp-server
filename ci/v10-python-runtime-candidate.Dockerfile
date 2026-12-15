@@ -19,8 +19,10 @@ RUN --network=none python -m venv --copies /opt/venv \
 FROM ${BASE_REF} AS candidate
 # Exact source pin in image config; no permission to auto-upgrade the live v9.
 ARG SOURCE_SHA
+ARG CANDIDATE_VERSION
 LABEL org.opencontainers.image.title="Postmaster v10 disposable offline CI candidate" \
       org.opencontainers.image.revision="${SOURCE_SHA}" \
+      org.opencontainers.image.version="${CANDIDATE_VERSION}" \
       com.postmaster.runtime.distribution="NO-AUTO-UPDATE" \
       com.postmaster.runtime.status="PREPRODUCTION-NOT-DEPLOYABLE" \
       com.postmaster.runtime.cutover="DENIED" \

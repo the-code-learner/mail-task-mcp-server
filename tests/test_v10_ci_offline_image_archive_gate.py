@@ -96,12 +96,13 @@ class RealOfflineImageArchiveAdmissibilityTests(unittest.TestCase):
                 tar.addfile(entry,io.BytesIO(data))
         return hashlib.sha256(self.archive.read_bytes()).hexdigest()
 
-    def verify(self,*,source=_SOURCE,sha=None,allow=False):
+    def verify(self,*,source=_SOURCE,sha=None,allow=False,version=None):
         if sha is None:
             sha=hashlib.sha256(self.archive.read_bytes()).hexdigest()
         return audit_original_offline_image_archive(
             archive=self.archive,expected_archive_sha256=sha,
             expected_source_sha=source,explicit_development_opt_in=allow,
+            expected_candidate_version=version,
         )
 
     def assert_denied(self):
@@ -121,6 +122,33 @@ class RealOfflineImageArchiveAdmissibilityTests(unittest.TestCase):
         self.assertFalse(result["live_cutover_authorized"])
         self.assertFalse(result["image_reimport_and_boot_tested"])
         self.assertFalse(result["upstream_publisher_signature_verified"])
+
+    def test_beta_candidate_version_bound_to_actual_oci_config(self):
+        self.labels["org.opencontainers.image.version"]="10.0.0-beta.1"
+        self._create_oci()
+        result=self.verify(allow=True,version="10.0.0-beta.1")
+        self.assertEqual(result["source_candidate_version"],"10.0.0-beta.1")
+        self.assertTrue(result["candidate_version_config_label_verified"])
+        self.assertFalse(result["production_ready"])
+        self.assertFalse(result["live_cutover_authorized"])
+
+    def test_beta_candidate_missing_or_different_config_version_refused(self):
+        for label in (None,"10.0.0-beta.2","9.8.11-beta.2","10.0.0"):
+            with self.subTest(label=label):
+                self.labels.pop("org.opencontainers.image.version",None)
+                if label is not None:
+                    self.labels["org.opencontainers.image.version"]=label
+                self._create_oci()
+                with self.assertRaises(V10OfflineImageArchiveDenied):
+                    self.verify(allow=True,version="10.0.0-beta.1")
+
+    def test_noncanonical_candidate_version_refused_even_when_label_matches(self):
+        for value in ("v10.0.0-beta.1","10.0.0-beta1","10.0.0-beta.01","9.8.11-beta.2","10.0.0"):
+            with self.subTest(value=value):
+                self.labels["org.opencontainers.image.version"]=value
+                self._create_oci()
+                with self.assertRaises(V10OfflineImageArchiveDenied):
+                    self.verify(allow=True,version=value)
 
     def test_missing_explicit_ci_authority_denied(self):
         self._create()
