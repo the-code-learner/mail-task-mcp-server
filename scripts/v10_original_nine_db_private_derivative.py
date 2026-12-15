@@ -1,8 +1,9 @@
 """One atomic nine-store derivative from the actual signed offline installer.
 
 Reuses the original canonical private SQLite root, kernel lock, copy and
-readback primitives. This is staging-only: neither the legacy runtime nor
-the external clean-generation HEAD may consume this initial receipt yet.
+readback primitives. The signed-archive variant supplies the explicitly
+authorized nine-store Core and its common clean generation; unsigned
+staging-only receipts and legacy eight-store boot remain ineligible.
 """
 from __future__ import annotations
 
