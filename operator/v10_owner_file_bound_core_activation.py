@@ -33,6 +33,7 @@ from v10_owner_file_clean_profile_state import (
     consume_fresh_profile_recovery_by_host,
 )
 from v10_owner_file_remote_head_files import load_optional_owner_remote_head_files_by_host
+from v10_remote_monotonic_head_authority import _MAX_GENERATIONS as _REMOTE_MAX_GENERATIONS
 from v10_upgrade_native_bootstrap_files import (
     UpgradeNativeBootstrap, load_upgrade_native_bootstrap_by_host,
 )
@@ -584,6 +585,7 @@ def _native_recovery_material(*,mode,signed_operator_approval_file,expected_clea
         or type(native) is not (FreshNativeBootstrap if mode=="fresh" else UpgradeNativeBootstrap)
         or profile is None
         or type(expected_clean_generation) is not int or not 1<=expected_clean_generation<10000
+        or (native.remote_head is not None and expected_clean_generation>=_REMOTE_MAX_GENERATIONS)
         or any(type(pin) is not str or _SHA.fullmatch(pin) is None for pin in (
             expected_clean_head_sha256,expected_clean_profile_receipt_sha256))
     ):

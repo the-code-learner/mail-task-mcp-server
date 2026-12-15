@@ -85,7 +85,7 @@ def load_optional_owner_remote_head_files_by_host(*,native_root,mode,stage,
             re.fullmatch(r"https://localhost:[1-9][0-9]{0,4}",url) is None
             or not 1<=int(url.rsplit(":",1)[1])<=65535
             or re.fullmatch(r"[a-f0-9]{64}",token) is None
-            or bytes.fromhex(token) in excluded_keys
+            or bytes.fromhex(token) in excluded_keys or bytes.fromhex(token) in excluded_public_keys
             or public in excluded_keys or public in excluded_public_keys
             or bytes.fromhex(token)==public
         ):

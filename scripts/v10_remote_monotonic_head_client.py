@@ -18,12 +18,12 @@ import ssl
 import stat
 from typing import Any
 from urllib.parse import urlencode,urlsplit
-from urllib.request import build_opener,HTTPSHandler,ProxyHandler,Request
+from urllib.request import build_opener,HTTPSHandler,HTTPRedirectHandler,ProxyHandler,Request
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from v10_remote_monotonic_head_authority import _KIND,_HEX,_ZERO,_bytes,_head,_strict
+from v10_remote_monotonic_head_authority import _KIND,_HEX,_ZERO,_MAX_GENERATIONS,_bytes,_head,_strict
 
 
 class V10RemoteHeadClientDenied(PermissionError):
@@ -32,6 +32,12 @@ class V10RemoteHeadClientDenied(PermissionError):
 
 def _deny()->None:
     raise V10RemoteHeadClientDenied("trusted remote v10 HEAD receipt denied")
+
+
+class _RejectRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        # Never forward the private bearer or CAS to another URL.
+        _deny()
 
 
 def expected_remote_head_stream_for_host(*,mode:str,private_core_root:Path)->str:
@@ -134,7 +140,7 @@ class V10TrustedRemoteHeadClient:
             tls.verify_mode=ssl.CERT_REQUIRED
         except BaseException:
             _deny()
-        self._opener=build_opener(ProxyHandler({}),HTTPSHandler(context=tls))
+        self._opener=build_opener(ProxyHandler({}),HTTPSHandler(context=tls),_RejectRedirect())
         self._base=url.rstrip("/")
         self._stream=stream
         self._token=operator_token
@@ -190,7 +196,7 @@ class V10TrustedRemoteHeadClient:
             head=signed["head"]
             checkpoint=signed["checkpoint"]
             if (
-                type(gen) is not int or not 0<=gen<=128
+                type(gen) is not int or not 0<=gen<=_MAX_GENERATIONS
                 or (head is None)!=(gen==0)
                 or (head is not None and (
                     type(head) is not str or _HEX.fullmatch(head) is None
