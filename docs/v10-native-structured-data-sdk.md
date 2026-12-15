@@ -181,3 +181,12 @@ native table/row, reopens the signed receipt, rejects legacy admission
 and wrong key, and mounts the staged database without writing it.
 Unknown plugin DBs remain refused before mail adoption. No live cutover,
 no ninth-store private generation activation or provider effects.
+
+The signed-stage mount also supplies the existing private Structured Data
+handoff directly. The new host-only entrypoint derives all source paths
+from the verified installer parameters and confines its one-use private
+copy to an independent directory in the same private workspace. The
+actual installer test reads and updates the same migrated row on that
+copy, checks the original receipt and source remain unchanged, and
+verifies lease revocation. No parallel service implementation or new
+journal authority; the original joint generation integration remains open.
