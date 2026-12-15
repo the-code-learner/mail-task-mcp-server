@@ -41,3 +41,28 @@ of native content plus a metadata association is NOT claimed atomic;
 must use existing durable reconciliation or a single transaction where
 possible. Do not remove legacy ownership columns or original audit
 history before successful migration and restore. No live v9 changes.
+
+## Extended association preview
+
+The original verified eight-DB mount now also contributes contact IDs and
+legacy project scopes (source_account_id is not ownership), and generic
+tracked URL/file IDs and scopes from the actual analytics database. No
+tracking tokens, destination URLs, mail payloads or account credentials
+enter the organization plan. Old URL-only schema, absent table and empty
+current schema are distinguished. Global contacts without owner/project
+are preserved as unassigned. Multiline project descriptions remain exact.
+
+The original structured data service uses a ninth, separate database
+(POSTMASTER_STRUCTURED_DATA_DB, default /data/structured-data-v980.db),
+not one of the eight verified mounted databases. A strictly read-only
+optional preview adapter maps sd_tables.id and original scope to native
+resource kind database, without touching physical rows. The mounted
+original path deliberately reports structured_data=not_supplied until
+that source is independently verified and admitted. Fixture tests cover
+this adapter, not actual backup or migration of the ninth DB.
+
+Email identity must not be derived from account_id alone or a bare IMAP
+UID (mailbox + UIDVALIDITY matters), and calendar items may be derived
+from jobs/invites rather than a standalone table. Those two kinds remain
+explicitly not_mapped. The plan carries per-domain coverage and remains
+full_migration_verified=false; absence does not prove zero resources.

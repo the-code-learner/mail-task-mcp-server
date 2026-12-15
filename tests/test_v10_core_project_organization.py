@@ -150,6 +150,73 @@ class ProjectOrganizationTests(unittest.TestCase):
         self.stage()
         with self.assertRaises(OrganizationDenied):self.stage()
 
+    def test_extended_native_scopes_without_account_ownership(self):
+        c=sqlite3.connect(":memory:")
+        a=sqlite3.connect(":memory:")
+        d=sqlite3.connect(":memory:")
+        for db in (c,a,d):self.addCleanup(db.close)
+        c.executescript("""
+            CREATE TABLE contacts_v984(email TEXT PRIMARY KEY,owner_id TEXT,project_id TEXT,source_account_id TEXT);
+            INSERT INTO contacts_v984 VALUES('global@example.invalid','','','account-does-not-own');
+            INSERT INTO contacts_v984 VALUES('project@example.invalid','old-b','same','account-does-not-own');
+        """)
+        a.executescript("""
+            CREATE TABLE generic_tracking_links(id TEXT PRIMARY KEY,owner_id TEXT,project_id TEXT,target_type TEXT,tracking_token TEXT);
+            INSERT INTO generic_tracking_links VALUES('url-1','old-a','same','url','secret-token');
+            INSERT INTO generic_tracking_links VALUES('file-link-1','old-b','same','file','another-secret-token');
+        """)
+        d.executescript("""
+            CREATE TABLE sd_tables(id TEXT PRIMARY KEY,owner_id TEXT,project_id TEXT,logical_name TEXT);
+            INSERT INTO sd_tables VALUES('table-1','old-a','same','original');
+        """)
+        for db in (c,a,d):db.execute("PRAGMA query_only=ON")
+        plan=preview_legacy_organization(scheduler=self.s,knowledge=self.k,files=self.f,
+                    contacts=c,analytics=a,structured_data=d)
+        self.assertEqual(plan["source_coverage"],{"contacts":"mapped","tracked_links":"mapped",
+            "structured_data":"mapped","email":"not_mapped","calendar_event":"not_mapped"})
+        self.assertEqual(len(plan["resources"]),10)
+        self.assertFalse(plan["full_migration_verified"])
+        self.assertNotIn("account-does-not-own",str(plan))
+        self.assertNotIn("secret-token",str(plan))
+        self.org.stage(plan,expected_plan_sha256=plan["plan_sha256"])
+        ids=self.ids()
+        self.assertEqual(self.org.list_resources(kind="contact",unassigned=True)["resource_ids"],["global@example.invalid"])
+        self.assertEqual(self.org.list_resources(kind="contact",project_id=ids["Second"])["resource_ids"],["project@example.invalid"])
+        self.assertEqual(self.org.list_resources(kind="tracked_url",project_id=ids["First"])["resource_ids"],["url-1"])
+        self.assertEqual(self.org.list_resources(kind="tracked_file",project_id=ids["Second"])["resource_ids"],["file-link-1"])
+        self.assertEqual(self.org.list_resources(kind="database",project_id=ids["First"])["resource_ids"],["table-1"])
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM contacts_v984").fetchone()[0],2)
+        self.assertEqual(a.execute("SELECT COUNT(*) FROM generic_tracking_links").fetchone()[0],2)
+        self.assertEqual(d.execute("SELECT COUNT(*) FROM sd_tables").fetchone()[0],1)
+
+    def test_absence_empty_and_unrecognized_tracking_schema_are_distinct(self):
+        a=sqlite3.connect(":memory:")
+        self.addCleanup(a.close)
+        a.execute("PRAGMA query_only=ON")
+        def plan():
+            return preview_legacy_organization(scheduler=self.s,knowledge=self.k,files=self.f,analytics=a)
+        self.assertEqual(self.preview()["source_coverage"]["tracked_links"],"not_supplied")
+        self.assertEqual(plan()["source_coverage"]["tracked_links"],"table_absent")
+        a.execute("PRAGMA query_only=OFF")
+        a.execute("CREATE TABLE generic_tracking_links(id TEXT,owner_id TEXT,project_id TEXT)")
+        a.commit();a.execute("PRAGMA query_only=ON")
+        self.assertEqual(plan()["source_coverage"]["tracked_links"],"url_only_schema")
+        a.execute("PRAGMA query_only=OFF")
+        a.execute("ALTER TABLE generic_tracking_links ADD COLUMN target_type TEXT")
+        a.commit();a.execute("PRAGMA query_only=ON")
+        self.assertEqual(plan()["source_coverage"]["tracked_links"],"mapped")
+        self.assertIn("tracked_file",plan()["covered_kinds"])
+        a.execute("PRAGMA query_only=OFF")
+        a.execute("INSERT INTO generic_tracking_links VALUES('bad','old-a','same','unrecognized')")
+        a.commit();a.execute("PRAGMA query_only=ON")
+        with self.assertRaises(OrganizationDenied):plan()
+
+    def test_original_multiline_project_description_preserved(self):
+        self.s.execute("PRAGMA query_only=OFF")
+        self.s.execute("UPDATE projects SET description=? WHERE owner_id='old-a'",("line one\nline two",))
+        self.s.commit();self.s.execute("PRAGMA query_only=ON")
+        self.assertEqual(next(p["description"] for p in self.preview()["projects"] if p["name"]=="First"),"line one\nline two")
+
     def test_requires_readonly_sources_and_explicit_private_host(self):
         with self.assertRaises(OrganizationDenied):
             ProjectOrganization(self.target,authorize_by_host=lambda *a:True)

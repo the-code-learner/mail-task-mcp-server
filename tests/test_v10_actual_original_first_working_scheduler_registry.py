@@ -91,6 +91,14 @@ class RealOriginalFirstWorkingSchedulerRegistryTests(unittest.TestCase):
             self.assertEqual({r["resource_id"] for r in plan["resources"] if r["kind"] in kinds},original_ids)
         scopes=mount._stores["knowledge"].connection.execute("SELECT COUNT(*) FROM knowledge_item_scopes").fetchone()[0]
         self.assertEqual(sum(r["origin"]=="knowledge_scope" for r in plan["legacy_scopes"]),scopes)
+        for db,table,idcol,kinds in (("contacts","contacts_v984","email",("contact",)),("analytics","generic_tracking_links","id",("tracked_url","tracked_file"))):
+            conn=mount._stores[db].connection
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                original_ids={r[0] for r in conn.execute("SELECT "+idcol+" FROM "+table)}
+                self.assertEqual({r["resource_id"] for r in plan["resources"] if r["kind"] in kinds},original_ids)
+        self.assertEqual(plan["source_coverage"]["structured_data"],"not_supplied")
+        self.assertEqual(plan["source_coverage"]["email"],"not_mapped")
+        self.assertEqual(plan["source_coverage"]["calendar_event"],"not_mapped")
         self.assertFalse(plan["full_migration_verified"])
         self.assertFalse(plan["live_cutover_authorized"])
         self.unchanged()
