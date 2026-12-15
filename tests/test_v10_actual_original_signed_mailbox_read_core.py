@@ -113,7 +113,8 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
         # source v9 fixture. Core itself uses a read-only subclass.
         native=MailboxCacheStore(fixture.runtime.mailbox.reader.db_path)
         native.replace_mailboxes(
-            self.account,[{"name":"INBOX","role":"received","flags":[]}],
+            self.account,[{"name":"INBOX","role":"received","flags":[]},
+                          {"name":"Fixture Archive A","role":"archive","flags":[]}],
             synced_at="2030-01-01T00:00:00+00:00",
         )
         native.upsert_header(
@@ -138,7 +139,8 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
         self.other_account=other[0]
         self.assertNotEqual(self.other_account,self.account)
         native.replace_mailboxes(
-            self.other_account,[{"name":"INBOX","role":"received","flags":[]}],
+            self.other_account,[{"name":"INBOX","role":"received","flags":[]},
+                                {"name":"Fixture Archivio B","role":"archive","flags":[]}],
             synced_at="2030-01-01T00:00:00+00:00",
         )
         native.upsert_header(
@@ -166,6 +168,19 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             },
             flags=[],size_bytes=128,header_bytes=b"other-account-same-uid-203",
         )
+        # Provider folder names may differ for the same logical role.
+        # These fixture-only archive names cannot collide with original rows.
+        for account,folder,day in (
+            (self.account,"Fixture Archive A",4),
+            (self.other_account,"Fixture Archivio B",5),
+        ):
+            native.upsert_header(
+                account_id=account,mailbox=folder,uid="301",uidvalidity=301,
+                row={"message_id":f"<archive-{day}@example.invalid>",
+                     "date":f"2030-01-0{day}T00:00:00+00:00",
+                     "subject":"Fixture shared logical archive"},
+                flags=[],size_bytes=128,header_bytes=b"fixture-logical-archive",
+            )
         native.store_body(
             self.account,"INBOX","203",
             b"From: Private Sender <private@example.invalid>\r\n"
@@ -313,11 +328,24 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             denied=await call("mail.message",{"mailbox":"INBOX","uid":"203","account_id":"unapproved-account"})
             self.assertTrue(denied.json()["result"].get("isError"))
             all_mail=decode(await call("mail.aggregate",{"folder_role":"received"}))
-            self.assertEqual(all_mail["total"],3)
-            self.assertEqual([(r["account_id"],r["uid"]) for r in all_mail["messages"]],
-                             [(self.other_account,"203"),(self.other_account,"204"),(self.account,"203")])
+            # The frozen v9 source may contain other cached rows. Check
+            # our known fixtures in their global date order, not a guessed
+            # total of the entire original database.
+            fixtures=[(r["account_id"],r["uid"]) for r in all_mail["messages"]
+                      if r["subject"] in {"Source-migrated private mailbox subject",
+                         "MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT","OTHER-ACCOUNT-SAME-UID-203"}]
+            self.assertEqual(fixtures,[(self.other_account,"203"),
+                                      (self.other_account,"204"),(self.account,"203")])
+            archive=decode(await call("mail.aggregate",{
+                "folder_role":"archive","subject":"Fixture shared logical archive"}))
+            self.assertEqual(archive["total"],2)
+            self.assertEqual([(r["account_id"],r["mailbox"],r["uid"]) for r in archive["messages"]],
+                             [(self.other_account,"Fixture Archivio B","301"),
+                              (self.account,"Fixture Archive A","301")])
             self.assertNotIn("First-party private original mail body",str(all_mail))
-            filtered=decode(await call("mail.aggregate",{"folder_role":"received","account_id":self.account}))
+            filtered=decode(await call("mail.aggregate",{
+                "folder_role":"received","account_id":self.account,
+                "subject":"Source-migrated private mailbox subject"}))
             self.assertEqual(filtered["total"],1)
             self.assertEqual(filtered["messages"][0]["account_id"],self.account)
             search=decode(await call("mail.aggregate",{"folder_role":"received","subject":"SAME-UID"}))
