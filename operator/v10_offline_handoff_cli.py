@@ -12,6 +12,7 @@ source paths or mail data enter the stdout response.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
@@ -337,8 +338,20 @@ def load_private_install_intent_by_host(
     Return raw intent bytes and the original typed arguments to a trusted
     host adapter, not to an MCP/HTTP request or public stdout.
     """
+    _require_ci()
+    return _load_private_install_intent(
+        intent_file=intent_file,trusted_release_root_file=trusted_release_root_file,
+        explicit_preproduction_only=explicit_preproduction_only,
+    )
+
+
+def _load_private_install_intent(
+    *,intent_file:Path,trusted_release_root_file:Path,
+    explicit_preproduction_only:bool=False,
+):
+    # Private loader: the CI and operator lab entrypoints separately
+    # establish their execution context before invoking it.
     try:
-        _require_ci()
         if explicit_preproduction_only is not True:
             _deny()
         pinned_root = _path(str(trusted_release_root_file))
@@ -388,6 +401,15 @@ def operator_from_private_intent(
             intent_file=intent_file,trusted_release_root_file=trusted_release_root_file,
             explicit_preproduction_only=explicit_preproduction_only,
         )
+        return _run_loaded_install(raw,preview,stage,planned,compose,receipt,action)
+    except BaseException:
+        _deny()
+
+
+def _run_loaded_install(raw,preview,stage,planned,compose,receipt,action):
+    try:
+        if action not in ("assemble","verify"):
+            _deny()
         intent = _json_unique(raw)
         runner = (
             assemble_v10_one_use_signed_offline_handoff_bundle
@@ -430,6 +452,115 @@ def operator_from_private_intent(
         }
     except BaseException:
         _deny()
+
+
+
+def operator_fresh_lab_from_private_intent(
+    *,intent_file:Path,trusted_release_root_file:Path,action:str,
+    expected_intent_sha256:str,expected_release_key_sha256:str,
+    explicit_isolated_operator_lab:bool=False,
+)->dict[str,Any]:
+    """Owner-pinned source-free offline staging, not a deployment."""
+    try:
+        if (
+            explicit_isolated_operator_lab is not True
+            or action not in ("assemble","verify")
+            or any(type(v) is not str or _SHA.fullmatch(v) is None for v in
+                   (expected_intent_sha256,expected_release_key_sha256))
+            or os.name!="posix" or os.geteuid()!=65532 or os.getpid()<=1
+            or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+            or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+            or any(k in os.environ for k in ("GITHUB_ACTIONS","GITHUB_RUN_ID",
+                    "POSTMASTER_V10_OPERATOR_CI_ONLY","RUNNER_OS"))
+            or Path("/data").exists() or Path("/var/run/docker.sock").exists()
+            or {n for _,n in socket.if_nameindex()}!={"lo"}
+            or any(os.environ.get(k) for k in ("MAIL_PASSWORD","MAIL_EMAIL",
+                   "SMTP_HOST","IMAP_HOST","CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET"))
+        ):
+            _deny()
+        from v10_owner_packaged_runtime_image import (
+            _require_baked_owner_runtime,_ARCHIVE,
+        )
+        from postmaster.core_v10_signed_release_feed import (
+            verify_original_v10_independent_signed_release,
+        )
+        from v10_original_oci_rootfs_runtime_binding import (
+            prove_actual_signed_image_matches_running_core_and_rust,
+        )
+        _require_baked_owner_runtime()
+        if (not os.statvfs(_ARCHIVE.parent).f_flag & os.ST_RDONLY
+            or not _ARCHIVE.is_file()):
+            _deny()
+        key=_private_bytes(str(trusted_release_root_file),limit=32,exact=32)
+        raw=_private_bytes(str(intent_file),limit=8192)
+        if (not hmac.compare_digest(hashlib.sha256(key).hexdigest(),expected_release_key_sha256)
+            or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(),expected_intent_sha256)):
+            _deny()
+        if _json_unique(raw).get("mode")!="fresh":
+            _deny()
+        loaded=_load_private_install_intent(intent_file=intent_file,
+            trusted_release_root_file=trusted_release_root_file,explicit_preproduction_only=True)
+        checked,preview,stage,planned,compose,receipt=loaded
+        policy=preview["owner_release_policy"]
+        source=Path("/opt/postmaster/ci/SOURCE_COMMIT").read_text(encoding="ascii").strip()
+        if (not hmac.compare_digest(checked,raw)
+            or not hmac.compare_digest(policy.public_ed25519_key,key)
+            or preview["mode"]!="fresh" or stage["mode"]!="fresh"
+            or preview["archive_path"]!=_ARCHIVE
+            or preview["expected_source_commit"]!=source
+            or policy.source_repository!="the-code-learner/mail-task-mcp-server"
+            or policy.image_repository!="ghcr.io/the-code-learner/postmaster-v10"
+            or policy.channel!="beta"):
+            _deny()
+        signed=verify_original_v10_independent_signed_release(
+            manifest_bytes=preview["signed_release_manifest"],
+            detached_signature=preview["detached_release_signature"],
+            owner_policy=policy,explicit_offline_verification=True)
+        if (signed["release_version"]!="v10.0.0-beta.1"
+            or signed["source_commit"]!=source
+            or signed["archive_sha256"]!=preview["expected_archive_sha256"]
+            or signed["production_ready"] is not False):
+            _deny()
+        proof=prove_actual_signed_image_matches_running_core_and_rust(
+            archive=_ARCHIVE,expected_archive_sha256=signed["archive_sha256"],
+            expected_source_sha=source,
+            expected_runnable_oci_manifest_sha256=signed["image_ref"].rsplit("@sha256:",1)[1],
+            explicit_preproduction_only=True,require_packaged_owner_runtime=True)
+        if (proof.get("packaged_owner_runtime_modules_match_signed_image") is not True
+            or proof.get("production_ready") is not False
+            or proof.get("live_cutover_authorized") is not False
+            or _private_bytes(str(intent_file),limit=8192)!=raw
+            or _private_bytes(str(trusted_release_root_file),limit=32,exact=32)!=key):
+            _deny()
+        result=_run_loaded_install(*loaded,action)
+        return {**result,
+            "kind":"postmaster.v10.preproduction.explicit-owner-offline-fresh-lab.v1",
+            "operator_intent_and_release_key_pins_verified":True,
+            "packaged_owner_runtime_image_bytes_verified":True,
+            "ci_identity_required_or_spoofed":False,
+            "original_v9_data_loaded":False,
+            "independent_registry_publisher_provenance_verified":False}
+    except BaseException:
+        _deny()
+
+
+def operator_fresh_lab_main(argv:list[str])->int:
+    try:
+        parser=_Parser(add_help=False,allow_abbrev=False,exit_on_error=False)
+        parser.add_argument("--intent-file",required=True,type=Path)
+        parser.add_argument("--trusted-release-public-key-file",required=True,type=Path)
+        parser.add_argument("--expected-intent-sha256",required=True)
+        parser.add_argument("--expected-release-key-sha256",required=True)
+        parser.add_argument("--action",required=True,choices=("assemble","verify"))
+        parser.add_argument("--explicit-isolated-operator-lab",action="store_true")
+        args=vars(parser.parse_args(argv))
+        args["trusted_release_root_file"]=args.pop("trusted_release_public_key_file")
+        report=operator_fresh_lab_from_private_intent(**args)
+        print(json.dumps(report,sort_keys=True,separators=(",",":")),flush=True)
+        return 0
+    except BaseException:
+        print(_DENIAL,file=sys.stderr,flush=True)
+        return 71
 
 
 class _Parser(argparse.ArgumentParser):

@@ -1,0 +1,44 @@
+# Explicit owner-run offline fresh installation lab
+
+Preproduction only; not a deployable beta or migration of installed v9.
+Use a separate disposable Linux VM, an immutable reviewed source-built
+image, the exact independently audited OCI TAR mounted read-only at
+/mnt/v10-real-source-oci/image.oci.tar, and private new state only.
+Never mount original v9 DATA, CODE, Docker socket or provider secrets.
+No network beyond loopback. UID 65532, read-only rootfs and Docker
+init are required by the packaged admission contract.
+
+The new baked entrypoint role --operator-offline-fresh-lab consumes the
+existing owner-file offline intent format. Supply --action assemble (once)
+or verify, --intent-file, --trusted-release-public-key-file,
+--expected-intent-sha256, --expected-release-key-sha256 and
+--explicit-isolated-operator-lab. SHA256 pins must come from separate
+trusted operator custody, not merely from files delivered together.
+Use the explicit developer/persistence opt-ins and the exact fixed
+POSTMASTER_V10_REAL_IMAGE_ARCHIVE path required by the existing rootfs
+verifier. Do NOT set GITHUB_ACTIONS, GITHUB_RUN_ID, RUNNER_OS or
+POSTMASTER_V10_OPERATOR_CI_ONLY; the role refuses them. Existing CI-only
+entrypoints and restrictions remain unchanged.
+
+The release signer must be independently pinned; the signed release pair
+must name v10.0.0-beta.1, the beta channel, the original source repository
+and the proposed separate ghcr.io/the-code-learner/postmaster-v10
+namespace. That namespace is not created or published by this code.
+Exact whole TAR/leaf/source and baked Core/Rust/owner modules are
+reverified before staging; this is not registry publisher provenance.
+The original one-use assembler and read-only verifier then create/check
+the source-free install and its private signed-OCI/HMAC YAML handoff.
+Unknown or upgrade intents, incorrect pins, ambient CI identity and
+replay are refused. Never interpret the receipt as runtime activation
+or automatic migration approval.
+
+Three real cases use the exact source-built image and original physical
+archive inside disposable Docker, with an ephemeral test release signer
+and no CI identity injected. They verify the fresh stage, verify-only
+readback, no replay, invalid pin/opt-in refusal, and upgrade refusal
+with synthetic v9 fixture bytes unchanged. No external registry, owner
+release private key or actual user data is exercised by these tests.
+
+This is an isolated operator staging entrypoint, not a claim of
+installable v10. Upgrade admission, persistent Core service, ingress,
+signed external publication and final Portainer YAML remain release gates.

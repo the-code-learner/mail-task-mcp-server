@@ -346,6 +346,10 @@ def main(argv:list[str]|None=None)->int:
                 ["/opt/venv/bin/python",str(_CI_PROBE),value[0]],
             )
             _deny()
+        if value[0]=="--operator-offline-fresh-lab":
+            _require_context()
+            from v10_offline_handoff_cli import operator_fresh_lab_main
+            return operator_fresh_lab_main(value[1:])
         if value==["--core"] or value==["--offline-migration"]:
             # The signed operator controller must provision the exact
             # immutable image and acquire the live v9 writer/restart

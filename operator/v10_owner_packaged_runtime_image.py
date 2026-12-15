@@ -29,6 +29,11 @@ def _deny():
 
 def require_packaged_execution_context():
     _require_ci()
+    _require_baked_owner_runtime()
+
+
+def _require_baked_owner_runtime():
+    # Physical check only. Callers establish their own execution context.
     if (
         os.environ.get("PYTHONPATH")!=_PYTHONPATH
         or any(os.environ.get(name) for name in ("PYTHONHOME","PYTHONINSPECT","PYTHONSTARTUP"))
