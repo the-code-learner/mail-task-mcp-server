@@ -199,7 +199,12 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
     except (ValueError,TypeError):
         return _response(start_response,"400 Bad Request","Invalid workspace navigation.",method)
     nav="".join(_link(key,None,name,key==section,icon) for key,name,icon,_ in _SECTIONS)
-    tabs="".join(_link(section,key,name,key==tab) for key,name in selected[3])
+    def tab_link(key,name):
+        if mail_bound and key in ("inbox","sent","drafts","spam","archive","trash"):
+            href=WORKSPACE_PATH+"?"+urlencode({"section":"mail","tab":key,"account":account})
+            return '<a href="'+_e(href)+'"'+(' aria-current="page"' if key==tab else '')+'>'+_e(name)+'</a>'
+        return _link(section,key,name,key==tab)
+    tabs="".join(tab_link(key,name) for key,name in selected[3])
     filters=""
     if section in ("mail","projects","tasks","knowledge","analytics") and (section,tab) not in (("mail","accounts"),("projects","tags")):
         filters='<div class="filters">'+_filter("Project","All projects")+_filter("Project tag","All tags")
@@ -226,7 +231,10 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         results=""
     if links:
         content+='<div class="panel"><h2>Existing protected Core pages</h2><p class="notice">Access to each page depends on its existing role and consent policy.</p><div class="links">'+''.join('<a href="'+_e(path)+'">'+_e(name)+'<small>'+_e(description)+'</small></a>' for name,path,description in links)+'</div></div>'
-    body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+'<input type="search" name="q" aria-label="Search section navigation" placeholder="Search current section..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
+    mail_search=mail_bound and tab!="accounts"
+    account_search_field=('<input type="hidden" name="account" value="'+_e(account)+'">') if mail_search else ""
+    search_label="Search cached mail" if mail_search else "Search section navigation"
+    body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+account_search_field+'<input type="search" name="q" aria-label="'+search_label+'" placeholder="'+search_label+'..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
     return _response(start_response,"200 OK",body,method)
 
 
