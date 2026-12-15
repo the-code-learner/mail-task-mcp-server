@@ -93,9 +93,12 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                 explicit_development_opt_in=True,
             )
             self.addCleanup(self.adoption.close)
-        self.runtime=self.open_core(approved_owner_adoption_by_host=self.adoption,
-            approved_native_catalog_by_host=self._testMethodName==
-                "test_signed_project_and_manual_task_flow_one_mcp_host_no_email_worker")
+        # Other real OCI fixtures override open_core to assemble the
+        # joint Core/Runner. Keep their original host signature unchanged.
+        options={"approved_owner_adoption_by_host":self.adoption}
+        if self._testMethodName=="test_signed_project_and_manual_task_flow_one_mcp_host_no_email_worker":
+            options["approved_native_catalog_by_host"]=True
+        self.runtime=self.open_core(**options)
         self.addCleanup(self.runtime.close)
         self.headers={
             "Cf-Access-Jwt-Assertion":sdk.fixture.token,
