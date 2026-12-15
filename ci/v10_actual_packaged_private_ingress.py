@@ -47,9 +47,9 @@ def _write(path,data,uid=65532):
         os.fchown(f.fileno(),uid,uid)
         f.write(data)
 
-def _private(path):
+def _private(path,uid=65532):
     path.mkdir(mode=0o700)
-    os.chown(path,65532,65532)
+    os.chown(path,uid,uid)
 
 def _owner_file(path,limit):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
@@ -161,11 +161,12 @@ def prove_private_ingress_then_stop(*,container_pid,core_port,state,profile,stop
         shutil.copyfile(Path(__file__),client)
         client.chmod(0o444)
         config=root/"config";_private(config)
-        probe=root/"probe";_private(probe)
+        probe=root/"probe";_private(probe,65533)
         bridge=root/"postmaster-v10-private-ingress-test";_private(bridge)
         ca=config/"ca.pem";_write(ca,ca_bytes)
         # Separate client profile; neither relay receives its path or contents.
-        profile_path=probe/"profile.json";_write(profile_path,_raw(profile))
+        profile_path=probe/"profile.json";_write(profile_path,_raw(profile),65533)
+        client_ca=probe/"ca.pem";_write(client_ca,ca_bytes,65533)
         try:
             ns=subprocess.Popen(["unshare","--net","sleep","300"],stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,start_new_session=True)
@@ -193,9 +194,9 @@ def prove_private_ingress_then_stop(*,container_pid,core_port,state,profile,stop
                 procs.append(p)
                 _ready(p,role)
             def call(action):
-                _run("nsenter","--target",str(ns.pid),"--net","setpriv","--reuid=65532",
-                    "--regid=65532","--clear-groups",sys.executable,str(client),"client",
-                    str(profile_path),str(ca),str(port),action,timeout=35)
+                _run("nsenter","--target",str(ns.pid),"--net","setpriv","--reuid=65533",
+                    "--regid=65533","--clear-groups",sys.executable,str(client),"client",
+                    str(profile_path),str(client_ca),str(port),action,timeout=35)
             call("authorized")
             call("unauthorized")
             stop_core()
