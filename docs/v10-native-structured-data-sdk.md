@@ -147,3 +147,21 @@ Scheduler SDK regression exercises this gateway over the same original
 native row, schema digest, nested identity/action refusal, unsigned and
 foreign-scope refusal, and original source invariance. This is not automatic
 production activation, ninth-store migration, or full v9 product parity.
+
+## Ninth native source mount and private-copy custody
+
+The original V3 Structured Data snapshot and stage now hold distinct
+kernel read-only FDs over the exact verified original native database.
+The stage FD from that verification is the same FD consumed by the
+existing one-use private derivative copy, rather than a second pathname
+open after source admission. Both sides retain immutable query-only SQL
+handles, exact inode/metadata/physical digest and native schema checks;
+sidecars or changed paths are refused. The private service lease rechecks
+this original mount before access and at exit. The real original backup
+fixture now rejects an identical-byte replacement of the staged inode
+while the mount is held; SDK fixture still exercises the same migrated row
+and private write. The absent implicit default remains distinct from an
+explicit missing store. This is shared source-custody infrastructure for
+ninth-store integration, not the complete offline installer/mutable
+generation admission. The existing eight-store activation gate stays
+unchanged until all consumers and recovery witnesses support the ninth.
