@@ -131,9 +131,10 @@ def _observe(*,controller,packet,state,args,wait_ready):
     return before[1]
 
 
-def crash_after_actual_create(*,controller,args,state,wait_ready):
+def _crash_mutation(*,controller,method_to_interrupt,count,invoke):
     if (os.geteuid()!=0 or os.getenv("GITHUB_ACTIONS")!="true"
-        or os.getenv("GITHUB_RUN_ID")!=controller.run or controller.active or controller.attempted):
+        or os.getenv("GITHUB_RUN_ID")!=controller.run
+        or (method_to_interrupt,count) not in (("POST",1),("DELETE",3))):
         _deny()
     reader,writer=os.pipe()
     pid=os.fork()
@@ -145,14 +146,15 @@ def crash_after_actual_create(*,controller,args,state,wait_ready):
             request=_LocalPortainer.request
             def record(*,checkpoint,pin_root):
                 receipt=keep(checkpoint=checkpoint,pin_root=pin_root)
-                if checkpoint["retained_count"]==1:
+                if checkpoint["retained_count"]==count:
                     retained.update(receipt=receipt,claim=checkpoint["expected_claim"])
                 return receipt
             def intercept(self,method,path,body=None,statuses=(200,)):
                 result=request(self,method,path,body,statuses)
-                if method=="POST":
+                if method==method_to_interrupt:
                     # The real TLS CE call completed successfully, but
-                    # create() has not received its response or written ID.
+                    # the controller has not received its result or
+                    # written the next durable journal record.
                     if set(retained)!={"receipt","claim"}:
                         _deny()
                     raw=canonical(retained)+b"\n"
@@ -166,7 +168,7 @@ def crash_after_actual_create(*,controller,args,state,wait_ready):
                 return result
             controller_module.retain_checkpoint_via_exec=record
             _LocalPortainer.request=intercept
-            controller.create(mode="fresh",action="serve",args=args,state=state)
+            invoke()
         except BaseException:
             os._exit(91)
         os._exit(92)
@@ -196,6 +198,118 @@ def crash_after_actual_create(*,controller,args,state,wait_ready):
         _,status=os.waitpid(pid,0)
     if not os.WIFSIGNALED(status) or os.WTERMSIG(status)!=signal.SIGKILL:
         _deny()
+    return packet
+
+
+def crash_after_actual_create(*,controller,args,state,wait_ready):
+    if controller.active or controller.attempted:
+        _deny()
+    packet=_crash_mutation(controller=controller,method_to_interrupt="POST",count=1,
+        invoke=lambda:controller.create(mode="fresh",action="serve",args=args,state=state))
     # Parent must not reuse a fresh mutation session after child death.
     controller.attempted.add(("fresh","serve"))
     return _observe(controller=controller,packet=packet,state=state,args=args,wait_ready=wait_ready)
+
+
+def crash_after_actual_delete(*,controller,cid,state):
+    """Actual DELETE of clean stopped upgrade, lost before completion WAL.
+
+    No absent candidate is a proof of no effects. Two consistent GET-only
+    observations classify the prior outcome for manual review only.
+    """
+    if set(controller.active)!={cid} or controller.attempted!={("upgrade","serve")}:
+        _deny()
+    client,stack_id,name,journal,_,_=controller.active[cid]
+    before_state=state.stat()
+    before_archive=controller.archive.stat()
+    before=controller.inspect(cid)
+    if (before["State"]["Running"] is not False or before["State"]["ExitCode"]!=0
+        or before["Image"]!=controller.image_id or before["RestartCount"]!=0
+        or client._created_id!=stack_id or client._delete_attempted):
+        _deny()
+    known=controller.custody_receipts[(journal.name,2)]
+    prior=verify_checkpoint_via_exec(known)
+    if prior["record_count"]!=2 or prior["previous_process_journal_stage"]!="created_candidate_known_manual_only":
+        _deny()
+    packet=_crash_mutation(controller=controller,method_to_interrupt="DELETE",count=3,
+        invoke=lambda:controller.delete_stopped(cid))
+    # Retire the parent's inherited transport immediately: the child
+    # spent its one DELETE, but copy-on-write memory does not reflect it.
+    # This fixture has no path to resume a mutation after observation.
+    client._delete_attempted=True
+    receipt,claim=packet["receipt"],packet["claim"]
+    if (receipt.get("retained_count")!=3 or receipt.get("job")!=journal.name
+        or claim.get("job")!=journal.name or claim.get("name")!=name
+        or claim.get("mode")!="upgrade" or claim.get("action")!="serve"
+        or claim.get("old_stack_id")!=controller.old_id
+        or claim.get("endpoint_id")!=controller.endpoint
+        or claim.get("TLS_CA_sha256")!=controller.ca_sha
+        or claim.get("localhost_TLS_port")!=controller.port
+        or claim.get("old_stack_metadata_sha256")!=controller.old_hashes[0]
+        or claim.get("old_stack_compose_sha256")!=controller.old_hashes[1]
+        or claim.get("local_image_store_id")!=controller.image_id
+        or claim.get("source_commit")!=controller.source
+        or claim.get("archive_sha256")!=controller.archive_sha
+        or claim.get("signed_OCI_leaf_sha256")!=controller.leaf
+        or claim.get("production_ready") is not False or claim.get("live_cutover_authorized") is not False):
+        _deny()
+    latest=verify_checkpoint_via_exec(receipt)
+    earlier=verify_checkpoint_via_exec(known)
+    if (latest["record_count"]!=3 or earlier!=latest
+        or latest["previous_process_journal_stage"]!="candidate_delete_outcome_unknown_manual_only"
+        or latest["controller_claim_sha256"]!=prior["controller_claim_sha256"]
+        or latest["controller_claim_sha256"]!=hashlib.sha256(canonical(claim)).hexdigest()
+        or latest["automatic_create_or_delete_authorized"] is not False
+        or (journal/"completed.v1.json").exists() or (journal/"completed.v1.json").is_symlink()
+        or hashlib.sha256(controller.ca.read_bytes()).hexdigest()!=claim["TLS_CA_sha256"]):
+        _deny()
+    class GetOnly(_LocalPortainer):
+        def request(self,method,path,body=None,statuses=(200,)):
+            if method!="GET" or body is not None or statuses!=(200,):
+                _deny()
+            return super().request(method,path,body,statuses)
+    observer=GetOnly(port=controller.port,ca_file=controller.ca,
+        api_key=controller.token.encode("ascii"),endpoint=controller.endpoint,
+        protected_original_v9_stack_id=controller.old_id)
+    base=f"/api/endpoints/{controller.endpoint}/docker/containers"
+    def snapshot():
+        if observer.original(controller.old_id,controller.old_name)!=controller.old_hashes:
+            _deny()
+        _,rows=observer.request("GET","/api/stacks")
+        _,found=_filtered_ids(rows,old_id=controller.old_id,old_name=controller.old_name,
+            candidate_name=name,candidate_id=stack_id,endpoint=controller.endpoint)
+        if found is not None:
+            _deny()
+        _,containers=observer.request("GET",base+"/json?all=1")
+        if type(containers) is not list or not 1<=len(containers)<=1000:
+            _deny()
+        old=[]
+        for row in containers:
+            if type(row) is not dict or type(row.get("Labels")) is not dict:
+                _deny()
+            if row.get("Id")==cid or row["Labels"].get("com.docker.compose.project")==name:
+                _deny()
+            if row["Labels"].get("com.docker.compose.project")==controller.old_name:
+                old.append(row)
+        if len(old)!=1 or old[0].get("Id")!=controller.old_container:
+            _deny()
+        _,original=observer.request("GET",base+"/"+controller.old_container+"/json")
+        if (original.get("Id")!=controller.old_container
+            or original["State"]["Running"] is not True or original["RestartCount"]!=0):
+            _deny()
+        return original["Id"],original["Image"],original["State"]["StartedAt"]
+    a=snapshot()
+    if snapshot()!=a or observer._create_attempted or observer._delete_attempted:
+        _deny()
+    if verify_checkpoint_via_exec(receipt)!=latest:
+        _deny()
+    after_state=state.stat()
+    after_archive=controller.archive.stat()
+    if ((before_state.st_dev,before_state.st_ino)!=(after_state.st_dev,after_state.st_ino)
+        or (before_archive.st_dev,before_archive.st_ino)!=(after_archive.st_dev,after_archive.st_ino)):
+        _deny()
+    # Do NOT forge completion or remove retained evidence. Parent's CI
+    # cleanup must not attempt a second DELETE or docker rm of absent ID.
+    del controller.active[cid]
+    print("Actual isolated upgrade controller SIGKILL after CE DELETE before completion WAL; two GET-only inventories, original stack running; no replay",flush=True)
+
