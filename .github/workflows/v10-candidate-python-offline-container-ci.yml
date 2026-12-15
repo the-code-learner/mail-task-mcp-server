@@ -36,6 +36,8 @@ on:
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'operator/v10_owner_packaged_runtime_image.py'
       - 'ci/v10_actual_packaged_core_container_generations.py'
+      - 'ci/v10_actual_packaged_core_portainer_controller.py'
+      - 'operator/v10_portainer_packaged_service_plan.py'
       - 'tests/v10_packaged_container_handoff_fixture.py'
       - 'ci/v10_offline_image_archive_gate.py'
       - 'ci/v10_signed_image_archive_binding.py'
@@ -385,7 +387,7 @@ jobs:
     needs: original-base-release-refusal
     name: RFC3464 DSN20 no-replay + ORIGINAL signed AEAD/TLS E2E12 + secret race24 + broker IPC6 + Rust125
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 95
     env:
       PYTHONPATH: scripts
       PYTHONDONTWRITEBYTECODE: '1'
@@ -781,6 +783,16 @@ jobs:
             V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
             V10_CONTAINER_LEAF="$oci_leaf" \
             python3 ci/v10_actual_packaged_core_container_generations.py host
+          # Actual isolated Portainer CE + separately signed active YAML,
+          # same exported image and complete two-generation owner proof.
+          docker pull portainer/portainer-ce:2.39.0 >/dev/null
+          docker pull busybox:1.36.1 >/dev/null
+          python -m py_compile operator/v10_portainer_packaged_service_plan.py ci/v10_actual_packaged_core_portainer_controller.py
+          sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+            PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
+            V10_CONTAINER_LEAF="$oci_leaf" \
+            "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer
           restore_real_oci_archive
           trap - EXIT
           test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = "$DIGEST"

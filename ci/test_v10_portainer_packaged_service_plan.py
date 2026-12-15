@@ -1,0 +1,91 @@
+"""Pure signed active plan refusal gates; real effects in mandatory OCI CI."""
+from __future__ import annotations
+import base64
+import hashlib
+import json
+from pathlib import Path
+import unittest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from v10_portainer_packaged_service_plan import (
+    _DOMAIN,_compose,_flag_values,canonical,verify_isolated_packaged_service_stack_approval,
+)
+
+
+def public(k):
+    return k.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
+
+
+class ActivePackagedServicePlanTests(unittest.TestCase):
+    def flags(self,mode="fresh",action="serve"):
+        args=[]
+        for name in ("intent-file","trusted-release-root-file","operator-public-key-file","ledger-root",
+                     "runtime-profile-file","runtime-profile-key-root","runtime-profile-state-root",
+                     mode+"-native-bootstrap-root",mode+"-native-ipc-root","signed-operator-approval-file"):
+            args.extend(("--"+name,"/tmp/private-"+name+"/fixture"))
+        args+=["--independent-operator-key-sha256","a"*64,"--explicit-preproduction-only"]
+        if action=="recover":
+            args+=["--signed-recovery-approval-file","/tmp/recovery/approval.json",
+                   "--expected-clean-generation","1","--expected-clean-head-sha256","b"*64,
+                   "--expected-clean-profile-receipt-sha256","c"*64]
+        return args
+
+    def compose(self,**changes):
+        return _compose(**{**dict(name="postmaster-v10-ci-abc",mode="fresh",action="serve",args=self.flags(),
+            state=Path("/tmp/synthetic/fresh"),archive=Path("/tmp/owned-archive"),
+            source="a"*40,archive_sha="b"*64,leaf="c"*64,image_id="sha256:"+"d"*64),**changes})
+
+    def test_exact_single_service_init_no_pull_no_restart_and_only_two_binds(self):
+        doc=json.loads(self.compose())
+        self.assertEqual(set(doc["services"]),{"core"})
+        core=doc["services"]["core"]
+        self.assertEqual(core["image"],"sha256:"+"d"*64)
+        self.assertTrue(core["init"] and core["read_only"])
+        self.assertEqual((core["network_mode"],core["restart"],core["pull_policy"]),("none","no","never"))
+        self.assertEqual(core["cap_drop"],["ALL"])
+        self.assertEqual([(v["target"],v["read_only"]) for v in core["volumes"]],
+                         [("/tmp",False),("/mnt/v10-real-source-oci",True)])
+        self.assertNotIn("ports",core)
+        self.assertFalse(doc["x-postmaster-deployment"]["production_ready"])
+
+    def test_recovery_and_both_modes_exact_flag_schema(self):
+        for mode in ("fresh","upgrade"):
+            args=self.flags(mode,"recover")
+            cfg=json.loads(self.compose(mode=mode,action="recover",args=args))
+            self.assertEqual(cfg["services"]["core"]["command"],["--core",mode,"recover",*args])
+
+    def test_no_unknown_flag_duplicate_or_mode_mix(self):
+        for args in (self.flags()+["--extra","true"],self.flags()+["--explicit-preproduction-only"],
+                     self.flags("upgrade"),self.flags("fresh","recover")):
+            with self.assertRaises(PermissionError):
+                self.compose(args=args)
+
+    def test_no_path_traversal_dollar_or_docker_socket_argument(self):
+        for path in ("/tmp/private/../x","/tmp/${TOKEN}/x","/var/run/docker.sock","/tmp//x"):
+            args=self.flags()
+            args[1]=path
+            with self.assertRaises(PermissionError):
+                self.compose(args=args)
+
+    def test_mutable_image_or_unapproved_stack_name_denied(self):
+        for changes in ({"image_id":"postmaster:latest"},{"name":"production-old-v9"},{"leaf":"0"*63}):
+            with self.assertRaises(PermissionError):
+                self.compose(**changes)
+
+    def approval(self,key,claim):
+        return canonical({"claim":claim,"signature_ed25519_base64":
+                          base64.b64encode(key.sign(_DOMAIN+canonical(claim))).decode("ascii")})
+
+    def test_separate_controller_signature_exact_claim_and_key_pin(self):
+        signer,owner,publisher=(Ed25519PrivateKey.generate() for _ in range(3))
+        claim={"active_compose_sha256":hashlib.sha256(self.compose()).hexdigest(),
+               "production_ready":False,"live_cutover_authorized":False}
+        pub=public(signer)
+        args=dict(expected_claim=claim,raw=self.approval(signer,claim),public=pub,
+                  public_sha=hashlib.sha256(pub).hexdigest(),owner_public=public(owner),publisher_public=public(publisher))
+        self.assertEqual(verify_isolated_packaged_service_stack_approval(**args),hashlib.sha256(args["raw"]).hexdigest())
+        for changes in ({"public_sha":"0"*64},{"owner_public":pub},{"publisher_public":pub},
+                        {"expected_claim":{**claim,"active_compose_sha256":"0"*64}},
+                        {"raw":self.approval(owner,claim)}):
+            with self.assertRaises(PermissionError):
+                verify_isolated_packaged_service_stack_approval(**{**args,**changes})

@@ -127,7 +127,7 @@ def _wait_ready(cid,timeout=350):
     _deny()
 
 
-def _main():
+def _main(*,via_portainer=False):
     global _PHASE
     run=os.getenv("GITHUB_RUN_ID","")
     source=os.getenv("V10_CONTAINER_SOURCE","")
@@ -157,7 +157,14 @@ def _main():
         _deny()
     parent=Path(tempfile.mkdtemp(prefix="v10-ci-actual-core-container-"+run+"-",dir="/tmp"))
     owned=set()
+    controller=None
+    completed=False
     try:
+        if via_portainer:
+            from v10_actual_packaged_core_portainer_controller import IsolatedPortainerServiceController
+            controller=IsolatedPortainerServiceController(root=parent/"external-controller",
+                run_command=_run,inspect=_inspect,run=run,source=source,archive_sha=sha,
+                leaf=leaf,image_id=image_id,archive=archive)
         for mode in ("fresh","upgrade"):
             _PHASE=mode+"-prepare"
             state=parent/mode
@@ -179,7 +186,12 @@ def _main():
             def start(suffix,args,entry=None,*,init=True):
                 name="v10-actual-owner-container-"+run+"-"+mode+"-"+suffix
                 override=[] if entry is None else ["--entrypoint",entry]
-                cid=_run("docker","run","--detach","--name",name,*common,"--init="+("true" if init else "false"),*override,_IMAGE,*args).stdout.strip()
+                if controller is not None and suffix in ("first","second"):
+                    if not init or entry is not None or args[:2]!=["--core",mode]:
+                        _deny()
+                    cid=controller.create(mode=mode,action=args[2],args=args[3:],state=state)
+                else:
+                    cid=_run("docker","run","--detach","--name",name,*common,"--init="+("true" if init else "false"),*override,_IMAGE,*args).stdout.strip()
                 if not _CID.fullmatch(cid):
                     _deny()
                 owned.add(cid)
@@ -187,7 +199,7 @@ def _main():
                 hc=row["HostConfig"]
                 if (row["Image"]!=image_id or row["Config"]["User"]!="65532:65532"
                     or hc["NetworkMode"]!="none" or not hc["ReadonlyRootfs"]
-                    or hc.get("Init") is not init or hc["RestartPolicy"]["Name"]!="no"
+                    or hc.get("Init") is not init or hc["RestartPolicy"]["Name"] not in ("no","")
                     or hc["Privileged"] or hc.get("PortBindings")
                     or hc.get("CapDrop")!=["ALL"]
                     or "no-new-privileges:true" not in hc.get("SecurityOpt",[])
@@ -200,7 +212,9 @@ def _main():
                 if code!=str(expected) or _inspect(cid)["State"]["Running"]:
                     _deny()
             def remove(cid):
-                if _run("docker","rm",cid).stdout.strip()!=cid:
+                if controller is not None and cid in controller.active:
+                    controller.delete_stopped(cid)
+                elif _run("docker","rm",cid).stdout.strip()!=cid:
                     _deny()
                 owned.remove(cid)
             owner=start("owner",[_FIXTURE,"prepare",mode],entry=_PYTHON)
@@ -241,11 +255,11 @@ def _main():
                 _deny()
             clean1=_json(lines[1])
             _publish(control,"clean-1.json",clean1)
-            remove(first)
             _PHASE=mode+"-signed-recovery"
             recovery=_wait_file(control,"recovery-ready.json",owner)
             if recovery.get("generation")!=2 or type(recovery.get("pins")) is not list:
                 _deny()
+            remove(first)
             # New independent container. Deliberately refuse replay of
             # original serve with consumed approval before recovery.
             replay=core("replay","serve",approval)
@@ -270,31 +284,45 @@ def _main():
                 or clean2.get("trusted_independent_host_generation_head_sha256")==clean1.get("trusted_independent_host_generation_head_sha256")):
                 _deny()
             _publish(control,"clean-2.json",clean2)
-            remove(recovered)
             final=_wait_file(control,"final.json",owner)
             if final!={"both_stopped_generations_independently_verified":True,"original_fixture_unchanged":True,"production_ready":False}:
                 _deny()
+            remove(recovered)
             _publish(control,"finish.json",{"finish":True})
             stop(owner)
             if _logs(owner)!=["SYNTHETIC_OWNER_READY","SYNTHETIC_OWNER_COMPLETE"]:
                 _deny()
             remove(owner)
-            print("Actual isolated "+mode+" Docker init/Core/Rust generations 1 and 2, no replay, original fixture preserved",flush=True)
+            print("Actual isolated "+mode+(" Portainer CE " if via_portainer else " Docker ")+"init/Core/Rust generations 1 and 2, no replay, original fixture preserved",flush=True)
+        if controller is not None and controller.active:
+            _deny()
+        completed=True
         return True
     finally:
         # Only exact containers created here and the private disposable
         # fixture root. Never remove an arbitrary Docker name or volume.
-        for cid in list(owned):
-            if _run("docker","rm","--force",cid,timeout=30).stdout.strip()!=cid:
-                _deny()
+        try:
+            for cid in list(owned):
+                if controller is not None and cid in controller.active:
+                    # An unfinished signed Portainer lifecycle is not a
+                    # license to replay/guess a stack operation.
+                    continue
+                if _run("docker","rm","--force",cid,timeout=30).stdout.strip()!=cid:
+                    _deny()
+        finally:
+            if controller is not None:
+                controller.close()
         if parent.parent!=Path("/tmp") or parent.is_symlink() or not parent.name.startswith("v10-ci-actual-core-container-"+run+"-"):
             _deny()
-        shutil.rmtree(parent)
+        # Retain exact journal/state on ambiguous CI failure until runner
+        # disposal. No cleanup of a potentially still-mounted state root.
+        if completed or not via_portainer:
+            shutil.rmtree(parent)
 
 
 if __name__=="__main__":
     try:
-        if sys.argv[1:]!=["host"] or _main() is not True:
+        if sys.argv[1:] not in (["host"],["portainer"]) or _main(via_portainer=sys.argv[1:]==["portainer"]) is not True:
             _deny()
     except BaseException:
         raise SystemExit(_DENY+" at "+_PHASE) from None

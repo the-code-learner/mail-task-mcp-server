@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'ci/v10_actual_portainer_ce_docker_engine_compatibility.py'
+      - 'ci/v10_actual_packaged_core_portainer_controller.py'
+      - 'operator/v10_portainer_packaged_service_plan.py'
+      - 'ci/test_v10_portainer_packaged_service_plan.py'
       - 'ci/test_v10_real_portainer_api_token_wire_safety.py'
       - 'ci/test_v10_actual_portainer_original_oci_image_admission.py'
       - 'ci/test_v10_actual_portainer_failed_core_rollback.py'
@@ -87,6 +90,11 @@ jobs:
           docker compose version
           docker pull portainer/portainer-ce:2.39.0 >/dev/null
           docker pull busybox:1.36.1 >/dev/null
+      - name: Signed active packaged service Compose and independent controller approval refusal gates
+        run: |
+          set -euo pipefail
+          python -m py_compile operator/v10_portainer_packaged_service_plan.py ci/v10_actual_packaged_core_portainer_controller.py
+          PYTHONPATH=operator:ci python -m unittest -v test_v10_portainer_packaged_service_plan
       - name: Eight original source-built Core+Rust image identity, runtime refusal and no-volume real CE admission regressions
         run: |
           set -euo pipefail
