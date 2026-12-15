@@ -94,6 +94,7 @@ jobs:
             set -euo pipefail
             ip link set lo up
             ip addr add 10.77.0.2/32 dev lo
+            cd "$1"
             exec setpriv --reuid=65532 --regid=65532 --clear-groups \
               env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
                 V10_PRIVATE_NETWORK_ISOLATED_CI=1 PYTHONDONTWRITEBYTECODE=1 \
