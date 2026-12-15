@@ -108,6 +108,7 @@ jobs:
           sudo install -o 65532 -g 65532 -m 0600 operator/v10_private_tls_ingress.py "$stage/operator/"
           sudo install -o 65532 -g 65532 -m 0600 operator/tests/isolated_private_tls_ingress_cases.py "$stage/operator/tests/"
           sudo install -o 65532 -g 65532 -m 0600 operator/v10_owner_witnessed_lab_compose.py "$stage/operator/"
+          sudo install -o 65532 -g 65532 -m 0600 operator/v10_owner_lab_compose_shape.py "$stage/operator/"
           sudo install -o 65532 -g 65532 -m 0600 operator/tests/owner_witnessed_lab_compose_cases.py "$stage/operator/tests/"
           echo "SAFE_STAGE=$stage" >> "$GITHUB_ENV"
           echo "PINNED_PYTHON=$(command -v python)" >> "$GITHUB_ENV"

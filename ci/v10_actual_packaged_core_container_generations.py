@@ -158,6 +158,30 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
         or image["Config"]["Labels"]["com.postmaster.runtime.cutover"]!="DENIED"
         or image["Config"]["Entrypoint"]!=[_PYTHON,"/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py"]):
         _deny()
+    # Only the disposable lab role uses the actual independently read-back
+    # registry root. The CI registry has already been torn down; no pull,
+    # tag fallback, network access or mutable alias is permitted here.
+    registry_ref=None
+    pulled_id=None
+    if operator_lab:
+        from v10_local_registry_pulled_identity import verify_original_v10_docker_pulled_registry_identity
+        top=os.environ.get("V10_CONTAINER_REGISTRY_ROOT","")
+        child=os.environ.get("V10_CONTAINER_REGISTRY_CHILD","")
+        config=os.environ.get("V10_CONTAINER_REGISTRY_CONFIG","")
+        if any(not re.fullmatch(r"sha256:[0-9a-f]{64}",v) for v in (top,child,config)):
+            _deny()
+        registry_ref="127.0.0.1:50417/postmaster-v10-local-ci-only@"+top
+        pulled=json.loads(_run("docker","image","inspect",registry_ref).stdout)[0]
+        pulled_id=pulled["Id"]
+        proof=verify_original_v10_docker_pulled_registry_identity(
+            pulled_id=pulled_id,pulled_repo_digests=pulled["RepoDigests"],
+            pulled_rootfs_diff_ids=pulled["RootFS"]["Layers"],pulled_runtime=pulled["Config"],
+            source_image_id=image_id,source_rootfs_diff_ids=image["RootFS"]["Layers"],
+            source_runtime=image["Config"],verified_remote_top_digest=top,
+            verified_remote_runnable_digest=child,verified_remote_config_digest=config,
+            explicit_preproduction_only=True)
+        if proof["actual_pulled_full_first_party_runtime_contract_match"] is not True:
+            _deny()
     parent=Path(tempfile.mkdtemp(prefix="v10-ci-actual-core-container-"+run+"-",dir="/tmp"))
     owned=set()
     controller=None
@@ -189,7 +213,38 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
             def start(suffix,args,entry=None,*,init=True):
                 name="v10-actual-owner-container-"+run+"-"+mode+"-"+suffix
                 override=[] if entry is None else ["--entrypoint",entry]
-                if controller is not None and suffix in ("first","second"):
+                via_compose=operator_lab and suffix in ("first","second")
+                if via_compose:
+                    if not init or entry is not None or args[:2]!=[role,mode] or args[2] not in ("serve","recover"):
+                        _deny()
+                    from v10_owner_lab_compose_shape import owner_lab_service_shape
+                    project="postmaster-v10-ci-"+run+"-"+mode+"-"+suffix
+                    if _run("docker","ps","-aq","--filter","label=com.docker.compose.project="+project).stdout.strip():
+                        _deny()
+                    plan=parent/(mode+"-"+suffix+".yaml")
+                    shape=owner_lab_service_shape(image_ref=registry_ref,command=args,state=state,
+                        archive_dir=archive,source=source,archive_sha=sha,leaf=leaf)
+                    raw=json.dumps({"services":{"core":shape}},sort_keys=True,separators=(",",":"))+"\n"
+                    with plan.open("x",encoding="ascii") as stream:
+                        os.fchmod(stream.fileno(),0o600)
+                        stream.write(raw)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    command=["docker","compose","--project-directory",str(parent),"--env-file","/dev/null",
+                        "--project-name",project,"--profile","operator-lab","-f",str(plan)]
+                    normalized=_json(_run(*command,"config","--format","json").stdout)
+                    service=normalized["services"]["core"]
+                    if (set(normalized["services"])!={"core"} or service["image"]!=registry_ref
+                        or service["command"]!=args or service["network_mode"]!="none"
+                        or service["pull_policy"]!="never" or service.get("ports")):
+                        _deny()
+                    # Create, inspect, then start the exact container. No
+                    # Compose down, implicit build, pull or arbitrary cleanup.
+                    _run(*command,"create","--no-build","--pull","never","core")
+                    cid=_run(*command,"ps","--all","--quiet","core").stdout.strip()
+                    if not _CID.fullmatch(cid):
+                        _deny()
+                elif controller is not None and suffix in ("first","second"):
                     if not init or entry is not None or args[:2]!=["--core",mode]:
                         _deny()
                     cid=controller.create(mode=mode,action=args[2],args=args[3:],state=state)
@@ -205,7 +260,8 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
                 row=_inspect(cid)
                 hc=row["HostConfig"]
                 checks={
-                    "image-id":row["Image"]==image_id,
+                    "image-id":row["Image"]==(pulled_id if via_compose else image_id),
+                    "registry-root-ref":not via_compose or (row["Config"]["Image"]==registry_ref and not row["State"]["Running"]),
                     "no-ambient-ci":not operator_lab or suffix=="owner" or not any(v.partition("=")[0] in ("POSTMASTER_V10_OPERATOR_CI_ONLY","GITHUB_ACTIONS","GITHUB_RUN_ID","RUNNER_OS") for v in row["Config"]["Env"]),
                     "user":row["Config"]["User"]=="65532:65532",
                     "network":hc["NetworkMode"]=="none",
@@ -226,6 +282,10 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
                     # Only fixed predicate names, no inspected values.
                     print("Synthetic-only actual container policy refusal: "+",".join(failed),flush=True)
                     _deny()
+                if via_compose:
+                    if _run("docker","start",cid).stdout.strip()!=cid:
+                        _deny()
+                    print("Actual isolated "+mode+" "+suffix+" Compose service created from verified registry root; original baked owner approval required",flush=True)
                 return cid
             def stop(cid,expected=0):
                 code=_run("docker","wait",cid,timeout=350).stdout.strip()
@@ -372,7 +432,7 @@ def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=Fals
             if _logs(owner)!=["SYNTHETIC_OWNER_READY","SYNTHETIC_OWNER_COMPLETE"]:
                 _deny()
             remove(owner)
-            print("Actual isolated "+mode+(" Portainer CE " if via_portainer else " Docker ")+"init/Core/Rust generations 1 and 2, no replay, original fixture preserved",flush=True)
+            print("Actual isolated "+mode+(" Portainer CE " if via_portainer else " registry-root Compose " if operator_lab else " Docker ")+"init/Core/Rust generations 1 and 2, no replay, original fixture preserved",flush=True)
         if controller is not None:
             if controller.active:
                 _deny()

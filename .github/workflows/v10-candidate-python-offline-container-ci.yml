@@ -829,6 +829,18 @@ jobs:
           ):
               assert row[name] is False,name
           PY
+          # Exact immutable digests from the original real readback, not a
+          # tag. The lab controller later reopens actual local RepoDigests.
+          python - "$RECEIPT" >> "$GITHUB_ENV" <<'PY'
+          import json,re,sys
+          row=json.loads(sys.argv[1])
+          for env,key in (("V10_CONTAINER_REGISTRY_ROOT","remote_repository_manifest_sha256"),
+                          ("V10_CONTAINER_REGISTRY_CHILD","remote_runnable_child_manifest_sha256"),
+                          ("V10_CONTAINER_REGISTRY_CONFIG","actual_remote_registry_config_sha256")):
+              value=row[key]
+              assert re.fullmatch(r"sha256:[0-9a-f]{64}",value)
+              print(env+"="+value)
+          PY
           # Marker is emitted only after the actual source-built physical
           # archive and registry material have both passed the witness.
           echo 'POSTMASTER_V10_CI_WITNESSED_REGISTRY_INSTALL_PREFLIGHT=verified' >> "$GITHUB_ENV"
@@ -951,6 +963,10 @@ jobs:
             GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
             V10_CONTAINER_LEAF="$oci_leaf" \
+            V10_CONTAINER_REGISTRY_ROOT="$V10_CONTAINER_REGISTRY_ROOT" \
+            V10_CONTAINER_REGISTRY_CHILD="$V10_CONTAINER_REGISTRY_CHILD" \
+            V10_CONTAINER_REGISTRY_CONFIG="$V10_CONTAINER_REGISTRY_CONFIG" \
+            PYTHONPATH=operator:ci \
             python3 ci/v10_actual_packaged_core_container_generations.py host-operator-lab
           # Actual isolated Portainer CE + separately signed active YAML,
           # same exported image and complete two-generation owner proof.

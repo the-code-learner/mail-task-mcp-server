@@ -218,18 +218,10 @@ def materialize_from_owner_intent(*,intent_file:Path,expected_intent_sha256:str,
             "--explicit-preproduction-only","--explicit-isolated-operator-lab"))
         if mode=="upgrade":
             command.extend(("--expected-backup-manifest-sha256",backup,"--explicit-detached-v9-backup-copy"))
-        service={"profiles":["operator-lab"],"image":report["remote_signed_registry_root_ref"],
-            "pull_policy":"never","entrypoint":["/opt/venv/bin/python","/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py"],
-            "command":command,"network_mode":"none","read_only":True,"init":True,"user":"65532:65532",
-            "restart":"no","cap_drop":["ALL"],"security_opt":["no-new-privileges:true"],
-            "pids_limit":256,"mem_limit":"3g","cpus":2,
-            "environment":{"POSTMASTER_V10_DEV_ONLY":"1","POSTMASTER_V10_PERSISTENCE_DEV_ONLY":"1",
-                "POSTMASTER_V10_REAL_IMAGE_ARCHIVE":_ARCHIVE,"POSTMASTER_V10_REAL_IMAGE_SOURCE":source["commit"],
-                "POSTMASTER_V10_REAL_IMAGE_SHA256":source["archive_sha256"],
-                "POSTMASTER_V10_REAL_IMAGE_LEAF":report["local_signed_OCI_leaf_sha256"]},
-            "volumes":[{"type":"bind","source":str(state),"target":"/tmp","bind":{"create_host_path":False}},
-                {"type":"bind","source":str(archive.parent),"target":str(Path(_ARCHIVE).parent),
-                 "read_only":True,"bind":{"create_host_path":False}}]}
+        from v10_owner_lab_compose_shape import owner_lab_service_shape
+        service=owner_lab_service_shape(image_ref=report["remote_signed_registry_root_ref"],
+            command=command,state=state,archive_dir=archive.parent,source=source["commit"],
+            archive_sha=source["archive_sha256"],leaf=report["local_signed_OCI_leaf_sha256"])
         result={"name":"postmaster-v10-isolated-owner-lab","services":{"core":service},
             "x-postmaster-deployment":{"schema":3,"mode":mode,"source_commit":source["commit"],
                 "release_version":report["release_version"],"release_sequence":report["release_sequence"],

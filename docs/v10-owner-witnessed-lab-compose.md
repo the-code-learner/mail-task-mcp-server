@@ -54,3 +54,15 @@ outside writable Core state. A modified detached backup manifest or a witness
 token inside that state is refused before registry access. This validates
 Compose syntax and normalized isolation, not a running registry image, full
 backup contents, or a full activation claim.
+
+The shared inert service shape is also used in the actual disposable OCI
+generation rehearsal: the earlier original local Registry v2 readback
+supplies exact root/child/config digests; the controller re-verifies the
+locally retained pulled RepoDigest, full runtime and ordered diffIDs.
+Fresh and upgrade first and recovery generations are created by actual
+Docker Compose with the immutable registry root and pull disabled,
+inspected before start and then run through the existing independent
+baked owner approval and clean recovery checks. This is a CI-only
+rehearsal of the shared service shape, not an end-to-end live GHCR
+publication, owner-specific host generator admission, or Portainer
+cutover authorization. No automatic deployment from the generator.
