@@ -14,6 +14,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import http.client
+import re
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
@@ -38,6 +41,9 @@ from postmaster.core_v10_registry_distribution_feed import (
 )
 from postmaster.core_v10_owner_signed_https_registry_readback import (
     verify_v10_owner_signed_https_registry_readback,
+)
+from postmaster.core_v10_original_oci_layer_stream import (
+    _ACCEPTED,_DIGEST,_MAX_COMPRESSED,_MAX_TOTAL_COMPRESSED,_MAX_LAYERS,
 )
 from v10_local_dual_signed_distribution_publisher import (
     publish_v10_private_dual_signed_distribution,
@@ -72,6 +78,10 @@ class _OriginalOCIDigestOnlyTLSHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         row = self.server.source_built_oci_docs.get(self.path)
         if row is None:
+            layer = self.server.source_built_oci_layer_docs.get(self.path)
+            if layer is not None:
+                self._actual_layer(*layer)
+                return
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -84,6 +94,53 @@ class _OriginalOCIDigestOnlyTLSHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
+
+    def _actual_layer(self,digest,size,media):
+        # Only exact signed child descriptors are registered. No generic
+        # proxy URL, redirect, token, mutable tag or write is supported.
+        conn=http.client.HTTPConnection("127.0.0.1",port=50417,timeout=90)
+        sent=False
+        try:
+            conn.request("GET","/v2/"+_NAMESPACE+"/blobs/"+digest,headers={
+                "Accept":"application/octet-stream","Accept-Encoding":"identity",
+                "Connection":"close"})
+            reply=conn.getresponse()
+            if (reply.status!=200 or reply.getheader("Location") is not None
+                or reply.getheader("WWW-Authenticate") is not None
+                or reply.getheader("Content-Range") is not None
+                or reply.getheader("Content-Encoding","identity").lower()!="identity"
+                or reply.getheader("Docker-Content-Digest") not in (None,digest)
+                or reply.getheader("Content-Length")!=str(size)
+                or (reply.getheader("Content-Type") or "").split(";",1)[0].strip().lower()
+                    not in ("application/octet-stream",media)):
+                _deny()
+            self.send_response(200)
+            self.send_header("Content-Type",media)
+            self.send_header("Content-Length",str(size))
+            self.send_header("Docker-Content-Digest",digest)
+            self.send_header("Connection","close")
+            self.end_headers()
+            sent=True
+            left=size
+            while left:
+                chunk=reply.read(min(left,128*1024))
+                if not chunk:
+                    _deny()
+                self.wfile.write(chunk)
+                left-=len(chunk)
+            if reply.read(1):
+                _deny()
+        except Exception:
+            # Partial response remains a hard refusal in the consumer's
+            # length + compressed hash + decompressed diffID verifier.
+            if not sent:
+                self.send_response(502)
+                self.send_header("Content-Length","0")
+                self.send_header("Connection","close")
+                self.end_headers()
+        finally:
+            self.close_connection=True
+            conn.close()
 
     def log_message(self, *_: Any) -> None:
         # Never output signed payloads, private keys or request paths.
@@ -134,6 +191,7 @@ def attest_original_source_built_registry_with_real_private_TLS(
     original_diffids: list[str],
     original_full_runtime_config: dict[str, Any],
     explicit_ephemeral_ci_only: bool = False,
+    explicit_actual_registry_witnessed_layers: bool = False,
 ) -> dict[str, Any]:
     """The actual source-built image becomes two fresh signed HTTPS OCI bytes.
 
@@ -152,6 +210,7 @@ def attest_original_source_built_registry_with_real_private_TLS(
             or not isinstance(signer, Ed25519PrivateKey)
             or type(original_full_runtime_config) is not dict
             or type(original_diffids) is not list
+            or type(explicit_actual_registry_witnessed_layers) is not bool
         ):
             _deny()
         for raw in (registry_root, registry_child, registry_config):
@@ -194,6 +253,24 @@ def attest_original_source_built_registry_with_real_private_TLS(
                     (registry_config, _CONFIG_MEDIA, config_digest),
             }
             server.source_built_oci_docs = docs
+            server.source_built_oci_layer_docs={}
+            if explicit_actual_registry_witnessed_layers:
+                layers=json.loads(registry_child)["layers"]
+                if (type(layers) is not list or not 1<=len(layers)<=_MAX_LAYERS
+                    or len(layers)!=len(original_diffids)):
+                    _deny()
+                total=0
+                for item in layers:
+                    if (type(item) is not dict or set(item)-{"mediaType","digest","size","annotations"}
+                        or item.get("mediaType") not in _ACCEPTED
+                        or type(item.get("digest")) is not str or _DIGEST.fullmatch(item["digest"]) is None
+                        or type(item.get("size")) is not int or not 1<=item["size"]<=_MAX_COMPRESSED):
+                        _deny()
+                    path=base+"/blobs/"+item["digest"]
+                    total+=item["size"]
+                    if path in docs or path in server.source_built_oci_layer_docs or total>_MAX_TOTAL_COMPRESSED:
+                        _deny()
+                    server.source_built_oci_layer_docs[path]=(item["digest"],item["size"],item["mediaType"])
             server.socket = context.wrap_socket(
                 server.socket, server_side=True,
             )
@@ -244,18 +321,38 @@ def attest_original_source_built_registry_with_real_private_TLS(
                     independently_pinned_original_store_id_sha256=original_image_store_sha256,
                     independently_pinned_rootfs_diffids=original_diffids,
                 )
+                witness_context=nullcontext(None)
+                if explicit_actual_registry_witnessed_layers:
+                    from v10_ci_source_built_release_witness import separate_source_built_release_witness
+                    witness_context=separate_source_built_release_witness(owner_policy=owner)
+                witnessed={}
                 with tempfile.TemporaryDirectory(
                     prefix="postmaster-v10-private-distribution-", dir="/tmp",
-                ) as bundle_dir:
+                ) as bundle_dir, witness_context as remote:
                     root = Path(bundle_dir)
-                    published = publish_v10_private_dual_signed_distribution(
-                        private_root=root, owner_policy=owner,
-                        pre_signed_v1_manifest=v1,
-                        pre_signed_v1_signature=signer.sign(v1),
-                        pre_signed_v2_link=v2,
-                        pre_signed_v2_signature=signer.sign(v2),
-                        **pins, explicit_offline_preproduction_only=True,
-                    )
+                    bundle=dict(private_root=root, owner_policy=owner,
+                        pre_signed_v1_manifest=v1, pre_signed_v1_signature=signer.sign(v1),
+                        pre_signed_v2_link=v2, pre_signed_v2_signature=signer.sign(v2), **pins)
+                    if explicit_actual_registry_witnessed_layers:
+                        from v10_witnessed_release_feed import publish_witnessed_release
+                        from v10_witnessed_complete_registry_admission import verify_witnessed_complete_registry_admission
+                        published=publish_witnessed_release(remote=remote,
+                            explicit_preproduction_only=True,**bundle)
+                        witnessed=verify_witnessed_complete_registry_admission(
+                            private_root=root,owner_policy=owner,remote=remote,**pins,
+                            independently_pinned_original_runtime_config=original_full_runtime_config,
+                            ci_loopback_ca_file=certificate,explicit_ci_loopback_only=True,
+                            explicit_preproduction_readonly_only=True)
+                        if (published["trusted_release_witness_generation"]!=1
+                            or witnessed["trusted_release_pointer_sha256"]!=published["trusted_release_pointer_sha256"]
+                            or witnessed["witnessed_current_release_and_complete_registry_material_verified"] is not True
+                            or witnessed["same_local_artifacts_and_signed_remote_HEAD_reverified_after_stream"] is not True
+                            or witnessed["layer_count"]!=len(original_diffids)
+                            or witnessed["automatic_install_or_activation_authorized"] is not False):
+                            _deny()
+                    else:
+                        published=publish_v10_private_dual_signed_distribution(
+                            **bundle,explicit_offline_preproduction_only=True)
                     reread = verify_v10_private_dual_signed_distribution(
                         private_root=root, owner_policy=owner,
                         **pins, explicit_offline_preproduction_only=True,
@@ -305,6 +402,12 @@ def attest_original_source_built_registry_with_real_private_TLS(
                     "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS": True,
                     "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures": True,
                     "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified": True,
+                    "source_built_witnessed_release_full_TLS_layers_verified": bool(witnessed),
+                    "source_built_witnessed_release_layer_count": witnessed.get("layer_count",0),
+                    "source_built_witnessed_release_compressed_bytes": witnessed.get("compressed_layer_bytes_verified",0),
+                    "source_built_witnessed_release_uncompressed_bytes": witnessed.get("uncompressed_layer_bytes_verified",0),
+                    "source_built_witnessed_release_same_head_after_stream": witnessed.get(
+                        "same_local_artifacts_and_signed_remote_HEAD_reverified_after_stream",False),
                     "real_GHCR_origin_or_publisher_contacted": False,
                     "real_operator_signing_key_used": False,
                     "production_ready": False,
