@@ -41,6 +41,8 @@ on:
       - 'ci/v10-python-runtime-candidate.Dockerfile'
       - 'operator/v10_owner_packaged_runtime_image.py'
       - 'ci/v10_actual_packaged_core_container_generations.py'
+      - 'ci/v10_actual_packaged_private_ingress.py'
+      - 'operator/v10_private_tls_ingress.py'
       - 'ci/v10_actual_packaged_core_portainer_controller.py'
       - 'operator/v10_portainer_packaged_service_plan.py'
       - 'operator/v10_portainer_active_custody_readback.py'

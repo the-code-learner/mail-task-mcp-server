@@ -16,8 +16,7 @@ import stat
 import struct
 import sys
 
-from v10_verified_release_publication_cli import _path,_read,_sha,_unique
-from v10_local_dual_signed_distribution_publisher import _owner_dir
+# Deliberately stdlib-only: no release publisher or Core imports in ingress.
 
 _SCHEMA="postmaster.v10.preproduction.private-ingress-intent.v1"
 _DENIAL="v10 private TLS ingress refused"
@@ -33,6 +32,58 @@ _LIFETIME=3600
 
 def _deny():
     raise PermissionError(_DENIAL) from None
+
+
+def _owner_dir(path):
+    if not isinstance(path,Path) or not path.is_absolute() or path.resolve(strict=True)!=path:
+        _deny()
+    s=path.lstat()
+    if not stat.S_ISDIR(s.st_mode) or s.st_uid!=65532 or stat.S_IMODE(s.st_mode)!=0o700:
+        _deny()
+
+
+def _path(value):
+    if type(value) is not str or not value:
+        _deny()
+    p=Path(value)
+    if (not p.is_absolute() or p.resolve(strict=True)!=p
+        or p.is_relative_to(Path("/data")) or p.is_relative_to(Path("/var/run"))):
+        _deny()
+    return p
+
+
+def _read(path,limit):
+    _owner_dir(path.parent)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    try:
+        s=os.fstat(fd)
+        fields=lambda x:(x.st_dev,x.st_ino,x.st_uid,x.st_mode,x.st_nlink,
+                         x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+        if (not stat.S_ISREG(s.st_mode) or s.st_uid!=65532
+            or stat.S_IMODE(s.st_mode) not in (0o400,0o600) or s.st_nlink!=1
+            or not 1<=s.st_size<=limit or fields(s)!=fields(path.lstat())):
+            _deny()
+        with os.fdopen(fd,"rb",closefd=False) as f:
+            raw=f.read(limit+1)
+        if len(raw)!=s.st_size or fields(s)!=fields(os.fstat(fd)) or fields(s)!=fields(path.lstat()):
+            _deny()
+        return raw,(s.st_dev,s.st_ino)
+    finally:
+        os.close(fd)
+
+
+def _sha(raw,expected):
+    if type(expected) is not str or _SHA.fullmatch(expected) is None or hashlib.sha256(raw).hexdigest()!=expected:
+        _deny()
+
+
+def _unique(pairs):
+    out={}
+    for k,v in pairs:
+        if k in out:
+            _deny()
+        out[k]=v
+    return out
 
 
 def _private_ip(x):
