@@ -122,8 +122,17 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
         self.assertEqual(v["runtime_generation_sha256"],"a"*64)
         self.assertEqual(v["no_send_host_key"],b"B"*32)
         self.assertEqual(v["adoption_host_key"],b"C"*32)
+        self.assertNotIn("native_ninth_staging_only",v)
+        ninth=role._private_stage_parameters(self.params(
+            mode="upgrade",original_backup=backup,old_environment=old,
+            pinned_manifest_sha256="b"*64,runtime_generation_sha256="a"*64,
+            no_send_key_file=no_send,adoption_key_file=adoption,native_ninth_staging_only=True,
+        ))
+        self.assertEqual(ninth,{**v,"native_ninth_staging_only":True})
 
     def test_fresh_mixed_v9_input_always_rejected(self):
+        with self.assertRaises(role.V10CandidateRuntimeEntrypointDenied):
+            role._private_stage_parameters(self.params(native_ninth_staging_only=True))
         with self.assertRaises(role.V10CandidateRuntimeEntrypointDenied):
             role._private_stage_parameters(self.params(
                 original_backup=self.workspace/"immutable-backup"
