@@ -14,12 +14,10 @@ import sqlite3
 from postmaster.core_mcp_structured_data_v10 import PrivateStructuredData
 from v10_original_db_secret_inventory_gate import preview_original_native_inventory_with_structured_data
 from v10_original_structured_data_backup import (
-    verified_original_structured_data,OriginalStructuredDataDenied,_KEY,_DEFAULT,_schema,
+    mount_verified_original_structured_data,OriginalStructuredDataDenied,_schema,
 )
-from v10_state_path_audit import _parse_legacy_path
-from v10_original_stage_sqlite_core_mount import _identity,_ImmutableStore
 from v10_original_eight_db_private_derivative import (
-    _locked_root,_regular_private,_one_off_copy_fd,_fd_sha256,_file_sha256,_sync_dir,
+    _locked_root,_regular_private,_one_off_copy_fd,_file_sha256,_sync_dir,
 )
 
 
@@ -56,49 +54,42 @@ def open_verified_original_structured_data_private(*,backup:Path,stage:Path,
             **params,explicit_development_opt_in=True)
         if (inventory["original_sqlite_databases_classified"]!=9
             or inventory["native_ninth_runtime_admission_verified"] is not False):_deny()
-        with verified_original_structured_data(**params) as (source,receipt):
-            if source is None or inventory["structured_data_backup_receipt"]!=receipt:_deny()
-            scope,relative=_parse_legacy_path(old_environment.get(_KEY,_DEFAULT))
-            if scope!="data":_deny()
-            path=stage/"data"/relative
-            pin=_identity(path)
-            fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        with mount_verified_original_structured_data(**params) as (mounted,receipt):
+            if mounted is None or inventory["structured_data_backup_receipt"]!=receipt:_deny()
             target=private_root/"structured-data.db"
-            try:
-                def pinned_source():
-                    st=os.fstat(fd)
-                    return (_identity(path)==pin and (st.st_dev,st.st_ino)==pin[:2]
-                        and st.st_size==pin[5] and _fd_sha256(fd,pin[5])==receipt["physical_sha256"])
-                if not pinned_source():_deny()
-                item=_ImmutableStore("structured_data",path,relative,receipt["physical_sha256"],
-                    pin,fd,source,source.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0])
-                _one_off_copy_fd(item,target)
-                _sync_dir(private_root)
-                if _file_sha256(target)!=receipt["physical_sha256"] or not pinned_source():_deny()
-                with closing(sqlite3.connect(target.as_uri()+"?mode=ro&immutable=1",uri=True)) as clone:
-                    clone.execute("PRAGMA query_only=ON")
-                    clone.execute("PRAGMA trusted_schema=OFF")
-                    if _schema(clone)!=_schema(source):_deny()
-                alive=True
-                def lease():
-                    try:
-                        _regular_private(private_root,directory=True)
-                        st=private_root.stat()
-                        return (alive and (st.st_dev,st.st_ino)==identity
-                                and lease_by_host() is True)
-                    except Exception:
-                        return False
-                service=PrivateStructuredData(target,lease_by_host=lease,
-                    explicit_private_development=True)
-                handoff={"source_manifest_sha256":expected_manifest_sha256,
-                    "initial_physical_sha256":receipt["physical_sha256"],
-                    "native_tables":receipt["native_tables"],"native_rows":receipt["native_rows"],
-                    "private_copy_initial_parity_verified":True,
-                    "signed_generation_integrated":False,"live_cutover_authorized":False}
+            mounted.prove_unchanged()
+            _one_off_copy_fd(mounted.stage_store,target)
+            _sync_dir(private_root)
+            if _file_sha256(target)!=receipt["physical_sha256"]:_deny()
+            mounted.prove_unchanged()
+            with closing(sqlite3.connect(target.as_uri()+"?mode=ro&immutable=1",uri=True)) as clone:
+                clone.execute("PRAGMA query_only=ON")
+                clone.execute("PRAGMA trusted_schema=OFF")
+                if _schema(clone)!=mounted.schema_report:_deny()
+            alive=True
+            def lease():
                 try:
-                    yield service,handoff
-                finally:
-                    alive=False
-                    if not pinned_source():_deny()
+                    _regular_private(private_root,directory=True)
+                    st=private_root.stat()
+                    if not (alive and (st.st_dev,st.st_ino)==identity
+                            and lease_by_host() is True):
+                        return False
+                    # Keep source custody live while the private service
+                    # handles an operation, not merely at copy/exit.
+                    mounted.prove_unchanged()
+                    return True
+                except Exception:
+                    return False
+            service=PrivateStructuredData(target,lease_by_host=lease,
+                explicit_private_development=True)
+            handoff={"source_manifest_sha256":expected_manifest_sha256,
+                "initial_physical_sha256":receipt["physical_sha256"],
+                "native_tables":receipt["native_tables"],"native_rows":receipt["native_rows"],
+                "private_copy_initial_parity_verified":True,
+                "same_verified_stage_fd_used_for_private_copy":True,
+                "source_mount_rechecked_during_private_lease":True,
+                "signed_generation_integrated":False,"live_cutover_authorized":False}
+            try:
+                yield service,handoff
             finally:
-                os.close(fd)
+                alive=False
