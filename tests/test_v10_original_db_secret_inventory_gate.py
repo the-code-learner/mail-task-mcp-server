@@ -157,6 +157,30 @@ class CompleteOriginalDBAndKeySentinelTests(unittest.TestCase):
         # The current eight-store runtime MUST still refuse to activate
         # with this ninth native store until it is actually connected.
         with self.assertRaises(V10OriginalInventoryDenied):self.audit()
+        # Real ninth source mount retains distinct kernel FDs and refuses
+        # identical bytes installed at a different stage inode mid-lease.
+        from v10_original_structured_data_backup import (
+            mount_verified_original_structured_data,OriginalStructuredDataDenied,
+        )
+        params=dict(backup=self.backup,stage=self.stage,expected_manifest_sha256=self.pin,
+            old_environment=read_private_env_values(self.original_env),
+            candidate_environment=read_private_env_values(self.candidate_env))
+        with mount_verified_original_structured_data(**params) as (mount,receipt):
+            self.assertEqual(receipt,result)
+            self.assertNotEqual(mount.backup_store.identity[:2],mount.stage_store.identity[:2])
+            self.assertEqual(os.fstat(mount.stage_store.fd).st_ino,mount.stage_store.identity[1])
+            mount.prove_unchanged()
+        with self.assertRaises(OSError):os.fstat(mount.stage_store.fd)
+        staged=self.stage/"data"/path.name
+        replacement=self.stage/"data"/"fixture-replacement.db"
+        with self.assertRaises(OriginalStructuredDataDenied):
+            with mount_verified_original_structured_data(**params) as (mount,receipt):
+                copy2(staged,replacement)
+                os.replace(replacement,staged)
+                self.assertEqual(hashlib.sha256(staged.read_bytes()).hexdigest(),result["physical_sha256"])
+                # The public context rechecks the still-held original FD
+                # at exit, even if the body did not call prove_unchanged.
+        with self.assertRaises(OSError):os.fstat(mount.stage_store.fd)
 
     def test_structured_data_absence_and_path_mismatch(self):
         from v10_original_structured_data_backup import OriginalStructuredDataDenied
