@@ -127,7 +127,7 @@ def _wait_ready(cid,timeout=350):
     _deny()
 
 
-def _main(*,via_portainer=False):
+def _main(*,via_portainer=False,crash_after_create=False):
     global _PHASE
     run=os.getenv("GITHUB_RUN_ID","")
     source=os.getenv("V10_CONTAINER_SOURCE","")
@@ -165,7 +165,7 @@ def _main(*,via_portainer=False):
             controller=IsolatedPortainerServiceController(root=parent/"external-controller",
                 run_command=_run,inspect=_inspect,run=run,source=source,archive_sha=sha,
                 leaf=leaf,image_id=image_id,archive=archive)
-        for mode in ("fresh","upgrade"):
+        for mode in (("fresh",) if crash_after_create else ("fresh","upgrade")):
             _PHASE=mode+"-prepare"
             state=parent/mode
             state.mkdir(mode=0o700)
@@ -237,6 +237,19 @@ def _main(*,via_portainer=False):
             approval=launch["approval"]
             if any(type(x) is not str or len(x)>2048 for x in flags+approval):
                 _deny()
+            if crash_after_create:
+                if controller is None or mode!="fresh":
+                    _deny()
+                _PHASE="fresh-actual-Portainer-create-controller-SIGKILL"
+                from v10_actual_active_portainer_post_crash import crash_after_actual_create
+                candidate=crash_after_actual_create(controller=controller,args=[*flags,*approval],
+                    state=state,wait_ready=_wait_ready)
+                # Separate disposable-runner teardown ONLY after successful
+                # observation. No Portainer DELETE or recovery replay.
+                if _run("docker","rm","--force",candidate,timeout=30).stdout.strip()!=candidate:
+                    _deny()
+                print("Synthetic-only exact candidate container teardown; ambiguous journal and custody retained",flush=True)
+                return True
             def core(suffix,action,extra,*,init=True):
                 cid=start(suffix,["--core",mode,action,*flags,*extra],init=init)
                 row=_inspect(cid)
@@ -340,7 +353,9 @@ def _main(*,via_portainer=False):
 
 if __name__=="__main__":
     try:
-        if sys.argv[1:] not in (["host"],["portainer"]) or _main(via_portainer=sys.argv[1:]==["portainer"]) is not True:
+        if sys.argv[1:] not in (["host"],["portainer"],["portainer-crash"]) or _main(
+                via_portainer=sys.argv[1:]!=["host"],
+                crash_after_create=sys.argv[1:]==["portainer-crash"]) is not True:
             _deny()
     except BaseException:
         raise SystemExit(_DENY+" at "+_PHASE) from None

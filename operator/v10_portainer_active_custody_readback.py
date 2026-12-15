@@ -102,6 +102,7 @@ def readback_from_independent_custody(*,custody_file,expected_custody_sha256,
             _deny()
         return {"schema":_SCHEMA,"independent_custody_pin_verified":True,
                 "controller_signature_reverified":True,
+                "controller_claim_sha256":hashlib.sha256(canonical(obj["expected_claim"])).hexdigest(),
                 "retained_prefix_reverified":True,
                 "record_count":result["record_count"],
                 "previous_process_journal_stage":result["previous_process_journal_stage"],

@@ -40,6 +40,7 @@ on:
       - 'operator/v10_portainer_packaged_service_plan.py'
       - 'operator/v10_portainer_active_custody_readback.py'
       - 'ci/v10_active_portainer_custody_keeper.py'
+      - 'ci/v10_actual_active_portainer_post_crash.py'
       - 'tests/v10_packaged_container_handoff_fixture.py'
       - 'ci/v10_offline_image_archive_gate.py'
       - 'ci/v10_signed_image_archive_binding.py'
@@ -795,6 +796,14 @@ jobs:
             V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
             V10_CONTAINER_LEAF="$oci_leaf" \
             "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer
+          # Separate fresh owner-approved fixture, actual mutating process
+          # dies after CE POST and before durable stack ID; GET-only review.
+          python -m py_compile ci/v10_actual_active_portainer_post_crash.py
+          sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+            PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
+            V10_CONTAINER_LEAF="$oci_leaf" \
+            "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer-crash
           restore_real_oci_archive
           trap - EXIT
           test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = "$DIGEST"
