@@ -9,9 +9,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import signal
+import select
+import subprocess
+import sys
+import time
 import ssl
 import tempfile
 import unittest
@@ -34,6 +39,7 @@ from test_v10_core_mcp_asgi_real_sdk import HOST
 from v10_single_offline_handoff_bundle import (
     attest_v10_preexisting_completed_original_offline_install_by_host,
 )
+from v10_fresh_native_bootstrap_files import _ANCHOR,_KEYS as _NATIVE_KEYS
 from v10_owner_file_first_party_runtime_profile import _SCHEMA,_KEY_NAMES,_WIRING_KEYS
 from v10_owner_file_bound_core_activation import (
     _DOMAIN,_canonical,V10OwnerFileCoreActivationDenied,
@@ -333,6 +339,160 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertEqual(list(files.profile_state.iterdir()),[])
         self.assertEqual(list(files.ledger.iterdir()),[])
         self.assertFalse(root.exists())
+        f.unchanged()
+
+    def _fresh_cli_material(self):
+        f,files,root=self.fresh(file_profile=True)
+        for label in ("native","ipc"):
+            d=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-fresh-cli-"+label+"-")
+            self.addCleanup(d.cleanup)
+            setattr(files,label+"_root",Path(d.name))
+        native=files.native_root
+        (native/_ANCHOR).mkdir(mode=0o700)
+        for name,value in {
+            "runner.sha256":f.sha.encode("ascii"),
+            "tls.pem":f.cert.read_bytes(),"tls.key":f.key.read_bytes(),
+            **{name+".key":os.urandom(32) for name in _NATIVE_KEYS},
+        }.items():
+            dest=native/name
+            dest.write_bytes(value)
+            dest.chmod(0o600)
+        files.params.pop("fresh_core_parameters")
+        files.params.pop("fresh_runner_parameters")
+        files.params.pop("upgrade_host_parameters")
+        files.params.update(fresh_native_bootstrap_root=native,
+                            fresh_native_ipc_root=files.ipc_root)
+        command=[sys.executable,"-m","v10_owner_file_fresh_service_cli"]
+        flags=[]
+        for name,value in files.params.items():
+            if name=="explicit_preproduction_only":
+                self.assertIs(value,True)
+                flags.append("--explicit-preproduction-only")
+            else:
+                flags.extend(("--"+name.replace("_","-"),str(value)))
+        preview=subprocess.run(
+            command+["preview"]+flags,stdin=subprocess.DEVNULL,
+            capture_output=True,timeout=90,close_fds=True,
+        )
+        self.assertEqual(preview.returncode,0)
+        files.claim=json.loads(preview.stdout)
+        self.assertTrue(files.claim["first_party_native_fresh_initial_boot_only"])
+        self.assertEqual(list(files.profile_state.iterdir()),[])
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        self.assertFalse(root.exists())
+        files.sign()
+        return f,files,root,command+["serve"]+flags,[
+            "--signed-operator-approval-file",str(files.approval),
+        ]
+
+    def _fresh_cli_ready(self,command):
+        # Independent exec, not raw fork of a live TLS/SQLite event loop.
+        proc=subprocess.Popen(
+            command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,close_fds=True,start_new_session=True,
+            bufsize=0,
+        )
+        def reap():
+            if proc.poll() is None:
+                os.killpg(proc.pid,signal.SIGKILL)
+                proc.wait(timeout=30)
+            if proc.stdout is not None:
+                proc.stdout.close()
+        self.addCleanup(reap)
+        deadline=time.monotonic()+120
+        line=b""
+        while time.monotonic()<deadline and len(line)<4096:
+            remain=max(0,deadline-time.monotonic())
+            if not select.select([proc.stdout],[],[],remain)[0]:
+                break
+            byte=proc.stdout.read(1)
+            if not byte:
+                break
+            if byte==b"\n":
+                break
+            line+=byte
+        event=json.loads(line)
+        self.assertEqual(event["event"],"ready")
+        self.assertFalse(event["production_ready"])
+        self.assertFalse(event["live_cutover_authorized"])
+        self.assertTrue(1<=event["loopback_port"]<=65535)
+        self.assertIsNone(proc.poll())
+        return proc,event["loopback_port"]
+
+    def _fresh_cli_denied(self,command):
+        result=subprocess.run(
+            command,stdin=subprocess.DEVNULL,capture_output=True,
+            timeout=90,close_fds=True,
+        )
+        self.assertEqual(result.returncode,71)
+        self.assertEqual(result.stdout,b"")
+        self.assertIn(b"service refused",result.stderr)
+
+    def test_REAL_fresh_cli_independent_exec_TLS_signal_and_clean_HEAD(self):
+        f,files,root,command,approval=self._fresh_cli_material()
+        proc,port=self._fresh_cli_ready(command+approval)
+        self.assertTrue(root.exists())
+        self.assertEqual(len(list(files.ledger.iterdir())),1)
+        with httpx.Client(
+            verify=ssl.create_default_context(cafile=str(f.ca)),trust_env=False,
+            base_url=f"https://127.0.0.1:{port}",timeout=30,
+        ) as client:
+            response=client.post("/mcp",headers={**f.fresh.sdk.headers,"Host":HOST},json={
+                "jsonrpc":"2.0","id":5291,"method":"tools/list",
+            })
+            self.assertEqual(response.status_code,200)
+            self.assertIn("v10_core_files",response.text)
+            self.assertIn("v10_core_knowledge",response.text)
+            self.assertFalse(any("plugin" in item["name"] for item in
+                                 response.json()["result"]["tools"]))
+        proc.send_signal(signal.SIGTERM)
+        stdout,_=proc.communicate(timeout=120)
+        self.assertEqual(proc.returncode,0)
+        result=json.loads(stdout)
+        self.assertEqual(result["event"],"clean_stop")
+        self.assertTrue(result["first_party_native_fresh_loaded_from_signed_files"])
+        self.assertTrue(result["first_party_runtime_identity_loaded_from_signed_profile"])
+        self.assertTrue(result["clean_process_signal_shutdown_by_host"])
+        self.assertEqual(result["clean_signed_generation"],1)
+        self.assertFalse(result["production_ready"])
+        self.assertFalse(result["live_cutover_authorized"])
+        self.assertTrue((files.native_root/_ANCHOR/"host-head-00000001.json").is_file())
+        marker=next(files.ledger.iterdir())
+        before=marker.read_bytes()
+        self._fresh_cli_denied(command+approval)
+        self.assertEqual(marker.read_bytes(),before)
+        f.unchanged()
+
+    def test_fresh_cli_missing_approval_changed_key_and_runner_pin_no_state(self):
+        f,files,root,command,approval=self._fresh_cli_material()
+        self._fresh_cli_denied(command)
+        key=files.native_root/"scheduler-event.key"
+        old=key.read_bytes()
+        key.write_bytes(os.urandom(32))
+        self._fresh_cli_denied(command+approval)
+        key.write_bytes(old)
+        pin=files.native_root/"runner.sha256"
+        pin.write_bytes(b"0"*64)
+        self._fresh_cli_denied(command+approval)
+        self.assertFalse(root.exists())
+        self.assertEqual(list(files.ledger.iterdir()),[])
+        self.assertEqual(list(files.profile_state.iterdir()),[])
+        f.unchanged()
+
+    def test_REAL_fresh_cli_SIGKILL_no_clean_receipt_and_no_restart(self):
+        f,files,root,command,approval=self._fresh_cli_material()
+        proc,_=self._fresh_cli_ready(command+approval)
+        self.assertTrue(root.exists())
+        marker=next(files.ledger.iterdir())
+        before=marker.read_bytes()
+        # Kill the disposable process group, including any compiled Runner.
+        os.killpg(proc.pid,signal.SIGKILL)
+        stdout,_=proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode,-signal.SIGKILL)
+        self.assertNotIn(b"clean_stop",stdout)
+        self.assertFalse((files.native_root/_ANCHOR/"host-head-00000001.json").exists())
+        self._fresh_cli_denied(command+approval)
+        self.assertEqual(marker.read_bytes(),before)
         f.unchanged()
 
     def test_REAL_upgrade_file_approval_before_first_private_Core_and_TLS(self):

@@ -1204,12 +1204,14 @@ jobs:
           grep -qx 'OK' "$LOG"
           echo 'Six genuine both-mode first-party original fresh/upgrade source->signed OCI->HMAC->TLS/MCP/compiled Rust/clean HEAD tests PASS; actual SIGTERM/SIGINT, early signal refusal, no live v9, SMTP/IMAP or production cutover'
 
-      - name: REAL original owner-file independent Ed25519 activation consumed before fresh or upgraded Core/Rust, nine mandatory nonmocked OCI cases
+      - name: REAL original owner-file independent Ed25519 activation consumed before fresh or upgraded Core/Rust, twelve mandatory nonmocked OCI cases
         run: |
           set -euo pipefail
           IMAGE=postmaster-v10-local-ci-only:smoke
           python -m py_compile \
             operator/v10_owner_file_bound_core_activation.py \
+            operator/v10_fresh_native_bootstrap_files.py \
+            operator/v10_owner_file_fresh_service_cli.py \
             operator/v10_owner_file_first_party_runtime_profile.py \
             src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py \
             operator/v10_offline_handoff_cli.py \
@@ -1240,9 +1242,9 @@ jobs:
             python ci/v10_redacted_original_oci_failure_frames.py "$LOG" || true
             exit "$code"
           fi
-          grep -Eq '^Ran 9 tests in ' "$LOG"
+          grep -Eq '^Ran 12 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
-          echo 'Nine real independent owner-file Core activation cases PASS: fresh and original v9 upgrade, durable one-use consumption, signed TLS/MCP/compiled Rust clean stop, signed first-party identity profile, tamper/refusal; no production deployment'
+          echo 'Twelve real independent owner-file Core activation cases PASS: fresh and original v9 upgrade, durable one-use consumption, signed TLS/MCP/compiled Rust clean stop, signed first-party identity profile, independent fresh CLI exec and SIGKILL no-restart, tamper/refusal; no production deployment'
 
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |
