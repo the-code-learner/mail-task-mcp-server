@@ -92,7 +92,7 @@ def _write_denied(root):
 
 
 class _Fence:
-    def __init__(self,root,alias):
+    def __init__(self,root,alias,*,persistent_loop_device=None):
         self.root=root
         self.alias=alias
         self.device=root.stat().st_dev
@@ -100,11 +100,21 @@ class _Fence:
         self.alias_identity=_identity(alias)
         self.original_mount=_mountinfo(root)
         self.original_alias=_mountinfo(alias)
+        filesystem="tmpfs"
+        if persistent_loop_device is not None:
+            if (not isinstance(persistent_loop_device,Path)
+                or re.fullmatch(r"/dev/loop[0-9]+",str(persistent_loop_device)) is None
+                or not stat.S_ISBLK(persistent_loop_device.lstat().st_mode)
+                or persistent_loop_device.lstat().st_rdev!=self.device
+                or self.original_mount[5]!=str(persistent_loop_device)
+                or self.original_alias[5]!=str(persistent_loop_device)):
+                _deny()
+            filesystem="ext4"
         if (
             self.device==root.parent.stat().st_dev
-            or self.original_mount[4]!="tmpfs"
+            or self.original_mount[4]!=filesystem
             or self.original_mount[2]!="/"
-            or self.original_alias[4]!="tmpfs"
+            or self.original_alias[4]!=filesystem
             or self.original_alias[2]!="/data"
             or self.original_mount[1]!=self.original_alias[1]
             or self.original_mount[1]!=f"{os.major(self.device)}:{os.minor(self.device)}"
