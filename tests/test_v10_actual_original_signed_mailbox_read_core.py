@@ -187,7 +187,8 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             b"To: Private Recipient <recipient@example.invalid>\r\n"
             b"Subject: Source-migrated private mailbox subject\r\n"
             b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-            b"First-party private original mail body, no IMAP egress.",
+            b"First-party private original mail body, no IMAP egress.\r\n"
+            b"<script>fixture-unsafe-mail</script><img src=https://example.invalid/pixel>",
             truncated=False,
         )
 
@@ -316,6 +317,34 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             forged=await client.get(url+"&account=unapproved-account",headers=fixture.headers)
             self.assertEqual(forged.status_code,403)
             self.assertNotIn("Source-migrated private mailbox subject",forged.text)
+            # Same UID in two accounts, explicit selection and escaped
+            # plain text body in the browser. No network or active content.
+            detail_url=url+"&"+urlencode({"message_account":self.account,"mailbox":"INBOX","uid":"203"})
+            message=await client.get(detail_url,headers=fixture.headers)
+            self.assertEqual(message.status_code,200,message.text[:200])
+            self.assertIn("First-party private original mail body",message.text)
+            self.assertIn("&lt;script&gt;fixture-unsafe-mail&lt;/script&gt;",message.text)
+            self.assertNotIn("<script>fixture-unsafe-mail",message.text)
+            self.assertNotIn("<img src=https://example.invalid/pixel>",message.text)
+            self.assertIn("Back to messages",message.text)
+            self.assertIn("script-src 'none'",message.headers["content-security-policy"])
+            other_detail=url+"&"+urlencode({"message_account":self.other_account,"mailbox":"INBOX","uid":"203"})
+            other=await client.get(other_detail,headers=fixture.headers)
+            self.assertEqual(other.status_code,200,other.text[:200])
+            self.assertIn("OTHER-ACCOUNT-SAME-UID-203",other.text)
+            self.assertNotIn("First-party private original mail body",other.text)
+            for invalid,status in (
+                (url+"&message_account=unapproved-account&mailbox=INBOX&uid=203",403),
+                (url+"&message_account=unapproved-account",400),
+                (detail_url+"&uid=204",400),
+                (detail_url+"&"+urlencode({"account":self.other_account}),403),
+            ):
+                denied=await client.get(invalid,headers=fixture.headers)
+                self.assertEqual(denied.status_code,status,denied.text[:200])
+                self.assertNotIn("First-party private original mail body",denied.text)
+            head=await client.head(detail_url,headers=fixture.headers)
+            self.assertEqual(head.status_code,200)
+            self.assertEqual(head.content,b"")
             catalog=decode(await self.rpc(client,"postmaster_catalog",{},fixture.headers,610))
             ops={op["operation_id"]:op for op in catalog["operations"]}
             async def call(op,arguments):
@@ -381,9 +410,10 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             self.manifest.path.write_bytes(
                 self.manifest.path.read_bytes()+b"tamper"
             )
-            blocked=await client.get(url,headers=fixture.headers)
-            self.assertEqual(blocked.status_code,503)
-            self.assertNotIn("Source-migrated private mailbox subject",blocked.text)
+            for target in (url,detail_url):
+                blocked=await client.get(target,headers=fixture.headers)
+                self.assertEqual(blocked.status_code,503)
+                self.assertNotIn("Source-migrated private mailbox subject",blocked.text)
             for name,args in (
                 ("v10_core_mailbox",{"action":"folders"}),
                 ("v10_core_files",{"action":"list"}),
