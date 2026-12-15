@@ -7,6 +7,7 @@ Neither an arbitrary decoded receipt nor a caller-selected config suffices.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -125,6 +126,15 @@ def preflight_witnessed_distribution_for_offline_install(
             "source_commit":offline["source_commit"],"archive_sha256":offline["archive_sha256"],
             "local_signed_OCI_leaf_sha256":leaf,
             "remote_signed_registry_root_ref":admitted["signed_registry_top_immutable_image_ref"],
+            "remote_signed_registry_child_sha256":admitted["signed_registry_runnable_child_sha256"],
+            "remote_signed_registry_config_sha256":admitted["signed_registry_config_sha256"],
+            "independently_pinned_original_store_id_sha256":independently_pinned_original_store_id_sha256,
+            "archive_rootfs_diffids_sha256":hashlib.sha256(json.dumps(diffids,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest(),
+            "archive_runtime_config_sha256":hashlib.sha256(json.dumps(
+                {k:runtime.get(k) for k in ("User","Entrypoint","Cmd","WorkingDir","Env","Labels","ExposedPorts","Volumes",
+                    "OnBuild","StopSignal","Healthcheck","Shell","ArgsEscaped","NetworkDisabled","Hostname","Domainname",
+                    "MacAddress","AttachStdin","AttachStdout","AttachStderr","Tty","OpenStdin","StdinOnce")},
+                sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest(),
             "trusted_release_pointer_sha256":admitted["trusted_release_pointer_sha256"],
             "archive_derived_runtime_and_ordered_diffids_match_complete_registry":True,
             "original_signed_offline_archive_and_current_witnessed_release_match":True,

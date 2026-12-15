@@ -66,3 +66,29 @@ baked owner approval and clean recovery checks. This is a CI-only
 rehearsal of the shared service shape, not an end-to-end live GHCR
 publication, owner-specific host generator admission, or Portainer
 cutover authorization. No automatic deployment from the generator.
+
+## External controller local-store review (no activation)
+
+The materializer returns an unsigned_external_controller_review_claim. It
+binds the exact generated YAML, source, release version and witness pointer,
+the remote root/child/config, original store pin, and archive-derived ordered
+diffID and runtime-contract hashes. An independent external controller key
+(distinct from both release and Core operator keys) must sign canonical
+ASCII JSON with the domain postmaster.v10.preproduction.owner-lab-local-image-review.v1
+followed by a NUL and the canonical claim. Retain the envelope and public-key
+SHA256 separately. No signing key is accepted by the materializer.
+
+The root-only read-only CLI operator/v10_owner_lab_local_image_review.py
+takes a private root-owned /tmp/postmaster-v10-controller-* bundle with
+approval.json (canonical claim and signature_ed25519_base64), controller.pub
+(raw 32 bytes), compose.yaml (exact materialized bytes), and empty private
+docker-config directory, plus --expected-envelope-sha256,
+--expected-public-sha256 and --explicit-local-image-review-only. Use the two
+development flags. It performs only fixed local Docker image inspect at
+the exact dedicated GHCR registry root, no pull or mutation. It verifies
+signature, separate key, Compose shape, repo digest, allowed content graph
+ID, architecture, rootfs diffIDs and execution-contract config. This is
+a point-in-time local store review, not a daemon integrity attestation,
+fresh witness check at launch, or permission to create/start. The test
+suite exercises the signed review against real witnessed registry metadata
+and synthetic inspect rows; actual host CLI execution remains unproved.
