@@ -39,6 +39,7 @@ from .system_settings_v10 import SystemSettingsV10
 from .file_store import FileStore
 from .webgui_file_stream_v10 import CoreFileStoreUploadWSGI
 from .webgui_system_settings_v10 import CoreSystemSettingsWSGI
+from .webgui_workspace_v10 import WORKSPACE_PATH,render_workspace
 from .core_v10_scheduled_mail_consent_web import (
     CoreOriginalScheduledMailOwnerWSGI,
 )
@@ -400,6 +401,8 @@ class CoreSignedWitAccessGateway:
             or environ.get("SCRIPT_NAME") not in (None,"")
         ):
             return None
+        if path==WORKSPACE_PATH:
+            return "workspace"
         if path==_ADMIN or path.startswith(_ADMIN+"/"):
             return "admin"
         if path==_OWNER or path.startswith(_OWNER+"/"):
@@ -461,7 +464,14 @@ class CoreSignedWitAccessGateway:
         # request can alter the identity while the Core handler executes.
         protected=dict(environ)
         protected[_IDENTITY_MARKER]=original
+        def workspace(env,respond):
+            available={"plugins","consent"}
+            if self._settings is not None:available.add("settings")
+            if self._files is not None:available.add("files")
+            if self._mail is not None:available.add("mail")
+            return render_workspace(env,available=frozenset(available),start_response=respond)
         application=(
+            workspace if route=="workspace" else
             self._admin if route=="admin" else
             self._owner if route=="owner" else
             self._mail if route=="mail" else

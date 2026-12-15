@@ -7,6 +7,7 @@ on:
       - 'src/postmaster/system_environment_inventory_v10.py'
       - 'tests/test_v10_system_environment_inventory_aliases.py'
       - 'src/postmaster/webgui_system_settings_v10.py'
+      - 'src/postmaster/webgui_workspace_v10.py'
       - 'src/postmaster/webgui_file_stream_v10.py'
       - 'src/postmaster/remote_file_stream_v10.py'
       - 'src/postmaster/native_file_https_pinned_v10.py'
@@ -76,6 +77,7 @@ jobs:
             src/postmaster/system_environment_inventory_v10.py \
             tests/test_v10_system_environment_inventory_aliases.py \
             src/postmaster/webgui_system_settings_v10.py \
+            src/postmaster/webgui_workspace_v10.py \
             src/postmaster/webgui_file_stream_v10.py \
             src/postmaster/remote_file_stream_v10.py \
             src/postmaster/native_file_https_pinned_v10.py \

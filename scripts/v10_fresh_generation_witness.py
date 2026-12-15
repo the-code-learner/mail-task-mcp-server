@@ -38,7 +38,7 @@ _MAX_GENERATION=128
 _REQUIRED_DB={
     "files.db","knowledge.db","scheduler.db",
     "mail_accounts.db","email_analytics.db",
-    "mailbox_cache.db","contacts.db","tracking_approvals.db",
+    "mailbox_cache.db","contacts.db","tracking_approvals.db","structured-data.db",
 }
 _REQUIRED_KEYS={"mail_accounts.key","email_analytics.key"}
 
@@ -460,6 +460,7 @@ def _recheck_no_pending_first_party_uploads(core:Any)->None:
             ))
         ):
             _deny()
+        core.structured_data_audit_by_host()
         for store in (
             core.knowledge.knowledge,core.projects.scheduler,
         ):

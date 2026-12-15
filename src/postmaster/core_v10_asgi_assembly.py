@@ -532,6 +532,9 @@ class CoreV10ASGIAssembly:
             except (CoreV10AsgiDenied,AccessAuthenticationDenied):
                 await _reject(send,403)
             return
+        if path=="/workspace/v10":
+            await self.browser(scope,receive,send)
+            return
         if path.startswith("/admin/v10/") or path.startswith("/owner/v10/"):
             await self.browser(scope,receive,send)
             return
