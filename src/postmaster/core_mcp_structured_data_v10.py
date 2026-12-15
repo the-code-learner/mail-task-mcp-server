@@ -1,7 +1,7 @@
 """Native v9 Structured Data operations, reused in a v10 signed SDK integration.
 
-An explicitly private, host-leased database with full-namespace authorization
-only. Not a production activation or a plugin grant. A trusted host resolves
+An explicitly private, host-leased database with full-namespace or exact
+shared-table authorization. Not a production activation or a plugin grant. A trusted host resolves
 the visible project to its original storage namespace and checks all effects
 (including memory references and destructive approval). The old owner is
 only an internal storage locator, never an identity supplied over MCP.
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 import inspect
 import json
 import os
@@ -26,6 +27,7 @@ from mcp.server.mcpserver import Context,MCPServer
 from .core_mcp_file_dispatch_v10 import CORE_FILE_TOOL_NAME,CoreMcpFileStoreV10
 from .core_mcp_progressive_v10 import GATEWAY,OperationBinding,ProgressiveCatalog
 from .structured_data_v980 import StructuredDataService,_ClosingConnection
+from .core_v10_project_organization import ProjectOrganization
 
 READ=frozenset(["db_status","db_describe_project","db_describe_table","db_query","db_query_sql_readonly","db_list_migrations","db_audit_log","db_export"])
 DESTRUCTIVE=frozenset(["db_delete","db_rollback_migration"])
@@ -38,6 +40,58 @@ class NativeStructuredDataDenied(PermissionError):
 
 def _deny():
     raise NativeStructuredDataDenied("native structured data operation refused") from None
+
+
+# Only operations proven to address one existing native table. Project-wide
+# metadata, raw SQL, joins, creation, and migration stay namespace-only.
+_TABLE_METHODS={
+    "db_describe_table":"describe_table","db_alter_table":"alter_table",
+    "db_query":"query","db_insert":"insert","db_import":"import_rows",
+    "db_upsert":"upsert","db_update":"update","db_delete":"delete",
+    "db_create_index":"create_index","db_export":"export",
+    "db_set_override":"set_override","db_link_memory":"link_memory",
+}
+
+
+@dataclass(frozen=True)
+class SharedTableGrant:
+    table_id:str
+    logical_name:str
+    scope:tuple[str,str]
+
+
+def _table_selector(operation,request):
+    if _TABLE_METHODS.get(operation)!=request["method"]:return None
+    if operation=="db_export":return request["kwargs"].get("table")
+    return request["args"][0] if request["args"] else None
+
+
+class OrganizationSharedTableResolver:
+    """Resolve an exact stable table ID in the real organization metadata.
+
+    An association is never an authorization. The host supplies a separate
+    current resource/effect/consent policy (including linked memory access).
+    Host must serialize association and resource-grant mutation with the
+    native request fence. No cross-store atomicity or production claim.
+    """
+    def __init__(self,*,organization,service,authorize_resource_by_host):
+        if (type(organization) is not ProjectOrganization or
+            type(service) is not PrivateStructuredData or
+            not callable(authorize_resource_by_host)):_deny()
+        self.organization=organization
+        self.service=service
+        self.authorize=authorize_resource_by_host
+
+    def __call__(self,identity,project_id,operation,request):
+        table_id=_table_selector(operation,request)
+        if type(table_id) is not str or not table_id or len(table_id)>200:return None
+        if self.authorize(identity,project_id,table_id,operation,request) is not True:return None
+        ids=self.organization.list_resources(kind="database",project_id=project_id)["resource_ids"]
+        if table_id not in ids:return None
+        grant=self.service.table_locator_by_host(table_id)
+        if grant is None:return None
+        if self.authorize(identity,project_id,table_id,operation,request) is not True:return None
+        return grant
 
 
 class PrivateStructuredData(StructuredDataService):
@@ -78,15 +132,27 @@ class PrivateStructuredData(StructuredDataService):
         return req
 
     @contextmanager
-    def request(self,*,scope,operation,recheck):
+    def request(self,*,scope,operation,recheck,table_id=None):
         if self._request.get() is not None:_deny()
-        token=self._request.set({"scope":scope,"operation":operation,"recheck":recheck,
+        token=self._request.set({"scope":scope,"operation":operation,"recheck":recheck,"table_id":table_id,
                                  "deadline":time.monotonic()+15})
         try:
             self._current()
             yield
         finally:
             self._request.reset(token)
+
+    def table_locator_by_host(self,table_id):
+        """Read only the stable native locator; no content or owner exposure."""
+        if type(table_id) is not str or not table_id or len(table_id)>200:_deny()
+        if self._pin()!=self._inode:_deny()
+        from contextlib import closing
+        with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
+            row=db.execute("SELECT id,logical_name,owner_id,project_id FROM sd_tables WHERE id=?",(table_id,)).fetchone()
+            if self._pin()!=self._inode:_deny()
+            return SharedTableGrant(row[0],row[1],(row[2],row[3])) if row else None
 
     def _scope(self,owner_id,project_id):
         if (owner_id,project_id)!=self._current()["scope"]:_deny()
@@ -96,7 +162,10 @@ class PrivateStructuredData(StructuredDataService):
         if (owner,project)!=self._current()["scope"]:_deny()
         token=self._lookup.set(True)
         try:
-            return super()._table(conn,owner,project,logical)
+            row=super()._table(conn,owner,project,logical)
+            granted=self._current()["table_id"]
+            if granted is not None and row["id"]!=granted:_deny()
+            return row
         finally:
             self._lookup.reset(token)
 
@@ -523,8 +592,8 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
     Only four public gateway tools plus the native file tool. The original
     SDK handlers live in an unmounted private registry, so a direct wire
     tools/call to a hidden native name cannot bypass catalog validation.
-    Resolve callback grants the ENTIRE original namespace, not a project
-    association or partial table grant. It must check effects, memory refs,
+    Resolve callback grants either an ENTIRE original namespace or an
+    exact SharedTableGrant for a supported single-table method. It must check effects, memory refs,
     consent and lease without reacquiring the already-held session broker.
     This is not yet a binding into the signed nine-store boot/generation.
     """
@@ -551,23 +620,38 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
             with router._original_session_guard(current):
                 if visible_by_host(current,operation_name) is not True:_deny()
                 request={"method":method,"args":args,"kwargs":kwargs.copy()}
-                scope=resolve_scope_by_host(current,project_id,operation_name,request)
+                grant=resolve_scope_by_host(current,project_id,operation_name,request)
+                table_id=None
+                if type(grant) is SharedTableGrant:
+                    if _table_selector(operation_name,request)!=grant.table_id:_deny()
+                    # Resolve from stable ID, never trust caller-provided
+                    # storage namespace or the logical-name translation.
+                    if service.table_locator_by_host(grant.table_id)!=grant:_deny()
+                    scope=grant.scope
+                    table_id=grant.table_id
+                    if operation_name=="db_export":
+                        kwargs["table"]=grant.logical_name
+                    else:
+                        args=(grant.logical_name,*args[1:])
+                else:
+                    scope=grant
                 if (type(scope) is not tuple or len(scope)!=2
                     or any(type(v) is not str or not v for v in scope)):_deny()
                 def recheck():
                     return (current.expires_at>int(time.time())
                         and visible_by_host(current,operation_name) is True
-                        and resolve_scope_by_host(current,project_id,operation_name,request)==scope)
+                        and resolve_scope_by_host(current,project_id,operation_name,request)==grant)
                 fn=getattr(service,method)
                 if "actor" in inspect.signature(fn).parameters:
                     kwargs["actor"]=current.caller.principal_id
-                with service.request(scope=scope,operation=operation_name,recheck=recheck):
+                with service.request(scope=scope,operation=operation_name,recheck=recheck,table_id=table_id):
                     result=fn(*scope,*args,**kwargs)
                     service._current()
                 if not isinstance(result,dict):_deny()
                 result=dict(result)
                 result.pop("owner_id",None)
                 if "project_id" in result:result["project_id"]=project_id
+                if table_id is not None:result["table_id"]=table_id
                 return result
         except Exception:
             _deny()

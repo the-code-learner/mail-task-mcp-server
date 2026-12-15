@@ -23,11 +23,14 @@ and original authenticated audit actor. All data is disposable.
 
 This is a development-only attachment to the real signed Core ASGI app,
 not yet the original verified ninth-store boot, generation or production
-registry. It requires a grant for an entire old storage namespace; it
-does not yet resolve arbitrary individual shared table IDs or authorize
-plugins. The current native import without conflict columns can commit
+registry. For namespace-wide operations it still requires a grant for an entire old
+storage namespace; it does not authorize plugins. The current native import without conflict columns can commit
 row-by-row, as in v9; no claim of batch atomicity. Existing original
 migration rollback and destructive DDL restrictions are retained. The
 private runtime still requires a generation-integrated ninth-store copy,
 real resource-level sharing and an authoritative resolver/consent policy,
 wire admission and complete unified native/plugin catalog before release.
+
+## Shared native table IDs
+
+The new OrganizationSharedTableResolver resolves a stable original sd_tables.id through the actual project association metadata and a separate host resource/effect grant. The existing table argument accepts that ID on the limited path, translating it to the original logical name only inside Core. The native _table method checks the exact ID again. Single-table reads/writes keep the same physical data and row IDs regardless of selected project. Project-wide status, joins, raw SQL, creation and migration still require an independent full-namespace authorization; a partial grant cannot expand into those operations. The signed SDK regression exercises two associations, a write seen through both projects, denied sibling access even when associated, denied multi-table operations, and unlink without deletion. The host must serialize association/grant updates with effects; this is not cross-database atomicity or a production ninth-store boot.
