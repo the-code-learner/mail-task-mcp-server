@@ -287,7 +287,9 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
                         settings=settings,file_store_status=store.status,file_upload=store),
                     public_host=HOST,approved_owner_adoption_by_host=adopt,approved_native_catalog_by_host=True,
                     recovered_clean_generation_by_host=recovered,explicit_development_opt_in=True)
+            self.addCleanup(adoption.close)
             core=open_core(adoption)
+            self.addCleanup(core.close)
             self.assertTrue(core.recheck_by_host()["original_native_structured_data_attached"])
             self.assertEqual(core.recheck_by_host()["actual_first_party_writable_core_domains"],4)
             self.assertEqual(core.structured_data.path,db_root/candidate/"data"/mount._stores["structured_data"].relative)
@@ -343,7 +345,9 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
             # a reused closed service lease or cached session.
             reopened=load_original_v10_owner_projects_by_host(source=source,root=owner_root,
                 host_key=owner_key,explicit_development_opt_in=True)
+            self.addCleanup(reopened.close)
             resumed=open_core(reopened,recovered)
+            self.addCleanup(resumed.close)
             self.assertTrue(recovered.spent)
             second,second_head=asyncio.run(exercise(resumed,29,False,{**head,
                 "previous_witness_sha256":witness["host_witness_sha256"]}))
