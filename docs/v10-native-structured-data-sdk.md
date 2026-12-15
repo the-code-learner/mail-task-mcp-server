@@ -234,3 +234,12 @@ original Mail SDK fixture now exercises the workspace via authenticated
 ASGI GET, account filter, forged account refusal and grant revocation.
 This does not implement live provider mail, message detail in the browser,
 Compose, Contacts, Project/Tag filters, or the nine-store host attachment.
+
+Cached message detail is now connected in the same workspace: exact
+account/folder/UID, authenticated original reader, bounded escaped plain
+text, explicit unavailable/truncated state, no active HTML or remote
+resources, and return to the filtered list. Folder navigation and header
+search retain the selected account. Real browser test adds same UID across
+accounts, hostile text escaping, malformed and forged selector refusal,
+HEAD and signed grant revocation. Live mail, Compose, Contacts, Project/Tag
+filtering and nine-store attachment remain separate release requirements.
