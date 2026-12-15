@@ -57,6 +57,7 @@ def preflight_witnessed_distribution_for_offline_install(
     independently_pinned_original_store_id_sha256:str,
     ci_loopback_ca_file:Path|None=None,explicit_ci_loopback_only:bool=False,
     explicit_preproduction_readonly_only:bool=False,
+    expected_candidate_version:str|None=None,
 ):
     try:
         if (explicit_preproduction_readonly_only is not True or os.name!="posix"
@@ -79,9 +80,11 @@ def preflight_witnessed_distribution_for_offline_install(
         proof=verify_original_v10_signed_archive_pair(archive=archive,
             manifest_bytes=offline_manifest_bytes,detached_signature=offline_detached_signature,
             owner_policy=offline_owner_policy,expected_original_source_sha=independently_pinned_source_commit,
-            explicit_ci_only=True)
+            explicit_ci_only=True,expected_candidate_version=expected_candidate_version)
         if (proof["signed_whole_archive_sha256_verified"] is not True
             or proof["signed_primary_oci_manifest_digest_verified"] is not True
+            or (expected_candidate_version is not None and
+                proof.get("candidate_version_config_label_verified") is not True)
             or proof["production_ready"] is not False or proof["live_cutover_authorized"] is not False):
             _deny()
         leaf=offline["image_ref"].rsplit("@sha256:",1)[1]
@@ -132,6 +135,8 @@ def preflight_witnessed_distribution_for_offline_install(
             "layer_count":admitted["layer_count"],
             "compressed_layer_bytes_verified":admitted["compressed_layer_bytes_verified"],
             "uncompressed_layer_bytes_verified":admitted["uncompressed_layer_bytes_verified"],
+            **({"candidate_version_config_label_verified":True}
+               if expected_candidate_version is not None else {}),
             "installer_invoked":False,"automatic_install_or_activation_authorized":False,
             "production_ready":False,"live_cutover_authorized":False,
         }

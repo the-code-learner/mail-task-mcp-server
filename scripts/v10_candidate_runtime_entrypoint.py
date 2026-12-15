@@ -92,7 +92,7 @@ def _owned_private_file(path:Path,*,max_bytes:int)->bytes:
             or not 1<=before.st_size<=max_bytes
         ):
             _deny()
-        fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        fd=os.open(str(path),os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
         opened=os.fstat(fd)
         marker=lambda s:(
             s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,
@@ -346,6 +346,24 @@ def main(argv:list[str]|None=None)->int:
                 ["/opt/venv/bin/python",str(_CI_PROBE),value[0]],
             )
             _deny()
+        if value[0]=="--operator-offline-fresh-lab":
+            _require_context()
+            from v10_offline_handoff_cli import operator_fresh_lab_main
+            return operator_fresh_lab_main(value[1:])
+        if value[0]=="--operator-offline-upgrade-lab":
+            _require_context()
+            from v10_offline_handoff_cli import operator_upgrade_lab_main
+            return operator_upgrade_lab_main(value[1:])
+        if value[0]=="--operator-core-lab":
+            if os.getpid()<=1 or len(value)<3 or value[1] not in ("fresh","upgrade"):
+                _deny()
+            _require_context()
+            if value[1]=="fresh":
+                from v10_owner_file_fresh_service_cli import main as owner_main
+            else:
+                from v10_owner_file_upgrade_service_cli import main as owner_main
+            return owner_main(value[2:],require_packaged_image_binding=True,
+                              isolated_operator_lab=True)
         if value==["--core"] or value==["--offline-migration"]:
             # The signed operator controller must provision the exact
             # immutable image and acquire the live v9 writer/restart

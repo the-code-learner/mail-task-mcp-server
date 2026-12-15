@@ -23,6 +23,7 @@ import signal
 import threading
 from typing import Any
 
+from v10_offline_handoff_cli import _require_owner_context
 from v10_single_offline_handoff_bundle import (
     verify_v10_one_use_signed_offline_handoff_bundle,
 )
@@ -51,11 +52,11 @@ def _signed_receipt(
     output_compose:Path,output_receipt:Path,expected_source_commit:str,
 )->dict[str,Any]:
     try:
+        _require_owner_context()
         if (
             os.name!="posix" or os.geteuid()!=65532
             or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
-            or os.environ.get("POSTMASTER_V10_OPERATOR_CI_ONLY")!="1"
             or {n for _,n in socket.if_nameindex()}!={"lo"}
             or Path("/data").exists() or Path("/var/run/docker.sock").exists()
             or mode not in ("fresh","upgrade")

@@ -36,7 +36,7 @@ from postmaster.plugin_signed_wit_access_gateway_v10 import CoreSignedWitAccessG
 from postmaster.plugin_extension_surfaces_v10 import SurfaceDenied
 from postmaster.plugin_tool_catalog_v10 import TENANT_RE
 from postmaster.system_settings_v10 import SystemSettingsV10, CORE_SETTINGS, _normalize
-from v10_offline_handoff_cli import _private_bytes, _json_unique, _require_ci
+from v10_offline_handoff_cli import _private_bytes, _json_unique, _require_owner_context
 
 _SCHEMA="postmaster.v10.preproduction.first-party-runtime-profile.v1"
 _FIELDS=frozenset(("schema","public_host","issuer","audience","jwks","subjects","settings"))
@@ -236,7 +236,7 @@ def load_first_party_runtime_profile_by_host(
 )->FirstPartyRuntimeProfile:
     """Read/validate only. No SQL, file creation, network or identity adoption."""
     try:
-        _require_ci()
+        _require_owner_context()
         state_identity=_identity(state_root)
         key_identity=_identity(key_root)
         # Original upgrade FileStore requires Settings under the private

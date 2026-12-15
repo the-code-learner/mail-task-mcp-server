@@ -128,10 +128,28 @@ jobs:
           assert entry.index('_verify_approval(')<entry.index('_consume_once(')
           assert entry.index('_consume_once(')<entry.index('assemble_original_v10_both_modes_receipt_bound_host_by_host(')
           for token in ('Ed25519PublicKey.from_public_bytes', 'os.O_EXCL',
-                        'os.O_NOFOLLOW','os.fsync(dirfd)','load_private_install_intent_by_host',
+                        'os.O_NOFOLLOW','os.fsync(dirfd)','_load_owner_runtime_intent_by_host',
                         'original_handoff_receipt_hmac_sha256','consumption_ledger_inode',
                         'serve_with_process_signals_by_host','"production_ready":False'):
               assert token in activation,token
+          # Both original CI and explicitly pinned isolated operator paths.
+          handoff=Path('operator/v10_offline_handoff_cli.py').read_text()
+          nodes={n.name:n for n in ast.parse(handoff).body if isinstance(n,ast.FunctionDef)}
+          original=ast.get_source_segment(handoff,nodes['load_private_install_intent_by_host'])
+          loader=ast.get_source_segment(handoff,nodes['_load_owner_runtime_intent_by_host'])
+          admission=ast.get_source_segment(handoff,nodes['_admit_owner_core_lab'])
+          context=ast.get_source_segment(handoff,nodes['_require_owner_context'])
+          assert original.index('_require_ci()')<original.index('_load_private_install_intent(')
+          assert 'return load_private_install_intent_by_host(' in loader
+          assert '_require_owner_context()' in loader
+          assert 'pid!=os.getpid()' in context
+          assert 'POSTMASTER_V10_OPERATOR_CI_ONLY' in context and 'GITHUB_ACTIONS' in context
+          assert 'action="verify"' in admission
+          assert admission.index('_operator_offline_lab_from_private_intent(')<admission.index('_OWNER_LAB_SCOPE.set(')
+          assert '_OWNER_LAB_SCOPE.reset(token)' in admission
+          assert '_owner_lab_claim()' in activation
+          assert 'host-operator-lab' in workflow
+          assert '_require_owner_context()' in gate
           for forbidden in ('subprocess.run','importlib','os.system','docker compose','SMTP('):
               assert forbidden not in activation,forbidden
           activation_tests=Path('tests/test_v10_actual_owner_file_core_activation.py').read_text()

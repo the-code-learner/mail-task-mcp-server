@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
-from v10_offline_handoff_cli import _private_bytes, _require_ci
+from v10_offline_handoff_cli import _private_bytes, _require_owner_context
 from v10_owner_file_first_party_runtime_profile import _identity, _disjoint
 from v10_owner_file_remote_head_files import OwnerRemoteHeadFiles, allowed_native_files
 from v10_original_stage_sqlite_core_mount import open_original_migrated_eight_sqlite_in_core
@@ -238,7 +238,7 @@ class UpgradeNativeBootstrap:
 def load_upgrade_native_bootstrap_by_host(*,root,ipc_root,workspace,excluded_roots):
     """Strict read-only claim material; no source mount or SQLite here."""
     try:
-        _require_ci()
+        _require_owner_context()
         identities={"root":_identity(root),"ipc":_identity(ipc_root),
                     "outside_head":_identity(root/_ANCHOR),
                     "workspace":_identity(workspace)}

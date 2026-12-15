@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import ExitStack
 from pathlib import Path
 import sys
 
-from v10_offline_handoff_cli import _require_ci
+from v10_offline_handoff_cli import _require_ci,_admit_owner_core_lab
 from v10_owner_file_bound_core_activation import (
     _canonical, assemble_original_v10_owner_file_core_activation_by_host,
     preview_original_v10_owner_file_core_activation_by_host,
@@ -56,7 +57,8 @@ class _PrivateParser(argparse.ArgumentParser):
         raise PermissionError("v10 private owner service arguments refused")
 
 
-def main(argv=None,*,require_packaged_image_binding:bool=False)->int:
+def main(argv=None,*,require_packaged_image_binding:bool=False,
+         isolated_operator_lab:bool=False)->int:
     parser=_PrivateParser(description="Signed fresh Core process (CI only)",allow_abbrev=False,
                           add_help=not require_packaged_image_binding)
     parser.add_argument("action",choices=("preview","serve","verify-stopped","recovery-preview","recover"))
@@ -69,9 +71,24 @@ def main(argv=None,*,require_packaged_image_binding:bool=False)->int:
     parser.add_argument("--expected-clean-generation",type=int)
     parser.add_argument("--signed-recovery-approval-file",type=Path)
     parser.add_argument("--explicit-preproduction-only",action="store_true",required=True)
+    if isolated_operator_lab:
+        parser.add_argument("--expected-intent-sha256",required=True)
+        parser.add_argument("--expected-release-key-sha256",required=True)
+        parser.add_argument("--explicit-isolated-operator-lab",action="store_true",required=True)
+    stack=ExitStack()
     try:
         args=vars(parser.parse_args(argv))
-        _require_ci()
+        if isolated_operator_lab:
+            if require_packaged_image_binding is not True:
+                raise PermissionError("packaged operator lab required")
+            names=("expected_intent_sha256","expected_release_key_sha256",
+                   "explicit_isolated_operator_lab")
+            admission={name:args.pop(name) for name in names}
+            stack.enter_context(_admit_owner_core_lab(mode="fresh",
+                intent_file=args["intent_file"],trusted_release_root_file=args["trusted_release_root_file"],
+                **admission))
+        else:
+            _require_ci()
         if require_packaged_image_binding is True:
             from v10_owner_packaged_runtime_image import bind_packaged_owner_runtime_image_by_host
             args["packaged_runtime_image_pin"]=bind_packaged_owner_runtime_image_by_host(
@@ -154,6 +171,8 @@ def main(argv=None,*,require_packaged_image_binding:bool=False)->int:
     except BaseException:
         print("v10 fresh owner-file service refused; no deployment",file=sys.stderr)
         return 71
+    finally:
+        stack.close()
 
 
 if __name__=="__main__":

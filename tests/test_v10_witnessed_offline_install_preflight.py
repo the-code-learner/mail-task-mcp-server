@@ -30,9 +30,14 @@ class WitnessedOfflineInstallPreflightTests(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         f.setUp()
         self.f=f
+        self._prepare_archive_and_release(f)
+
+    def _prepare_archive_and_release(self,f,*,candidate_version=None):
         a=RealOfflineImageArchiveAdmissibilityTests()
         self.addCleanup(a.doCleanups)
         a.setUp()
+        if candidate_version is not None:
+            a.labels['org.opencontainers.image.version']=candidate_version
         self.archive=a.archive
         self.archive_sha=a._create_oci()
         self.archive.chmod(0o600)
@@ -107,6 +112,11 @@ class WitnessedOfflineInstallPreflightTests(unittest.TestCase):
         self.assertEqual(len(self.f.image.server.requests),5)
 
     def test_REAL_validly_signed_other_release_sequence_cannot_install(self):
+        # Valid detached signature, but the original fixture has no version
+        # label. Explicit beta preflight must refuse before network I/O.
+        with self.assertRaises(PermissionError):
+            self.verify(expected_candidate_version="10.0.0-beta.2")
+        self.assertEqual(self.f.image.server.requests,[])
         different=self.offline_manifest(version="v10.0.0-beta.3",sequence=3)
         with self.assertRaises(PermissionError):
             self.verify(offline_manifest_bytes=different,
