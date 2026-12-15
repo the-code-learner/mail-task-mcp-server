@@ -135,11 +135,11 @@ jobs:
           for forbidden in ('subprocess.run','importlib','os.system','docker compose','SMTP('):
               assert forbidden not in activation,forbidden
           activation_tests=Path('tests/test_v10_actual_owner_file_core_activation.py').read_text()
-          assert activation_tests.count('    def test_')==16
+          assert activation_tests.count('    def test_')==17
           assert 'test_REAL_fresh_file_approval_before_native_ctor_TLS_and_no_replay' in activation_tests
           assert 'test_REAL_upgrade_file_approval_before_first_private_Core_and_TLS' in activation_tests
           assert 'test_v10_actual_owner_file_core_activation.RealOwnerFileCoreActivationTests' in workflow
-          assert 'Sixteen real independent owner-file Core activation cases PASS' in workflow
+          assert 'Seventeen real independent owner-file Core activation cases PASS' in workflow
           assert 'test_failed_native_constructor_retains_durable_consumption' in activation_tests
           assert entry.index('_consume_once(')<entry.index('construct_wiring_by_host(')
           assert entry.index('construct_wiring_by_host(')<entry.index('assemble_original_v10_both_modes_receipt_bound_host_by_host(')
@@ -196,4 +196,10 @@ jobs:
           assert 'consume_fresh_profile_recovery_by_host(' in activation
           assert 'FreshProfileRecoveryLease' in witness and '_verify_fresh_core(' in witness
           assert 'recovery-preview' in cli and 'signed_recovery_approval_file' in cli
+          assert 'recovery-preview' in upgrade_cli and 'signed_recovery_approval_file' in upgrade_cli
+          assert 'test_REAL_upgrade_cli_explicit_signed_recovery_generations_SIGKILL_and_v9_rollback' in activation_tests
+          assert 'load_original_v10_host_witness_bound_generation_by_host(' in upgrade_native
+          assert 'construct_recovered_upgrade_by_host(' in activation
+          assert 'new_runner_directory_by_host(' in activation
+          assert 'explicit_readonly_generation_proof=proof_only' in upgrade_native
           PY
