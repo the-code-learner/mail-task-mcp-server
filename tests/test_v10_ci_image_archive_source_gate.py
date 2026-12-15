@@ -11,8 +11,8 @@ _CI=(_ROOT/".github/workflows/v10-candidate-python-offline-container-ci.yml").re
 
 
 class OriginalOfflineImageArchivePortabilityGate(unittest.TestCase):
-    def test_exact_34_host_archive_tests_mandatory(self):
-        self.assertEqual(_TEST.count("    def test_"),34)
+    def test_exact_37_host_archive_tests_mandatory(self):
+        self.assertEqual(_TEST.count("    def test_"),37)
         self.assertIn("test_v10_ci_offline_image_archive_gate.py -v",_CI)
 
     def test_original_git_source_sha_bound_in_docker_config(self):
@@ -20,6 +20,11 @@ class OriginalOfflineImageArchivePortabilityGate(unittest.TestCase):
         self.assertIn('org.opencontainers.image.revision="'+'$'+'{SOURCE_SHA}"',_IMAGE)
         self.assertIn('--build-arg "SOURCE_SHA=$(git rev-parse --verify HEAD)"',_CI)
         self.assertIn('labels.get("org.opencontainers.image.revision")',_SOURCE)
+        self.assertIn("ARG CANDIDATE_VERSION",_IMAGE)
+        self.assertIn('--build-arg "CANDIDATE_VERSION=$(cat V10_CANDIDATE_VERSION)"',_CI)
+        self.assertIn('--expected-candidate-version "$(cat V10_CANDIDATE_VERSION)"',_CI)
+        self.assertEqual((_ROOT/"V10_CANDIDATE_VERSION").read_bytes(),b"10.0.0-beta.1\n")
+        self.assertEqual((_ROOT/"VERSION").read_text().split(".")[0],"9")
 
     def test_archive_sha_external_to_docker_and_nonexecutable_precheck(self):
         self.assertIn("expected_archive_sha256",_SOURCE)

@@ -1,12 +1,13 @@
 # v10.0.0-beta.1 release preparation — NOT RELEASED
 
 The requested target is the SemVer prerelease 10.0.0-beta.1, with a v-prefixed
-release identifier in the **separate v10 distribution feed**. Source branch
-VERSION is not evidence that a release exists. The existing public GitHub
+release identifier in the **separate v10 distribution feed**. The separate V10_CANDIDATE_VERSION file names the intended prerelease.
+Keep legacy VERSION at major 9 until a genuinely deployable v10 is promoted
+with the new primary YAML under the approved transition contract. The existing public GitHub
 release feed is reserved for v9 (#133). Do not tag/publish a v10 release
 there or edit the live v9 YAML to enable it.
 
-This change binds the source VERSION to the actual OCI configuration
+This change binds V10_CANDIDATE_VERSION to the actual OCI configuration
 label during the build and archive verification. The existing image
 remains CI-only, network-disabled and explicitly nondeployable. No
 promotion by changing its tag, version label, or a status boolean.

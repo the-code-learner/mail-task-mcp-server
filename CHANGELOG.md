@@ -7,8 +7,9 @@ Postmaster MCP follows Semantic Versioning for stable releases. Every stable rel
 **Not a published release or a deployable service.** This section records
 the intended beta version on the isolated v10 integration line. The v9
 release feed and running installations must remain unchanged (#130, #133).
+Legacy VERSION remains major 9 until the actual deployment transition.
 
-- Source version and actual OCI config version label are checked together
+- Separate V10_CANDIDATE_VERSION and actual OCI config version label are checked together
   with the original archive/source digest. The image remains explicitly
   PREPRODUCTION-NOT-DEPLOYABLE, network-disabled and cutover-denied.
 - The canonical v10 work includes the original Python/Rust/WIT runtime,

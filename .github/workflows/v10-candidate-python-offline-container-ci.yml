@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - 'VERSION'
+      - 'V10_CANDIDATE_VERSION'
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - '.github/workflows/v10-local-registry-identity-source-ci.yml'
       - 'ci/v10_local_registry_exact_image_identity.py'
@@ -576,16 +577,17 @@ jobs:
       - name: Build CPython 3.12 original Git Core + Wasmtime candidate with ZERO Docker build RUN network access
         run: |
           set -euo pipefail
-          test "$(cat VERSION)" = 10.0.0-beta.1
+          test "$(cut -d. -f1 VERSION)" = 9
+          test "$(cat V10_CANDIDATE_VERSION)" = 10.0.0-beta.1
           docker build --network=none --pull=false --platform=linux/amd64 \
             --build-arg "BASE_REF=$V10_BASE_REF" \
             --build-arg "SOURCE_SHA=$(git rev-parse --verify HEAD)" \
-            --build-arg "CANDIDATE_VERSION=$(cat VERSION)" \
+            --build-arg "CANDIDATE_VERSION=$(cat V10_CANDIDATE_VERSION)" \
             -f ci/v10-python-runtime-candidate.Dockerfile \
             -t postmaster-v10-local-ci-only:smoke \
             /tmp/v10-ci-offline-candidate-context
           test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{.Config.User}}')" = '65532:65532'
-          test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$(cat VERSION)"
+          test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$(cat V10_CANDIDATE_VERSION)"
           test "$(docker image inspect postmaster-v10-local-ci-only:smoke --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
       - name: EXPORT original source-locked v10 image, verify full Docker-save tar + SOURCE SHA/entrypoint/labels, REMOVE local image then import same bytes before all original OCI tests
         run: |
@@ -638,7 +640,7 @@ jobs:
             --archive "$ARCHIVE" \
             --expected-archive-sha256 "$DIGEST" \
             --expected-source-sha "$SOURCE" \
-            --expected-candidate-version "$(cat VERSION)" \
+            --expected-candidate-version "$(cat V10_CANDIDATE_VERSION)" \
             --explicit-ci-only)"
           python - "$RECEIPT" "$SOURCE" <<'PY'
           import json,sys
