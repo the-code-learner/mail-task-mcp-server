@@ -11,7 +11,9 @@ import os
 from pathlib import Path
 import sys
 
-from v10_offline_handoff_cli import _require_ci,load_private_install_intent_by_host
+from v10_offline_handoff_cli import (
+    _require_ci,_require_owner_context,_load_owner_runtime_intent_by_host,
+)
 from postmaster.core_v10_signed_release_feed import verify_original_v10_independent_signed_release
 from v10_original_oci_rootfs_runtime_binding import (
     PACKAGED_OWNER_MODULES,prove_actual_signed_image_matches_running_core_and_rust,
@@ -73,7 +75,8 @@ class PackagedRuntimeImagePin:
             _deny()
 
     def assert_matches_by_host(self,record):
-        require_packaged_execution_context()
+        _require_owner_context()
+        _require_baked_owner_runtime()
         if (self._marker is not _PROOF_MARKER or self._pid!=os.getpid()
             or (self._source,self._archive_sha256,self._leaf)!=(
                 record["source_commit"],record["archive_sha256"],
@@ -84,8 +87,9 @@ class PackagedRuntimeImagePin:
 
 def bind_packaged_owner_runtime_image_by_host(*,mode,intent_file,trusted_release_root_file):
     try:
-        require_packaged_execution_context()
-        _,preview,_,_,_,_=load_private_install_intent_by_host(
+        _require_owner_context()
+        _require_baked_owner_runtime()
+        _,preview,_,_,_,_=_load_owner_runtime_intent_by_host(
             intent_file=intent_file,trusted_release_root_file=trusted_release_root_file,
             explicit_preproduction_only=True,
         )

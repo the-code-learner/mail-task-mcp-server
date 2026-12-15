@@ -12,6 +12,8 @@ source paths or mail data enter the stdout response.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import hmac
 import json
@@ -81,6 +83,98 @@ def _require_ci() -> None:
         ))
     ):
         _deny()
+
+
+# Only the explicit baked owner-lab CLI may enter this task-local scope.
+# No environment switch, CI impersonation or public API opt-in.
+_OWNER_LAB_SCOPE=ContextVar("v10_owner_lab_scope",default=None)
+
+
+def _require_owner_context():
+    scope=_OWNER_LAB_SCOPE.get()
+    if scope is None:
+        _require_ci()
+        return None
+    pid,mode,intent,key,intent_sha,key_sha,backup_sha=scope
+    if (
+        pid!=os.getpid() or os.geteuid()!=65532 or os.getpid()<=1
+        or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
+        or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
+        or any(k in os.environ for k in ("GITHUB_ACTIONS","GITHUB_RUN_ID",
+                "POSTMASTER_V10_OPERATOR_CI_ONLY","RUNNER_OS"))
+        or {n for _,n in socket.if_nameindex()}!={"lo"}
+        or Path("/data").exists() or Path("/var/run/docker.sock").exists()
+        or any(os.environ.get(k) for k in ("MAIL_PASSWORD","MAIL_EMAIL",
+                "SMTP_HOST","IMAP_HOST","CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET"))
+        or hashlib.sha256(_private_bytes(str(intent),limit=8192)).hexdigest()!=intent_sha
+        or hashlib.sha256(_private_bytes(str(key),limit=32,exact=32)).hexdigest()!=key_sha
+    ):
+        _deny()
+    return scope
+
+
+def _load_owner_runtime_intent_by_host(*,intent_file,trusted_release_root_file,
+                                       explicit_preproduction_only=False):
+    scope=_require_owner_context()
+    if scope is None:
+        return load_private_install_intent_by_host(intent_file=intent_file,
+            trusted_release_root_file=trusted_release_root_file,
+            explicit_preproduction_only=explicit_preproduction_only)
+    _,mode,intent,key,intent_sha,key_sha,backup_sha=scope
+    if intent_file!=intent or trusted_release_root_file!=key:
+        _deny()
+    loaded=_load_private_install_intent(intent_file=intent_file,
+        trusted_release_root_file=trusted_release_root_file,
+        explicit_preproduction_only=explicit_preproduction_only)
+    raw,preview,stage,_,_,_=loaded
+    if (hashlib.sha256(raw).hexdigest()!=intent_sha or preview["mode"]!=mode
+        or stage["mode"]!=mode
+        or hashlib.sha256(preview["owner_release_policy"].public_ed25519_key).hexdigest()!=key_sha
+        or stage.get("pinned_manifest_sha256")!=backup_sha):
+        _deny()
+    return loaded
+
+
+def _owner_lab_claim():
+    scope=_require_owner_context()
+    if scope is None:
+        return {}
+    _,mode,_,_,intent_sha,key_sha,backup_sha=scope
+    return {"isolated_operator_lab_context_sha256":hashlib.sha256(
+        json.dumps({"mode":mode,"intent":intent_sha,"release_key":key_sha,
+                    "backup_manifest":backup_sha},sort_keys=True,
+                    separators=(",",":")).encode("ascii")).hexdigest()}
+
+
+@contextmanager
+def _admit_owner_core_lab(*,mode,intent_file,trusted_release_root_file,
+                          expected_intent_sha256,expected_release_key_sha256,
+                          explicit_isolated_operator_lab,
+                          expected_backup_manifest_sha256=None,
+                          explicit_detached_v9_backup_copy=False):
+    if _OWNER_LAB_SCOPE.get() is not None:
+        _deny()
+    result=_operator_offline_lab_from_private_intent(
+        action="verify",mode=mode,intent_file=intent_file,
+        trusted_release_root_file=trusted_release_root_file,
+        expected_intent_sha256=expected_intent_sha256,
+        expected_release_key_sha256=expected_release_key_sha256,
+        explicit_isolated_operator_lab=explicit_isolated_operator_lab,
+        expected_backup_manifest_sha256=expected_backup_manifest_sha256,
+        explicit_detached_v9_backup_copy=explicit_detached_v9_backup_copy)
+    if (result.get("one_use_compose_receipt_verified") is not True
+        or result.get("packaged_owner_runtime_image_bytes_verified") is not True
+        or result.get("production_ready") is not False
+        or result.get("live_cutover_authorized") is not False):
+        _deny()
+    token=_OWNER_LAB_SCOPE.set((os.getpid(),mode,intent_file,
+        trusted_release_root_file,expected_intent_sha256,
+        expected_release_key_sha256,expected_backup_manifest_sha256))
+    try:
+        _require_owner_context()
+        yield
+    finally:
+        _OWNER_LAB_SCOPE.reset(token)
 
 
 def _path(raw: Any) -> Path:

@@ -62,3 +62,28 @@ not a real operator backup. A writable private copy is permitted for the
 lab; the receipt reports whether the mount was observed read-only. Real
 host cutover still requires independently established immutable source
 and writer/restart exclusion. Never authorize activation from this receipt.
+
+## Owner-signed active Core in the isolated lab
+
+The new baked --operator-core-lab fresh|upgrade role reuses the exact
+owner-file service CLI actions preview, serve, verify-stopped,
+recovery-preview and recover. Supply its existing signed owner-profile
+arguments plus the independent intent/release-key pins and explicit lab
+opt-in above; upgrade additionally requires the detached backup pin and
+copy opt-in. The process first read-only verifies the original offline
+handoff and signed source image. It then admits only that pinned intent
+within a process/task-local scope, never sets a CI environment flag, and
+binds the lab-context digest into the separate signed activation claim.
+The original CI loader remains strict; a lab approval is not interchangeable
+with a CI approval. Original one-use approval, native profile, generation
+and independent recovery rules are reused. The network stays loopback-only,
+no provider credentials or real v9 source mount is admitted. No automatic
+restart, external ingress, real migration or deployable image authorization.
+
+Mandatory real Docker rehearsal uses both fresh and upgrade from the same
+actual source-built OCI archive, separate synthetic owner process, wrong
+intent-pin and missing-init refusals, TLS/MCP knowledge write and recovery
+read, clean stop, replay refusal, independently signed second generation,
+and original fixture preservation. Existing CI and Portainer scenarios
+remain. Real host admission, non-loopback ingress and provider authorization
+still require separate implementation and validation.

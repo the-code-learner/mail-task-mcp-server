@@ -20,7 +20,8 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from v10_offline_handoff_cli import (
-    _private_bytes, _json_unique, _path, load_private_install_intent_by_host,
+    _private_bytes, _json_unique, _path, _load_owner_runtime_intent_by_host,
+    _owner_lab_claim,
 )
 from v10_owner_file_first_party_runtime_profile import (
     FirstPartyRuntimeProfile, _WIRING_KEYS, load_first_party_runtime_profile_by_host,
@@ -168,7 +169,7 @@ def _verified_material(
          FirstPartyRuntimeProfile|None,FreshNativeBootstrap|UpgradeNativeBootstrap|None]:
     if explicit_preproduction_only is not True:
         _deny()
-    raw,preview,stage,planned,compose,receipt=load_private_install_intent_by_host(
+    raw,preview,stage,planned,compose,receipt=_load_owner_runtime_intent_by_host(
         intent_file=intent_file,trusted_release_root_file=trusted_release_root_file,
         explicit_preproduction_only=True,
     )
@@ -326,7 +327,7 @@ def _verified_material(
         "independent_operator_public_key_sha256":independent_operator_key_sha256,
         "consumption_ledger_device":ledger_identity[0],
         "consumption_ledger_inode":ledger_identity[1],
-        **packaged_claim,**wiring,**(profile.claim if profile is not None else {}),
+        **packaged_claim,**_owner_lab_claim(),**wiring,**(profile.claim if profile is not None else {}),
         **(native.claim if native is not None else {}),
         "production_ready":False,"live_cutover_authorized":False,
     }
