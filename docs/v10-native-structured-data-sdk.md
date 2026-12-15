@@ -165,3 +165,19 @@ explicit missing store. This is shared source-custody infrastructure for
 ninth-store integration, not the complete offline installer/mutable
 generation admission. The existing eight-store activation gate stays
 unchanged until all consumers and recovery witnesses support the ninth.
+
+## Original complete offline installer ninth-store staging receipt
+
+Explicit host-only native_ninth_staging_only uses the real original
+one-use offline transaction, independent V3 backup/rollback, private
+configuration/crypto and held SMTP WAL, with exact nine-store native
+inventory and schema verification. The ninth-store preview receipt is
+bound inside the same HMAC completion record; the legacy eight-store
+runtime flag remains false and old callers/receipts are unchanged. A
+new mount adapter requires that exact complete signed transaction and
+compares its original native receipt to the held snapshot/stage FDs.
+The real original installer case now additionally stages a genuine
+native table/row, reopens the signed receipt, rejects legacy admission
+and wrong key, and mounts the staged database without writing it.
+Unknown plugin DBs remain refused before mail adoption. No live cutover,
+no ninth-store private generation activation or provider effects.
