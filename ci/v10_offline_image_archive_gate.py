@@ -105,6 +105,7 @@ def audit_original_offline_image_archive(
     *, archive:Path,expected_archive_sha256:str,
     expected_source_sha:str,expected_tag:str=_TAG,
     explicit_development_opt_in:bool=False,
+    expected_candidate_version:str|None=None,
 )->dict[str,Any]:
     if (
         explicit_development_opt_in is not True
@@ -113,6 +114,10 @@ def audit_original_offline_image_archive(
         or _SHA256.fullmatch(expected_archive_sha256) is None
         or type(expected_source_sha) is not str
         or _SHA1.fullmatch(expected_source_sha) is None
+        or (expected_candidate_version is not None and (
+            type(expected_candidate_version) is not str or re.fullmatch(
+                r"10\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-beta\.[1-9][0-9]*",
+                expected_candidate_version) is None))
         or type(expected_tag) is not str or expected_tag!=_TAG
         or archive.is_symlink() or not archive.is_file()
         or os.name!="posix"
@@ -431,6 +436,8 @@ def audit_original_offline_image_archive(
                 or labels.get("com.postmaster.runtime.migration")!="NOT-PERFORMED"
                 or labels.get("com.postmaster.runtime.distribution")!="NO-AUTO-UPDATE"
                 or labels.get("org.opencontainers.image.revision")!=expected_source_sha
+                or (expected_candidate_version is not None and
+                    labels.get("org.opencontainers.image.version")!=expected_candidate_version)
             ):
                 _deny()
             env=runtime.get("Env")
@@ -451,6 +458,9 @@ def audit_original_offline_image_archive(
     return {
         "kind":"postmaster.v10.preproduction.ci-only-offline-image-portability.v1",
         "original_git_commit_sha":expected_source_sha,
+        **({"source_candidate_version":expected_candidate_version,
+            "candidate_version_config_label_verified":True}
+           if expected_candidate_version is not None else {}),
         "archive_sha256_verified":True,
         "archived_original_image_tag":expected_tag,
         "docker_save_single_image_verified":True,
@@ -479,6 +489,7 @@ def main()->int:
     parser.add_argument("--archive",required=True,type=Path)
     parser.add_argument("--expected-archive-sha256",required=True)
     parser.add_argument("--expected-source-sha",required=True)
+    parser.add_argument("--expected-candidate-version")
     parser.add_argument("--explicit-ci-only",action="store_true")
     args=parser.parse_args()
     try:
@@ -486,6 +497,7 @@ def main()->int:
             archive=args.archive,
             expected_archive_sha256=args.expected_archive_sha256,
             expected_source_sha=args.expected_source_sha,
+            expected_candidate_version=args.expected_candidate_version,
             explicit_development_opt_in=args.explicit_ci_only,
         )
     except V10OfflineImageArchiveDenied:

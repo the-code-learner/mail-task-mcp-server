@@ -2,6 +2,24 @@
 
 Postmaster MCP follows Semantic Versioning for stable releases. Every stable release should update `VERSION`, this changelog, and publish an immutable Git tag/release named `vX.Y.Z`.
 
+## 10.0.0-beta.1 — unreleased candidate
+
+**Not a published release or a deployable service.** This section records
+the intended beta version on the isolated v10 integration line. The v9
+release feed and running installations must remain unchanged (#130, #133).
+Legacy VERSION remains major 9 until the actual deployment transition.
+
+- Separate V10_CANDIDATE_VERSION and actual OCI config version label are checked together
+  with the original archive/source digest. The image remains explicitly
+  PREPRODUCTION-NOT-DEPLOYABLE, network-disabled and cutover-denied.
+- The canonical v10 work includes the original Python/Rust/WIT runtime,
+  synthetic first-install/upgrade and rollback tests, signed private
+  distribution and an isolated offline review lab.
+- Release still requires a genuine operator-admitted deployment runtime,
+  immutable signed distribution, and a reviewed usable single Portainer
+  YAML with verified volume mapping and external deployment control.
+- No v10 GitHub Release in the legacy v9 feed. No automatic v9 upgrade.
+
 ## 9.8.11-beta.2 - 2026-12-04
 
 ### Native email Stored File links (#120 / PR #121)
