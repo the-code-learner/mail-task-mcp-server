@@ -369,6 +369,10 @@ class OriginalV10MountedNineSQLiteSource:
     def names(self):
         return tuple(self._stores)
 
+    @property
+    def open(self):
+        return not self._closed and self._eight.open
+
     def audit_by_core(self):
         if (self._closed or self._owner_pid!=os.getpid() or not self._eight.open
             or set(self._stores)!=set(_NAMES)|{"structured_data"}
