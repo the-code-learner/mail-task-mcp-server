@@ -19,9 +19,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Mandatory seven topology cases, including real procfs
+      - name: Mandatory eight topology cases, including real procfs
         env:
           PYTHONPATH: operator:operator/tests
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python -c 'import unittest; s=unittest.defaultTestLoader.loadTestsFromName("test_v10_host_storage_topology_preflight.HostStorageTopologyTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==7 and not r.skipped and not r.expectedFailures'
+          python -c 'import unittest; s=unittest.defaultTestLoader.loadTestsFromName("test_v10_host_storage_topology_preflight.HostStorageTopologyTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==8 and not r.skipped and not r.expectedFailures'

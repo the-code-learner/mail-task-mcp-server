@@ -122,7 +122,8 @@ def classify(*,source,data,code,backup,candidate,identities,mounts,block_ro,
     def require(ok,label):
         if not ok:
             blockers.append(label)
-    require(same_pid1_namespace,"MOUNT_NAMESPACE_DIFFERS_FROM_PID1")
+    require(same_pid1_namespace is True, "MOUNT_NAMESPACE_PID1_UNVERIFIED"
+            if same_pid1_namespace is None else "MOUNT_NAMESPACE_DIFFERS_FROM_PID1")
     require(root.target==source and root.root==Path("/") and root.fs=="ext4",
             "SOURCE_NOT_DEDICATED_WHOLE_EXT4_MOUNT")
     require(devs[0]==devs[1]==devs[2] and covers[1]==root and covers[2]==root,
@@ -146,7 +147,8 @@ def classify(*,source,data,code,backup,candidate,identities,mounts,block_ro,
             "source_superblock_readonly":"ro" in root.super_options,
             "kernel_block_readonly_confirmed":block_ro is True,
             "backup_available_bytes":available[0],"candidate_available_bytes":available[1],
-            "same_mount_namespace_as_visible_pid1":same_pid1_namespace,
+            "same_mount_namespace_as_visible_pid1":same_pid1_namespace is True,
+            "visible_pid1_mount_namespace_readable":same_pid1_namespace is not None,
             "host_identity_or_all_namespaces_verified":False,
             "physical_disk_independence_verified":False,
             "writer_quiescence_verified":False,"backup_or_rollback_verified":False,
@@ -176,7 +178,13 @@ def _block_ro(device):
 
 def _namespace():
     s=os.stat("/proc/self/ns/mnt")
-    p=os.stat("/proc/1/ns/mnt")
+    # Linux ptrace access checks can deny an unprivileged observer
+    # access to PID 1's namespace symlink. Do not equate inaccessible
+    # with a matching namespace; still report the other visible blockers.
+    try:
+        p=os.stat("/proc/1/ns/mnt")
+    except (PermissionError,FileNotFoundError):
+        return (s.st_dev,s.st_ino,None,None)
     return (s.st_dev,s.st_ino,p.st_dev,p.st_ino)
 
 
@@ -208,7 +216,8 @@ def observe(*,source,data,code,backup,candidate,minimum_backup_bytes,
         available=(free(backup),free(candidate))
         result=classify(source=source,data=data,code=code,backup=backup,candidate=candidate,
                         identities=identities,mounts=parse_mountinfo(mount_bytes),block_ro=block,
-                        same_pid1_namespace=ns[:2]==ns[2:],minimum_backup_bytes=minimum_backup_bytes,
+                        same_pid1_namespace=None if ns[2] is None else ns[:2]==ns[2:],
+                        minimum_backup_bytes=minimum_backup_bytes,
                         minimum_candidate_bytes=minimum_candidate_bytes,available=available)
         if (_mountinfo()!=mount_bytes or _namespace()!=ns or _block_ro(device)!=block
             or any(_path(p)!=p or _identity(p)!=identities[p] for p in paths)):

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import v10_host_storage_topology_preflight as s
 
@@ -16,12 +17,12 @@ class HostStorageTopologyTests(unittest.TestCase):
             "4 1 8:4 / /candidate rw - ext4 /dev/candidate rw\n"+extra
         ).encode())
 
-    def classify(self,mounts,block=True,available=(100,100)):
+    def classify(self,mounts,block=True,available=(100,100),namespace=True):
         source,data,code,backup,candidate=map(Path,("/source","/source/DATA","/source/CODE","/backup","/candidate"))
         return s.classify(source=source,data=data,code=code,backup=backup,candidate=candidate,
             identities={p:(os.makedev(8,n),i,0,0,0) for i,(p,n) in enumerate(
                 zip((source,data,code,backup,candidate),(2,2,2,3,4)))},
-            mounts=mounts,block_ro=block,same_pid1_namespace=True,
+            mounts=mounts,block_ro=block,same_pid1_namespace=namespace,
             minimum_backup_bytes=100,minimum_candidate_bytes=100,available=available)
 
     def test_synthetic_dedicated_topology_is_not_deployment_authority(self):
@@ -71,6 +72,23 @@ class HostStorageTopologyTests(unittest.TestCase):
             self.assertEqual(before.st_mtime_ns,marker.stat().st_mtime_ns)
             self.assertEqual(before.st_atime_ns,marker.stat().st_atime_ns)
             self.assertEqual(marker.read_bytes(),b"untouched")
+
+    def test_unreadable_pid1_namespace_is_explicit_blocker_not_verified(self):
+        real=os.stat
+        def stat_with_pid1_denial(path,*args,**kwargs):
+            if path=="/proc/1/ns/mnt":
+                raise PermissionError("synthetic ptrace denial")
+            return real(path,*args,**kwargs)
+        with patch.object(s.os,"stat",side_effect=stat_with_pid1_denial):
+            self.assertEqual(s._namespace()[2:],(None,None))
+        r=self.classify(self.fixtures(),namespace=None)
+        self.assertEqual(r["blocking_observations"],["MOUNT_NAMESPACE_PID1_UNVERIFIED"])
+        self.assertFalse(r["visible_pid1_mount_namespace_readable"])
+        self.assertFalse(r["same_mount_namespace_as_visible_pid1"])
+        self.assertFalse(r["visible_topology_checks_passed"])
+        self.assertFalse(r["live_cutover_authorized"])
+        r=self.classify(self.fixtures(),namespace=False)
+        self.assertEqual(r["blocking_observations"],["MOUNT_NAMESPACE_DIFFERS_FROM_PID1"])
 
     def test_real_overlap_symlink_and_missing_optin_denied(self):
         with tempfile.TemporaryDirectory() as name:

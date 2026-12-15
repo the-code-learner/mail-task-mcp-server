@@ -32,7 +32,9 @@ device is blocked; different devices do **not** prove independent physical
 disks. Capacity is a point-in-time statvfs observation, not a reservation
 or sizing estimate. The tool cannot prove it is on the physical host,
 see all mount namespaces, inspect raw-device writers, verify a backup,
-freeze writers or authorize any cutover. A running v9 should not be
+freeze writers or authorize any cutover. PID 1's namespace may be unreadable
+to an unprivileged observer; this is reported as an explicit unverified
+blocker, never a successful host identity check. A running v9 should not be
 stopped or modified to satisfy this diagnostic. The real operator must
 review topology and arrange independent storage/writer/backup evidence
 before approving any subsequent action.
