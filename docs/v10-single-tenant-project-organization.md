@@ -66,3 +66,24 @@ UID (mailbox + UIDVALIDITY matters), and calendar items may be derived
 from jobs/invites rather than a standalone table. Those two kinds remain
 explicitly not_mapped. The plan carries per-domain coverage and remains
 full_migration_verified=false; absence does not prove zero resources.
+
+## Native ninth-store physical migration evidence
+
+The new scripts/v10_original_structured_data_backup.py adapter verifies the
+original native Structured Data database against the same independently
+pinned V3 DATA+CODE backup and staged copy. It checks configured path
+identity, manifest physical and logical parity, separate regular inodes,
+no sidecars, read-only SQLite integrity, original eight metadata tables,
+physical table names derived by the original service, column identity and
+row counts. It refuses unknown schemas even at the expected filename.
+It distinguishes an implicit never-created default from an explicitly
+configured missing store. The real original service fixture creates data,
+backs up, stages and independently restores it, reads and writes only the
+restored copy, then verifies original parity again. Reports contain no
+row content, table names, credentials or paths.
+
+The existing eight-store inventory/activation gate intentionally remains
+unchanged until the ninth store is bound to the private derivative and
+runtime. This read-only proof is not authorization to start the current
+Core while ignoring Structured Data. The 21 real native operations and
+shared table identity remain required.

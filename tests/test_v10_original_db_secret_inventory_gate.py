@@ -104,6 +104,59 @@ class CompleteOriginalDBAndKeySentinelTests(unittest.TestCase):
         self.repin()
         return path
 
+    def structured_audit(self,**changes):
+        from v10_original_structured_data_backup import audit_original_structured_data_backup
+        return audit_original_structured_data_backup(**{
+            "backup":self.backup,"stage":self.stage,"expected_manifest_sha256":self.pin,
+            "old_environment":read_private_env_values(self.original_env),
+            "candidate_environment":read_private_env_values(self.candidate_env),**changes})
+
+    def test_native_structured_data_real_backup_stage_and_restore(self):
+        from postmaster.structured_data_v980 import StructuredDataService
+        from shutil import copy2
+        path=self.data/"structured-data-v980.db"
+        service=StructuredDataService(path)
+        # Actual original service, not hand-written metadata or schema.
+        service.create_table("user-a","project-a","inventory",[
+            {"name":"name","type":"text"},{"name":"amount","type":"integer"}])
+        service.insert("user-a","project-a","inventory",{"name":"private-fixture-row","amount":7})
+        path.chmod(0o600)
+        self.repin()
+        result=self.structured_audit()
+        self.assertEqual(result["state"],"verified_native_snapshot_and_stage")
+        self.assertEqual(result["native_tables"],1)
+        self.assertEqual(result["native_rows"],1)
+        self.assertGreater(result["metadata_counts"]["sd_audit"],0)
+        self.assertFalse(result["runtime_admission_verified"])
+        self.assertNotIn("private-fixture-row",repr(result))
+        self.assertNotIn("inventory",repr(result))
+        self.assertEqual(self.structured_audit(),result)
+        restored=self.root/"structured-data-independent-restore.db"
+        copy2(self.stage/"data"/"structured-data-v980.db",restored)
+        original=StructuredDataService(restored)
+        rows=original.query("user-a","project-a","inventory")
+        self.assertIn("private-fixture-row",repr(rows))
+        original.insert("user-a","project-a","inventory",{"name":"restore-only","amount":8})
+        self.assertEqual(self.structured_audit(),result)
+        # The current eight-store runtime MUST still refuse to activate
+        # with this ninth native store until it is actually connected.
+        with self.assertRaises(V10OriginalInventoryDenied):self.audit()
+
+    def test_structured_data_absence_and_path_mismatch(self):
+        from v10_original_structured_data_backup import OriginalStructuredDataDenied
+        self.assertEqual(self.structured_audit()["state"],"implicit_default_absent")
+        with self.assertRaises(OriginalStructuredDataDenied):
+            self.structured_audit(old_environment={"POSTMASTER_STRUCTURED_DATA_DB":b"/data/missing.db"},
+                candidate_environment={"POSTMASTER_STRUCTURED_DATA_DB":b"/data/missing.db"})
+        with self.assertRaises(OriginalStructuredDataDenied):
+            self.structured_audit(candidate_environment={"POSTMASTER_STRUCTURED_DATA_DB":b"/data/other.db"})
+
+    def test_structured_data_name_is_not_schema_admission(self):
+        from v10_original_structured_data_backup import OriginalStructuredDataDenied
+        self.write_state("structured-data-v980.db",db=True)
+        with self.assertRaises(OriginalStructuredDataDenied):self.structured_audit()
+        with self.assertRaises(V10OriginalInventoryDenied):self.audit()
+
     def test_exact_eight_known_databases_three_original_keys_full_archive_pinned(self):
         before=(self.backup/"postmaster-v9-backup-manifest.json").read_bytes()
         result=self.audit()
