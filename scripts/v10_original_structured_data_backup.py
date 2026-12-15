@@ -220,3 +220,41 @@ def verified_original_structured_data(**kwargs):
 def audit_original_structured_data_backup(**kwargs):
     with verified_original_structured_data(**kwargs) as (_,receipt):
         return receipt
+
+
+@contextmanager
+def mount_offline_staged_original_structured_data(*,offline_install_parameters,
+                                                  explicit_development_opt_in=False):
+    """Only a genuine ninth-stage HMAC transaction can enter this mount.
+
+    Does not change the existing eight-store boot/activation path. No
+    caller-provided database path, precomputed receipt or source override.
+    """
+    from v10_original_complete_offline_install_workflow import (
+        verify_original_v10_complete_offline_install,
+    )
+    from v10_external_config_audit import read_private_env_values
+    try:
+        if (explicit_development_opt_in is not True
+            or type(offline_install_parameters) is not dict
+            or offline_install_parameters.get("mode")!="upgrade"
+            or offline_install_parameters.get("native_ninth_staging_only") is not True):_deny()
+        p=dict(offline_install_parameters)
+        evidence=verify_original_v10_complete_offline_install(**p)
+        if (evidence.get("original_native_ninth_stage_verified") is not True
+            or evidence.get("original_9_service_and_unknown_secrets_verified") is not False
+            or evidence.get("native_ninth_runtime_admission_verified") is not False
+            or evidence.get("automatic_delivery_allowed") is not False
+            or evidence.get("production_ready") is not False):_deny()
+        stage=p["workspace"]/p["job_id"]/"candidate-v10"
+        with mount_verified_original_structured_data(
+            backup=p["original_backup"],stage=stage,
+            expected_manifest_sha256=p["pinned_manifest_sha256"],
+            old_environment=read_private_env_values(p["old_environment"]),
+            candidate_environment=read_private_env_values(p["candidate_environment"]),
+        ) as (mount,receipt):
+            if mount is None or evidence["structured_data_backup_receipt"]!=receipt:_deny()
+            yield mount,receipt
+            if verify_original_v10_complete_offline_install(**p)!=evidence:_deny()
+    except Exception:
+        _deny()
