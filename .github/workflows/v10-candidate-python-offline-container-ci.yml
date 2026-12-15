@@ -213,7 +213,6 @@ on:
       - 'tests/test_v10_ci_compose_isolation_source_gate.py'
       - 'docs/v10-first-isolated-compose-deployment-rehearsal.md'
       - 'ci/v10_container_boot_probe.py'
-      - 'ci/v10_container_migration_probe.py'
       - 'ci/v10_container_supervisor_probe.py'
       - 'ci/v10_container_supervised_child.py'
       - 'ci/v10-core-eight-service-kernel-launcher.c'
