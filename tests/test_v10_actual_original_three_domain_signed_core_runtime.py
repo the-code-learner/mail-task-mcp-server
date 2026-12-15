@@ -365,6 +365,18 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             denied=await self.rpc(client,"v10_core_projects_tasks",{"action":"job_history","job_id":job["id"]},other,336)
             self.assertNotIn(job["id"],denied.text)
             self.assertTrue(denied.json().get("error") or denied.json().get("result",{}).get("isError"))
+            missing=await self.rpc(client,"v10_core_projects_tasks",{"action":"job_history","job_id":"missing-task-id"},self.headers,337)
+            self.assertNotIn("missing-task-id",missing.text)
+            self.assertTrue(missing.json().get("error") or missing.json().get("result",{}).get("isError"))
+            for args in (
+                {"action":"calendar","start_utc":"2032-01-01","end_utc":"2032-01-02"},
+                {"action":"calendar","start_utc":"2032-01-02T00:00:00Z","end_utc":"2032-01-01T00:00:00Z"},
+                {"action":"calendar","start_utc":"2032-01-01T00:00:00Z","end_utc":"2033-01-01T00:00:00Z"},
+                {"action":"calendar","start_utc":"2032-01-01T00:00:00Z","end_utc":"2032-01-02T00:00:00Z","title":"unexpected"},
+                {"action":"preview_schedule","schedule_type":"interval","schedule_value":"1"},
+            ):
+                invalid=await self.rpc(client,"v10_core_projects_tasks",args,self.headers,338)
+                self.assertTrue(invalid.json().get("error") or invalid.json().get("result",{}).get("isError"))
             project2=await self.rpc(
                 client,"v10_core_projects_tasks",{
                     "action":"projects",

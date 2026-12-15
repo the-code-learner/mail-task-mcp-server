@@ -920,8 +920,14 @@ def _bind_authenticated_multi_domain_tools(
                 return {"counts":counts,"total":sum(counts.values()),"execution_enabled":False}
             if action in ("inspect_job","job_history"):
                 if job_id is None:_deny()
-                job=scheduler.get_job(job_id)
-                safe=safe_job(job)
+                # Missing and foreign IDs have the same fixed refusal.
+                # Select only the authorized row, never return an original
+                # exception containing the caller's guessed identifier.
+                with scheduler._connect(read_only=True) as db:
+                    job=db.execute("SELECT * FROM jobs WHERE id=? AND owner_id=? AND project_id=?",
+                                   (job_id,owner,project)).fetchone()
+                if job is None:_deny()
+                safe=safe_job(dict(job))
                 if action=="inspect_job":return {"job":safe}
                 size=limit or 30
                 history=scheduler.get_job_history(job_id,limit=size+1)
@@ -939,7 +945,6 @@ def _bind_authenticated_multi_domain_tools(
                 # of future recurring executions. Same job ID, one row.
                 # julianday normalizes old ISO representations and offsets.
                 with scheduler._connect(read_only=True) as db:
-                    db.row_factory=__import__("sqlite3").Row
                     rows=db.execute(
                         """SELECT * FROM jobs WHERE owner_id=? AND project_id=?
                            AND julianday(CASE WHEN status='completed' THEN completed_at_utc
