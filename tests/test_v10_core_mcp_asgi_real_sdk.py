@@ -109,6 +109,10 @@ class RealSDKCoreFileASGIAssemblyTests(unittest.TestCase):
             self.assertIn("no-store",page.headers["cache-control"])
             self.assertNotIn(self.fixture.token,page.text)
             self.assertNotIn("owner_id",page.text)
+            head=await client.head(url,headers=self.headers)
+            self.assertEqual(head.status_code,200)
+            self.assertEqual(head.content,b"")
+            self.assertEqual(head.headers["content-length"],page.headers["content-length"])
             # Verify the exact CSS bytes are covered by the CSP hash.
             import base64,re
             css=re.search(r"<style>(.*?)</style>",page.text,re.S).group(1)

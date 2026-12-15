@@ -145,6 +145,6 @@ def _response(start,status,text,method,allow=False):
              ("Content-Security-Policy",_CSP)]
     if allow:headers.append(("Allow","GET, HEAD"))
     start(status,headers)
-    # ASGI adapter already consumes the complete WSGI response and strips
-    # the body on HEAD. Preserve length at that verified boundary.
-    return [data]
+    # The verified ASGI adapter requires zero HEAD response bytes while
+    # preserving the corresponding representation Content-Length.
+    return [] if method=="HEAD" else [data]
