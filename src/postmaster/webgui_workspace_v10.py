@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl,urlencode
 WORKSPACE_PATH="/workspace/v10"
 _SECTIONS=(
     ("overview","Overview","layout",(("overview","Overview"),)),
-    ("mail","Mail","mail",(("inbox","Inbox"),("sent","Sent"),("drafts","Drafts"),("compose","Compose"),("contacts","Contacts"),("accounts","Accounts"))),
+    ("mail","Mail","mail",(("inbox","Inbox"),("sent","Sent"),("drafts","Drafts"),("spam","Spam"),("archive","Archive"),("trash","Trash"),("compose","Compose"),("contacts","Contacts"),("accounts","Accounts"))),
     ("projects","Projects","folder",(("projects","All projects"),("tags","Tags"))),
     ("tasks","Tasks","calendar",(("agenda","Agenda"),("calendar","Calendar"))),
     ("knowledge","Knowledge","book",(("memories","Memories"),("skills","Skills"),("files","Files"),("database","Database"))),
@@ -88,7 +88,41 @@ def _links_for(section,tab,available):
     return [all_links[k] for k in keys if k in available]
 
 
-def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
+def _mail_panel(read,tab,account,q,page):
+    # The bound Core adapter, not form values, decides authorized accounts.
+    accounts=read(action="accounts")["accounts"]
+    ids=[row["account_id"] for row in accounts]
+    if account and account not in ids:raise ValueError("unapproved account")
+    if tab=="accounts":
+        return "",'<div class="panel"><h2>Authorized accounts</h2>'+(
+            "".join("<p>"+_e(a)+"</p>" for a in ids) or "<p>No approved accounts.</p>")+"</div>"
+    role={"inbox":"received","sent":"sent","drafts":"drafts","spam":"spam","archive":"archive","trash":"trash"}[tab]
+    options='<option value="">All accounts</option>'+''.join(
+        '<option value="'+_e(a)+'"'+(' selected' if a==account else '')+'>'+_e(a)+'</option>' for a in ids)
+    filters=('<form class="filters" method="get" action="'+WORKSPACE_PATH+'">'
+        '<input type="hidden" name="section" value="mail"><input type="hidden" name="tab" value="'+_e(tab)+'">'
+        '<label>Email account<select name="account">'+options+'</select></label>'
+        '<label>Search cached mail<input name="q" maxlength="160" value="'+_e(q)+'"></label>'
+        '<button type="submit">Apply filters</button></form>')
+    data=read(action="aggregate",folder_role=role,account_id=account or None,text=q,page=page)
+    rows=[]
+    for row in data["messages"]:
+        rows.append('<div class="panel"><h2>'+_e(str(row.get("subject") or "(No subject)")[:300])+
+            '</h2><p>'+_e(str(row.get("from") or "")[:300])+'</p><small>'+
+            _e(str(row.get("date") or "")[:100])+' · '+_e(row["account_id"])+' · '+
+            _e(row["mailbox"])+' · UID '+_e(row["uid"])+'</small></div>')
+    def page_link(n,label):
+        return '<a href="'+_e(WORKSPACE_PATH+"?"+urlencode(
+            {"section":"mail","tab":tab,"account":account,"q":q,"page":n}))+'">'+label+'</a>'
+    pages=(page_link(page-1,"Previous") if page>1 else "")+(
+        page_link(page+1,"Next") if page<50 and page*data["page_size"]<data["total"] else "")
+    content='<p class="notice">Cached mail only · '+_e(data["total"])+' messages · Page '+_e(page)+'</p>'
+    content+="".join(rows) or '<div class="panel">No matching cached mail.</div>'
+    content+='<nav class="tabs" aria-label="Mail pagination">'+pages+'</nav>'
+    return filters,content
+
+
+def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,mail_read=None):
     """Call only inside the original authenticated gateway and response fence."""
     method=environ.get("REQUEST_METHOD")
     if method not in ("GET","HEAD"):
@@ -96,9 +130,9 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
     try:
         raw=environ.get("QUERY_STRING","")
         if type(raw) is not str or len(raw)>1024 or not raw.isascii():raise ValueError()
-        pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=4,encoding="utf-8",errors="strict")
+        pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=6,encoding="utf-8",errors="strict")
         values=dict(pairs)
-        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q"}:raise ValueError()
+        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page"}:raise ValueError()
         section=values.get("section","overview")
         selected=next((s for s in _SECTIONS if s[0]==section),None)
         if selected is None:raise ValueError()
@@ -107,6 +141,15 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
         if label is None:raise ValueError()
         mode=values.get("mode","week")
         if mode not in ("week","month") or ("mode" in values and (section,tab)!=("tasks","calendar")):raise ValueError()
+        mail_bound=mail_read is not None and section=="mail" and tab in (
+            "inbox","sent","drafts","spam","archive","trash","accounts")
+        if ("account" in values or "page" in values) and (not mail_bound or tab=="accounts"):raise ValueError()
+        account=values.get("account","")
+        if len(account)>128 or any(ord(c)<32 or ord(c)==127 for c in account):raise ValueError()
+        raw_page=values.get("page","1")
+        if not raw_page.isascii() or not raw_page.isdigit() or len(raw_page)>2:raise ValueError()
+        page=int(raw_page)
+        if not 1<=page<=50:raise ValueError()
         q=values.get("q","").strip()
         if len(q)>160 or any(ord(c)<32 or ord(c)==127 for c in q):raise ValueError()
     except (ValueError,TypeError):
@@ -131,6 +174,12 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
         results='<div class="panel"><h2>Section navigation results</h2>'+("".join(_link(section,k,n) for k,n in matches) or "<p>No matching tabs.</p>")+'</div>'
     else:results=""
     content='<div class="panel"><h2>Application panel not yet connected</h2><p class="muted">This section follows the approved v10 navigation. Its full application service is not available in this workspace build. No example records or invented counts are shown.</p></div>'
+    if mail_bound:
+        try:
+            filters,content=_mail_panel(mail_read,tab,account,q,page)
+        except Exception:
+            return _response(start_response,"403 Forbidden","Cached mail unavailable.",method)
+        results=""
     if links:
         content+='<div class="panel"><h2>Existing protected Core pages</h2><p class="notice">Access to each page depends on its existing role and consent policy.</p><div class="links">'+''.join('<a href="'+_e(path)+'">'+_e(name)+'<small>'+_e(description)+'</small></a>' for name,path,description in links)+'</div></div>'
     body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+'<input type="search" name="q" aria-label="Search section navigation" placeholder="Search current section..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
