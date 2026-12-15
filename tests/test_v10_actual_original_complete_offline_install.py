@@ -157,7 +157,7 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
         native_path=self.old.data/"structured-data-v980.db"
         native=StructuredDataService(native_path)
         native.create_table("user-a","project-a","inventory",[{"name":"amount","type":"integer"}])
-        native.insert("user-a","project-a","inventory",{"amount":7})
+        original_row=native.insert("user-a","project-a","inventory",{"amount":7})
         native_path.chmod(0o600)
         # Use the original fixture's independent private root.
         backup=self.old.root/"ninth-source-backup"
@@ -192,6 +192,27 @@ class RealOriginalCompleteOfflineInstallWorkflowTests(unittest.TestCase):
                 offline_install_parameters={**params,"native_ninth_staging_only":False},
                 explicit_development_opt_in=True,
             ):self.fail("eight-store receipt cannot mount ninth")
+        from v10_original_structured_data_private_runtime import open_offline_staged_original_structured_data_private
+        from postmaster.core_mcp_structured_data_v10 import NativeStructuredDataDenied
+        private_root=self.workspace/"candidate-native-ninth-private"
+        private_root.mkdir(mode=0o700)
+        with open_offline_staged_original_structured_data_private(
+            offline_install_parameters=params,private_root=private_root,
+            lease_by_host=lambda:True,explicit_development_opt_in=True,
+        ) as (service,handoff):
+            self.assertTrue(handoff["original_signed_offline_stage_verified"])
+            self.assertTrue(handoff["same_verified_stage_fd_used_for_private_copy"])
+            self.assertFalse(handoff["signed_generation_integrated"])
+            scope=("user-a","project-a")
+            with service.request(scope=scope,operation="db_query",recheck=lambda:True):
+                self.assertEqual(service.query(*scope,"inventory")["rows"][0]["amount"],7)
+            with service.request(scope=scope,operation="db_update",recheck=lambda:True):
+                service.update(*scope,"inventory",{"_row_id":original_row["row_id"]},{"amount":29})
+            with service.request(scope=scope,operation="db_query",recheck=lambda:True):
+                row=service.query(*scope,"inventory")["rows"][0]
+                self.assertEqual((row["_row_id"],row["amount"]),(original_row["row_id"],29))
+        with self.assertRaises(NativeStructuredDataDenied):service._pin()
+        self.assertEqual(self.reopen(**args),ninth)
         self.assertEqual(hashlib.sha256(native_path.read_bytes()).hexdigest(),source_before)
         self.assert_original_untouched()
 
