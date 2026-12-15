@@ -541,27 +541,27 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
         if not isinstance(ctx,Context):_deny()
         return router._identity(ctx.headers)
 
-    def invoke(ctx,project_id,operation,method,*args,**kwargs):
+    def invoke(ctx,project_id,operation_name,method,*args,**kwargs):
         try:
-            if (operation not in NATIVE_NAMES or type(project_id) is not str
+            if (operation_name not in NATIVE_NAMES or type(project_id) is not str
                 or not project_id or len(project_id)>200):_deny()
             current=identity(ctx)
             # Original session writer fence serializes revocation with
             # original native DB effects; no network calls inside it.
             with router._original_session_guard(current):
-                if visible_by_host(current,operation) is not True:_deny()
+                if visible_by_host(current,operation_name) is not True:_deny()
                 request={"method":method,"args":args,"kwargs":kwargs.copy()}
-                scope=resolve_scope_by_host(current,project_id,operation,request)
+                scope=resolve_scope_by_host(current,project_id,operation_name,request)
                 if (type(scope) is not tuple or len(scope)!=2
                     or any(type(v) is not str or not v for v in scope)):_deny()
                 def recheck():
                     return (current.expires_at>int(time.time())
-                        and visible_by_host(current,operation) is True
-                        and resolve_scope_by_host(current,project_id,operation,request)==scope)
+                        and visible_by_host(current,operation_name) is True
+                        and resolve_scope_by_host(current,project_id,operation_name,request)==scope)
                 fn=getattr(service,method)
                 if "actor" in inspect.signature(fn).parameters:
                     kwargs["actor"]=current.caller.principal_id
-                with service.request(scope=scope,operation=operation,recheck=recheck):
+                with service.request(scope=scope,operation=operation_name,recheck=recheck):
                     result=fn(*scope,*args,**kwargs)
                     service._current()
                 if not isinstance(result,dict):_deny()
