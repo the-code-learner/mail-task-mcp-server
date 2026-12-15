@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Syntax, 12 layer overlay/whiteout/link cases, actual OCI integration wiring
+      - name: Syntax, 14 layer overlay/whiteout/link cases, actual OCI integration wiring
         run: |
           set -euo pipefail
           python -m py_compile \
@@ -58,11 +58,13 @@ jobs:
           assert 'socket.create_connection' not in code
           integration=Path('tests/test_v10_actual_exported_oci_original_operator.py').read_text()
           workflow=Path('.github/workflows/v10-candidate-python-offline-container-ci.yml').read_text()
-          assert integration.count('    def test_')==7
+          assert integration.count('    def test_')==9
           assert 'test_real_signed_oci_rootfs_bytes_equal_original_executing_Core_and_Rust' in integration
           assert 'test_REAL_externally_exported_signed_OCI_fresh_HMAC_ACTIVATES_native_Core_Rust' in integration
-          assert 'Ran 7 tests in ' in workflow
-          assert '/mnt/v10-reviewed-ci-source' in workflow
+          assert 'Ran 9 tests in ' in workflow
+          assert 'PACKAGED_OWNER_MODULES' in workflow
+          assert 'test_REAL_packaged_OCI_entrypoint_owner_signed_fresh_Core_role' in integration
+          assert 'test_REAL_packaged_OCI_entrypoint_owner_signed_upgrade_Core_role' in integration
           assert 'POSTMASTER_V10_REAL_IMAGE_LEAF' in workflow
           assert 'postmaster-v10-local-ci-only:smoke' in workflow
           assert 'target=/mnt/v10-real-source-oci,readonly' in workflow

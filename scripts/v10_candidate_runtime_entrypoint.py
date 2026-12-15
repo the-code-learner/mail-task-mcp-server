@@ -2,9 +2,9 @@
 """One actual image entrypoint for v10 Core, offline install and legacy OCI CI.
 
 This is the first runtime-shaped dispatch replacing the CI probe as OCI PID1.
-The Core role is explicitly blocked until a separately signed, file-backed
-operator installer can construct the complete original first-party Core +
-Rust lifetime and independent monotonic HEAD in one uninterrupted process.
+Bare production Core role stays blocked. Explicit preproduction --core
+fresh|upgrade routes only to the baked owner-file signed activation CLI,
+requiring the exact signed image bytes and separate owner approval.
 
 The offline role DOES execute the ORIGINAL one-use no-send complete first
 install / v9 DATA+CODE staging+rollback transaction, never touches live v9.
@@ -351,6 +351,19 @@ def main(argv:list[str]|None=None)->int:
             # immutable image and acquire the live v9 writer/restart
             # fence FIRST. No guest/local flag may bypass its absence.
             _deny()
+        if value[0]=="--core":
+            _require_context()
+            if len(value)<3 or value[1] not in ("fresh","upgrade"):
+                _deny()
+            # Never exec a path supplied by the caller or mount a source
+            # checkout. The signed role uses the same process and PID.
+            from v10_owner_packaged_runtime_image import require_packaged_execution_context
+            require_packaged_execution_context()
+            if value[1]=="fresh":
+                from v10_owner_file_fresh_service_cli import main as owner_main
+            else:
+                from v10_owner_file_upgrade_service_cli import main as owner_main
+            return owner_main(value[2:],require_packaged_image_binding=True)
         report=run_offline_role(value)
         print(json.dumps(report,sort_keys=True,separators=(",",":")),flush=True)
         return 0

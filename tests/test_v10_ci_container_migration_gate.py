@@ -62,7 +62,9 @@ class ImmutableOCISyntheticMigrationContract(unittest.TestCase):
     def test_runtime_dockerfile_contains_source_pinned_offline_stage_code(self):
         self.assertIn("COPY --chown=65532:65532 scripts/",_DOCKER)
         self.assertIn("v10_container_migration_probe.py",_DOCKER)
-        self.assertIn("PYTHONPATH=/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci",_DOCKER)
+        self.assertIn("PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci",_DOCKER)
+        self.assertIn("COPY --chown=65532:65532 operator/ /opt/postmaster/operator/",_DOCKER)
+        self.assertIn("PACKAGED_OWNER_MODULES",_WORKFLOW)
         self.assertIn("USER 65532:65532",_DOCKER)
         self.assertNotIn("scripts/start.sh",_DOCKER)
         self.assertNotIn("EXPOSE",_DOCKER)

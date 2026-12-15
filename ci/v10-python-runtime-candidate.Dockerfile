@@ -31,7 +31,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_INDEX=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONPATH=/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
+    PYTHONPATH=/opt/postmaster/operator:/opt/postmaster/src:/opt/postmaster/tests:/opt/postmaster/scripts:/opt/postmaster/ci \
     POSTMASTER_V10_RUNNER_BIN=/opt/postmaster/bin/postmaster-plugin-runner \
     HOME=/tmp \
     PATH=/opt/venv/bin:/usr/local/bin:/usr/bin:/bin
@@ -42,6 +42,8 @@ COPY --chown=65532:65532 tests/ /opt/postmaster/tests/
 COPY --chown=65532:65532 plugin-runner/src/main.rs /opt/postmaster/plugin-runner/src/main.rs
 # Only isolated offline preflight scripts are staged; no v9 startup or updater.
 COPY --chown=65532:65532 scripts/ /opt/postmaster/scripts/
+# Context contains ONLY the explicit reviewed owner-file activation modules.
+COPY --chown=65532:65532 operator/ /opt/postmaster/operator/
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-plugin-runner /opt/postmaster/bin/postmaster-plugin-runner
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-v10-linux-fence /opt/postmaster/bin/postmaster-v10-linux-fence
 COPY --chown=65532:65532 --chmod=0500 bin/postmaster-v10-eight-service-kernel /opt/postmaster/bin/postmaster-v10-eight-service-kernel
@@ -66,6 +68,7 @@ COPY --chown=65532:65532 ci/v10_container_supervised_https_watchdog.py /opt/post
 COPY --chown=65532:65532 ci/v10_container_durable_smtp_handoff_probe.py /opt/postmaster/ci/v10_container_durable_smtp_handoff_probe.py
 COPY --chown=65532:65532 ci/v10_offline_image_archive_gate.py /opt/postmaster/ci/v10_offline_image_archive_gate.py
 COPY --chown=65532:65532 ci/v10_signed_image_archive_binding.py /opt/postmaster/ci/v10_signed_image_archive_binding.py
+COPY --chown=65532:65532 ci/v10_original_oci_rootfs_runtime_binding.py /opt/postmaster/ci/v10_original_oci_rootfs_runtime_binding.py
 COPY --chown=65532:65532 ci/v10_monotonic_signed_oci_ledger.py /opt/postmaster/ci/v10_monotonic_signed_oci_ledger.py
 COPY --chown=65532:65532 ci/EIGHT_SERVICE_LAUNCHER.sha256 /opt/postmaster/ci/EIGHT_SERVICE_LAUNCHER.sha256
 COPY --chown=65532:65532 python-lock.txt /opt/postmaster/ci/requirements.lock

@@ -167,12 +167,15 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         RealBothModesSignedOperatorReceiptHostTests.setUpClass()
         RealOriginalSingleHostCompositeCoreRunnerBootTests.setUpClass()
 
-    def fresh(self,*,file_profile=False):
+    def fresh(self,*,file_profile=False,real_image=None):
         f=RealBothModesSignedOperatorReceiptHostTests(
             "test_REAL_fresh_one_signed_receipt_to_core_rust_HTTPS_MCP_clean_HEAD"
         )
         self.addCleanup(f.doCleanups)
         f.setUp()
+        if real_image is not None:
+            f.fresh.preview.update(real_image)
+            f.source_commit=real_image["expected_source_commit"]
         f.attest()
         files=_ApprovalFiles(
             self,mode="fresh",preview=f.fresh.preview,stage=f.fresh.install,
@@ -356,8 +359,8 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertFalse(root.exists())
         f.unchanged()
 
-    def _fresh_cli_material(self):
-        f,files,root=self.fresh(file_profile=True)
+    def _fresh_cli_material(self,*,real_image=None):
+        f,files,root=self.fresh(file_profile=True,real_image=real_image)
         for label in ("native","ipc"):
             d=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-fresh-cli-"+label+"-")
             self.addCleanup(d.cleanup)
@@ -400,12 +403,12 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
             "--signed-operator-approval-file",str(files.approval),
         ]
 
-    def _fresh_cli_ready(self,command):
+    def _fresh_cli_ready(self,command,*,env=None,readiness_timeout=120):
         # Independent exec, not raw fork of a live TLS/SQLite event loop.
         proc=subprocess.Popen(
             command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,close_fds=True,start_new_session=True,
-            bufsize=0,
+            bufsize=0,env=env,
         )
         def reap():
             if proc.poll() is None:
@@ -414,7 +417,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
             if proc.stdout is not None:
                 proc.stdout.close()
         self.addCleanup(reap)
-        deadline=time.monotonic()+120
+        deadline=time.monotonic()+readiness_timeout
         line=b""
         while time.monotonic()<deadline and len(line)<4096:
             remain=max(0,deadline-time.monotonic())
@@ -826,7 +829,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertEqual(marker.read_bytes(),before)
         f.unchanged()
 
-    def _upgrade_cli_material(self):
+    def _upgrade_cli_material(self,*,real_image=None):
         def folder(label):
             d=tempfile.TemporaryDirectory(dir="/tmp",prefix="v10-upgrade-cli-"+label+"-")
             self.addCleanup(d.cleanup)
@@ -845,6 +848,8 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         preview.update(owner_release_policy=tar.policy,signed_release_manifest=tar.manifest,
                        detached_release_signature=tar.signature,archive_path=tar.archive,
                        expected_archive_sha256=tar.archive_sha,host_evidence_key=os.urandom(32))
+        if real_image is not None:
+            preview.update(real_image)
         stage=original.stage("upgrade")
         planned=preview["proposed_new_volume_names"]
         output=folder("handoff")
