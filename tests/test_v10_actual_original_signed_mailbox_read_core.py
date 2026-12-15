@@ -253,6 +253,14 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             },headers,6051)
             self.assertTrue(denied.json()["result"].get("isError"),denied.text[:200])
             self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",denied.text)
+            aggregate=await self.rpc(client,"v10_core_mailbox",{
+                "action":"aggregate","folder_role":"received",
+            },headers,6052)
+            self.assertEqual(aggregate.status_code,200)
+            self.assertIn("Source-migrated private mailbox subject",aggregate.text)
+            self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",aggregate.text)
+            self.assertNotIn("OTHER-ACCOUNT-SAME-UID-203",aggregate.text)
+            self.assertNotIn("First-party private original mail body",aggregate.text)
             for name,args in (
                 ("v10_core_files",{"action":"list"}),
                 ("v10_core_knowledge",{"action":"list"}),
@@ -304,6 +312,24 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             self.assertIn("OTHER-ACCOUNT-SAME-UID-203",str(second_detail))
             denied=await call("mail.message",{"mailbox":"INBOX","uid":"203","account_id":"unapproved-account"})
             self.assertTrue(denied.json()["result"].get("isError"))
+            all_mail=decode(await call("mail.aggregate",{"folder_role":"received"}))
+            self.assertEqual(all_mail["total"],3)
+            self.assertEqual([(r["account_id"],r["uid"]) for r in all_mail["messages"]],
+                             [(self.other_account,"203"),(self.other_account,"204"),(self.account,"203")])
+            self.assertNotIn("First-party private original mail body",str(all_mail))
+            filtered=decode(await call("mail.aggregate",{"folder_role":"received","account_id":self.account}))
+            self.assertEqual(filtered["total"],1)
+            self.assertEqual(filtered["messages"][0]["account_id"],self.account)
+            search=decode(await call("mail.aggregate",{"folder_role":"received","subject":"SAME-UID"}))
+            self.assertEqual(search["total"],1)
+            self.assertEqual(search["messages"][0]["account_id"],self.other_account)
+            empty=decode(await call("mail.aggregate",{"folder_role":"drafts"}))
+            self.assertEqual(empty["total"],0)
+            for bad in ({"folder_role":"received","account_id":"unapproved-account"},
+                        {"folder_role":"received","account_mailboxes":[[self.other_account,"INBOX"]]},
+                        {"folder_role":"received","mailbox":"INBOX"}):
+                result=await call("mail.aggregate",bad)
+                self.assertTrue(result.json()["result"].get("isError"),result.text[:200])
             # A signed host-account mapping that disappears or changes
             # invalidates the entire original ASGI/MCP Core immediately.
             self.manifest.path.write_bytes(
