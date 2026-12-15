@@ -72,6 +72,7 @@ def _schema(db):
         or db.execute("PRAGMA foreign_key_check").fetchone() is not None):_deny()
     tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not _REQUIRED<=tables:_deny()
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view') OR (type='table' AND upper(ltrim(sql)) LIKE 'CREATE VIRTUAL TABLE%') LIMIT 1").fetchone():_deny()
     metadata=db.execute("SELECT id,owner_id,project_id,logical_name,physical_name FROM sd_tables ORDER BY id").fetchmany(_MAX_TABLES+1)
     if len(metadata)>_MAX_TABLES:_deny()
     physical=set();row_count=0

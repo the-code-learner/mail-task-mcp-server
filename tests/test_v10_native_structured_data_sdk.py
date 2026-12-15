@@ -243,5 +243,91 @@ class RealNativeStructuredDataSDKTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM "+original._physical_name("old-a","old-p1","shared")).fetchone()[0],1)
 
 
+class VerifiedBackupNativeSDKTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        RealSDKCoreFileASGIAssemblyTests.setUpClass()
+
+    def test_verified_original_v9_backup_to_signed_sdk_private_write_and_lease_revocation(self):
+        import json
+        import os
+        from contextlib import closing
+        import test_v10_original_db_secret_inventory_gate as original_fixture
+        from v10_external_config_audit import read_private_env_values
+        from v10_original_structured_data_private_runtime import open_verified_original_structured_data_private
+        from postmaster.core_mcp_structured_data_v10 import NativeStructuredDataDenied
+        if os.geteuid()==0:self.fail("real original backup test requires nonroot")
+        source=original_fixture.CompleteOriginalDBAndKeySentinelTests(
+            "test_native_structured_data_real_backup_stage_and_restore")
+        source.setUp()
+        self.addCleanup(source.doCleanups)
+        old_db=source.data/"structured-data-v980.db"
+        original=StructuredDataService(old_db)
+        original.create_table("user-a","project-a","inventory",[{"name":"amount","type":"integer"}])
+        row=original.insert("user-a","project-a","inventory",{"amount":7})
+        old_db.chmod(0o600)
+        source.repin()
+        before=source.structured_audit()
+        root=source.root/"private-structured-data-runtime"
+        root.mkdir(mode=0o700)
+        f=RealSDKCoreFileASGIAssemblyTests("test_isolated_sdk_host_registers_one_schema_without_secret_fields")
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        lease=True
+        parameters=dict(backup=source.backup,stage=source.stage,expected_manifest_sha256=source.pin,
+            old_environment=read_private_env_values(source.original_env),
+            candidate_environment=read_private_env_values(source.candidate_env),
+            private_root=root,lease_by_host=lambda:lease,explicit_development_opt_in=True)
+        with open_verified_original_structured_data_private(**parameters) as (service,receipt):
+            self.assertEqual(receipt["initial_physical_sha256"],before["physical_sha256"])
+            self.assertTrue(receipt["private_copy_initial_parity_verified"])
+            self.assertFalse(receipt["signed_generation_integrated"])
+            self.assertNotEqual(service.path.stat().st_ino,(source.stage/"data"/old_db.name).stat().st_ino)
+            attach_native_structured_data_catalog(f.app,service=service,
+                resolve_scope_by_host=lambda identity,p,op,request:("user-a","project-a")
+                    if p=="prj-approved" and identity.caller.principal_id==f.fixture.admin_principal
+                    and op in ("db_query","db_update") else None,
+                visible_by_host=lambda identity,op:identity.caller.principal_id==f.fixture.admin_principal
+                    and op in ("db_query","db_update"),
+                explicit_development_opt_in=True)
+            async def run(client):
+                async def tool(name,args):
+                    response=await f.rpc(client,"tools/call",{"name":name,"arguments":args},headers=f.headers)
+                    self.assertEqual(response.status_code,200)
+                    return response.json()["result"]
+                def decode(result):
+                    self.assertFalse(result.get("isError"),str(result)[:300])
+                    return result.get("structuredContent") or json.loads(next(
+                        c["text"] for c in result["content"] if c["type"]=="text"))
+                cat=decode(await tool("postmaster_catalog",{}))
+                self.assertEqual(cat["total"],2)
+                ops={x["operation_id"]:x for x in cat["operations"]}
+                async def call(op,**args):
+                    name="database."+op
+                    return await tool("postmaster_execute",{"operation_id":name,
+                        "expected_schema_digest":ops[name]["schema_digest"],
+                        "arguments":{"project_id":"prj-approved","table":"inventory",**args}})
+                self.assertEqual(decode(await call("db_query"))["rows"][0]["amount"],7)
+                decode(await call("db_update",filters={"_row_id":row["row_id"]},values={"amount":29}))
+                after=decode(await call("db_query"))["rows"][0]
+                self.assertEqual((after["_row_id"],after["amount"]),(row["row_id"],29))
+                nonlocal lease
+                lease=False
+                self.assertTrue((await call("db_query")).get("isError"))
+            f.run_http(run)
+        lease=True
+        with self.assertRaises(NativeStructuredDataDenied):service._pin()
+        self.assertEqual(source.structured_audit(),before)
+        self.assertEqual(original.query("user-a","project-a","inventory")["rows"][0]["amount"],7)
+        with closing(sqlite3.connect(root/"structured-data.db")) as db:
+            physical=db.execute("SELECT physical_name FROM sd_tables WHERE logical_name='inventory'").fetchone()[0]
+            self.assertEqual(db.execute("SELECT amount FROM "+physical).fetchone()[0],29)
+            self.assertIn(f.fixture.admin_principal,{r[0] for r in db.execute("SELECT actor FROM sd_audit")})
+        # A previous copy is not an implicit authorization to restart.
+        with self.assertRaises(Exception):
+            with open_verified_original_structured_data_private(**parameters):
+                self.fail("unexpected reuse of private root")
+
+
 if __name__=="__main__":
     unittest.main()
