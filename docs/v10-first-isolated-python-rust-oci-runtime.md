@@ -102,3 +102,24 @@ Keep the user's current v9 active throughout all development. Only after
 full v10 staging, synthetic fresh-install, synthetic data-preserving upgrade
 and rollback gates succeed should an independently authorized actual-server
 migration test be considered.
+
+## Optional exact-byte operator review archive (not a release)
+
+The full OCI workflow has an optional, default-off manual input
+`retain_review_archive`. It refuses retention unless the exact canonical
+preproduction branch and separately supplied expected source SHA match
+the workflow and checkout. Ordinary PR/push runs still remove the TAR.
+The optional path preserves the already audited and reimported physical
+TAR, not a second build or re-export, and only uploads the two explicit
+review files to the Actions run after all mandatory regression steps pass.
+The unsigned review JSON includes archive/leaf/config hashes, ordered
+diffIDs, runtime configuration, CI-reported store ID, source and run
+identity. It is not a trusted signature or upload authorization.
+The review archive must be accepted only after independently checking the
+whole workflow conclusion, exact run/source and hashes; the helper cannot
+attest that the workflow succeeded. Retention is three days. No GHCR
+write, GitHub Release, owner private signing key, or deployment is enabled.
+Manual dispatch requires this workflow to be available for dispatch in
+the repository's default-branch workflow configuration; do not merge
+unreviewed workflow code into v9 merely to enable dispatch. No artifact
+has been exported or published by this implementation alone.

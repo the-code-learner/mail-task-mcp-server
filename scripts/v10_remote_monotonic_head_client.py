@@ -23,7 +23,7 @@ from urllib.request import build_opener,HTTPSHandler,HTTPRedirectHandler,ProxyHa
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from v10_remote_monotonic_head_authority import _KIND,_HEX,_ZERO,_MAX_GENERATIONS,_bytes,_head,_strict
+from v10_remote_monotonic_head_authority import _KIND,_HEX,_ZERO,_MAX_GENERATIONS,_bytes,_head,_strict,_private_ipv4
 
 
 class V10RemoteHeadClientDenied(PermissionError):
@@ -68,6 +68,7 @@ class V10TrustedRemoteHeadClient:
         trust_public_key:Ed25519PublicKey,ca_file:Path,
         expected_remote_server_name:str="localhost",
         expected_ca_sha256:str|None=None,
+        explicit_private_network_preproduction:bool=False,
     )->None:
         if (
             os.name!="posix" or os.geteuid()==0
@@ -93,10 +94,18 @@ class V10TrustedRemoteHeadClient:
             or parsed.netloc!=f"{expected_remote_server_name}:{parsed.port}"
         ):
             _deny()
-        # The only authorized preproduction remote endpoint is actual TLS
-        # on loopback. Off-host deployment needs an independent approved
-        # host-controller networking and certificate policy, never Core egress.
-        if expected_remote_server_name!="localhost":
+        # No implicit change to the localhost-only existing callers.
+        # The operator may explicitly pin a literal RFC1918 endpoint and
+        # private CA; no DNS, proxy, redirect, public or wildcard address.
+        if type(explicit_private_network_preproduction) is not bool:
+            _deny()
+        if explicit_private_network_preproduction:
+            if (not _private_ipv4(expected_remote_server_name)
+                or parsed.port<1024
+                or type(expected_ca_sha256) is not str
+                or _HEX.fullmatch(expected_ca_sha256) is None):
+                _deny()
+        elif expected_remote_server_name!="localhost":
             _deny()
         st=ca_file.lstat()
         if (
@@ -136,6 +145,8 @@ class V10TrustedRemoteHeadClient:
                     tls=ssl.create_default_context(cadata=data.decode("ascii"))
                 finally:
                     os.close(fd)
+            if explicit_private_network_preproduction:
+                tls.minimum_version=ssl.TLSVersion.TLSv1_3
             tls.check_hostname=True
             tls.verify_mode=ssl.CERT_REQUIRED
         except BaseException:

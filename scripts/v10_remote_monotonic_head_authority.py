@@ -16,6 +16,7 @@ from __future__ import annotations
 from contextlib import closing
 import hashlib
 import hmac
+import ipaddress
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
 import os
@@ -34,6 +35,19 @@ _RECORD="postmaster.v10.preproduction.independent-remote-monotonic-record.v1"
 _HEX=re.compile(r"[0-9a-f]{64}\Z")
 _MAX_GENERATIONS=128
 _ZERO="0"*64
+_PRIVATE_NETWORKS=tuple(ipaddress.IPv4Network(n) for n in
+                        ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
+
+
+def _private_ipv4(value):
+    """Literal RFC1918 only, never DNS, wildcard or loopback."""
+    try:
+        if type(value) is not str:
+            return False
+        addr=ipaddress.IPv4Address(value)
+        return str(addr)==value and any(addr in n for n in _PRIVATE_NETWORKS)
+    except ValueError:
+        return False
 
 
 class V10RemoteHeadAuthorityDenied(PermissionError):
@@ -286,6 +300,7 @@ class _HTTPSHandler(BaseHTTPRequestHandler):
                 any(len(x)!=1 for x in q.values())
             ):
                 _deny()
+            self.server.require_stream(q["stream"][0])
             out=self.server.authority.read(
                 stream=q["stream"][0],nonce=q["nonce"][0],
             )
@@ -312,6 +327,7 @@ class _HTTPSHandler(BaseHTTPRequestHandler):
                 "expected_checkpoint","next_generation","next_head",
             }:
                 _deny()
+            self.server.require_stream(value["stream"])
             out=self.server.authority.advance(**value)
             self._response(200,out)
         except BaseException:
@@ -329,17 +345,30 @@ class V10RemoteMonotonicHTTPServer(ThreadingHTTPServer):
         self,*,authority:V10RemoteMonotonicAuthority,
         tls:ssl.SSLContext,operator_token:str,
         bind_host:str="127.0.0.1",
+        bind_port:int=0,
+        allowed_stream:str|None=None,
+        explicit_private_network_preproduction:bool=False,
     ):
+        private=explicit_private_network_preproduction is True
+        if (
+            type(explicit_private_network_preproduction) is not bool
+            or type(bind_port) is not int
+            or (private and (not _private_ipv4(bind_host) or not 1024<=bind_port<=65535
+                or type(allowed_stream) is not str or _HEX.fullmatch(allowed_stream) is None))
+            or (not private and (bind_host!="127.0.0.1" or bind_port!=0 or allowed_stream is not None))
+        ):
+            _deny()
         if (
             not isinstance(authority,V10RemoteMonotonicAuthority)
             or not isinstance(tls,ssl.SSLContext)
             or tls.protocol!=ssl.PROTOCOL_TLS_SERVER
             or type(operator_token) is not str
             or not hmac.compare_digest(operator_token,authority._token)
-            or bind_host!="127.0.0.1"
+            or (private and tls.minimum_version!=ssl.TLSVersion.TLSv1_3)
         ):
             _deny()
-        super().__init__((bind_host,0),_HTTPSHandler,bind_and_activate=False)
+        super().__init__((bind_host,bind_port),_HTTPSHandler,bind_and_activate=False)
+        self.allowed_stream=allowed_stream
         self.authority=authority
         self.operator_token=operator_token
         try:
@@ -348,6 +377,13 @@ class V10RemoteMonotonicHTTPServer(ThreadingHTTPServer):
             self.server_activate()
         except BaseException:
             self.server_close()
+            _deny()
+
+
+    def require_stream(self,stream):
+        if self.allowed_stream is not None and (
+            type(stream) is not str or not hmac.compare_digest(stream,self.allowed_stream)
+        ):
             _deny()
 
 

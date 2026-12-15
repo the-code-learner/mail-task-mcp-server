@@ -314,6 +314,15 @@ on:
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - 'docs/v10-first-isolated-python-rust-oci-runtime.md'
   workflow_dispatch:
+    inputs:
+      retain_review_archive:
+        description: Retain unsigned nondeployable OCI TAR for owner review after ALL tests
+        type: boolean
+        default: false
+      expected_source_sha:
+        description: Independently reviewed canonical source commit (required for retention)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -346,6 +355,7 @@ jobs:
           # the 20 genuine CA/SAN/STARTTLS tests are MANDATORY below in
           # the exact offline CPython 3.12 OCI candidate (zero skips).
           python -m unittest discover -s tests -p test_v10_ci_offline_image_archive_gate.py -v
+          python -c 'import sys,unittest; sys.path.insert(0,"tests"); s=unittest.defaultTestLoader.loadTestsFromName("test_v10_review_archive_receipt.ReviewArchiveReceiptTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==3 and not r.skipped and not r.expectedFailures'
           python -m unittest discover -s tests -p test_v10_ci_image_archive_source_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_signed_archive_source_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_migration_os_kill_source_gate.py -v
@@ -411,6 +421,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: plugin-runner
+      - name: Refuse unauthorized optional review artifact retention
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.retain_review_archive }}
+        env:
+          EXPECTED_REVIEW_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'the-code-learner/mail-task-mcp-server'
+          test "$GITHUB_REF" = 'refs/heads/integration/v10-oss-consolidated-preproduction-20261212'
+          [[ "$EXPECTED_REVIEW_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$EXPECTED_REVIEW_SOURCE_SHA" = "$GITHUB_SHA"
+          test "$EXPECTED_REVIEW_SOURCE_SHA" = "$(git rev-parse --verify HEAD)"
+          echo 'POSTMASTER_V10_CI_RETAIN_REVIEW_ARCHIVE=1' >> "$GITHUB_ENV"
       - name: Review immutable amd64 Python rootfs pin; never use a mutable tag for build or run
         run: |
           set -euo pipefail
@@ -903,7 +925,15 @@ jobs:
           trap - EXIT
           test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = "$DIGEST"
           echo 'ACTUAL source-built original OCI TAR + signed leaf + original nine-service upgrade/rollback + first-install passed through one immutable Compose HMAC; no deployment'
-          rm -f "$ARCHIVE"
+          if test "${POSTMASTER_V10_CI_RETAIN_REVIEW_ARCHIVE:-0}" = 1; then
+            review_dir="$(mktemp -d /tmp/v10-unsigned-oci-review.XXXXXX)"
+            chmod 0700 "$review_dir"
+            mv "$ARCHIVE" "$review_dir/image.oci.tar"
+            chmod 0600 "$review_dir/image.oci.tar"
+            echo "POSTMASTER_V10_CI_REVIEW_DIR=$review_dir" >> "$GITHUB_ENV"
+          else
+            rm -f "$ARCHIVE"
+          fi
 
       - name: ACTUAL SOURCE-BUILT one-image Core/offline roles, 15 UID65532 negative/positive tests, CI continuity and denied premature cutover
         run: |
@@ -3652,3 +3682,34 @@ jobs:
               assert forbidden not in docker,forbidden
           print('No image registry release, no v9 modification, no source-unsupported production claim')
           PY
+
+      - name: Reaudit retained exact original OCI bytes only after all mandatory regressions
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.retain_review_archive }}
+        run: |
+          set -euo pipefail
+          test "$POSTMASTER_V10_CI_RETAIN_REVIEW_ARCHIVE" = 1
+          test "$POSTMASTER_V10_CI_WITNESSED_REGISTRY_INSTALL_PREFLIGHT" = verified
+          test "$POSTMASTER_V10_CI_ORIGINAL_SOURCE_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_SHA" = "$(git rev-parse --verify HEAD)"
+          [[ "$POSTMASTER_V10_CI_REVIEW_DIR" == /tmp/v10-unsigned-oci-review.* ]]
+          test "$(stat -c %a "$POSTMASTER_V10_CI_REVIEW_DIR")" = 700
+          umask 077
+          PYTHONPATH=ci python ci/v10_review_archive_receipt.py \
+            --archive "$POSTMASTER_V10_CI_REVIEW_DIR/image.oci.tar" \
+            --expected-archive-sha256 "$POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA" \
+            --expected-source-sha "$POSTMASTER_V10_CI_ORIGINAL_SOURCE_SHA" \
+            --expected-leaf-sha256 "$POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA" \
+            --expected-store-id-sha256 "$POSTMASTER_V10_CI_ORIGINAL_STORE_ID" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --explicit-review-only > "$POSTMASTER_V10_CI_REVIEW_DIR/review.json"
+      - name: Retain unsigned nondeployable review artifact (NOT a release)
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.retain_review_archive }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: v10-UNSIGNED-NOT-DEPLOYABLE-review-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.POSTMASTER_V10_CI_REVIEW_DIR }}/image.oci.tar
+            ${{ env.POSTMASTER_V10_CI_REVIEW_DIR }}/review.json
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
