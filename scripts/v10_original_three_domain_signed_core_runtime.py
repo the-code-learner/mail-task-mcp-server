@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime,timezone as utc_timezone
-from pathlib import Path
 from zoneinfo import ZoneInfo
 from postmaster.scheduler_engine import VALID_JOB_STATUSES,VALID_SCHEDULE_TYPES
 import asyncio
