@@ -16,6 +16,7 @@ real deployment blocker and is never represented as proven.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import fcntl
 import json
 import os
@@ -107,7 +108,7 @@ def _owned_marker_cleanup(root:Path)->None:
         marker.unlink()
 
 
-def _host()->dict:
+def _host(*,synthetic_superblock_fence=None)->dict:
     # _source_host_root authenticates EXACT GitHub Actions runner, UID0,
     # its private synthetic original nine-service fixture under RUNNER_TEMP,
     # source folder/owner, GITHUB_RUN_ID and reviewed repository root.
@@ -239,8 +240,11 @@ def _host()->dict:
         phases.add("both_native_source_sqlite_pidfds_exited")
         _owned_marker_cleanup(root)
         _require_quiet_host(protected)
-        # Only NOW do we take the first physical DATA+CODE baseline.
-        with OriginalSourceInotifyWatch(protected) as watcher:
+        # Only NOW may the dedicated synthetic filesystem become globally
+        # readonly. The ordinary original proof retains its existing behavior.
+        with (nullcontext(None) if synthetic_superblock_fence is None else
+              synthetic_superblock_fence(root,workspace,image)) as fence, \
+             OriginalSourceInotifyWatch(protected) as watcher:
             watcher.assert_quiet()
             before=(
                 _entry_digest(protected[0]),
@@ -248,6 +252,8 @@ def _host()->dict:
             )
             watcher.assert_quiet()
             _require_quiet_host(protected)
+            if fence is not None:
+                fence.assert_readonly()
             started=time.time_ns()
             verified=_verify_across_independent_oci(
                 root,workspace,image,protected,
@@ -268,6 +274,8 @@ def _host()->dict:
             watcher.assert_quiet()
             if before!=after:
                 _deny()
+            if fence is not None:
+                fence.assert_readonly()
             ro_verified=True
         if not ro_verified:
             _deny()
@@ -297,6 +305,7 @@ def _host()->dict:
             "original_nine_service_encrypted_accounts_mail_and_secrets_preserved":verified[
                 "strict_original_nine_service_crypto_suppression_smtp_no_replay_verified"
             ],
+            "dedicated_source_superblock_readonly_during_original_OCI":synthetic_superblock_fence is not None,
             "externally_privileged_host_actor_restart_fence_proven":False,
             "original_live_v9_Portainer_stop_authorized":False,
             "production_ready":False,
