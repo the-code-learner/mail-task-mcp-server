@@ -93,7 +93,9 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                 explicit_development_opt_in=True,
             )
             self.addCleanup(self.adoption.close)
-        self.runtime=self.open_core(approved_owner_adoption_by_host=self.adoption)
+        self.runtime=self.open_core(approved_owner_adoption_by_host=self.adoption,
+            approved_native_catalog_by_host=self._testMethodName==
+                "test_signed_project_and_manual_task_flow_one_mcp_host_no_email_worker")
         self.addCleanup(self.runtime.close)
         self.headers={
             "Cf-Access-Jwt-Assertion":sdk.fixture.token,
@@ -347,7 +349,51 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             self.assertIn("Future manual no-send original task",listed.text)
             self.assertNotIn("payload_json",listed.text)
             self.assertNotIn("password",listed.text.lower())
+            # Same actual migrated signed Core and original scheduler rows:
+            # the projection is not a second registry or new authority.
+            import json
+            async def gateway(name,args,headers=self.headers):
+                response=await self.rpc(client,name,args,headers,339)
+                self.assertEqual(response.status_code,200,response.text[:250])
+                result=response.json()["result"]
+                self.assertFalse(result.get("isError"),response.text[:250])
+                return result.get("structuredContent") or json.loads(next(
+                    x["text"] for x in result["content"] if x["type"]=="text"))
+            catalog=await gateway("postmaster_catalog",{})
+            self.assertFalse(catalog["full_v9_product_parity_verified"])
+            self.assertFalse(catalog["native_structured_data_attached"])
+            operations={row["operation_id"]:row for row in catalog["operations"]}
+            self.assertTrue({"projects.create","knowledge.list","tasks.list","tasks.inspect",
+                             "files.list"}<=set(operations))
+            self.assertFalse(any(op.startswith("database.") for op in operations))
+            self.assertNotIn("files.delete",operations)
+            described=await gateway("postmaster_describe",{"operation_id":"tasks.list"})
+            self.assertEqual(described["schema_digest"],operations["tasks.list"]["schema_digest"])
+            args={"operation_id":"tasks.list","arguments":{},
+                  "expected_schema_digest":described["schema_digest"]}
+            projected=await gateway("postmaster_execute",args)
+            self.assertIn("Future manual no-send original task",str(projected))
+            self.assertNotIn("payload_json",str(projected))
+            for invalid in (
+                {**args,"arguments":{"action":"create_reminder"}},
+                {**args,"arguments":{"owner_id":"person-2"}},
+                {**args,"expected_schema_digest":"0"*64},
+            ):
+                refused=await self.rpc(client,"postmaster_execute",invalid,self.headers,340)
+                self.assertTrue(refused.json().get("error") or refused.json().get("result",{}).get("isError"))
+            unsigned=await self.rpc(client,"postmaster_catalog",{},
+                {k:v for k,v in self.headers.items() if k!="Cf-Access-Jwt-Assertion"},341)
+            self.assertEqual(unsigned.status_code,403)
+            forged_catalog=await self.rpc(client,"postmaster_catalog",{"owner_id":"person-2"},self.headers,342)
+            self.assertEqual(forged_catalog.status_code,403)
             job=self.runtime.projects.scheduler.list_jobs(owner_id=owner,project_id="tenant-a")[0]
+            inspect_args={"operation_id":"tasks.inspect","arguments":{"job_id":job["id"]},
+                          "expected_schema_digest":operations["tasks.inspect"]["schema_digest"]}
+            self.assertEqual((await gateway("postmaster_execute",inspect_args))["job"]["id"],job["id"])
+            foreign={**self.headers,"Cf-Access-Jwt-Assertion":self.sdk.fixture.sign(subject="person-2")}
+            refused=await self.rpc(client,"postmaster_execute",inspect_args,foreign,343)
+            self.assertTrue(refused.json().get("error") or refused.json().get("result",{}).get("isError"))
+            self.assertNotIn(job["id"],refused.text)
             for action,args,marker in (
                 ("inspect_job",{"job_id":job["id"]},job["id"]),
                 ("job_history",{"job_id":job["id"]},"created"),
