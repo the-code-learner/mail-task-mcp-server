@@ -111,6 +111,14 @@ class CompleteOriginalDBAndKeySentinelTests(unittest.TestCase):
             "old_environment":read_private_env_values(self.original_env),
             "candidate_environment":read_private_env_values(self.candidate_env),**changes})
 
+    def native_inventory_preview(self,**changes):
+        from v10_original_db_secret_inventory_gate import preview_original_native_inventory_with_structured_data
+        return preview_original_native_inventory_with_structured_data(**{
+            "backup":self.backup,"stage":self.stage,"expected_manifest_sha256":self.pin,
+            "old_environment":read_private_env_values(self.original_env),
+            "candidate_environment":read_private_env_values(self.candidate_env),
+            "explicit_development_opt_in":True,**changes})
+
     def test_native_structured_data_real_backup_stage_and_restore(self):
         from postmaster.structured_data_v980 import StructuredDataService
         from shutil import copy2
@@ -131,6 +139,14 @@ class CompleteOriginalDBAndKeySentinelTests(unittest.TestCase):
         self.assertNotIn("private-fixture-row",repr(result))
         self.assertNotIn("inventory",repr(result))
         self.assertEqual(self.structured_audit(),result)
+        inventory=self.native_inventory_preview()
+        self.assertTrue(inventory["strict_original_native_inventory_preview_verified"])
+        self.assertEqual(inventory["original_sqlite_databases_classified"],9)
+        self.assertEqual(inventory["original_secret_containers_classified"],3)
+        self.assertFalse(inventory["strict_original_db_secret_inventory_source_pinned"])
+        self.assertFalse(inventory["native_ninth_runtime_admission_verified"])
+        self.assertFalse(inventory["live_cutover_authorized"])
+        self.assertEqual(inventory["structured_data_backup_receipt"],result)
         restored=self.root/"structured-data-independent-restore.db"
         copy2(self.stage/"data"/"structured-data-v980.db",restored)
         original=StructuredDataService(restored)
@@ -145,6 +161,10 @@ class CompleteOriginalDBAndKeySentinelTests(unittest.TestCase):
     def test_structured_data_absence_and_path_mismatch(self):
         from v10_original_structured_data_backup import OriginalStructuredDataDenied
         self.assertEqual(self.structured_audit()["state"],"implicit_default_absent")
+        preview=self.native_inventory_preview()
+        self.assertEqual(preview["original_sqlite_databases_classified"],8)
+        self.assertFalse(preview["strict_original_db_secret_inventory_source_pinned"])
+        with self.assertRaises(V10OriginalInventoryDenied):self.native_inventory_preview(explicit_development_opt_in=False)
         with self.assertRaises(OriginalStructuredDataDenied):
             self.structured_audit(old_environment={"POSTMASTER_STRUCTURED_DATA_DB":b"/data/missing.db"},
                 candidate_environment={"POSTMASTER_STRUCTURED_DATA_DB":b"/data/missing.db"})
@@ -156,6 +176,26 @@ class CompleteOriginalDBAndKeySentinelTests(unittest.TestCase):
         self.write_state("structured-data-v980.db",db=True)
         with self.assertRaises(OriginalStructuredDataDenied):self.structured_audit()
         with self.assertRaises(V10OriginalInventoryDenied):self.audit()
+        with self.assertRaises(V10OriginalInventoryDenied):self.native_inventory_preview()
+
+    def test_verified_ninth_db_does_not_whitelist_other_sqlite_or_secret(self):
+        from postmaster.structured_data_v980 import StructuredDataService
+        path=self.data/"structured-data-v980.db"
+        service=StructuredDataService(path)
+        service.create_table("user-a","project-a","inventory",[{"name":"amount","type":"integer"}])
+        service.insert("user-a","project-a","inventory",{"amount":7})
+        path.chmod(0o600)
+        # Rebuild a fresh original archive including a disguised plugin DB.
+        self.write_state("plugins/third-party.cache",db=True)
+        self.assertEqual(self.structured_audit()["native_rows"],1)
+        with self.assertRaises(V10OriginalInventoryDenied):self.native_inventory_preview()
+        (self.data/"plugins/third-party.cache").unlink()
+        # repin() deliberately uses unique fixture roots; remove only the
+        # disposable previous fixture archive by choosing a new test suffix.
+        from shutil import rmtree
+        rmtree(self.backup);rmtree(self.stage)
+        self.write_state("plugins/third-party.key",raw=b"fixture-private-key")
+        with self.assertRaises(V10OriginalInventoryDenied):self.native_inventory_preview()
 
     def test_exact_eight_known_databases_three_original_keys_full_archive_pinned(self):
         before=(self.backup/"postmaster-v9-backup-manifest.json").read_bytes()

@@ -87,3 +87,22 @@ unchanged until the ninth store is bound to the private derivative and
 runtime. This read-only proof is not authorization to start the current
 Core while ignoring Structured Data. The 21 real native operations and
 shared table identity remain required.
+
+## Full native inventory preview including the verified ninth source
+
+The existing strict original inventory scanner now has a separate, explicit
+host-only preview entrypoint. It reuses all original eight-store/nine-service
+and key checks, then independently validates the native Structured Data
+source against the same manifest and configuration before classifying it.
+It refuses overlapping store/key identities, malformed native schema,
+unknown databases (including disguised SQLite) and unknown secret files.
+No external caller can submit a path whitelist or a precomputed receipt.
+The preview deliberately does NOT set the old eight-store activation flag;
+the original public preflight stays fail-closed. Native triggers, executable
+views and virtual tables are not part of the v9 Structured Data schema and
+are refused. This is inventory evidence, not generation/runtime admission.
+
+The original v983 persisted file-link discriminator is `stored_file`, not
+`file`. The integrated original-store fixture caught the mismatch; the
+preview now accepts the exact original discriminator and continues to
+refuse unrecognized target types.

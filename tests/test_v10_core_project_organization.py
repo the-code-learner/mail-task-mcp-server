@@ -163,7 +163,7 @@ class ProjectOrganizationTests(unittest.TestCase):
         a.executescript("""
             CREATE TABLE generic_tracking_links(id TEXT PRIMARY KEY,owner_id TEXT,project_id TEXT,target_type TEXT,tracking_token TEXT);
             INSERT INTO generic_tracking_links VALUES('url-1','old-a','same','url','secret-token');
-            INSERT INTO generic_tracking_links VALUES('file-link-1','old-b','same','file','another-secret-token');
+            INSERT INTO generic_tracking_links VALUES('file-link-1','old-b','same','stored_file','another-secret-token');
         """)
         d.executescript("""
             CREATE TABLE sd_tables(id TEXT PRIMARY KEY,owner_id TEXT,project_id TEXT,logical_name TEXT);
