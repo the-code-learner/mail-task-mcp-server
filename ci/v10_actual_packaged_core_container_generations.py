@@ -1,4 +1,4 @@
-"""Actual Docker PID1 owner-file Core and independent signed recovery.
+"""Actual Docker init-supervised owner-file Core and independent signed recovery.
 
 Runs exclusively on disposable Actions source-built fixture, no Docker
 socket inside guests, no real host source/Portainer/provider access.
@@ -165,7 +165,7 @@ def _main():
             os.chown(state,65532,65532)
             state.chmod(0o1777)
             control=state/"v10-container-owner-control"
-            common=["--pull=never","--network=none","--read-only","--init=false","--user","65532:65532",
+            common=["--pull=never","--network=none","--read-only","--user","65532:65532",
                     "--cap-drop=ALL","--security-opt=no-new-privileges:true",
                     "--pids-limit=256","--memory=3g","--cpus=2","--restart=no",
                     "--mount",f"type=bind,source={state},target=/tmp",
@@ -176,10 +176,10 @@ def _main():
                     "--env",f"POSTMASTER_V10_REAL_IMAGE_SOURCE={source}",
                     "--env",f"POSTMASTER_V10_REAL_IMAGE_SHA256={sha}",
                     "--env",f"POSTMASTER_V10_REAL_IMAGE_LEAF={leaf}"]
-            def start(suffix,args,entry=None):
+            def start(suffix,args,entry=None,*,init=True):
                 name="v10-actual-owner-container-"+run+"-"+mode+"-"+suffix
                 override=[] if entry is None else ["--entrypoint",entry]
-                cid=_run("docker","run","--detach","--name",name,*common,*override,_IMAGE,*args).stdout.strip()
+                cid=_run("docker","run","--detach","--name",name,*common,"--init="+("true" if init else "false"),*override,_IMAGE,*args).stdout.strip()
                 if not _CID.fullmatch(cid):
                     _deny()
                 owned.add(cid)
@@ -187,7 +187,7 @@ def _main():
                 hc=row["HostConfig"]
                 if (row["Image"]!=image_id or row["Config"]["User"]!="65532:65532"
                     or hc["NetworkMode"]!="none" or not hc["ReadonlyRootfs"]
-                    or hc.get("Init") is True or hc["RestartPolicy"]["Name"]!="no"
+                    or hc.get("Init") is not init or hc["RestartPolicy"]["Name"]!="no"
                     or hc["Privileged"] or hc.get("PortBindings")
                     or hc.get("CapDrop")!=["ALL"]
                     or "no-new-privileges:true" not in hc.get("SecurityOpt",[])
@@ -211,17 +211,27 @@ def _main():
             approval=launch["approval"]
             if any(type(x) is not str or len(x)>2048 for x in flags+approval):
                 _deny()
-            def core(suffix,action,extra):
-                cid=start(suffix,["--core",mode,action,*flags,*extra])
+            def core(suffix,action,extra,*,init=True):
+                cid=start(suffix,["--core",mode,action,*flags,*extra],init=init)
                 row=_inspect(cid)
                 if (row["Path"]!=_PYTHON or row["Args"][:4]!=[
                     "/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py","--core",mode,action]):
                     _deny()
                 return cid
-            _PHASE=mode+"-first-PID1"
+            # A real, otherwise valid approval must survive a misconfigured
+            # PID1 start: refuse BEFORE the durable spend or any profile SQL.
+            _PHASE=mode+"-missing-init-refusal"
+            refused=core("missing-init","serve",approval,init=False)
+            stop(refused,71)
+            if _logs(refused):
+                _deny()
+            remove(refused)
+            _PHASE=mode+"-first-init-start"
             first=core("first","serve",approval)
+            _PHASE=mode+"-first-readiness"
             port=_wait_ready(first)
-            if _run("docker","exec",first,_PYTHON,_FIXTURE,"probe","1",str(port)).stdout.strip()!="SYNTHETIC_PID1_CORE_RUST_MCP_GENERATION_1":
+            _PHASE=mode+"-first-MCP-probe"
+            if _run("docker","exec",first,_PYTHON,_FIXTURE,"probe","1",str(port)).stdout.strip()!="SYNTHETIC_INIT_CORE_RUST_MCP_GENERATION_1":
                 _deny()
             _PHASE=mode+"-first-stop"
             _run("docker","kill","--signal=TERM",first)
@@ -244,8 +254,10 @@ def _main():
                 _deny()
             remove(replay)
             recovered=core("second","recover",[*recovery["pins"],"--signed-recovery-approval-file",launch["recovery_file"]])
+            _PHASE=mode+"-second-readiness"
             port=_wait_ready(recovered)
-            if _run("docker","exec",recovered,_PYTHON,_FIXTURE,"probe","2",str(port)).stdout.strip()!="SYNTHETIC_PID1_CORE_RUST_MCP_GENERATION_2":
+            _PHASE=mode+"-second-MCP-probe"
+            if _run("docker","exec",recovered,_PYTHON,_FIXTURE,"probe","2",str(port)).stdout.strip()!="SYNTHETIC_INIT_CORE_RUST_MCP_GENERATION_2":
                 _deny()
             _PHASE=mode+"-second-stop"
             _run("docker","kill","--signal=TERM",recovered)
@@ -267,7 +279,7 @@ def _main():
             if _logs(owner)!=["SYNTHETIC_OWNER_READY","SYNTHETIC_OWNER_COMPLETE"]:
                 _deny()
             remove(owner)
-            print("Actual isolated "+mode+" Docker PID1 Core/Rust generations 1 and 2, no replay, original fixture preserved",flush=True)
+            print("Actual isolated "+mode+" Docker init/Core/Rust generations 1 and 2, no replay, original fixture preserved",flush=True)
         return True
     finally:
         # Only exact containers created here and the private disposable

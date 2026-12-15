@@ -176,25 +176,46 @@ def _probe(generation,port):
     profile=_read("probe.json")
     if generation not in (1,2) or not 1<=port<=65535:
         _deny()
-    # Actual namespace PID1 is Python Core, not a test supervisor.
-    cmd=Path("/proc/1/cmdline").read_bytes().split(b"\0")
-    if len(cmd)<5 or cmd[1]!=_ENTRY.encode() or cmd[2:4]!=[b"--core",profile["mode"].encode()]:
+    # Match the existing signed Compose init:true contract. Do NOT
+    # weaken the compiled Rust parent PID >1 anti-orphan check.
+    init=Path("/proc/1/cmdline").read_bytes().split(b"\0")
+    if init[0]!=b"/sbin/docker-init" or init[1:4]!=[b"--",b"/opt/venv/bin/python",_ENTRY.encode()]:
         _deny()
-    if cmd[4]!=(b"serve" if generation==1 else b"recover"):
-        _deny()
-    children=set()
-    for task in Path("/proc/1/task").iterdir():
+    def children_of(pid):
+        children=set()
+        for task in Path("/proc",str(pid),"task").iterdir():
+            try:
+                children.update((task/"children").read_text().split())
+            except FileNotFoundError:
+                continue
+        return children
+    def ppid(pid):
+        rows=[line for line in Path("/proc",str(pid),"status").read_text().splitlines()
+              if line.startswith("PPid:")]
+        if len(rows)!=1:
+            _deny()
+        return int(rows[0].split()[1])
+    cores=[]
+    for pid in children_of(1):
         try:
-            children.update((task/"children").read_text().split())
+            cmd=Path("/proc",pid,"cmdline").read_bytes().split(b"\0")
         except FileNotFoundError:
             continue
+        if cmd[:4]==[b"/opt/venv/bin/python",_ENTRY.encode(),b"--core",profile["mode"].encode()]:
+            if len(cmd)<5 or cmd[4]!=(b"serve" if generation==1 else b"recover") or ppid(pid)!=1 or int(pid)<=1:
+                _deny()
+            cores.append(pid)
+    if len(cores)!=1:
+        _deny()
     runners=[]
-    for pid in children:
+    for pid in children_of(cores[0]):
         try:
             raw=Path("/proc",pid,"cmdline").read_bytes().split(b"\0")
         except FileNotFoundError:
             continue
-        if raw[0]==b"/opt/postmaster/bin/postmaster-plugin-runner":
+        if raw[:2]==[b"/opt/postmaster/bin/postmaster-plugin-runner",b"--ipc-parent-fenced-smoke"]:
+            if ppid(pid)!=int(cores[0]):
+                _deny()
             runners.append(pid)
     if len(runners)!=1:
         _deny()
@@ -209,7 +230,7 @@ def _probe(generation,port):
         })
         if response.status_code!=200 or '"isError":true' in response.text or _TITLE not in response.text:
             _deny()
-    print("SYNTHETIC_PID1_CORE_RUST_MCP_GENERATION_"+str(generation),flush=True)
+    print("SYNTHETIC_INIT_CORE_RUST_MCP_GENERATION_"+str(generation),flush=True)
 
 
 if __name__=="__main__":

@@ -352,6 +352,11 @@ def main(argv:list[str]|None=None)->int:
             # fence FIRST. No guest/local flag may bypass its absence.
             _deny()
         if value[0]=="--core":
+            # The signed Compose requires init:true. Rust deliberately
+            # refuses parent PID 1 (ambiguous orphan); fail before approval
+            # consumption rather than burn a valid grant on a broken launch.
+            if os.getpid()<=1:
+                _deny()
             _require_context()
             if len(value)<3 or value[1] not in ("fresh","upgrade"):
                 _deny()

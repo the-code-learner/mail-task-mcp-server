@@ -1,7 +1,12 @@
 # Actual immutable Core container generations (preproduction)
 
 Complements #537, where the baked owner-file Core entrypoint ran as an
-independent child of a test process, not namespace PID1.
+independent child of a test process, not the actual Docker service.
+The original compiled Runner rejects parent PID 1 to prevent orphan
+admission. Preserve that kernel guard and the signed Compose init:true
+contract rather than weaken it. A no-init attempt with the real valid
+approval must exit 71 before spending it; the same approval then starts
+successfully with init:true.
 
 The exact audited source-built OCI archive and original image are reused.
 A root-host CI harness creates a new private disposable state directory
@@ -11,10 +16,11 @@ only in memory, and independently recomputes and signs the packaged
 activation claim. It never mounts the Docker socket. No checkout mount.
 
 A distinct Docker container starts its **default image entrypoint** as
-actual namespace PID1, with only the exact disposable /tmp state bind
+a direct child of Docker init (namespace PID1), with only the exact disposable /tmp state bind
 and owner-private read-only OCI archive bind. Inspect image ID, network,
-nonroot user, readonly rootfs, restart=no, no init/ports or extra mounts.
-An actual exec checks /proc/1 and its Rust child and authenticates HTTPS
+nonroot user, readonly rootfs, restart=no, init=true, no ports or extra mounts.
+An actual exec checks /proc/1 (docker-init), its exact Core child and
+that Core's direct Rust child, and authenticates HTTPS
 MCP inside the isolated network namespace. Write synthetic Knowledge,
 send Docker SIGTERM, require clean generation 1 and exit 0. Remove
 the first container, independently verify clean state and sign new

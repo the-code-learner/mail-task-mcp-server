@@ -236,6 +236,14 @@ class RuntimeRoleEntrypointTests(unittest.TestCase):
                 self.assertEqual(errors.getvalue().strip(),
                                  "v10 isolated runtime entrypoint denied")
 
+    def test_packaged_core_as_PID1_denied_before_private_context_or_approval(self):
+        with patch.object(role.os,"getpid",return_value=1),patch.object(role,"_require_context") as context:
+            with redirect_stderr(StringIO()) as errors:
+                self.assertEqual(role.main(["--core","fresh","serve"]),71)
+                self.assertEqual(role.main(["--core","upgrade","recover"]),71)
+            context.assert_not_called()
+            self.assertEqual(errors.getvalue().splitlines(),["v10 isolated runtime entrypoint denied"]*2)
+
     def test_ci_mode_execs_original_locked_probe_in_same_Pid_and_arg(self):
         with patch.object(role.os,"execv",side_effect=RuntimeError("captured")) as execv:
             with redirect_stderr(StringIO()):
