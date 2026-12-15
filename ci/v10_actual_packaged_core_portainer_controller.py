@@ -24,7 +24,7 @@ from v10_actual_portainer_ce_docker_engine_compatibility import (
 )
 from v10_portainer_isolated_stack_rehearsal import _LocalPortainer,_write_once
 from v10_portainer_packaged_service_plan import (
-    _DOMAIN,canonical,review_isolated_packaged_service_stack,
+    _DOMAIN,canonical,review_isolated_packaged_service_stack,ActivePackagedPlanDenied,
     verify_isolated_packaged_service_stack_approval,
 )
 
@@ -56,6 +56,8 @@ class IsolatedPortainerServiceController:
         self.old_container=None
         self.active={}
         self.attempted=set()
+        self.diagnostic_stage="open"
+        self.diagnostic_client=None
         self.owner=Ed25519PrivateKey.generate()
         self.pub=self.owner.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
         self.pub_pin=hashlib.sha256(self.pub).hexdigest()
@@ -130,11 +132,14 @@ class IsolatedPortainerServiceController:
             _deny()
 
     def create(self,*,mode,action,args,state):
+        self.diagnostic_stage="one-use-identity"
         identity=(mode,action)
         if identity in self.attempted:
             _deny()
         self.attempted.add(identity)
         client=self.client()
+        self.diagnostic_client=client
+        self.diagnostic_stage="protected-old-stack"
         self._old_unchanged(client)
         name="postmaster-v10-ci-"+secrets.token_hex(10)
         job="v10-stack-"+mode+"-"+action+"-"+secrets.token_hex(6)
@@ -145,16 +150,20 @@ class IsolatedPortainerServiceController:
             run=self.run,source=self.source,archive_sha=self.archive_sha,leaf=self.leaf,
             image_id=self.image_id,old_stack_id=self.old_id,old_hashes=self.old_hashes,
             endpoint=self.endpoint,port=self.port,ca_sha=self.ca_sha,job=job)
+        self.diagnostic_stage="review-exact-owner-grant"
         compose,claim,core_pub,publisher=review_isolated_packaged_service_stack(**parameters)
         sig=self.owner.sign(_DOMAIN+canonical(claim))
         approval=canonical({"claim":claim,"signature_ed25519_base64":base64.b64encode(sig).decode("ascii")})
         # External controller re-reviews the exact immutable input and
         # verifies signature before touching the one-use TLS transport.
+        self.diagnostic_stage="re-review-exact-owner-grant"
         current,expected,current_core,current_publisher=review_isolated_packaged_service_stack(**parameters)
         if current!=compose or current_core!=core_pub or current_publisher!=publisher:
             _deny()
+        self.diagnostic_stage="verify-controller-signature"
         pin=verify_isolated_packaged_service_stack_approval(expected_claim=expected,raw=approval,
             public=self.pub,public_sha=self.pub_pin,owner_public=core_pub,publisher_public=publisher)
+        self.diagnostic_stage="durable-signed-intent"
         journal=self.root/job
         journal.mkdir(mode=0o700)
         for filename,raw in (("active-compose.yml",compose),("controller-approval.json",approval),("controller.pub",self.pub)):
@@ -176,28 +185,36 @@ class IsolatedPortainerServiceController:
             "candidate_sha256":hashlib.sha256(compose).hexdigest(),"v9_stack_id":self.old_id,
             "endpoint_id":self.endpoint,"candidate_stack_name":name,"operator_approval_sha256":pin,
         },self.journal_key,"0"*64)
+        self.diagnostic_stage="portainer-create"
         _,created=client.request("POST",f"/api/stacks/create/standalone/string?endpointId={self.endpoint}",
             {"Name":name,"StackFileContent":compose.decode("ascii"),"Env":[]},statuses=(200,201))
+        self.diagnostic_stage="durable-created-id"
         stack_id=created["Id"]
         prior=_write_once(journal,"created.v1.json",{"stack_id":stack_id},self.journal_key,prior)
+        self.diagnostic_stage="portainer-readback"
         _,row=client.request("GET",f"/api/stacks/{stack_id}")
         _,file=client.request("GET",f"/api/stacks/{stack_id}/file")
         if row.get("Name")!=name or row.get("EndpointId")!=self.endpoint or file.get("StackFileContent")!=compose.decode("ascii"):
             _deny()
         self._old_unchanged(client)
+        self.diagnostic_stage="exact-engine-container"
         cid=self._container(name)
         # Exact candidate identity before handing control to the actual
         # Docker lifecycle verifier. No Portainer token enters the Core.
+        self.diagnostic_stage="portainer-engine-readback"
         _,engine=client.request("GET",f"/api/endpoints/{self.endpoint}/docker/containers/{cid}/json")
         if engine.get("Id")!=cid or engine.get("Image")!=self.image_id:
             _deny()
         self.active[cid]=(client,stack_id,name,journal,prior)
+        self.diagnostic_stage="created-and-verified"
         return cid
 
     def delete_stopped(self,cid):
+        self.diagnostic_stage="delete-stopped-check"
         if cid not in self.active:
             _deny()
         client,stack_id,name,journal,prior=self.active[cid]
+        self.diagnostic_client=client
         if self._container(name)!=cid:
             _deny()
         row=self.inspect(cid)
@@ -209,6 +226,7 @@ class IsolatedPortainerServiceController:
         if file.get("StackFileContent")!=(journal/"active-compose.yml").read_text(encoding="ascii"):
             _deny()
         prior=_write_once(journal,"rollback-intent.v1.json",{"stack_id":stack_id},self.journal_key,prior)
+        self.diagnostic_stage="portainer-delete"
         client.request("DELETE",f"/api/stacks/{stack_id}?endpointId={self.endpoint}&removeVolumes=false",statuses=(200,204))
         _,after=client.request("GET","/api/stacks")
         if type(after) is not list or any(x.get("Id")==stack_id for x in after if type(x) is dict):
@@ -218,6 +236,22 @@ class IsolatedPortainerServiceController:
         _write_once(journal,"completed.v1.json",{"stack_id":stack_id,
             "v9_metadata_sha256":self.old_hashes[0],"v9_compose_sha256":self.old_hashes[1]},self.journal_key,prior)
         del self.active[cid]
+        self.diagnostic_stage="deleted-and-verified"
+
+    def report_refusal(self,exc):
+        stages={"open","one-use-identity","protected-old-stack","review-exact-owner-grant",
+                "re-review-exact-owner-grant","verify-controller-signature","durable-signed-intent",
+                "portainer-create","durable-created-id","portainer-readback","exact-engine-container",
+                "portainer-engine-readback","created-and-verified","delete-stopped-check",
+                "portainer-delete","deleted-and-verified"}
+        plan_phases={"environment","fixture-roots","controller-parameters","archive-config-id",
+                     "exact-cli-flags","owner-public-pins","owner-grant-envelope","owner-grant-binding",
+                     "recovery-grant-binding","active-compose","validation"}
+        stage=self.diagnostic_stage if self.diagnostic_stage in stages else "unknown"
+        phase=exc.phase if type(exc) is ActivePackagedPlanDenied and exc.phase in plan_phases else "none"
+        status=getattr(self.diagnostic_client,"_last_http_status",None)
+        status=status if type(status) is int and 100<=status<=599 else 0
+        print("Synthetic-only Portainer refusal stage="+stage+" plan-phase="+phase+" HTTP-status="+str(status),flush=True)
 
     def close(self):
         # No ambiguous Portainer request may be replayed. CI teardown

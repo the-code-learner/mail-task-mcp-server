@@ -197,16 +197,26 @@ def _main(*,via_portainer=False):
                 owned.add(cid)
                 row=_inspect(cid)
                 hc=row["HostConfig"]
-                if (row["Image"]!=image_id or row["Config"]["User"]!="65532:65532"
-                    or hc["NetworkMode"]!="none" or not hc["ReadonlyRootfs"]
-                    or hc.get("Init") is not init or hc["RestartPolicy"]["Name"] not in ("no","")
-                    or hc["Privileged"] or hc.get("PortBindings")
-                    or hc.get("CapDrop")!=["ALL"]
-                    or hc.get("CapAdd") not in (None,[])
-                    or row.get("RestartCount")!=0
-                    or "no-new-privileges:true" not in hc.get("SecurityOpt",[])
-                    or {(m["Source"],m["Destination"],m["RW"]) for m in row["Mounts"]}!={
-                        (str(state),"/tmp",True),(str(archive),_ARCHIVE_TARGET,False)}):
+                checks={
+                    "image-id":row["Image"]==image_id,
+                    "user":row["Config"]["User"]=="65532:65532",
+                    "network":hc["NetworkMode"]=="none",
+                    "readonly-root":hc["ReadonlyRootfs"] is True,
+                    "init":hc.get("Init") is init,
+                    "restart-policy":hc["RestartPolicy"]["Name"] in ("no",""),
+                    "no-privilege":hc["Privileged"] is False,
+                    "no-ports":not hc.get("PortBindings"),
+                    "cap-drop":hc.get("CapDrop")==["ALL"],
+                    "cap-add":hc.get("CapAdd") in (None,[]),
+                    "no-restart":row.get("RestartCount")==0,
+                    "no-new-privileges":"no-new-privileges:true" in hc.get("SecurityOpt",[]),
+                    "exact-mounts":{(m["Source"],m["Destination"],m["RW"]) for m in row["Mounts"]}=={
+                        (str(state),"/tmp",True),(str(archive),_ARCHIVE_TARGET,False)},
+                }
+                failed=tuple(k for k,v in checks.items() if not v)
+                if failed:
+                    # Only fixed predicate names, no inspected values.
+                    print("Synthetic-only actual container policy refusal: "+",".join(failed),flush=True)
                     _deny()
                 return cid
             def stop(cid,expected=0):
@@ -300,6 +310,10 @@ def _main(*,via_portainer=False):
             _deny()
         completed=True
         return True
+    except BaseException as exc:
+        if controller is not None:
+            controller.report_refusal(exc)
+        raise
     finally:
         # Only exact containers created here and the private disposable
         # fixture root. Never remove an arbitrary Docker name or volume.

@@ -29,8 +29,14 @@ _ARCHIVE="/mnt/v10-real-source-oci/image.oci.tar"
 _DENIAL="v10 isolated packaged service stack approval refused"
 
 
+class ActivePackagedPlanDenied(PermissionError):
+    def __init__(self,phase="validation"):
+        super().__init__(_DENIAL)
+        self.phase=phase
+
+
 def _deny():
-    raise PermissionError(_DENIAL)
+    raise ActivePackagedPlanDenied()
 
 
 def canonical(obj):
@@ -248,23 +254,32 @@ def _compose(*,name,mode,action,args,state,archive,source,archive_sha,leaf,image
 def review_isolated_packaged_service_stack(*,name,mode,action,args,state,archive,run,source,
         archive_sha,leaf,image_id,old_stack_id,old_hashes,endpoint,port,ca_sha,job):
     """Pure review of exact input and Core owner grant; no network or writes."""
+    phase="environment"
     try:
         if os.geteuid()!=0 or os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("GITHUB_RUN_ID")!=run:
             _deny()
+        phase="fixture-roots"
         _fixture_roots(state,archive,mode,run)
+        phase="controller-parameters"
         if (any(type(v) is not int or v<1 or v>2**31-1 for v in (old_stack_id,endpoint))
             or type(port) is not int or not 1<=port<=65535
             or type(old_hashes) is not tuple or len(old_hashes)!=2 or not all(_is_sha(v) for v in (*old_hashes,ca_sha))
-            or type(job) is not str or not re.fullmatch(r"v10-stack-[a-z0-9-]{1,80}",job)
-            or _archive_config_id(archive,archive_sha)!=image_id):
+            or type(job) is not str or not re.fullmatch(r"v10-stack-[a-z0-9-]{1,80}",job)):
             _deny()
+        phase="archive-config-id"
+        if _archive_config_id(archive,archive_sha)!=image_id:
+            _deny()
+        phase="exact-cli-flags"
         flags=_flag_values(mode,action,args)
+        phase="owner-public-pins"
         pub=_read_guest(state,flags["operator-public-key-file"],32)
         publisher=_read_guest(state,flags["trusted-release-root-file"],32)
         if len(pub)!=32 or len(publisher)!=32 or hmac.compare_digest(pub,publisher) or _sha(pub)!=flags["independent-operator-key-sha256"]:
             _deny()
+        phase="owner-grant-envelope"
         raw=_read_guest(state,flags["signed-operator-approval-file"],8192)
         claim=_envelope(raw,pub,_CORE_DOMAIN)
+        phase="owner-grant-binding"
         if (claim.get("schema")!="postmaster.v10.preproduction.owner-file-core-activation.v1"
             or claim.get("decision")!="APPROVE_ONE_ORIGINAL_NETWORKLESS_CORE_RUST_LIFETIME"
             or claim.get("mode")!=mode or claim.get("source_commit")!=source
@@ -278,6 +293,7 @@ def review_isolated_packaged_service_stack(*,name,mode,action,args,state,archive
             _deny()
         grant=_sha(raw)
         if action=="recover":
+            phase="recovery-grant-binding"
             raw_recovery=_read_guest(state,flags["signed-recovery-approval-file"],8192)
             recovery=_envelope(raw_recovery,pub,_CORE_DOMAIN)
             if (recovery.get("schema")!="postmaster.v10.preproduction."+mode+"-file-recovery.v1"
@@ -291,6 +307,7 @@ def review_isolated_packaged_service_stack(*,name,mode,action,args,state,archive
                 or recovery.get("production_ready") is not False or recovery.get("live_cutover_authorized") is not False):
                 _deny()
             grant=_sha(raw_recovery)
+        phase="active-compose"
         compose=_compose(name=name,mode=mode,action=action,args=args,state=state,archive=archive,
                          source=source,archive_sha=archive_sha,leaf=leaf,image_id=image_id)
         controller_claim={
@@ -310,7 +327,9 @@ def review_isolated_packaged_service_stack(*,name,mode,action,args,state,archive
         }
         return compose,controller_claim,pub,publisher
     except Exception:
-        _deny()
+        # Fixed source-owned phase ONLY, never a path, grant, raw response,
+        # signature, key, credential or exception message.
+        raise ActivePackagedPlanDenied(phase) from None
 
 
 def verify_isolated_packaged_service_stack_approval(*,expected_claim,raw,public,public_sha,owner_public,publisher_public):
