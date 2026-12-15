@@ -33,7 +33,7 @@ from v10_original_mutable_generation_recovery import (
     OriginalV10CleanGeneration,
 )
 from v10_original_eight_db_private_derivative import (
-    _locked_root,_regular_private,_source_rows,_verify_clones,
+    _locked_root,_regular_private,_runtime_source_rows,_verify_clones,
 )
 from v10_original_file_blobs_private_derivative import (
     OriginalV10MigratedCoreReadOnlyFileStore,
@@ -213,6 +213,7 @@ def open_first_working_original_v10_file_service(
         # After legitimate source-migrated writes the initial raw hashes
         # cannot match; only an independently SHA-pinned, signed CLEAN
         # generation permits a second first-party mutating constructor.
+        ninth=source._native_ninth_by_host
         readback=None
         if recovered_clean_generation_by_host is None:
             readback=verify_private_original_file_blobs(
@@ -221,7 +222,8 @@ def open_first_working_original_v10_file_service(
             if (
                 readback.get("source_and_cloned_file_blob_sha256_verified") is not True
                 or readback.get("all_stored_file_references_physically_preserved") is not True
-                or readback.get("original_eight_db_private_derivative_manifest_bound") is not True
+                or readback.get("original_nine_db_private_derivative_manifest_bound" if ninth
+                                else "original_eight_db_private_derivative_manifest_bound") is not True
                 or readback.get("production_ready") is not False
                 or readback.get("live_cutover_authorized") is not False
             ):
@@ -252,7 +254,12 @@ def open_first_working_original_v10_file_service(
         # writing; these are brand-new private copy root directories.
         for root in sorted((root_db,root_blobs),key=lambda path:str(path)):
             stack.enter_context(_locked_root(root,exclusive=True))
-        _source_rows(source._mount)
+        _runtime_source_rows(source._mount)
+        if ninth:
+            from v10_original_nine_db_private_derivative import verify_nine_initial_lineage_under_core_lock
+            verify_nine_initial_lineage_under_core_lock(**db)
+            if (recovered_clean_generation_by_host is not None
+                and recovered_clean_generation_by_host.host_head_guard is None):_deny()
         db_records={}
         for name,item in source._mount._stores.items():
             db_records[name]={
@@ -266,7 +273,7 @@ def open_first_working_original_v10_file_service(
                  for name,item in source._mount._stores.items()}
         original_proof,blobs=_blob_inventory(source)
         if recovered_clean_generation_by_host is None:
-            _verify_clones(root_db/candidate,db_records,db_hash)
+            _verify_clones(root_db/candidate,db_records,db_hash,native_ninth=ninth)
             _verify_blob_clone_tree(
                 root_blobs/candidate/"blobs",blobs["blobs"],
             )
