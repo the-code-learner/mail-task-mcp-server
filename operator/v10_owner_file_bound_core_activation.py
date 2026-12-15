@@ -560,12 +560,14 @@ def verify_stopped_original_v10_owner_file_core_by_host(
         _deny()
 
 
-def _fresh_recovery_material(*,signed_operator_approval_file,expected_clean_head_sha256,
+def _native_recovery_material(*,mode,signed_operator_approval_file,expected_clean_head_sha256,
                              expected_clean_profile_receipt_sha256,expected_clean_generation,
                              parameters):
     claim,args,public,identity,profile,native=_verified_material(**parameters)
     if (
-        args["mode"]!="fresh" or type(native) is not FreshNativeBootstrap or profile is None
+        mode not in ("fresh","upgrade") or args["mode"]!=mode
+        or type(native) is not (FreshNativeBootstrap if mode=="fresh" else UpgradeNativeBootstrap)
+        or profile is None
         or type(expected_clean_generation) is not int or not 1<=expected_clean_generation<10000
         or any(type(pin) is not str or _SHA.fullmatch(pin) is None for pin in (
             expected_clean_head_sha256,expected_clean_profile_receipt_sha256))
@@ -574,9 +576,9 @@ def _fresh_recovery_material(*,signed_operator_approval_file,expected_clean_head
     approval=_approval_path(signed_operator_approval_file,args,parameters,profile,native)
     signed=_verify_approval(claim=claim,public=public,approval_file=approval)
     recovery_claim={
-        "schema":"postmaster.v10.preproduction.fresh-file-recovery.v1",
+        "schema":"postmaster.v10.preproduction."+mode+"-file-recovery.v1",
         "decision":"RECOVER_EXACT_CLEAN_GENERATION_ONCE",
-        "mode":"fresh","original_claim_sha256":_sha(_canonical(claim)),
+        "mode":mode,"original_claim_sha256":_sha(_canonical(claim)),
         "original_owner_approval_sha256":_sha(signed),
         "original_handoff_receipt_hmac_sha256":claim["original_handoff_receipt_hmac_sha256"],
         "prior_generation":expected_clean_generation,
@@ -593,35 +595,35 @@ def _fresh_recovery_material(*,signed_operator_approval_file,expected_clean_head
     return recovery_claim,proof,public,approval
 
 
-def preview_fresh_owner_file_recovery_by_host(
-    *,signed_operator_approval_file:Path,expected_clean_head_sha256:str,
+def _preview_native_owner_file_recovery_by_host(
+    *,mode,signed_operator_approval_file:Path,expected_clean_head_sha256:str,
     expected_clean_profile_receipt_sha256:str,expected_clean_generation:int,**parameters,
 ):
     try:
-        claim,proof,_,_=_fresh_recovery_material(
-            signed_operator_approval_file=signed_operator_approval_file,
+        claim,proof,_,_=_native_recovery_material(
+            mode=mode,signed_operator_approval_file=signed_operator_approval_file,
             expected_clean_head_sha256=expected_clean_head_sha256,
             expected_clean_profile_receipt_sha256=expected_clean_profile_receipt_sha256,
             expected_clean_generation=expected_clean_generation,parameters=parameters,
         )
         verified=verify_first_party_clean_profile_by_host(**proof)
-        if verified.get("fresh_full_Core_generation_read_only_verified") is not True:
+        if verified.get(mode+"_full_Core_generation_read_only_verified") is not True:
             _deny()
         return claim
     except BaseException:
         _deny()
 
 
-def assemble_fresh_owner_file_recovery_by_host(
-    *,signed_operator_approval_file:Path,signed_recovery_approval_file:Path,
+def _assemble_native_owner_file_recovery_by_host(
+    *,mode,signed_operator_approval_file:Path,signed_recovery_approval_file:Path,
     expected_clean_head_sha256:str,expected_clean_profile_receipt_sha256:str,
     expected_clean_generation:int,**parameters,
 ):
     """New owner signature per prior generation; spend before any profile SQLite."""
-    lease=host=None
+    lease=host=mount=None
     try:
-        recovery,proof,public,approval=_fresh_recovery_material(
-            signed_operator_approval_file=signed_operator_approval_file,
+        recovery,proof,public,approval=_native_recovery_material(
+            mode=mode,signed_operator_approval_file=signed_operator_approval_file,
             expected_clean_head_sha256=expected_clean_head_sha256,
             expected_clean_profile_receipt_sha256=expected_clean_profile_receipt_sha256,
             expected_clean_generation=expected_clean_generation,parameters=parameters,
@@ -637,18 +639,29 @@ def assemble_fresh_owner_file_recovery_by_host(
         wiring=profile.construct_wiring_by_host(
             consumed_claim_sha256=_sha(_canonical(claim)),recovery_lease=lease,
         )
-        fresh={**native.core_args(),**wiring,
-               "externally_pinned_fresh_head_sha256":expected_clean_head_sha256,
-               "expected_prior_clean_fresh_generation":expected_clean_generation}
-        host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
-            **args,fresh_core_parameters=fresh,fresh_runner_parameters=native.runner_args(),
-            explicit_preproduction_only=True,
-        )
+        if mode=="fresh":
+            fresh={**native.core_args(),**wiring,
+                   "externally_pinned_fresh_head_sha256":expected_clean_head_sha256,
+                   "expected_prior_clean_fresh_generation":expected_clean_generation}
+            host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
+                **args,fresh_core_parameters=fresh,fresh_runner_parameters=native.runner_args(),
+                explicit_preproduction_only=True,
+            )
+        else:
+            upgrade,mount=native.construct_recovered_upgrade_by_host(
+                preview=args["preview_parameters"],stage=args["offline_install_parameters"],
+                settings=wiring["settings"],generation=expected_clean_generation,
+                head=expected_clean_head_sha256,
+            )
+            host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
+                **args,upgrade_host_parameters={**upgrade,**wiring},
+                explicit_preproduction_only=True,
+            )
         marker=parameters["ledger_root"]/(claim["original_handoff_receipt_hmac_sha256"]+".consumed.json")
         result=OriginalV10OwnerFileCoreActivation(
             host=host,material_parameters=dict(parameters),approval_file=approval,
             expected_claim=claim,expected_approval=proof["signed"],marker=marker,
-            marker_bytes=proof["marker"],recovery_lease=lease,
+            marker_bytes=proof["marker"],recovery_lease=lease,owned_source_mount=mount,
             recovery_approval=recovery_file,recovery_claim=recovery,recovery_signed=recovery_signed,
         )
         result._verify()
@@ -656,11 +669,34 @@ def assemble_fresh_owner_file_recovery_by_host(
     except BaseException:
         try:
             if host is not None and host._host.runner_pid is None and not host._host._served:
-                host._host.core.close()
+                if mode=="fresh":
+                    host._host.core.close()
+                else:
+                    host._host.host.close_unstarted_by_host()
         finally:
-            if lease is not None:
-                lease.close()
+            try:
+                if mount is not None:
+                    mount.close()
+            finally:
+                if lease is not None:
+                    lease.close()
         _deny()
+
+
+def preview_fresh_owner_file_recovery_by_host(**parameters):
+    return _preview_native_owner_file_recovery_by_host(mode="fresh",**parameters)
+
+
+def assemble_fresh_owner_file_recovery_by_host(**parameters):
+    return _assemble_native_owner_file_recovery_by_host(mode="fresh",**parameters)
+
+
+def preview_upgrade_owner_file_recovery_by_host(**parameters):
+    return _preview_native_owner_file_recovery_by_host(mode="upgrade",**parameters)
+
+
+def assemble_upgrade_owner_file_recovery_by_host(**parameters):
+    return _assemble_native_owner_file_recovery_by_host(mode="upgrade",**parameters)
 
 
 def assemble_original_v10_owner_file_core_activation_by_host(

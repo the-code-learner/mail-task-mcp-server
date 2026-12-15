@@ -1,7 +1,7 @@
-"""Independent first-boot process for the signed original v9 upgrade Core.
+"""Independent first-boot and recovery process for the signed original v9 upgrade Core.
 
-Explicit CI only. No installer, live v9 writer, provider, plugin dispatch,
-restart, Docker/Portainer API or production --core role.
+Explicit CI only. No installer, real source, provider, plugin dispatch,
+automatic restart, Docker/Portainer API or production --core role.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from v10_owner_file_bound_core_activation import (
     _canonical, assemble_original_v10_owner_file_core_activation_by_host,
     preview_original_v10_owner_file_core_activation_by_host,
     verify_stopped_original_v10_owner_file_core_by_host,
+    preview_upgrade_owner_file_recovery_by_host,assemble_upgrade_owner_file_recovery_by_host,
 )
 
 _PATH_ARGS=(
@@ -52,13 +53,15 @@ async def _serve(activation)->dict:
 
 def main(argv=None)->int:
     parser=argparse.ArgumentParser(description="Signed upgrade Core process (CI only)")
-    parser.add_argument("action",choices=("preview","serve","verify-stopped"))
+    parser.add_argument("action",choices=("preview","serve","verify-stopped","recovery-preview","recover"))
     for name in _PATH_ARGS:
         parser.add_argument("--"+name.replace("_","-"),type=Path,required=True)
     parser.add_argument("--independent-operator-key-sha256",required=True)
     parser.add_argument("--signed-operator-approval-file",type=Path)
     parser.add_argument("--expected-clean-head-sha256")
     parser.add_argument("--expected-clean-profile-receipt-sha256")
+    parser.add_argument("--expected-clean-generation",type=int)
+    parser.add_argument("--signed-recovery-approval-file",type=Path)
     parser.add_argument("--explicit-preproduction-only",action="store_true",required=True)
     args=vars(parser.parse_args(argv))
     try:
@@ -67,18 +70,47 @@ def main(argv=None)->int:
         approval=args.pop("signed_operator_approval_file")
         head=args.pop("expected_clean_head_sha256")
         receipt=args.pop("expected_clean_profile_receipt_sha256")
+        generation=args.pop("expected_clean_generation")
+        recovery_approval=args.pop("signed_recovery_approval_file")
+        if action in ("recovery-preview","recover"):
+            if approval is None or head is None or receipt is None or generation is None:
+                raise PermissionError("independent recovery inputs required")
+            recovery_args=dict(signed_operator_approval_file=approval,expected_clean_head_sha256=head,
+                expected_clean_profile_receipt_sha256=receipt,expected_clean_generation=generation,**args)
+            if action=="recovery-preview":
+                if recovery_approval is not None:
+                    raise PermissionError("recovery approval not needed for preview")
+                claim=preview_upgrade_owner_file_recovery_by_host(**recovery_args)
+                print(_canonical(claim).decode("ascii"),flush=True)
+                return 0
+            if recovery_approval is None:
+                raise PermissionError("new independent recovery approval required")
+            activation=assemble_upgrade_owner_file_recovery_by_host(
+                signed_recovery_approval_file=recovery_approval,**recovery_args)
+            report=asyncio.run(_serve(activation))
+            if (report.get("explicit_native_recovery_performed") is not True
+                or report.get("clean_signed_generation")!=generation+1
+                or report.get("first_party_profile_clean_state_verified") is not True
+                or report.get("production_ready") is not False
+                or report.get("live_cutover_authorized") is not False):
+                raise PermissionError("upgrade recovery clean receipt refused")
+            print(_canonical({"event":"clean_stop",**report}).decode("ascii"),flush=True)
+            return 0
+        if recovery_approval is not None:
+            raise PermissionError("recovery approval only accepted for recover")
         if action=="verify-stopped":
             if approval is None or head is None or receipt is None:
                 raise PermissionError("independently retained clean state pins required")
             report=verify_stopped_original_v10_owner_file_core_by_host(
                 signed_operator_approval_file=approval,expected_clean_head_sha256=head,
-                expected_clean_profile_receipt_sha256=receipt,**args,
+                expected_clean_profile_receipt_sha256=receipt,
+                expected_clean_generation=1 if generation is None else generation,**args,
             )
             if report.get("install_mode")!="upgrade" or report.get("read_only_recovery_admission") is not True:
                 raise PermissionError("clean state verification refused")
             print(_canonical({"event":"verified_stopped",**report}).decode("ascii"),flush=True)
             return 0
-        if head is not None or receipt is not None:
+        if head is not None or receipt is not None or generation is not None:
             raise PermissionError("clean pins only accepted for verification")
         if action=="preview":
             if approval is not None:
