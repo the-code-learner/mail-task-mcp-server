@@ -6,7 +6,7 @@ No SQLite connection, database repair, restart or production authority.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import hmac
@@ -16,16 +16,19 @@ from pathlib import Path
 import re
 import stat
 
-from v10_offline_handoff_cli import _private_bytes, _require_ci
+from v10_offline_handoff_cli import _private_bytes, _require_ci, _json_unique
 from v10_owner_file_first_party_runtime_profile import _identity
 from v10_fresh_external_head_anchor import FreshOutsideHostHead
 from v10_original_external_head_anchor import OriginalOutsideHostHead
+from v10_fresh_generation_witness import verify_fresh_clean_host_head_before_any_sql_by_host
 
 _SCHEMA="postmaster.v10.preproduction.first-party-profile-clean.v1"
 _DOMAIN=b"postmaster.v10.first-party-profile-clean.v1\0"
 _NAMES=("authority.db","first-party-bootstrap.consumed","reviewed-wit.db","settings.db")
 _SHA=re.compile(r"[0-9a-f]{64}\Z")
 _MAX_DB=256*1024*1024
+_MAX_GENERATION=10000
+_RECOVERY_DOMAIN=b"postmaster.v10.first-party-profile-recovery-consumed.v1\0"
 
 
 class V10ProfileCleanStateDenied(PermissionError):
@@ -152,9 +155,107 @@ def _outside(native,args,claim):
         anchor.close()
 
 
-def _receipt_bytes(*,profile,claim,signed,marker,generation,head,files):
+def _clean_name(install,generation):
+    return install+".profile-clean.json" if generation==1 else (
+        install+f".profile-clean-{generation:08d}.json"
+    )
+
+
+def _spent_name(install,generation):
+    return install+f".profile-recovery-{generation:08d}.consumed.json"
+
+
+def _generation_ok(generation):
+    return type(generation) is int and 1<=generation<=_MAX_GENERATION
+
+
+def _write_once(dirfd,name,raw):
+    fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+               0o600,dir_fd=dirfd)
+    try:
+        with os.fdopen(fd,"wb",closefd=False) as out:
+            out.write(raw)
+            out.flush()
+            os.fsync(fd)
+        os.fsync(dirfd)
+    finally:
+        os.close(fd)
+
+
+def _recovery_raw(profile,claim,recovery_claim,recovery_approval):
+    body={
+        "schema":"postmaster.v10.preproduction.profile-recovery-consumed.v1",
+        "original_claim_sha256":_sha(_canonical(claim)),
+        "recovery_claim":recovery_claim,
+        "recovery_approval_sha256":_sha(recovery_approval),
+        "production_ready":False,"live_cutover_authorized":False,
+    }
+    mac=hmac.new(profile._keys["profile-state"],_RECOVERY_DOMAIN+_canonical(body),
+                 hashlib.sha256).hexdigest()
+    return _canonical({"body":body,"mac":mac})
+
+
+def _prior_spent(*,profile,claim,ledger_root,generation):
+    if generation==1:
+        return None
+    install=claim["original_handoff_receipt_hmac_sha256"]
+    raw=_private_bytes(str(ledger_root/_spent_name(install,generation-1)),limit=8192)
+    envelope=_json_unique(raw)
+    if type(envelope) is not dict or set(envelope)!={"body","mac"} or _canonical(envelope)!=raw:
+        _deny()
+    body=envelope["body"]
     if (
-        type(generation) is not int or generation!=1
+        type(body) is not dict or set(body)!={"schema","original_claim_sha256","recovery_claim",
+                  "recovery_approval_sha256","production_ready","live_cutover_authorized"}
+        or body["schema"]!="postmaster.v10.preproduction.profile-recovery-consumed.v1"
+        or body["original_claim_sha256"]!=_sha(_canonical(claim))
+        or body["production_ready"] is not False or body["live_cutover_authorized"] is not False
+        or type(body["recovery_approval_sha256"]) is not str
+        or _SHA.fullmatch(body["recovery_approval_sha256"]) is None
+        or type(envelope["mac"]) is not str
+        or not hmac.compare_digest(envelope["mac"],hmac.new(
+            profile._keys["profile-state"],_RECOVERY_DOMAIN+_canonical(body),
+            hashlib.sha256).hexdigest())
+    ):
+        _deny()
+    recovery=body["recovery_claim"]
+    if (
+        type(recovery) is not dict
+        or recovery.get("schema")!="postmaster.v10.preproduction.fresh-file-recovery.v1"
+        or recovery.get("decision")!="RECOVER_EXACT_CLEAN_GENERATION_ONCE"
+        or recovery.get("original_claim_sha256")!=body["original_claim_sha256"]
+        or recovery.get("original_handoff_receipt_hmac_sha256")!=install
+        or recovery.get("prior_generation")!=generation-1
+        or recovery.get("next_generation")!=generation
+        or recovery.get("mode")!="fresh"
+        or recovery.get("production_ready") is not False
+        or recovery.get("live_cutover_authorized") is not False
+        or recovery.get("prior_profile_receipt_sha256")!=_sha(_private_bytes(
+            str(ledger_root/_clean_name(install,generation-1)),limit=8192))
+    ):
+        _deny()
+    return _sha(raw)
+
+
+def _verify_fresh_core(native,args,claim,generation,head):
+    stage=args["offline_install_parameters"]
+    root=stage["workspace"]/("fresh-first-party-native-core-"+stage["job_id"])
+    witness=stage["workspace"]/("candidate-fresh-independent-head-"+stage["job_id"])
+    with _locked(root,_identity(root)) as fd:
+        checked=verify_fresh_clean_host_head_before_any_sql_by_host(
+            root=root,witness_root=witness,host_key=native.keys["fresh-witness"],
+            externally_pinned_head_sha256=head,
+            expected_source_commit=args["expected_source_commit"],
+            expected_archive_sha256=claim["original_signed_archive_sha256"],
+            expected_generation=generation,verified_exclusive_root_fd=fd,
+        )
+        if checked.generation!=generation or checked.head_sha256!=head:
+            _deny()
+
+
+def _receipt_bytes(*,profile,claim,signed,marker,generation,head,files,prior_spent):
+    if (
+        not _generation_ok(generation)
         or type(head) is not str or _SHA.fullmatch(head) is None
         or files["first-party-bootstrap.consumed"]["sha256"]!=
             _sha(_sha(_canonical(claim)).encode("ascii"))
@@ -168,6 +269,8 @@ def _receipt_bytes(*,profile,claim,signed,marker,generation,head,files):
         "generation":generation,"core_head_sha256":head,"profile_files":files,
         "production_ready":False,"live_cutover_authorized":False,
     }
+    if generation>1:
+        body["prior_profile_recovery_consumption_sha256"]=prior_spent
     key=profile._keys["profile-state"]
     if type(key) is not bytes or len(key)!=32:
         _deny()
@@ -179,7 +282,7 @@ def _receipt_bytes(*,profile,claim,signed,marker,generation,head,files):
 
 
 def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identity,
-             generation,head,expected_receipt_sha256=None,seal=False):
+             generation,head,expected_receipt_sha256=None,seal=False,lease=None,spend=None):
     """Hold the actual outside-HEAD lease and both pinned private dir FDs."""
     try:
         _require_ci()
@@ -187,19 +290,30 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
         if (
             _SHA.fullmatch(install) is None or type(head) is not str
             or _SHA.fullmatch(head) is None or type(generation) is not int
-            or generation!=1
+            or not _generation_ok(generation)
             or (not seal and (type(expected_receipt_sha256) is not str
                              or _SHA.fullmatch(expected_receipt_sha256) is None))
-            or (seal and expected_receipt_sha256 is not None)
+            or (seal and (expected_receipt_sha256 is not None or spend is not None))
+            or (generation>1 and args["mode"]!="fresh")
+            or (spend is not None and (lease is None or args["mode"]!="fresh"))
+            or (seal and generation>1 and (lease is None or lease.generation+1!=generation))
         ):
             _deny()
-        name=install+".profile-clean.json"
+        name=_clean_name(install,generation)
+        spent_path=ledger_root/_spent_name(install,generation)
         path=ledger_root/name
         with _outside(native,args,claim) as anchor:
             if anchor.prior()!=(generation,head):
                 _deny()
             with _locked(ledger_root,ledger_identity[:2]) as ledger_fd:
-                with _locked(profile._state,profile._identity) as state_fd:
+                with (_locked(profile._state,profile._identity) if lease is None
+                      else nullcontext(lease.checked_fd(profile))) as state_fd:
+                    if spent_path.exists() or spent_path.is_symlink():
+                        _deny()
+                    prior_spent=_prior_spent(profile=profile,claim=claim,ledger_root=ledger_root,
+                                             generation=generation)
+                    if not seal and args["mode"]=="fresh":
+                        _verify_fresh_core(native,args,claim,generation,head)
                     if not hmac.compare_digest(
                         _private_bytes(str(ledger_root/(install+".consumed.json")),limit=4096),
                         marker,
@@ -207,20 +321,12 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
                         _deny()
                     files=_inventory(profile._state,state_fd,sync=seal)
                     raw=_receipt_bytes(profile=profile,claim=claim,signed=signed,
-                                       marker=marker,generation=generation,head=head,files=files)
+                                       marker=marker,generation=generation,head=head,files=files,
+                                       prior_spent=prior_spent)
                     if files!=_inventory(profile._state,state_fd,sync=False):
                         _deny()
                     if seal:
-                        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
-                                   0o600,dir_fd=ledger_fd)
-                        try:
-                            with os.fdopen(fd,"wb",closefd=False) as out:
-                                out.write(raw)
-                                out.flush()
-                                os.fsync(fd)
-                            os.fsync(ledger_fd)
-                        finally:
-                            os.close(fd)
+                        _write_once(ledger_fd,name,raw)
                         # Never remove a partial or published witness.
                     stored=_private_bytes(str(path),limit=8192)
                     if (
@@ -234,12 +340,17 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
                         )
                     ):
                         _deny()
+                    if spend is not None:
+                        _write_once(ledger_fd,spent_path.name,spend)
+                        if not hmac.compare_digest(_private_bytes(str(spent_path),limit=8192),spend):
+                            _deny()
                     return {
                         "first_party_profile_clean_state_verified":True,
                         "first_party_profile_clean_receipt_sha256":_sha(stored),
                         "trusted_independent_host_generation_head_sha256":head,
                         "clean_signed_generation":generation,
                         "profile_database_count":3,
+                        "fresh_full_Core_generation_read_only_verified":not seal and args["mode"]=="fresh",
                         "automatic_recovery_authorized":False,
                         "production_ready":False,"live_cutover_authorized":False,
                     }
@@ -253,3 +364,72 @@ def seal_first_party_clean_profile_by_host(**parameters):
 
 def verify_first_party_clean_profile_by_host(**parameters):
     return _witness(**parameters,seal=False)
+
+class FreshProfileRecoveryLease:
+    """Owner-private, held across profile reconstruction, Core and final seal."""
+
+    def __init__(self,*,profile,claim,ledger_root,generation,spend):
+        self._profile=profile
+        self._identity=profile._identity
+        self._owner=os.getpid()
+        self._claim_sha=_sha(_canonical(claim))
+        self._generation=generation
+        self._spent=ledger_root/_spent_name(claim["original_handoff_receipt_hmac_sha256"],generation)
+        self._raw=spend
+        self._lock=_locked(profile._state,profile._identity)
+        self._fd=self._lock.__enter__()
+        self._constructed=False
+        self._closed=False
+
+    @property
+    def generation(self):
+        return self._generation
+
+    def checked_fd(self,profile):
+        if (
+            self._closed or self._owner!=os.getpid()
+            or profile._state!=self._profile._state or profile._identity!=self._identity
+            or profile.claim!=self._profile.claim
+            or _identity(profile._state)!=self._identity
+            or (os.fstat(self._fd).st_dev,os.fstat(self._fd).st_ino)!=self._identity
+        ):
+            _deny()
+        return self._fd
+
+    def assert_spent(self,profile,claim_sha):
+        self.checked_fd(profile)
+        if claim_sha!=self._claim_sha or not hmac.compare_digest(
+            _private_bytes(str(self._spent),limit=8192),self._raw
+        ):
+            _deny()
+
+    def spend_profile_constructor(self,profile,claim_sha):
+        self.assert_spent(profile,claim_sha)
+        if self._constructed or profile is not self._profile:
+            _deny()
+        self._constructed=True
+
+    def close(self):
+        if not self._closed and os.getpid()==self._owner:
+            self._closed=True
+            self._lock.__exit__(None,None,None)
+
+
+def consume_fresh_profile_recovery_by_host(*,profile,claim,ledger_root,generation,
+                                           recovery_claim,recovery_approval,**parameters):
+    """The exact prior profile/Core proof and durable spend share the lease."""
+    lease=None
+    try:
+        if not _generation_ok(generation) or generation>=_MAX_GENERATION:
+            _deny()
+        spend=_recovery_raw(profile,claim,recovery_claim,recovery_approval)
+        lease=FreshProfileRecoveryLease(profile=profile,claim=claim,ledger_root=ledger_root,
+                                        generation=generation,spend=spend)
+        _witness(profile=profile,claim=claim,ledger_root=ledger_root,generation=generation,
+                 lease=lease,spend=spend,**parameters)
+        lease.assert_spent(profile,_sha(_canonical(claim)))
+        return lease
+    except BaseException:
+        if lease is not None:
+            lease.close()
+        _deny()
