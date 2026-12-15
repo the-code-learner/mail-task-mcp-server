@@ -47,3 +47,14 @@ three created containers without starting them. It also checks refusal of
 a nonempty Engine and unknown probe arguments with unchanged inventory.
 This verifies actual Docker metadata compatibility, not execution of the
 source-built lab image or independent VM provisioning.
+
+After authorized review export, retrieve the JSON pin record from the
+successful exact Actions run's final log/summary, separately from the
+downloaded artifact. It includes source, archive and review JSON SHA256,
+run/attempt, and the upload action's reported artifact ID/digest. The
+workflow pins review.json before upload and checks both local files again
+after upload. A failed or incomplete run is not acceptable, even if an
+artifact exists. The record is CI evidence, not independent publisher
+provenance, release signature, or proof of the artifact service's actual
+stored/downloaded bytes. Verify the downloaded bytes against those pins
+and independently review the exact run conclusion and source.
