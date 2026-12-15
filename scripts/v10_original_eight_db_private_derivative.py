@@ -185,6 +185,15 @@ def _source_rows(mount:OriginalV10MountedEightSQLiteSource)->dict:
     return _records_from_source_stores(mount._stores,mount._stage)
 
 
+def _runtime_source_rows(mount)->dict:
+    # Only the separate verified nine mount can opt into this branch.
+    from v10_original_stage_sqlite_core_mount import OriginalV10MountedNineSQLiteSource
+    if isinstance(mount,OriginalV10MountedNineSQLiteSource):
+        if mount.audit_by_core()["actual_migrated_sqlite_connections_open"]!=9:_deny()
+        return _records_from_source_stores(mount._stores,mount._stage)
+    return _source_rows(mount)
+
+
 def _records_from_source_stores(stores,stage)->dict:
     records={}
     for name,item in sorted(stores.items()):
