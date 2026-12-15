@@ -7,10 +7,14 @@ import io
 import tarfile
 from pathlib import Path
 import unittest
+import os
+import tempfile
+from unittest.mock import patch
+from v10_portainer_isolated_stack_rehearsal import _write_once,_FILES
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from v10_portainer_packaged_service_plan import (
-    _DOMAIN,_compose,_flag_values,_archive_graph_identity,canonical,verify_isolated_packaged_service_stack_approval,
+    _DOMAIN,_compose,_flag_values,_archive_graph_identity,canonical,verify_isolated_packaged_service_stack_approval,readback_isolated_packaged_service_journal,
 )
 
 
@@ -145,3 +149,77 @@ class ActivePackagedServicePlanTests(unittest.TestCase):
                         {"raw":self.approval(owner,claim)}):
             with self.assertRaises(PermissionError):
                 verify_isolated_packaged_service_stack_approval(**{**args,**changes})
+
+
+    def test_active_journal_retained_prefix_and_all_four_crash_boundaries(self):
+        with tempfile.TemporaryDirectory(prefix="v10-ci-actual-core-container-123-",
+                                         dir="/tmp") as parent, patch.dict(
+                os.environ,{"GITHUB_ACTIONS":"true","GITHUB_RUN_ID":"123"}):
+            root=Path(parent)/"external-controller"
+            root.mkdir(mode=0o700)
+            journal=root/"v10-stack-fresh-serve-test"
+            journal.mkdir(mode=0o700)
+            signer,owner,publisher=(Ed25519PrivateKey.generate() for _ in range(3))
+            compose=self.compose()
+            claim={"schema":"postmaster.v10.preproduction.packaged-service-stack-approval.v1",
+                   "decision":"APPROVE_ONE_ISOLATED_CORE_STACK_CREATE_AND_OWN_DELETE_ONLY",
+                   "job":journal.name,"name":"postmaster-v10-ci-abc",
+                   "active_compose_sha256":hashlib.sha256(compose).hexdigest(),
+                   "old_stack_id":1,"endpoint_id":2,
+                   "old_stack_metadata_sha256":"a"*64,"old_stack_compose_sha256":"b"*64,
+                   "production_ready":False,"live_cutover_authorized":False}
+            approval=self.approval(signer,claim)
+            for name,data in (("active-compose.yml",compose),("controller-approval.json",approval),
+                              ("controller.pub",public(signer))):
+                p=journal/name
+                p.write_bytes(data)
+                p.chmod(0o600)
+            key=b"j"*32
+            args=dict(journal=journal,run="123",expected_claim=claim,
+                controller_public_sha=hashlib.sha256(public(signer)).hexdigest(),
+                owner_public=public(owner),publisher_public=public(publisher),
+                journal_key=key,explicit_offline_preproduction_only=True)
+            intent=dict(v9_metadata_sha256="a"*64,v9_compose_sha256="b"*64,
+                candidate_sha256=claim["active_compose_sha256"],v9_stack_id=1,
+                endpoint_id=2,candidate_stack_name=claim["name"],
+                operator_approval_sha256=hashlib.sha256(approval).hexdigest())
+            bodies=[intent,{"stack_id":3},{"stack_id":3},
+                    {"stack_id":3,"v9_metadata_sha256":"a"*64,"v9_compose_sha256":"b"*64}]
+            macs=[]
+            previous="0"*64
+            for i,(name,body) in enumerate(zip(_FILES,bodies)):
+                previous=_write_once(journal,name,body,key,previous)
+                macs.append(previous)
+                receipt=readback_isolated_packaged_service_journal(
+                    **args,retained_count=1,retained_mac=macs[0])
+                self.assertEqual(receipt["record_count"],i+1)
+                self.assertEqual(receipt["candidate_stack_id"],None if i==0 else 3)
+                self.assertFalse(receipt["current_remote_state_verified"])
+                self.assertFalse(receipt["automatic_create_or_delete_authorized"])
+            def verify(**changes):
+                return readback_isolated_packaged_service_journal(**{
+                    **args,"retained_count":4,"retained_mac":macs[-1],**changes})
+            self.assertTrue(verify()["controller_signature_reverified"])
+            for changes in ({"retained_mac":"0"*64},{"journal_key":b"k"*32},
+                            {"controller_public_sha":"0"*64},{"owner_public":public(signer)},
+                            {"explicit_offline_preproduction_only":False}):
+                with self.assertRaises(PermissionError):
+                    verify(**changes)
+            p=journal/"active-compose.yml"
+            p.write_bytes(compose+b" ")
+            with self.assertRaises(PermissionError):
+                verify()
+            p.write_bytes(compose)
+            extra=journal/"unexpected"
+            extra.touch(mode=0o600)
+            with self.assertRaises(PermissionError):
+                verify()
+            extra.unlink()
+            p=journal/_FILES[-1]
+            p.unlink()
+            with self.assertRaises(PermissionError):
+                verify()
+            # Even a valid HMAC must not authorize the protected old ID.
+            _write_once(journal,_FILES[-1],{**bodies[-1],"stack_id":1},key,macs[-2])
+            with self.assertRaises(PermissionError):
+                verify(retained_count=3,retained_mac=macs[-2])

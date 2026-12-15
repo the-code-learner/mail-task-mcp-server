@@ -25,7 +25,7 @@ from v10_actual_portainer_ce_docker_engine_compatibility import (
 from v10_portainer_isolated_stack_rehearsal import _LocalPortainer,_write_once
 from v10_portainer_packaged_service_plan import (
     _DOMAIN,canonical,review_isolated_packaged_service_stack,ActivePackagedPlanDenied,
-    verify_isolated_packaged_service_stack_approval,
+    verify_isolated_packaged_service_stack_approval,readback_isolated_packaged_service_journal,
 )
 
 _DENY="v10 disposable signed active Portainer service denied"
@@ -191,12 +191,24 @@ class IsolatedPortainerServiceController:
             "candidate_sha256":hashlib.sha256(compose).hexdigest(),"v9_stack_id":self.old_id,
             "endpoint_id":self.endpoint,"candidate_stack_name":name,"operator_approval_sha256":pin,
         },self.journal_key,"0"*64)
+        review=dict(journal=journal,run=self.run,expected_claim=expected,
+            controller_public_sha=self.pub_pin,owner_public=core_pub,publisher_public=publisher,
+            journal_key=self.journal_key,explicit_offline_preproduction_only=True)
+        def verify_journal(count,mac,stack=None):
+            result=readback_isolated_packaged_service_journal(
+                **review,retained_count=count,retained_mac=mac)
+            if (result["record_count"]!=count or result["last_mac"]!=mac
+                or result["candidate_stack_id"]!=stack
+                or result["automatic_create_or_delete_authorized"] is not False):
+                _deny()
+        verify_journal(1,prior)
         self.diagnostic_stage="portainer-create"
         _,created=client.request("POST",f"/api/stacks/create/standalone/string?endpointId={self.endpoint}",
             {"Name":name,"StackFileContent":compose.decode("ascii"),"Env":[]},statuses=(200,201))
         self.diagnostic_stage="durable-created-id"
         stack_id=created["Id"]
         prior=_write_once(journal,"created.v1.json",{"stack_id":stack_id},self.journal_key,prior)
+        verify_journal(2,prior,stack_id)
         self.diagnostic_stage="portainer-readback"
         _,row=client.request("GET",f"/api/stacks/{stack_id}")
         _,file=client.request("GET",f"/api/stacks/{stack_id}/file")
@@ -211,7 +223,7 @@ class IsolatedPortainerServiceController:
         _,engine=client.request("GET",f"/api/endpoints/{self.endpoint}/docker/containers/{cid}/json")
         if engine.get("Id")!=cid or engine.get("Image")!=self.image_id:
             _deny()
-        self.active[cid]=(client,stack_id,name,journal,prior)
+        self.active[cid]=(client,stack_id,name,journal,prior,verify_journal)
         self.diagnostic_stage="created-and-verified"
         return cid
 
@@ -219,7 +231,8 @@ class IsolatedPortainerServiceController:
         self.diagnostic_stage="delete-stopped-check"
         if cid not in self.active:
             _deny()
-        client,stack_id,name,journal,prior=self.active[cid]
+        client,stack_id,name,journal,prior,verify_journal=self.active[cid]
+        verify_journal(2,prior,stack_id)
         self.diagnostic_client=client
         if self._container(name)!=cid:
             _deny()
@@ -232,6 +245,7 @@ class IsolatedPortainerServiceController:
         if file.get("StackFileContent")!=(journal/"active-compose.yml").read_text(encoding="ascii"):
             _deny()
         prior=_write_once(journal,"rollback-intent.v1.json",{"stack_id":stack_id},self.journal_key,prior)
+        verify_journal(3,prior,stack_id)
         self.diagnostic_stage="portainer-delete"
         client.request("DELETE",f"/api/stacks/{stack_id}?endpointId={self.endpoint}&removeVolumes=false",statuses=(200,204))
         _,after=client.request("GET","/api/stacks")
@@ -239,8 +253,9 @@ class IsolatedPortainerServiceController:
             _deny()
         _container_health(name,must_exist=False)
         self._old_unchanged(client)
-        _write_once(journal,"completed.v1.json",{"stack_id":stack_id,
+        final_mac=_write_once(journal,"completed.v1.json",{"stack_id":stack_id,
             "v9_metadata_sha256":self.old_hashes[0],"v9_compose_sha256":self.old_hashes[1]},self.journal_key,prior)
+        verify_journal(4,final_mac,stack_id)
         del self.active[cid]
         self.diagnostic_stage="deleted-and-verified"
 

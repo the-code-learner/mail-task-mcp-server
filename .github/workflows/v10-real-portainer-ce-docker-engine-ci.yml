@@ -94,7 +94,13 @@ jobs:
         run: |
           set -euo pipefail
           python -m py_compile operator/v10_portainer_packaged_service_plan.py ci/v10_actual_packaged_core_portainer_controller.py
-          PYTHONPATH=operator:ci python -m unittest -v test_v10_portainer_packaged_service_plan
+          PYTHONPATH=operator:ci python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_portainer_packaged_service_plan")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==9
+          assert not result.skipped and not result.expectedFailures
+          PY
       - name: Eight original source-built Core+Rust image identity, runtime refusal and no-volume real CE admission regressions
         run: |
           set -euo pipefail
