@@ -73,8 +73,9 @@ class OriginalV10MigratedCoreReadOnlyFileStore(FileStore):
     def __init__(
         self,*,mount:OriginalV10MountedEightSQLiteSource,
         offline_install_parameters:dict[str,Any],
-        host_system_settings:SystemSettingsV10,
+        host_system_settings:SystemSettingsV10|None,
         explicit_development_opt_in:bool=False,
+        explicit_readonly_generation_proof:bool=False,
     )->None:
         if (
             explicit_development_opt_in is not True
@@ -83,7 +84,9 @@ class OriginalV10MigratedCoreReadOnlyFileStore(FileStore):
             or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
             or not isinstance(offline_install_parameters,dict)
-            or not isinstance(host_system_settings,SystemSettingsV10)
+            or type(explicit_readonly_generation_proof) is not bool
+            or (explicit_readonly_generation_proof and host_system_settings is not None)
+            or (not explicit_readonly_generation_proof and not isinstance(host_system_settings,SystemSettingsV10))
             or offline_install_parameters.get("mode")!="upgrade"
         ):
             _deny()
@@ -136,6 +139,7 @@ class OriginalV10MigratedCoreReadOnlyFileStore(FileStore):
             self._owner_pid=os.getpid()
             self._lock=threading.RLock()
             self._settings=host_system_settings
+            self._proof_only=explicit_readonly_generation_proof
             self._explicit_limits={
                 "FILE_STORE_MAX_BYTES":16*1024*1024,
                 "FILE_STORE_MAX_TOTAL_BYTES":512*1024*1024,
@@ -296,6 +300,8 @@ class OriginalV10MigratedCoreReadOnlyFileStore(FileStore):
         # Never leak the owner's private staging or backup paths through
         # FileStore browser status or MCP response. All original quota
         # fields stay compatible with first-party Core Settings WebGUI.
+        if self._proof_only:
+            _deny()
         self.prove_migrated_original_source()
         result=super().status()
         result["db_path"]="verified-original-migrated-readonly"

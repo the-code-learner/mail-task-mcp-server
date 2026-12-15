@@ -1204,7 +1204,7 @@ jobs:
           grep -qx 'OK' "$LOG"
           echo 'Six genuine both-mode first-party original fresh/upgrade source->signed OCI->HMAC->TLS/MCP/compiled Rust/clean HEAD tests PASS; actual SIGTERM/SIGINT, early signal refusal, no live v9, SMTP/IMAP or production cutover'
 
-      - name: REAL original owner-file independent Ed25519 activation consumed before fresh or upgraded Core/Rust, sixteen mandatory nonmocked OCI cases
+      - name: REAL original owner-file independent Ed25519 activation consumed before fresh or upgraded Core/Rust, seventeen mandatory nonmocked OCI cases
         run: |
           set -euo pipefail
           IMAGE=postmaster-v10-local-ci-only:smoke
@@ -1245,9 +1245,9 @@ jobs:
             python ci/v10_redacted_original_oci_failure_frames.py "$LOG" || true
             exit "$code"
           fi
-          grep -Eq '^Ran 16 tests in ' "$LOG"
+          grep -Eq '^Ran 17 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
-          echo 'Sixteen real independent owner-file Core activation cases PASS: fresh and original v9 upgrade, durable one-use consumption, signed TLS/MCP/compiled Rust clean stop, signed first-party identity profile, independent fresh and upgrade CLI exec, clean profile verification with independent pins, WAL/tamper rejection and SIGKILL no-restart; no production deployment'
+          echo 'Seventeen real independent owner-file Core activation cases PASS: fresh and original v9 upgrade, durable one-use consumption, signed TLS/MCP/compiled Rust clean stop, signed first-party identity profile, independent fresh and upgrade CLI exec, clean profile verification with independent pins, WAL/tamper rejection and SIGKILL no-restart; no production deployment'
 
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |

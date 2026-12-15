@@ -221,13 +221,13 @@ def _prior_spent(*,profile,claim,ledger_root,generation):
     recovery=body["recovery_claim"]
     if (
         type(recovery) is not dict
-        or recovery.get("schema")!="postmaster.v10.preproduction.fresh-file-recovery.v1"
+        or recovery.get("schema")!=("postmaster.v10.preproduction."+claim["mode"]+"-file-recovery.v1")
         or recovery.get("decision")!="RECOVER_EXACT_CLEAN_GENERATION_ONCE"
         or recovery.get("original_claim_sha256")!=body["original_claim_sha256"]
         or recovery.get("original_handoff_receipt_hmac_sha256")!=install
         or recovery.get("prior_generation")!=generation-1
         or recovery.get("next_generation")!=generation
-        or recovery.get("mode")!="fresh"
+        or recovery.get("mode")!=claim["mode"]
         or recovery.get("production_ready") is not False
         or recovery.get("live_cutover_authorized") is not False
         or recovery.get("prior_profile_receipt_sha256")!=_sha(_private_bytes(
@@ -294,8 +294,8 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
             or (not seal and (type(expected_receipt_sha256) is not str
                              or _SHA.fullmatch(expected_receipt_sha256) is None))
             or (seal and (expected_receipt_sha256 is not None or spend is not None))
-            or (generation>1 and args["mode"]!="fresh")
-            or (spend is not None and (lease is None or args["mode"]!="fresh"))
+            or args["mode"] not in ("fresh","upgrade")
+            or (spend is not None and lease is None)
             or (seal and generation>1 and (lease is None or lease.generation+1!=generation))
         ):
             _deny()
@@ -312,8 +312,12 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
                         _deny()
                     prior_spent=_prior_spent(profile=profile,claim=claim,ledger_root=ledger_root,
                                              generation=generation)
-                    if not seal and args["mode"]=="fresh":
-                        _verify_fresh_core(native,args,claim,generation,head)
+                    if not seal:
+                        if args["mode"]=="fresh":
+                            _verify_fresh_core(native,args,claim,generation,head)
+                        else:
+                            native.verify_recovery_by_host(stage=args["offline_install_parameters"],
+                                                          generation=generation,head=head)
                     if not hmac.compare_digest(
                         _private_bytes(str(ledger_root/(install+".consumed.json")),limit=4096),
                         marker,
@@ -351,6 +355,7 @@ def _witness(*,profile,native,args,claim,signed,marker,ledger_root,ledger_identi
                         "clean_signed_generation":generation,
                         "profile_database_count":3,
                         "fresh_full_Core_generation_read_only_verified":not seal and args["mode"]=="fresh",
+                        "upgrade_full_Core_generation_read_only_verified":not seal and args["mode"]=="upgrade",
                         "automatic_recovery_authorized":False,
                         "production_ready":False,"live_cutover_authorized":False,
                     }
@@ -366,7 +371,10 @@ def verify_first_party_clean_profile_by_host(**parameters):
     return _witness(**parameters,seal=False)
 
 class FreshProfileRecoveryLease:
-    """Owner-private, held across profile reconstruction, Core and final seal."""
+    """Both native modes; owner-private profile lease through final seal.
+
+    Historical name retained for the first fresh recovery contract.
+    """
 
     def __init__(self,*,profile,claim,ledger_root,generation,spend):
         self._profile=profile
@@ -443,7 +451,7 @@ class FreshProfileRecoveryLease:
 
 def consume_fresh_profile_recovery_by_host(*,profile,claim,ledger_root,generation,
                                            recovery_claim,recovery_approval,**parameters):
-    """The exact prior profile/Core proof and durable spend share the lease."""
+    """Both modes: exact prior profile/Core proof and durable spend share the lease."""
     lease=None
     try:
         if not _generation_ok(generation) or generation>=_MAX_GENERATION:
