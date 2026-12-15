@@ -33,7 +33,7 @@ class ReviewArchiveReceiptTests(unittest.TestCase):
             self.assertFalse(r[k])
 
     def test_wrong_leaf_source_and_missing_optin_refused(self):
-        for changes in ({"expected_leaf_sha256":"e"*64},{"expected_source_sha":"f"*40"},
+        for changes in ({"expected_leaf_sha256":"e"*64},{"expected_source_sha":"f"*40},
                         {"explicit_review_only":False},{"run_attempt":"0"}):
             with self.assertRaises(PermissionError):
                 review_receipt(**{**self.args,**changes})
