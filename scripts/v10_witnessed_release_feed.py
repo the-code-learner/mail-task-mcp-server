@@ -18,7 +18,7 @@ import stat
 from cryptography.hazmat.primitives import serialization
 from postmaster.core_v10_signed_release_feed import OriginalV10SignedFeedOwnerPolicy
 from v10_local_dual_signed_distribution_publisher import (
-    _require_root,_owner_dir,_read_current,_verify_pair,_CURRENT,
+    _require_root,_owner_dir,_read_current,_verify_pair,_CURRENT,_ordered_version,
     publish_v10_private_dual_signed_distribution,
     verify_v10_private_dual_signed_distribution,
 )
@@ -136,12 +136,33 @@ def verify_witnessed_release(*,remote,explicit_preproduction_only=False,**params
 
 
 def publish_witnessed_release(*,remote,explicit_preproduction_only=False,**params):
-    """Local fsync then exactly one signed CAS; mismatch is manual-only.
+    """Existing metadata-only CI publication; not external registry admission."""
+    return _publish(remote=remote,explicit_preproduction_only=explicit_preproduction_only,
+                    registry=None,params=params)
 
-    The remote generation counts commits, independently of release sequence.
-    The digest covers all four signed file hashes and exact version/sequence.
-    A legacy local-only write cannot be admitted by the witnessed reader.
+
+def publish_verified_witnessed_release(
+    *,remote,independently_pinned_original_runtime_config,
+    ci_loopback_ca_file=None,explicit_ci_loopback_only=False,
+    explicit_preproduction_only=False,**params,
+):
+    """Verify all immutable registry bytes BEFORE advancing the signed feed.
+
+    Existing signed-only path remains for explicit offline fixtures. This
+    path does not upload, acquire signing keys or grant activation. It
+    uses the existing complete HTTPS verifier under the witness lease.
     """
+    if type(independently_pinned_original_runtime_config) is not dict:
+        _deny()
+    registry=dict(independently_pinned_original_runtime_config=independently_pinned_original_runtime_config,
+                  ci_loopback_ca_file=ci_loopback_ca_file,
+                  explicit_ci_loopback_only=explicit_ci_loopback_only)
+    return _publish(remote=remote,explicit_preproduction_only=explicit_preproduction_only,
+                    registry=registry,params=params)
+
+
+def _publish(*,remote,explicit_preproduction_only,registry,params):
+    """Local fsync then exactly one signed CAS; mismatch is manual-only."""
     try:
         if explicit_preproduction_only is not True:
             _deny()
@@ -153,9 +174,35 @@ def publish_witnessed_release(*,remote,explicit_preproduction_only=False,**param
             v2sig=params["pre_signed_v2_signature"],owner=owner,pins=pins)
         with _lease(root):
             old=_pointer(root,owner)
-            generation,head,_=_parity(remote,old)
+            before=_parity(remote,old)
+            generation,head,_=before
             if generation>=_MAX_GENERATIONS:
                 _deny()
+            material=None
+            if registry is not None:
+                if old is not None and (
+                    signed["release_sequence"]<=old["sequence"]
+                    or not _ordered_version(signed["release_version"])>
+                           _ordered_version(old["version"])):
+                    _deny()
+                from postmaster.core_v10_owner_signed_https_full_layer_readback import (
+                    verify_v10_owner_signed_https_complete_image_layers,
+                )
+                material=verify_v10_owner_signed_https_complete_image_layers(
+                    v1_manifest_bytes=params["pre_signed_v1_manifest"],
+                    v1_detached_signature=params["pre_signed_v1_signature"],
+                    v2_link_manifest_bytes=params["pre_signed_v2_link"],
+                    v2_detached_signature=params["pre_signed_v2_signature"],
+                    owner_policy=owner,**pins,**registry,
+                    explicit_preproduction_readonly_only=True)
+                if (material.get("signed_source_runtime_and_registry_metadata_reverified_over_TLS") is not True
+                    or material.get("all_OCI_layers_full_compressed_digest_verified_over_TLS") is not True
+                    or material.get("all_OCI_layers_full_uncompressed_original_diffIDs_verified") is not True
+                    or material.get("layer_count")!=len(pins["independently_pinned_rootfs_diffids"])
+                    or material.get("production_ready") is not False
+                    or material.get("live_cutover_authorized") is not False
+                    or _pointer(root,owner)!=old or _parity(remote,old)!=before):
+                    _deny()
             record=publish_v10_private_dual_signed_distribution(
                 private_root=root,owner_policy=owner,**pins,
                 pre_signed_v1_manifest=params["pre_signed_v1_manifest"],
@@ -181,6 +228,13 @@ def publish_witnessed_release(*,remote,explicit_preproduction_only=False,**param
             final=_parity(remote,new)
             if final[:2]!=(generation+1,new_head):
                 _deny()
-            return _receipt(record,final)
+            result=_receipt(record,final)
+            if material is not None:
+                result.update(material)
+                result.update(complete_registry_material_verified_before_publication=True,
+                    prior_local_pointer_and_remote_HEAD_reverified_after_stream=True,
+                    automatic_install_or_activation_authorized=False,
+                    production_ready=False,live_cutover_authorized=False)
+            return result
     except Exception:
         _deny()
