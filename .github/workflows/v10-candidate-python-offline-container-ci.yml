@@ -4,19 +4,18 @@ on:
   push:
     branches:
       - integration/v10-oss-consolidated-preproduction-20261212
-    paths:
-      - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
-      - 'ci/v10_consolidated_source_provenance.json'
-      - 'src/postmaster/**'
-      - 'plugin-runner/**'
-      - 'scripts/v10_*'
-      - 'tests/test_v10_*'
-      - 'ci/v10_*'
+      - 'review/v10-oci-*'
+    # No push path filters: an exact reviewed ref can point to an existing
+    # canonical commit without introducing any source change.
   pull_request:
     paths:
       - '.github/workflows/v10-candidate-python-offline-container-ci.yml'
       - '.github/workflows/v10-local-registry-identity-source-ci.yml'
       - 'ci/v10_local_registry_exact_image_identity.py'
+      - 'ci/v10_review_ref_policy.py'
+      - 'ci/v10_review_export_pins.py'
+      - 'tests/test_v10_review_export_pins.py'
+      - 'tests/test_v10_review_ref_policy.py'
       - 'ci/test_v10_local_registry_exact_image_identity.py'
       - 'ci/v10_local_registry_index_attestation.py'
       - 'ci/test_v10_local_registry_index_attestation.py'
@@ -356,6 +355,7 @@ jobs:
           # the exact offline CPython 3.12 OCI candidate (zero skips).
           python -m unittest discover -s tests -p test_v10_ci_offline_image_archive_gate.py -v
           python -c 'import sys,unittest; sys.path.insert(0,"tests"); s=unittest.defaultTestLoader.loadTestsFromName("test_v10_review_archive_receipt.ReviewArchiveReceiptTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==3 and not r.skipped and not r.expectedFailures'
+          python -c 'import sys,unittest; sys.path.insert(0,"tests"); s=unittest.defaultTestLoader.loadTestsFromName("test_v10_review_ref_policy.ReviewRefPolicyTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==4 and not r.skipped and not r.expectedFailures'
           python -m unittest discover -s tests -p test_v10_ci_image_archive_source_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_signed_archive_source_gate.py -v
           python -m unittest discover -s tests -p test_v10_ci_migration_os_kill_source_gate.py -v
@@ -422,16 +422,17 @@ jobs:
         with:
           workspaces: plugin-runner
       - name: Refuse unauthorized optional review artifact retention
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.retain_review_archive }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.retain_review_archive) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/review/v10-oci-')) }}
         env:
-          EXPECTED_REVIEW_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          EXPECTED_REVIEW_SOURCE_SHA: ${{ inputs.expected_source_sha || '' }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY" = 'the-code-learner/mail-task-mcp-server'
-          test "$GITHUB_REF" = 'refs/heads/integration/v10-oss-consolidated-preproduction-20261212'
-          [[ "$EXPECTED_REVIEW_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          test "$EXPECTED_REVIEW_SOURCE_SHA" = "$GITHUB_SHA"
-          test "$EXPECTED_REVIEW_SOURCE_SHA" = "$(git rev-parse --verify HEAD)"
+          canonical_ref=refs/heads/integration/v10-oss-consolidated-preproduction-20261212
+          canonical_sha="$(git ls-remote --exit-code origin "$canonical_ref" | cut -f1)"
+          python ci/v10_review_ref_policy.py --event "$GITHUB_EVENT_NAME" \
+            --repository "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" \
+            --github-sha "$GITHUB_SHA" --checkout-sha "$(git rev-parse --verify HEAD)" \
+            --canonical-sha "$canonical_sha" --expected-manual-sha "$EXPECTED_REVIEW_SOURCE_SHA"
           echo 'POSTMASTER_V10_CI_RETAIN_REVIEW_ARCHIVE=1' >> "$GITHUB_ENV"
       - name: Review immutable amd64 Python rootfs pin; never use a mutable tag for build or run
         run: |
@@ -3684,10 +3685,19 @@ jobs:
           PY
 
       - name: Reaudit retained exact original OCI bytes only after all mandatory regressions
-        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.retain_review_archive }}
+        id: review_archive_reaudit
+        if: ${{ success() && env.POSTMASTER_V10_CI_RETAIN_REVIEW_ARCHIVE == '1' }}
+        env:
+          EXPECTED_REVIEW_SOURCE_SHA: ${{ inputs.expected_source_sha || '' }}
         run: |
           set -euo pipefail
           test "$POSTMASTER_V10_CI_RETAIN_REVIEW_ARCHIVE" = 1
+          canonical_ref=refs/heads/integration/v10-oss-consolidated-preproduction-20261212
+          canonical_sha="$(git ls-remote --exit-code origin "$canonical_ref" | cut -f1)"
+          python ci/v10_review_ref_policy.py --event "$GITHUB_EVENT_NAME" \
+            --repository "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" \
+            --github-sha "$GITHUB_SHA" --checkout-sha "$(git rev-parse --verify HEAD)" \
+            --canonical-sha "$canonical_sha" --expected-manual-sha "$EXPECTED_REVIEW_SOURCE_SHA"
           test "$POSTMASTER_V10_CI_WITNESSED_REGISTRY_INSTALL_PREFLIGHT" = verified
           test "$POSTMASTER_V10_CI_ORIGINAL_SOURCE_SHA" = "$GITHUB_SHA"
           test "$GITHUB_SHA" = "$(git rev-parse --verify HEAD)"
@@ -3702,8 +3712,12 @@ jobs:
             --expected-store-id-sha256 "$POSTMASTER_V10_CI_ORIGINAL_STORE_ID" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --explicit-review-only > "$POSTMASTER_V10_CI_REVIEW_DIR/review.json"
+          review_sha="$(sha256sum "$POSTMASTER_V10_CI_REVIEW_DIR/review.json" | cut -d' ' -f1)"
+          [[ "$review_sha" =~ ^[a-f0-9]{64}$ ]]
+          echo "review_sha256=$review_sha" >> "$GITHUB_OUTPUT"
       - name: Retain unsigned nondeployable review artifact (NOT a release)
-        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.retain_review_archive }}
+        id: review_archive_upload
+        if: ${{ success() && env.POSTMASTER_V10_CI_RETAIN_REVIEW_ARCHIVE == '1' }}
         uses: actions/upload-artifact@v4
         with:
           name: v10-UNSIGNED-NOT-DEPLOYABLE-review-${{ github.sha }}-${{ github.run_attempt }}
@@ -3713,3 +3727,26 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
+      - name: Report independently retrievable review pins after successful artifact upload
+        if: ${{ success() && env.POSTMASTER_V10_CI_RETAIN_REVIEW_ARCHIVE == '1' }}
+        env:
+          REVIEW_SHA: ${{ steps.review_archive_reaudit.outputs.review_sha256 }}
+          ARTIFACT_ID: ${{ steps.review_archive_upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.review_archive_upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          pins="$(PYTHONPATH=ci python ci/v10_review_export_pins.py \
+            --directory "$POSTMASTER_V10_CI_REVIEW_DIR" \
+            --expected-source-sha "$GITHUB_SHA" \
+            --expected-archive-sha256 "$POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA" \
+            --expected-review-sha256 "$REVIEW_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
+            --explicit-review-only)"
+          printf '%s\n' "$pins"
+          {
+            echo '### Unsigned OCI review handoff (NOT DEPLOYABLE)'
+            echo 'Independently verify the final successful run, exact canonical source and downloaded file hashes.'
+            echo 'This is not a release signature, verification of downloaded service bytes or deployment approval.'
+            printf '\n%s\n' "$pins"
+          } >> "$GITHUB_STEP_SUMMARY"
