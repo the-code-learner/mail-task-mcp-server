@@ -140,8 +140,54 @@ class RealOriginalSourceCompleteInstallViaRuntimeCLI(unittest.TestCase):
         )
         # The ORIGINAL v9 Data+Code + secrets are never rewritten.
         self.source.assert_original_untouched()
+        # The same packaged entrypoint must stage and reverify the actual
+        # native ninth DB, never silently issue an eight-store receipt.
+        from postmaster.structured_data_v980 import StructuredDataService
+        from v10_migration_safety import create_offline_backup
+        from v10_original_complete_offline_install_workflow import verify_original_v10_complete_offline_install
+        native_path=self.source.old.data/"structured-data-v980.db"
+        native=StructuredDataService(native_path)
+        native.create_table("user-a","project-a","inventory",[{"name":"amount","type":"integer"}])
+        native.insert("user-a","project-a","inventory",{"amount":7})
+        native_path.chmod(0o600)
+        backup=self.source.old.root/"cli-native-ninth-backup"
+        create_offline_backup({"data":self.source.old.data,"code":self.source.old.code},backup,
+                              stopped_confirmed=True)
+        pin=hashlib.sha256((backup/"postmaster-v9-backup-manifest.json").read_bytes()).hexdigest()
+        before=hashlib.sha256(native_path.read_bytes()).hexdigest()
+        self.backup=backup
+        self.source.pin=pin
+        job="original-nine-upgrade-cli"
+        args=self.args(mode="upgrade",action="stage",job=job)+["--native-ninth-staging-only"]
+        stage=entry.run_offline_role(args)
+        self.assertTrue(stage["original_native_ninth_stage_verified"])
+        self.assertFalse(stage["native_ninth_runtime_admission_verified"])
+        self.assertFalse(stage["runtime_Core_Rust_started"])
+        self.assertFalse(stage["live_cutover_authorized"])
+        verify_args=self.args(mode="upgrade",action="verify",job=job)
+        with self.assertRaises(entry.V10CandidateRuntimeEntrypointDenied):
+            entry.run_offline_role(verify_args)
+        reopened=entry.run_offline_role(verify_args+["--native-ninth-staging-only"])
+        self.assertTrue(reopened["original_native_ninth_stage_verified"])
+        self.assertFalse(reopened["native_ninth_runtime_admission_verified"])
+        # The CLI output is intentionally redacted; the independently
+        # verified installer receipt must still include the native row.
+        receipt=verify_original_v10_complete_offline_install(
+            workspace=self.workspace,job_id=job,mode="upgrade",
+            candidate_environment=self.candidate_env,runtime_uid=os.geteuid(),
+            admission_host_key=self.source.key,original_backup=backup,
+            pinned_manifest_sha256=pin,old_environment=self.old_env,
+            no_send_host_key=self.source.no_send_key,adoption_host_key=self.source.adoption_key,
+            runtime_generation_sha256=self.source.generation,native_ninth_staging_only=True)
+        self.assertEqual(receipt["structured_data_backup_receipt"]["native_rows"],1)
+        self.assertEqual(hashlib.sha256(native_path.read_bytes()).hexdigest(),before)
+        self.source.assert_original_untouched()
 
     def test_true_source_free_fresh_then_reverify_no_phantom_mail_via_cli(self):
+        with self.assertRaises(entry.V10CandidateRuntimeEntrypointDenied):
+            entry.run_offline_role(self.args(mode="fresh",action="stage",job="bad-native-fresh")
+                                   +["--native-ninth-staging-only"])
+        self.assertFalse((self.workspace/"bad-native-fresh").exists())
         stage=self.call("fresh","stage","first-install-cli")
         self.assertEqual(stage["install_mode"],"fresh")
         self.assertEqual(stage["role"],"offline-stage")
