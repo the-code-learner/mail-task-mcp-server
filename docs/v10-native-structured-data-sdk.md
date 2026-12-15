@@ -217,3 +217,20 @@ input, returns account + mailbox + UID on every row, and suppresses body
 snippets. The test exercises ordering, exact account filtering, subject
 search, empty folders, forged pairs and legacy single-account isolation.
 Live sync, provider writes, UI and nine-store integration remain open.
+
+### Cached Mail workspace connection
+
+The existing protected `/workspace/v10` now renders authorized account
+IDs and actual cached Inbox/Sent/Drafts/Spam/Archive/Trash metadata, with
+explicit account filter, text search and bounded pages. The trusted
+original Core assembler installs a one-time reader callback in the
+existing signed Access gateway. Browser and SDK invoke the same native
+read routine, including the original session writer fence, source and
+private lease checks, and signed account authorization. HTML is escaped;
+no body or active content is emitted in a listing. The gateway rechecks
+Access before returning private HTML. Without the host binding, the
+existing unconnected shell remains unchanged in authority. The real
+original Mail SDK fixture now exercises the workspace via authenticated
+ASGI GET, account filter, forged account refusal and grant revocation.
+This does not implement live provider mail, message detail in the browser,
+Compose, Contacts, Project/Tag filters, or the nine-store host attachment.
