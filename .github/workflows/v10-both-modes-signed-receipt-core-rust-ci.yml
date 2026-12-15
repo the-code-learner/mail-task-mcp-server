@@ -179,7 +179,7 @@ jobs:
           assert 'test_REAL_upgrade_cli_SIGKILL_no_clean_receipt_no_restart_and_original_untouched' in activation_tests
           assert 'test_upgrade_cli_missing_approval_changed_key_and_existing_derivative_refused' in activation_tests
           witness=Path('operator/v10_owner_file_clean_profile_state.py').read_text()
-          for token in ('anchor.prior()','os.O_EXCL','os.O_NOFOLLOW','os.fsync(ledger_fd)',
+          for token in ('anchor.prior()','os.O_EXCL','os.O_NOFOLLOW','os.fsync(dirfd)',
                         'expected_receipt_sha256','profile-state','authority.db',
                         'settings.db','reviewed-wit.db','_inventory('):
               assert token in witness,token
