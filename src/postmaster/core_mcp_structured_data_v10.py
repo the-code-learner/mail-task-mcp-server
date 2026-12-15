@@ -28,6 +28,7 @@ from .core_mcp_file_dispatch_v10 import CORE_FILE_TOOL_NAME,CoreMcpFileStoreV10
 from .core_mcp_progressive_v10 import GATEWAY,OperationBinding,ProgressiveCatalog
 from .structured_data_v980 import StructuredDataService,_ClosingConnection
 from .core_v10_project_organization import ProjectOrganization
+from .core_mcp_native_operation_projection_v10 import NativeOperationProjection
 
 READ=frozenset(["db_status","db_describe_project","db_describe_table","db_query","db_query_sql_readonly","db_list_migrations","db_audit_log","db_export"])
 DESTRUCTIVE=frozenset(["db_delete","db_rollback_migration"])
@@ -586,7 +587,8 @@ def _register_native(private,invoke):
 
 
 def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
-                visible_by_host,existing_core_tools_by_host=(),explicit_development_opt_in=False):
+                visible_by_host,existing_core_tools_by_host=(),
+                include_existing_native_catalog_by_host=False,explicit_development_opt_in=False):
     """Attach to the existing signed FileStore ASGI integration app before startup.
 
     Four public gateway tools plus the native file tool and, during the
@@ -600,7 +602,8 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
     itself never opens a source or admits a generation.
     """
     if (explicit_development_opt_in is not True or type(service) is not PrivateStructuredData
-        or not callable(resolve_scope_by_host) or not callable(visible_by_host)):_deny()
+        or not callable(resolve_scope_by_host) or not callable(visible_by_host)
+        or type(include_existing_native_catalog_by_host) is not bool):_deny()
     public=app.state.v10_core_mcp
     router=app.state.v10_core_files
     known_grouped={"v10_core_knowledge","v10_core_projects_tasks","v10_core_events",
@@ -671,7 +674,36 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
                      risk="read" if n in READ else "destructive" if n in DESTRUCTIVE else "write",
                      approval_required=n in DESTRUCTIVE or n=="db_create_migration")
                    for n in NATIVE_NAMES)
+    projection=None
+    if include_existing_native_catalog_by_host:
+        projection=NativeOperationProjection(list_original=public.list_tools,
+            call_original=public.call_tool,registered_names=frozenset(previous),
+            file_delete_available=router._approve_delete is not None)
+        bindings+=projection.bindings
+
+    async def list_native():
+        rows=await private.list_tools()
+        if projection is not None:rows+=await projection.list_tools()
+        return rows
+
+    async def call_native(name,args,ctx):
+        if projection is not None and projection.has(name):
+            return await projection.call_tool(name,args,ctx)
+        return await private.call_tool(name,args,ctx)
+
+    def visible(ctx,b):
+        current=identity(ctx)
+        if projection is not None and projection.has(b.sdk_name):
+            # Existing native handlers already enforce signed scope and
+            # independent resource/effect policies. Discovery adds no grant.
+            return True
+        return visible_by_host(current,b.sdk_name) is True
+
     def validate(ctx,b,args):
+        if projection is not None and projection.has(b.sdk_name):
+            # Revalidated against the exact projected SDK schema inside
+            # call_native before the original handler can run.
+            return type(args) is dict
         try:
             schema=next(t.parameters for t in private._tool_manager.list_tools() if t.name==b.sdk_name)
             if set(args)-set(schema.get("properties",{})):return False
@@ -679,15 +711,15 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
             return Draft202012Validator(schema).is_valid(args)
         except Exception:
             return False
-    facade=ProgressiveCatalog(list_original=private.list_tools,call_original=private.call_tool,
+    facade=ProgressiveCatalog(list_original=list_native,call_original=call_native,
         bindings_by_host=lambda:bindings,
         authenticate_by_host=lambda ctx:bool(identity(ctx)),
-        visible_by_host=lambda ctx,b:visible_by_host(identity(ctx),b.sdk_name) is True,
+        visible_by_host=visible,
         validate_arguments_by_host=validate)
 
     async def postmaster_search(ctx:Context,query:str="",domain:str|None=None,
                                 limit:int=8,cursor:str|None=None)->dict:
-        """Find authorized native database operations by intent, name or domain."""
+        """Find registered native operations by intent, name or domain."""
         return await facade.search(ctx=ctx,query=query,domain=domain,limit=limit,cursor=cursor)
 
     async def postmaster_describe(ctx:Context,operation_id:str)->dict:
@@ -701,8 +733,13 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
                                     expected_schema_digest=expected_schema_digest)
 
     async def postmaster_catalog(ctx:Context,include_schemas:bool=True)->dict:
-        """Get the complete authorized native database catalog on demand."""
-        return await facade.catalog(ctx=ctx,include_schemas=include_schemas)
+        """Get the complete discoverable registered native catalog on demand."""
+        result=await facade.catalog(ctx=ctx,include_schemas=include_schemas)
+        if projection is not None:
+            result["scope"]="registered_native_operations_and_reviewed_plugin_metadata"
+            result["full_v9_product_parity_verified"]=False
+            result["native_attachment_import_direct_tool"]=CORE_FILE_TOOL_NAME
+        return result
 
     for fn in (postmaster_search,postmaster_describe,postmaster_execute,postmaster_catalog):
         public.add_tool(fn,name=fn.__name__)

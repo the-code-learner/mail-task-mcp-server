@@ -730,12 +730,40 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                         return result.get("structuredContent") or json.loads(next(
                             x["text"] for x in result["content"] if x["type"]=="text"))
                     if create:
-                        await call("v10_core_projects_tasks",{"action":"create_project","name":"Native database project"})
+                        initial=await call("postmaster_catalog",{})
+                        create_project=next(x for x in initial["operations"] if x["operation_id"]=="projects.create")
+                        await call("postmaster_execute",{"operation_id":"projects.create",
+                            "expected_schema_digest":create_project["schema_digest"],
+                            "arguments":{"name":"Native database project"}})
                     catalog=await call("postmaster_catalog",{})
                     self.assertTrue(catalog["complete"])
                     operations={x["operation_id"]:x for x in catalog["operations"]}
                     self.assertIn("database.db_create_table",operations)
                     self.assertNotIn("database.db_delete",operations)
+                    self.assertFalse(catalog["full_v9_product_parity_verified"])
+                    self.assertEqual(catalog["native_attachment_import_direct_tool"],"v10_core_files")
+                    self.assertTrue({"knowledge.create","knowledge.search","tasks.create_reminder",
+                        "tasks.list","files.list","files.inspect","mail_accounts.list","events.knowledge",
+                        "events.scheduler"}<=set(operations))
+                    self.assertNotIn("mail.messages",operations)
+                    async def native(op,**args):
+                        self.assertNotIn("action",operations[op]["input_schema"]["properties"])
+                        return await call("postmaster_execute",{"operation_id":op,
+                            "expected_schema_digest":operations[op]["schema_digest"],"arguments":args})
+                    if create:
+                        await native("knowledge.create",kind="memory",title="Progressive native memory",content="persisted memory")
+                        await native("tasks.create_reminder",title="Progressive native reminder",when_utc="2035-01-03T10:00:00+00:00")
+                    self.assertIn("Progressive native memory",str(await native("knowledge.search",query="persisted memory")))
+                    self.assertIn("Progressive native reminder",str(await native("tasks.list")))
+                    self.assertIn("files",await native("files.list"))
+                    self.assertEqual((await native("mail_accounts.list"))["count"],0)
+                    await native("events.knowledge")
+                    forged_action=await self.rpc(client,"postmaster_execute",{
+                        "operation_id":"knowledge.list",
+                        "expected_schema_digest":operations["knowledge.list"]["schema_digest"],
+                        "arguments":{"action":"delete","item_id":"foreign"}},headers,9190)
+                    self.assertEqual(forged_action.status_code,200)
+                    self.assertTrue(forged_action.json().get("error") or forged_action.json().get("result",{}).get("isError"))
                     async def execute(name,**args):
                         op="database."+name
                         return await call("postmaster_execute",{"operation_id":op,

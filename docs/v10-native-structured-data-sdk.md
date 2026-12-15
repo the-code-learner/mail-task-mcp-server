@@ -72,3 +72,30 @@ reads the same row ID/value after verified restart; the old direct native
 names and identity injection remain refused. The catalog is still
 Structured Data only, not the complete native/plugin catalog. Upgrade-mode
 generation integration and shared resource authorization remain required.
+
+## Unified native operation discovery on fresh Core
+
+The existing progressive registry now includes action-specific projections
+of the actual registered Knowledge, Tasks, Projects, account, FileStore,
+and signed event SDK handlers. No model-supplied action/domain, no new
+resource authority, no second domain implementation. Each projection
+uses the original SDK schema with a fixed host-selected action and exact
+allowed arguments, revalidates before dispatch, and preserves the actual
+request Context and SDK result. Unregistered mailbox/plugin metadata
+handlers are not advertised; optional plugin metadata is not invocation.
+File import remains on the direct protocol-native tool and file deletion
+is advertised only if a trusted host deletion policy exists. Knowledge
+delete retains the existing scoped revision guard (not an independent
+new consent system); final unified destructive policy remains required.
+
+Fresh Core uses one progressive catalog for these registered services and
+Structured Data, with explicit scope and incomplete-product marker.
+Existing grouped direct endpoints remain available for transition and
+regression compatibility, not the final four-tool exposure contract.
+The real fresh signed two-generation regression now creates a project,
+Knowledge memory and manual reminder through progressive tools, reads
+FileStore/account/events through the same catalog, rejects action
+injection, and checks both Knowledge/Tasks and Structured Data after
+restart. Separate actual SDK schema-projection tests check typed arguments,
+fixed action, exact Context forwarding and original authorization refusal.
+The ninth database live recheck also now compares its pinned inode.

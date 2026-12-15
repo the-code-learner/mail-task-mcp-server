@@ -393,7 +393,7 @@ class FreshFirstPartyCore:
     def structured_data_audit_by_host(self)->dict[str,Any]:
         self._active()
         try:
-            self.structured_data._pin()
+            if self.structured_data._pin()!=self.structured_data._inode:_deny()
             with closing(sqlite3.connect(self.structured_data.path.as_uri()+"?mode=ro",uri=True)) as db:
                 db.execute("PRAGMA query_only=ON")
                 db.execute("PRAGMA trusted_schema=OFF")
@@ -769,7 +769,8 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
                        if t.name!=CORE_FILE_TOOL_NAME)
         attach_native_structured_data_catalog(app,service=structured_data,
             resolve_scope_by_host=structured_scope,visible_by_host=structured_visible,
-            existing_core_tools_by_host=previous,explicit_development_opt_in=True)
+            existing_core_tools_by_host=previous,include_existing_native_catalog_by_host=True,
+            explicit_development_opt_in=True)
         install_fresh_original_owner_account_web_by_host(
             host=host,public_host=public_host,
         )

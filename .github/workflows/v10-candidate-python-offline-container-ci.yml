@@ -126,6 +126,7 @@ on:
       - 'scripts/v10_fresh_external_head_anchor.py'
       - 'scripts/v10_fresh_generation_witness.py'
       - 'src/postmaster/core_mcp_structured_data_v10.py'
+      - 'src/postmaster/core_mcp_native_operation_projection_v10.py'
       - 'scripts/v10_original_structured_data_backup.py'
       - 'scripts/v10_fresh_native_atomic_event_journal.py'
       - 'scripts/v10_original_signed_native_event_inventory.py'
