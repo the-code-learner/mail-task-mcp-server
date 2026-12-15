@@ -1,0 +1,45 @@
+name: v10 approved product contract and four-tool progressive catalog (development)
+
+on:
+  pull_request:
+    paths:
+      - 'docs/v10-beta1-product-contract.md'
+      - 'docs/v10-beta1-v9-operation-inventory.json'
+      - 'docs/v10-beta1-release-readiness.md'
+      - 'src/postmaster/core_mcp_progressive_v10.py'
+      - 'tests/test_v10_core_mcp_progressive.py'
+      - '.github/workflows/v10-product-contract-catalog-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  product-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install original MCP SDK
+        run: python -m pip install 'mcp>=2,<3'
+      - name: Verify static baseline dispositions and actual SDK four-tool behavior
+        run: |
+          python -m py_compile src/postmaster/core_mcp_progressive_v10.py tests/test_v10_core_mcp_progressive.py
+          python -m unittest discover -s tests -p 'test_v10_core_mcp_progressive.py' -v
+      - name: Ensure product criteria are explicitly required before release
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import json
+          doc=Path('docs/v10-beta1-release-readiness.md').read_text()
+          assert 'v10-beta1-product-contract.md' in doc
+          data=json.loads(Path('docs/v10-beta1-v9-operation-inventory.json').read_text())
+          assert data['expected_count']==134
+          assert all('unverified' in x['acceptance'] or x['decision']=='retire_organizational_owner' for x in data['operations'])
+          PY
