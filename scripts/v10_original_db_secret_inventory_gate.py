@@ -68,11 +68,12 @@ def _is_secret_like(path:str)->bool:
     )
 
 
-def audit_strict_original_db_secret_inventory_v10(
+def _audit_original_inventory(
     *,backup:Path,stage:Path,expected_manifest_sha256:str,
     old_environment:Mapping[str,bytes],
     candidate_environment:Mapping[str,bytes],
     max_records:int=_MAX_RECORDS,
+    structured_data_preview:bool=False,
 )->dict[str,object]:
     """Full 8-store/9-service semantics plus ALL source DB/secret sentinels.
 
@@ -145,6 +146,31 @@ def audit_strict_original_db_secret_inventory_v10(
             raise V10OriginalInventoryDenied(
                 "two independently declared original state identities overlap"
             )
+        structured_receipt=None
+        if structured_data_preview:
+            # No caller-supplied path exception or precomputed receipt.
+            # Verify against the same original manifest and environment.
+            from v10_original_structured_data_backup import (
+                verified_original_structured_data,OriginalStructuredDataDenied,
+                _KEY,_DEFAULT,
+            )
+            from v10_state_path_audit import _parse_legacy_path
+            try:
+                with verified_original_structured_data(
+                    backup=backup,stage=stage,
+                    expected_manifest_sha256=expected_manifest_sha256,
+                    old_environment=old_environment,
+                    candidate_environment=candidate_environment,
+                ) as (source,receipt):
+                    structured_receipt=dict(receipt)
+                    if source is not None:
+                        scope,relative=_parse_legacy_path(old_environment.get(_KEY,_DEFAULT))
+                        identity=(scope,relative)
+                        if scope!="data" or identity in approved_db or identity in approved_keys:
+                            raise V10OriginalInventoryDenied("overlapping native store identities")
+                        approved_db.add(identity)
+            except OriginalStructuredDataDenied:
+                raise V10OriginalInventoryDenied("native structured data source verification failed") from None
         all_db=set()
         all_secrets=set()
         original_file_count=0
@@ -235,9 +261,9 @@ def audit_strict_original_db_secret_inventory_v10(
                 "complete original source-to-stage physical archive parity absent"
             )
         digest.update(bytes.fromhex(expected_manifest_sha256))
-        return {
+        result={
             **prior,
-            "strict_original_db_secret_inventory_source_pinned":True,
+            "strict_original_db_secret_inventory_source_pinned":not structured_data_preview,
             "original_sqlite_databases_classified":len(all_db),
             "original_secret_containers_classified":len(all_secrets),
             "original_persistent_files_inventory_checked":original_file_count,
@@ -248,6 +274,15 @@ def audit_strict_original_db_secret_inventory_v10(
             "requires_independently_reviewed_oci_and_live_rollback":True,
             "live_cutover_authorized":False,
         }
+        if structured_data_preview:
+            # Do NOT issue the legacy eight-store admission flag.
+            result.update({
+                "strict_original_native_inventory_preview_verified":True,
+                "structured_data_backup_receipt":structured_receipt,
+                "native_ninth_runtime_admission_verified":False,
+                "production_ready":False,
+            })
+        return result
     except (
         V10StrictNineServiceDenied,V10StrictFourStoreDenied,
         V10StageDenied,MigrationSafetyError,UnicodeError,TypeError,
@@ -262,3 +297,32 @@ __all__=[
     "V10OriginalInventoryDenied",
     "audit_strict_original_db_secret_inventory_v10",
 ]
+
+
+def audit_strict_original_db_secret_inventory_v10(
+    *,backup:Path,stage:Path,expected_manifest_sha256:str,
+    old_environment:Mapping[str,bytes],
+    candidate_environment:Mapping[str,bytes],
+    max_records:int=_MAX_RECORDS,
+)->dict[str,object]:
+    """Original eight-store activation prerequisite; semantics unchanged."""
+    return _audit_original_inventory(
+        backup=backup,stage=stage,expected_manifest_sha256=expected_manifest_sha256,
+        old_environment=old_environment,candidate_environment=candidate_environment,
+        max_records=max_records,structured_data_preview=False,
+    )
+
+
+def preview_original_native_inventory_with_structured_data(
+    *,backup:Path,stage:Path,expected_manifest_sha256:str,
+    old_environment:Mapping[str,bytes],candidate_environment:Mapping[str,bytes],
+    explicit_development_opt_in:bool=False,max_records:int=_MAX_RECORDS,
+)->dict[str,object]:
+    """Nine-store inventory evidence only; never authorizes runtime startup."""
+    if explicit_development_opt_in is not True:
+        raise V10OriginalInventoryDenied("explicit native inventory preview required")
+    return _audit_original_inventory(
+        backup=backup,stage=stage,expected_manifest_sha256=expected_manifest_sha256,
+        old_environment=old_environment,candidate_environment=candidate_environment,
+        max_records=max_records,structured_data_preview=True,
+    )

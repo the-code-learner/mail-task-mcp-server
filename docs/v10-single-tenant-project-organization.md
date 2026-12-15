@@ -67,6 +67,41 @@ from jobs/invites rather than a standalone table. Those two kinds remain
 explicitly not_mapped. The plan carries per-domain coverage and remains
 full_migration_verified=false; absence does not prove zero resources.
 
+## Native ninth-store physical migration evidence
+
+The new scripts/v10_original_structured_data_backup.py adapter verifies the
+original native Structured Data database against the same independently
+pinned V3 DATA+CODE backup and staged copy. It checks configured path
+identity, manifest physical and logical parity, separate regular inodes,
+no sidecars, read-only SQLite integrity, original eight metadata tables,
+physical table names derived by the original service, column identity and
+row counts. It refuses unknown schemas even at the expected filename.
+It distinguishes an implicit never-created default from an explicitly
+configured missing store. The real original service fixture creates data,
+backs up, stages and independently restores it, reads and writes only the
+restored copy, then verifies original parity again. Reports contain no
+row content, table names, credentials or paths.
+
+The existing eight-store inventory/activation gate intentionally remains
+unchanged until the ninth store is bound to the private derivative and
+runtime. This read-only proof is not authorization to start the current
+Core while ignoring Structured Data. The 21 real native operations and
+shared table identity remain required.
+
+## Full native inventory preview including the verified ninth source
+
+The existing strict original inventory scanner now has a separate, explicit
+host-only preview entrypoint. It reuses all original eight-store/nine-service
+and key checks, then independently validates the native Structured Data
+source against the same manifest and configuration before classifying it.
+It refuses overlapping store/key identities, malformed native schema,
+unknown databases (including disguised SQLite) and unknown secret files.
+No external caller can submit a path whitelist or a precomputed receipt.
+The preview deliberately does NOT set the old eight-store activation flag;
+the original public preflight stays fail-closed. Native triggers, executable
+views and virtual tables are not part of the v9 Structured Data schema and
+are refused. This is inventory evidence, not generation/runtime admission.
+
 The original v983 persisted file-link discriminator is `stored_file`, not
 `file`. The integrated original-store fixture caught the mismatch; the
 preview now accepts the exact original discriminator and continues to
