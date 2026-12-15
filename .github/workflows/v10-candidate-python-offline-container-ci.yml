@@ -1215,6 +1215,7 @@ jobs:
             operator/v10_owner_file_upgrade_service_cli.py \
             operator/v10_upgrade_native_bootstrap_files.py \
             operator/v10_owner_file_first_party_runtime_profile.py \
+            operator/v10_owner_file_clean_profile_state.py \
             src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py \
             operator/v10_offline_handoff_cli.py \
             tests/test_v10_actual_owner_file_core_activation.py
@@ -1246,7 +1247,7 @@ jobs:
           fi
           grep -Eq '^Ran 15 tests in ' "$LOG"
           grep -qx 'OK' "$LOG"
-          echo 'Fifteen real independent owner-file Core activation cases PASS: fresh and original v9 upgrade, durable one-use consumption, signed TLS/MCP/compiled Rust clean stop, signed first-party identity profile, independent fresh and upgrade CLI exec and SIGKILL no-restart, tamper/refusal; no production deployment'
+          echo 'Fifteen real independent owner-file Core activation cases PASS: fresh and original v9 upgrade, durable one-use consumption, signed TLS/MCP/compiled Rust clean stop, signed first-party identity profile, independent fresh and upgrade CLI exec, clean profile verification with independent pins, WAL/tamper rejection and SIGKILL no-restart; no production deployment'
 
       - name: VERIFY independent signed v10 feed with REAL detached Ed25519 in reimported original nonroot offline OCI (41 source locked tests)
         run: |

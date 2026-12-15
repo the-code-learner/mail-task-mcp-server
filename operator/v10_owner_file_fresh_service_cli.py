@@ -14,6 +14,7 @@ from v10_offline_handoff_cli import _require_ci
 from v10_owner_file_bound_core_activation import (
     _canonical, assemble_original_v10_owner_file_core_activation_by_host,
     preview_original_v10_owner_file_core_activation_by_host,
+    verify_stopped_original_v10_owner_file_core_by_host,
 )
 
 _PATH_ARGS=(
@@ -51,17 +52,34 @@ async def _serve(activation)->dict:
 
 def main(argv=None)->int:
     parser=argparse.ArgumentParser(description="Signed fresh Core process (CI only)")
-    parser.add_argument("action",choices=("preview","serve"))
+    parser.add_argument("action",choices=("preview","serve","verify-stopped"))
     for name in _PATH_ARGS:
         parser.add_argument("--"+name.replace("_","-"),type=Path,required=True)
     parser.add_argument("--independent-operator-key-sha256",required=True)
     parser.add_argument("--signed-operator-approval-file",type=Path)
+    parser.add_argument("--expected-clean-head-sha256")
+    parser.add_argument("--expected-clean-profile-receipt-sha256")
     parser.add_argument("--explicit-preproduction-only",action="store_true",required=True)
     args=vars(parser.parse_args(argv))
     try:
         _require_ci()
         action=args.pop("action")
         approval=args.pop("signed_operator_approval_file")
+        head=args.pop("expected_clean_head_sha256")
+        receipt=args.pop("expected_clean_profile_receipt_sha256")
+        if action=="verify-stopped":
+            if approval is None or head is None or receipt is None:
+                raise PermissionError("independently retained clean state pins required")
+            report=verify_stopped_original_v10_owner_file_core_by_host(
+                signed_operator_approval_file=approval,expected_clean_head_sha256=head,
+                expected_clean_profile_receipt_sha256=receipt,**args,
+            )
+            if report.get("install_mode")!="fresh" or report.get("read_only_recovery_admission") is not True:
+                raise PermissionError("clean state verification refused")
+            print(_canonical({"event":"verified_stopped",**report}).decode("ascii"),flush=True)
+            return 0
+        if head is not None or receipt is not None:
+            raise PermissionError("clean pins only accepted for verification")
         if action=="preview":
             if approval is not None:
                 raise PermissionError("approval not needed for preview")
@@ -82,6 +100,7 @@ def main(argv=None)->int:
                 report.get("install_mode")!="fresh"
                 or report.get("clean_process_signal_shutdown_by_host") is not True
                 or report.get("first_party_native_fresh_loaded_from_signed_files") is not True
+                or report.get("first_party_profile_clean_state_verified") is not True
                 or report.get("production_ready") is not False
                 or report.get("live_cutover_authorized") is not False
             ):

@@ -40,7 +40,8 @@ from v10_offline_handoff_cli import _private_bytes, _json_unique, _require_ci
 
 _SCHEMA="postmaster.v10.preproduction.first-party-runtime-profile.v1"
 _FIELDS=frozenset(("schema","public_host","issuer","audience","jwks","subjects","settings"))
-_KEY_NAMES=("wit-policy","owner-review","admin-csrf","owner-csrf","settings-csrf","upload-csrf")
+_KEY_NAMES=("wit-policy","owner-review","admin-csrf","owner-csrf","settings-csrf","upload-csrf",
+            "profile-state")
 _SETTING_NAMES=frozenset(("FILE_STORE_MAX_BYTES","FILE_STORE_MAX_TOTAL_BYTES",
                           "FILE_STORE_MAX_FILES","FILE_STORE_TEXT_MAX_CHARS"))
 _WIRING_KEYS=frozenset(("settings","access_bridge","original_signed_gateway_factory",

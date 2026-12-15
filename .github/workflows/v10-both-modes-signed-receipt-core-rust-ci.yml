@@ -13,6 +13,7 @@ on:
       - 'operator/v10_owner_file_upgrade_service_cli.py'
       - 'operator/v10_upgrade_native_bootstrap_files.py'
       - 'operator/v10_owner_file_first_party_runtime_profile.py'
+      - 'operator/v10_owner_file_clean_profile_state.py'
       - 'src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py'
       - 'operator/v10_offline_handoff_cli.py'
       - 'tests/test_v10_actual_owner_file_core_activation.py'
@@ -52,6 +53,7 @@ jobs:
             operator/v10_owner_file_upgrade_service_cli.py \
             operator/v10_upgrade_native_bootstrap_files.py \
             operator/v10_owner_file_first_party_runtime_profile.py \
+            operator/v10_owner_file_clean_profile_state.py \
             src/postmaster/plugin_core_sqlite_reviewed_wit_v10.py \
             operator/v10_offline_handoff_cli.py \
             tests/test_v10_actual_owner_file_core_activation.py \
@@ -176,4 +178,17 @@ jobs:
           assert 'test_REAL_upgrade_cli_independent_exec_TLS_clean_HEAD_and_original_rollback' in activation_tests
           assert 'test_REAL_upgrade_cli_SIGKILL_no_clean_receipt_no_restart_and_original_untouched' in activation_tests
           assert 'test_upgrade_cli_missing_approval_changed_key_and_existing_derivative_refused' in activation_tests
+          witness=Path('operator/v10_owner_file_clean_profile_state.py').read_text()
+          for token in ('anchor.prior()','os.O_EXCL','os.O_NOFOLLOW','os.fsync(ledger_fd)',
+                        'expected_receipt_sha256','profile-state','authority.db',
+                        'settings.db','reviewed-wit.db','_inventory('):
+              assert token in witness,token
+          for forbidden in ('sqlite3.connect','subprocess.','importlib','os.system('):
+              assert forbidden not in witness,forbidden
+          assert 'verify_stopped_original_v10_owner_file_core_by_host(' in cli
+          assert 'verify_stopped_original_v10_owner_file_core_by_host(' in upgrade_cli
+          assert 'verify-stopped' in cli and 'verify-stopped' in upgrade_cli
+          assert 'synthetic uncertain WAL' in activation_tests
+          assert 'synthetic tamper' in activation_tests
+          assert 'first_party_profile_clean_receipt_sha256' in activation_tests
           PY
