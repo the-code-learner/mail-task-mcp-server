@@ -131,6 +131,7 @@ def _check_exact_original_mcp_jsonrpc(
     raw:bytes,*,catalog_enabled:bool=False,
     fresh_mail_account_enabled:bool=False,
     native_event_enabled:bool=False,
+    native_structured_data_enabled:bool=False,
 )->None:
     """Deny unrecognized agent JSON arguments BEFORE official SDK drops them."""
     try:
@@ -156,6 +157,32 @@ def _check_exact_original_mcp_jsonrpc(
         ):
             _deny()
         name=rpc["params"]["name"]
+        progressive_fields={
+            "postmaster_search":({"query","domain","limit","cursor"},set()),
+            "postmaster_describe":({"operation_id"},{"operation_id"}),
+            "postmaster_execute":({"operation_id","arguments","expected_schema_digest"},
+                                  {"operation_id","arguments","expected_schema_digest"}),
+            "postmaster_catalog":({"include_schemas"},set()),
+        }
+        if name in progressive_fields:
+            if native_structured_data_enabled is not True:_deny()
+            args=rpc["params"]["arguments"]
+            permitted,required=progressive_fields[name]
+            if set(args)-permitted or required-set(args):_deny()
+            for key,value in args.items():
+                if key=="include_schemas":
+                    if type(value) is not bool:_deny()
+                elif key=="limit":
+                    if type(value) is not int or not 1<=value<=30:_deny()
+                elif key=="arguments":
+                    if type(value) is not dict:_deny()
+                elif key in ("domain","cursor"):
+                    if value is not None and type(value) is not str:_deny()
+                elif type(value) is not str:
+                    _deny()
+            # Nested native arguments get the exact registered JSON Schema
+            # and current scope/effect checks in the progressive dispatcher.
+            return
         allowed={
             CORE_FILE_TOOL_NAME:_STRICT_FILE_FIELDS,
             _ORIGINAL_KNOWLEDGE_TOOL:_STRICT_KNOWLEDGE_FIELDS,
@@ -235,11 +262,13 @@ class _PrivateSignedThreeDomainIngress:
         self,original:Starlette,owner:"OriginalV10ThreeDomainCore",
         *,fresh_mail_account_enabled:bool=False,
         native_event_enabled:bool=False,
+        native_structured_data_enabled:bool=False,
     ):
         self._app=original
         self._owner=owner
         self._fresh_mail_account_enabled=fresh_mail_account_enabled
         self._native_event_enabled=native_event_enabled
+        self._native_structured_data_enabled=native_structured_data_enabled
         self.router=original.router
 
     async def __call__(self,scope,receive,send):
@@ -300,6 +329,7 @@ class _PrivateSignedThreeDomainIngress:
                     wire,catalog_enabled=self._owner.catalog is not None,
                     fresh_mail_account_enabled=self._fresh_mail_account_enabled,
                     native_event_enabled=self._native_event_enabled,
+                    native_structured_data_enabled=self._native_structured_data_enabled,
                 )
             except BaseException:
                 from postmaster.core_v10_asgi_assembly import _reject

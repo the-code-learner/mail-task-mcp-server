@@ -586,24 +586,32 @@ def _register_native(private,invoke):
 
 
 def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
-                visible_by_host,explicit_development_opt_in=False):
+                visible_by_host,existing_core_tools_by_host=(),explicit_development_opt_in=False):
     """Attach to the existing signed FileStore ASGI integration app before startup.
 
-    Only four public gateway tools plus the native file tool. The original
+    Four public gateway tools plus the native file tool and, during the
+    native Core transition, explicitly pinned existing grouped tools. The original
     SDK handlers live in an unmounted private registry, so a direct wire
     tools/call to a hidden native name cannot bypass catalog validation.
     Resolve callback grants either an ENTIRE original namespace or an
     exact SharedTableGrant for a supported single-table method. It must check effects, memory refs,
     consent and lease without reacquiring the already-held session broker.
-    This is not yet a binding into the signed nine-store boot/generation.
+    The host must provide the signed generation and lease; the adapter
+    itself never opens a source or admits a generation.
     """
     if (explicit_development_opt_in is not True or type(service) is not PrivateStructuredData
         or not callable(resolve_scope_by_host) or not callable(visible_by_host)):_deny()
     public=app.state.v10_core_mcp
     router=app.state.v10_core_files
+    known_grouped={"v10_core_knowledge","v10_core_projects_tasks","v10_core_events",
+        "v10_core_mail_accounts","v10_core_mailbox","v10_core_plugins_search","v10_core_plugins_describe"}
+    if (type(existing_core_tools_by_host) is not tuple
+        or any(type(n) is not str or n not in known_grouped for n in existing_core_tools_by_host)
+        or len(set(existing_core_tools_by_host))!=len(existing_core_tools_by_host)):_deny()
+    previous={CORE_FILE_TOOL_NAME}|set(existing_core_tools_by_host)
     if (not isinstance(public,MCPServer) or not isinstance(router,CoreMcpFileStoreV10)
         or app.state.v10_live_readiness_policy is not None
-        or {t.name for t in public._tool_manager.list_tools()}!={CORE_FILE_TOOL_NAME}):_deny()
+        or {t.name for t in public._tool_manager.list_tools()}!=previous):_deny()
     private=MCPServer("Postmaster private native structured data")
 
     def identity(ctx):
@@ -698,5 +706,5 @@ def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
 
     for fn in (postmaster_search,postmaster_describe,postmaster_execute,postmaster_catalog):
         public.add_tool(fn,name=fn.__name__)
-    if {t.name for t in public._tool_manager.list_tools()}!=GATEWAY|{CORE_FILE_TOOL_NAME}:_deny()
+    if {t.name for t in public._tool_manager.list_tools()}!=GATEWAY|previous:_deny()
     return facade

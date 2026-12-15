@@ -13,7 +13,7 @@ OCI launcher and production operator cutover are NOT YET attached.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager,closing
 from contextvars import ContextVar
 from dataclasses import dataclass
 import hashlib
@@ -30,6 +30,12 @@ from postmaster.file_store import FileStore
 from postmaster.knowledge_store import KnowledgeStore
 from postmaster.scheduler_engine import SchedulerEngine,SchedulerSettings
 from postmaster.system_settings_v10 import SystemSettingsV10
+from postmaster.structured_data_v980 import StructuredDataService
+from postmaster.core_mcp_structured_data_v10 import (
+    PrivateStructuredData,attach_native_structured_data_catalog,READ,
+)
+from postmaster.core_mcp_file_dispatch_v10 import CORE_FILE_TOOL_NAME
+from v10_original_structured_data_backup import _schema as _native_structured_schema
 from postmaster.plugin_access_jwt_v10 import CoreAccessSessionBridge,CoreRequestIdentity
 from postmaster.plugin_signed_wit_access_gateway_v10 import CoreSignedWitAccessGateway
 from postmaster.plugin_tool_catalog_v10 import ToolCatalog
@@ -64,14 +70,19 @@ _REJECTED_ENV=(
     "MAIL_ACCOUNTS_DB_PATH","MAIL_ACCOUNTS_KEY_PATH",
     "EMAIL_ANALYTICS_DB_PATH","EMAIL_ANALYTICS_KEY_PATH",
     "PUBLIC_EMAIL_BASE_URL","MAILBOX_CACHE_DB_PATH",
-    "POSTMASTER_MCP_PENDING_APPROVAL_DB_PATH",
+    "POSTMASTER_MCP_PENDING_APPROVAL_DB_PATH","POSTMASTER_STRUCTURED_DATA_DB",
 )
 _MANDATORY_PRIVATE=(
     "files.db","knowledge.db","scheduler.db",
     "mail_accounts.db","email_analytics.db","mailbox_cache.db",
-    "contacts.db","tracking_approvals.db",
+    "contacts.db","tracking_approvals.db","structured-data.db",
 )
 _MANDATORY_PRIVATE_KEYS=("mail_accounts.key","email_analytics.key")
+# The current signed scope is a whole legacy-compatible namespace, not
+# the final shared-table policy. Destructive, migration, import and memory
+# linkage effects remain unavailable until the real consent policy lands.
+_STRUCTURED_FRESH_OPS=READ|frozenset({"db_create_table","db_alter_table",
+    "db_insert","db_upsert","db_update","db_create_index","db_create_view","db_set_override"})
 
 
 class V10FirstFreshNativeCoreDenied(PermissionError):
@@ -314,6 +325,7 @@ class FreshFirstPartyCore:
     knowledge:_KnowledgeDomain
     projects:_SchedulerDomain
     mail_native:FreshNativeMailAnalytics
+    structured_data:PrivateStructuredData
     signed_gateway:CoreSignedWitAccessGateway
     access_bridge:CoreAccessSessionBridge
     original_app:Any
@@ -369,9 +381,24 @@ class FreshFirstPartyCore:
                 or self.app._app is not self.original_app
                 or self.app._fresh_mail_account_enabled is not True
                 or self.app._native_event_enabled is not True
+                or self.app._native_structured_data_enabled is not True
+                or type(self.structured_data) is not PrivateStructuredData
+                or self.structured_data.path!=self.private_root/"structured-data.db"
                 or self.projects.scheduler.mail_client is not None
             ):
                 _deny()
+        except BaseException:
+            _deny()
+
+    def structured_data_audit_by_host(self)->dict[str,Any]:
+        self._active()
+        try:
+            self.structured_data._pin()
+            with closing(sqlite3.connect(self.structured_data.path.as_uri()+"?mode=ro",uri=True)) as db:
+                db.execute("PRAGMA query_only=ON")
+                db.execute("PRAGMA trusted_schema=OFF")
+                db.execute("BEGIN")
+                return _native_structured_schema(db)
         except BaseException:
             _deny()
 
@@ -387,6 +414,7 @@ class FreshFirstPartyCore:
             with self.files.store._conn(read_only=True) as db:
                 if db.execute("PRAGMA quick_check(1)").fetchone()[0]!="ok":
                     _deny()
+            structured=self.structured_data_audit_by_host()
             mail=self.mail_native.audit_empty_source_free_by_host()
             if (
                 mail["actual_first_party_encrypted_MailAccountStore_bound"] is not True
@@ -429,6 +457,10 @@ class FreshFirstPartyCore:
             "original_first_party_FileStore_Knowledge_Scheduler_bound":True,
             "original_first_party_MailAccountStore_EmailAnalyticsStore_bound":True,
             "original_first_party_eight_native_store_schemas_bound":True,
+            "original_first_party_nine_native_databases_bound":True,
+            "fresh_native_structured_data_tables":structured["native_tables"],
+            "fresh_native_structured_data_rows":structured["native_rows"],
+            "fresh_native_structured_data_catalog_operations":len(_STRUCTURED_FRESH_OPS),
             "original_first_party_ninth_ReliabilityStore_shares_analytics_SQLite":True,
             "fresh_native_SMTP_attempts_suppression_and_DSN_events":0,
             "fresh_native_reliability_send_retry_egress_enabled":False,
@@ -659,6 +691,26 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             ).digest(),
             explicit_development_opt_in=True,
         )
+        structured_path=root/"structured-data.db"
+        if not existing:
+            # Source-free first boot creates the actual original native
+            # schema. Recovery never repairs or creates this database.
+            StructuredDataService(structured_path)
+        _owner_db(structured_path)
+        host=None
+        owner_pid=os.getpid()
+        def structured_lease():
+            try:
+                current=os.fstat(fd)
+                current_root=root.lstat()
+                return (os.getpid()==owner_pid and
+                    (current.st_dev,current.st_ino)==(ident.st_dev,ident.st_ino)
+                    and (current_root.st_dev,current_root.st_ino)==(ident.st_dev,ident.st_ino)
+                    and (host is None or (not host._closed and host.lock_fd==fd)))
+            except OSError:
+                return False
+        structured_data=PrivateStructuredData(structured_path,lease_by_host=structured_lease,
+            explicit_private_development=True)
         for folder in (root/"files",root/"files"/"blobs",
                        root/"files"/"blobs"/".incoming"):
             if folder.exists():
@@ -684,7 +736,7 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
             files=_FileDomain(filestore),
             knowledge=_KnowledgeDomain(knowledge,knowledge.event_journal),
             projects=_SchedulerDomain(scheduler,scheduler.event_journal),
-            mail_native=mail_native,
+            mail_native=mail_native,structured_data=structured_data,
             signed_gateway=gateway,access_bridge=access_bridge,
             original_app=app,app=None,private_root=root,
             owner_pid=os.getpid(),lock_fd=fd,
@@ -698,9 +750,26 @@ def assemble_original_v10_first_fresh_signed_core_by_host(
         _bind_authenticated_multi_domain_tools(host)
         host.app=_PrivateSignedThreeDomainIngress(
             app,host,fresh_mail_account_enabled=True,
-            native_event_enabled=True,
+            native_event_enabled=True,native_structured_data_enabled=True,
         )
         install_fresh_native_mail_accounts_mcp_by_host(host=host)
+        def structured_visible(identity,operation):
+            if operation not in _STRUCTURED_FRESH_OPS:return False
+            owner,project=host.effective_scope_by_host(identity)
+            # Do not expose a namespace merely because JWT tenant exists:
+            # the already authenticated native project must exist first.
+            return any(row.get("id")==project for row in scheduler.list_projects(owner))
+        def structured_scope(identity,project_id,operation,request):
+            scope=host.effective_scope_by_host(identity)
+            if (project_id!=scope[1] or not structured_visible(identity,operation)
+                or request["kwargs"].get("memory_id") is not None):
+                return None
+            return scope
+        previous=tuple(t.name for t in app.state.v10_core_mcp._tool_manager.list_tools()
+                       if t.name!=CORE_FILE_TOOL_NAME)
+        attach_native_structured_data_catalog(app,service=structured_data,
+            resolve_scope_by_host=structured_scope,visible_by_host=structured_visible,
+            existing_core_tools_by_host=previous,explicit_development_opt_in=True)
         install_fresh_original_owner_account_web_by_host(
             host=host,public_host=public_host,
         )

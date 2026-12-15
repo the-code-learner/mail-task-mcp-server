@@ -49,3 +49,26 @@ row ID, changed value on the copy, unchanged original and staged source,
 and refusal after lease revocation. No caller path or storage owner input.
 This is a one-use development handoff, not generation persistence or
 production runtime admission; no automatic resume or cleanup.
+
+## Source-free signed fresh Core and clean generation
+
+The actual fresh signed host now initializes the original Structured Data
+schema in its ninth private SQLite database. Its root lease and the same
+fresh witness cover the entire native database and sidecars. Recovery
+requires the original external HEAD before SQL, then opens the existing
+native database rather than recreating it. Older eight-database development
+fresh trees are deliberately not silently upgraded by this path.
+
+The actual fresh ASGI ingress admits the four progressive database gateway
+tools with exact outer wire arguments, preserving all existing grouped
+native endpoints during transition. Nested arguments retain schema and
+effect checks. Current transitional authorization restricts operations to
+the authenticated existing native project namespace; destructive operations,
+explicit migration, imports and memory linkage remain unavailable on this
+host pending the unified shared resource/effect policy. Existing test-only
+adapter supports all 21 actions. The fresh signed boot/reopen test now
+creates a real native table/row through MCP, seals generation one and
+reads the same row ID/value after verified restart; the old direct native
+names and identity injection remain refused. The catalog is still
+Structured Data only, not the complete native/plugin catalog. Upgrade-mode
+generation integration and shared resource authorization remain required.

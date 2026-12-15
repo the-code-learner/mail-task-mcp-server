@@ -157,6 +157,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         status=host.recheck_by_host()
         self.assertFalse(status["installed_v9_source_required"])
         self.assertTrue(status["original_first_party_FileStore_Knowledge_Scheduler_bound"])
+        self.assertTrue(status["original_first_party_nine_native_databases_bound"])
         self.assertFalse(status["real_Rust_Runner_attached_to_fresh_Core"])
         self.assertFalse(status["legacy_SMTP_IMAP_or_mail_worker_enabled"])
         self.assertFalse(host.projects.scheduler.status()["autonomous_execution"])
@@ -195,6 +196,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     self.assertEqual(names,{
                         "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
                         "v10_core_mail_accounts","v10_core_events",
+                        "postmaster_search","postmaster_describe","postmaster_execute","postmaster_catalog",
                     })
                     projects=await self.rpc(client,"v10_core_projects_tasks",{
                         "action":"create_project","name":"First fresh signed project",
@@ -356,6 +358,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                 self.assertEqual(names,{
                     "v10_core_files","v10_core_knowledge","v10_core_projects_tasks",
                         "v10_core_mail_accounts","v10_core_events",
+                        "postmaster_search","postmaster_describe","postmaster_execute","postmaster_catalog",
                 })
                 project=await self.rpc(client,"v10_core_projects_tasks",{
                     "action":"create_project","name":"Real first-install TLS project",
@@ -706,9 +709,53 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
     def test_fresh_encrypted_keys_and_native_mail_analytics_SQLite_survive_two_signed_generations(self):
         host=self.build()
         self.addCleanup(host.close)
+        # Exercise the actual source-free Core, including the real strict
+        # wire guard and JWT session. No private test-only SDK app.
+        headers={**self.sdk.headers,"Host":HOST}
+        async def structured_roundtrip(core,*,create):
+            import json
+            async with core.original_app.router.lifespan_context(core.original_app):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=core.app),
+                    base_url=ORIGIN,trust_env=False,timeout=30.0,
+                ) as client:
+                    ident=9100
+                    async def call(name,args):
+                        nonlocal ident
+                        ident+=1
+                        result=await self.rpc(client,name,args,headers,ident)
+                        self.assertEqual(result.status_code,200,result.text[:180])
+                        result=result.json()["result"]
+                        self.assertFalse(result.get("isError"),str(result)[:180])
+                        return result.get("structuredContent") or json.loads(next(
+                            x["text"] for x in result["content"] if x["type"]=="text"))
+                    if create:
+                        await call("v10_core_projects_tasks",{"action":"create_project","name":"Native database project"})
+                    catalog=await call("postmaster_catalog",{})
+                    self.assertTrue(catalog["complete"])
+                    operations={x["operation_id"]:x for x in catalog["operations"]}
+                    self.assertIn("database.db_create_table",operations)
+                    self.assertNotIn("database.db_delete",operations)
+                    async def execute(name,**args):
+                        op="database."+name
+                        return await call("postmaster_execute",{"operation_id":op,
+                            "expected_schema_digest":operations[op]["schema_digest"],
+                            "arguments":{"project_id":"tenant-a","table":"inventory",**args}})
+                    if create:
+                        await execute("db_create_table",columns=[{"name":"amount","type":"integer"}])
+                        await execute("db_insert",values={"amount":29})
+                    result=await execute("db_query")
+                    self.assertEqual(result["rows"][0]["amount"],29)
+                    forged=await self.rpc(client,"postmaster_catalog",{"owner_id":"foreign"},headers,9191)
+                    self.assertEqual(forged.status_code,403)
+                    hidden=await self.rpc(client,"db_query",{"project_id":"tenant-a","table":"inventory"},headers,9192)
+                    self.assertEqual(hidden.status_code,403)
+                    return result["rows"][0]["_row_id"]
+        initial_row=asyncio.run(structured_roundtrip(host,create=True))
+        self.assertEqual(host.recheck_by_host()["fresh_native_structured_data_rows"],1)
         names=(
             "mail_accounts.db","mail_accounts.key",
-            "email_analytics.db","email_analytics.key",
+            "email_analytics.db","email_analytics.key","structured-data.db",
         )
         before={n:hashlib.sha256((host.private_root/n).read_bytes()).hexdigest()
                 for n in names}
@@ -731,6 +778,8 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
             resumed.recheck_by_host()["fresh_signed_prior_clean_generation"],1,
         )
         self.assertEqual(resumed.mail_native.accounts.list_accounts(),[])
+        self.assertEqual(asyncio.run(structured_roundtrip(resumed,create=False)),initial_row)
+        self.assertEqual(resumed.recheck_by_host()["fresh_native_structured_data_rows"],1)
         self.assertEqual(resumed.mail_native.audit_empty_source_free_by_host()[
             "native_email_tracking_events"
         ],0)
@@ -854,7 +903,7 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
         for name in (
             "files.db","knowledge.db","scheduler.db",
             "mail_accounts.db","email_analytics.db",
-            "mailbox_cache.db","contacts.db","tracking_approvals.db",
+            "mailbox_cache.db","contacts.db","tracking_approvals.db","structured-data.db",
         ):
             target=host.private_root/name
             self.assertTrue(target.is_file(),name)
