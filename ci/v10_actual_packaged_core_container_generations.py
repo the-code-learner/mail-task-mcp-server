@@ -202,6 +202,8 @@ def _main(*,via_portainer=False):
                     or hc.get("Init") is not init or hc["RestartPolicy"]["Name"] not in ("no","")
                     or hc["Privileged"] or hc.get("PortBindings")
                     or hc.get("CapDrop")!=["ALL"]
+                    or hc.get("CapAdd") not in (None,[])
+                    or row.get("RestartCount")!=0
                     or "no-new-privileges:true" not in hc.get("SecurityOpt",[])
                     or {(m["Source"],m["Destination"],m["RW"]) for m in row["Mounts"]}!={
                         (str(state),"/tmp",True),(str(archive),_ARCHIVE_TARGET,False)}):

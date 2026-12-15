@@ -159,7 +159,7 @@ def _read_guest(state,value,limit):
         os.close(fd)
 
 
-def _archive_config_id(archive):
+def _archive_config_id(archive,expected_archive_sha):
     # The preceding full archive audit already verified the signed OCI
     # runnable leaf and layer graph. Bind its exact Docker config bytes
     # to the local immutable image ID that Compose will use (not a tag).
@@ -168,11 +168,24 @@ def _archive_config_id(archive):
     if (not stat.S_ISREG(info.st_mode) or info.st_uid!=65532 or info.st_nlink!=1
         or stat.S_IMODE(info.st_mode)!=0o600):
         _deny()
+    pin=lambda s:(s.st_dev,s.st_ino,s.st_size,s.st_ctime_ns,s.st_mtime_ns,s.st_mode,s.st_uid,s.st_nlink)
+    if not _is_sha(expected_archive_sha) or not 1<=info.st_size<=4*1024*1024*1024:
+        _deny()
     fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
     with os.fdopen(fd,"rb") as stream:
         opened=os.fstat(stream.fileno())
-        if (opened.st_dev,opened.st_ino,opened.st_size)!=(info.st_dev,info.st_ino,info.st_size):
+        if pin(opened)!=pin(info):
             _deny()
+        sha=hashlib.sha256()
+        total=0
+        while chunk:=stream.read(4*1024*1024):
+            total+=len(chunk)
+            if total>info.st_size:
+                _deny()
+            sha.update(chunk)
+        if total!=info.st_size or sha.hexdigest()!=expected_archive_sha:
+            _deny()
+        stream.seek(0)
         with tarfile.open(fileobj=stream,mode="r:") as tar:
             rows=tar.getmembers()
             members=[m for m in rows if m.name=="manifest.json"]
@@ -188,13 +201,19 @@ def _archive_config_id(archive):
             if len(config)!=1 or not config[0].isfile() or not 1<=config[0].size<=1024*1024:
                 _deny()
             digest=_sha(tar.extractfile(config[0]).read())
-            if digest!=name.rsplit("/",1)[1]:
+            if (digest!=name.rsplit("/",1)[1] or pin(os.fstat(stream.fileno()))!=pin(info)
+                or pin(p.lstat())!=pin(info)):
                 _deny()
             return "sha256:"+digest
 
 
 def _compose(*,name,mode,action,args,state,archive,source,archive_sha,leaf,image_id):
     _flag_values(mode,action,args)
+    if (not isinstance(state,Path) or not isinstance(archive,Path)
+        or any(not v.is_absolute() or v.as_posix()!=str(v) or any(
+            re.fullmatch(r"[A-Za-z0-9_.-]+",part) is None or part in (".","..")
+            for part in v.parts[1:]) for v in (state,archive))):
+        _deny()
     if (type(name) is not str or _NAME.fullmatch(name) is None
         or type(source) is not str or _COMMIT.fullmatch(source) is None
         or not _is_sha(archive_sha) or not _is_sha(leaf)
@@ -237,7 +256,7 @@ def review_isolated_packaged_service_stack(*,name,mode,action,args,state,archive
             or type(port) is not int or not 1<=port<=65535
             or type(old_hashes) is not tuple or len(old_hashes)!=2 or not all(_is_sha(v) for v in (*old_hashes,ca_sha))
             or type(job) is not str or not re.fullmatch(r"v10-stack-[a-z0-9-]{1,80}",job)
-            or _archive_config_id(archive)!=image_id):
+            or _archive_config_id(archive,archive_sha)!=image_id):
             _deny()
         flags=_flag_values(mode,action,args)
         pub=_read_guest(state,flags["operator-public-key-file"],32)

@@ -164,6 +164,13 @@ class IsolatedPortainerServiceController:
                 stream.flush()
                 os.fsync(stream.fileno())
         self._old_unchanged(client)
+        # Persist all signed bytes and the job directory before the first POST.
+        for folder in (journal,self.root):
+            fd=os.open(folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         prior=_write_once(journal,"intent.v1.json",{
             "v9_metadata_sha256":self.old_hashes[0],"v9_compose_sha256":self.old_hashes[1],
             "candidate_sha256":hashlib.sha256(compose).hexdigest(),"v9_stack_id":self.old_id,
@@ -198,6 +205,9 @@ class IsolatedPortainerServiceController:
             or row["RestartCount"]!=0):
             _deny()
         self._old_unchanged(client)
+        _,file=client.request("GET",f"/api/stacks/{stack_id}/file")
+        if file.get("StackFileContent")!=(journal/"active-compose.yml").read_text(encoding="ascii"):
+            _deny()
         prior=_write_once(journal,"rollback-intent.v1.json",{"stack_id":stack_id},self.journal_key,prior)
         client.request("DELETE",f"/api/stacks/{stack_id}?endpointId={self.endpoint}&removeVolumes=false",statuses=(200,204))
         _,after=client.request("GET","/api/stacks")
