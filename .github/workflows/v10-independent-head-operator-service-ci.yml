@@ -88,6 +88,12 @@ jobs:
           sudo install -o 65532 -g 65532 -m 0600 operator/tests/private_network_release_publication_cases.py "$stage/operator/tests/"
           sudo install -o 65532 -g 65532 -m 0600 operator/v10_verified_release_publication_cli.py "$stage/operator/"
           sudo install -o 65532 -g 65532 -m 0600 operator/tests/private_network_release_cli_cases.py "$stage/operator/tests/"
+          for name in v10_offline_image_archive_gate v10_review_archive_receipt; do
+            sudo install -o 65532 -g 65532 -m 0600 "ci/$name.py" "$stage/scripts/$name.py"
+          done
+          sudo install -o 65532 -g 65532 -m 0600 tests/test_v10_ci_offline_image_archive_gate.py "$stage/tests/"
+          sudo install -o 65532 -g 65532 -m 0600 operator/v10_owner_offline_release_signer.py "$stage/operator/"
+          sudo install -o 65532 -g 65532 -m 0600 operator/tests/offline_owner_release_signer_cases.py "$stage/operator/tests/"
           echo "SAFE_STAGE=$stage" >> "$GITHUB_ENV"
           echo "PINNED_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
       - name: Execute actual separate operator TLS subprocess and SIGTERM tests as UID65532
@@ -143,6 +149,18 @@ jobs:
                 V10_PRIVATE_NETWORK_ISOLATED_CI=1 PYTHONDONTWRITEBYTECODE=1 \
                 PYTHONPATH="$1/src:$1/scripts:$1/tests:$1/operator:$1/operator/tests" \
                 "$2" -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName(\"private_network_release_cli_cases.OwnerFilePublicationTests\"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==3 and not r.skipped and not r.expectedFailures"
+          ' _ "$SAFE_STAGE" "$PINNED_PYTHON"
+      - name: Four offline owner-signer cases with physical archive and no network
+        run: |
+          set -euo pipefail
+          sudo --non-interactive unshare --net bash -c '
+            set -euo pipefail
+            ip link set lo up
+            cd "$1"
+            exec setpriv --reuid=65532 --regid=65532 --clear-groups \
+              env -i PATH=/usr/bin:/bin POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+                PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$1/src:$1/scripts:$1/tests:$1/operator:$1/operator/tests" \
+                "$2" -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName(\"offline_owner_release_signer_cases.OfflineOwnerReleaseSignerTests\"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==4 and not r.skipped and not r.expectedFailures"
           ' _ "$SAFE_STAGE" "$PINNED_PYTHON"
       - name: Assert absolutely no Core, Portainer, release or mail runtime entrypoints
         run: |
