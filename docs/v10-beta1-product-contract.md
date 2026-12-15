@@ -106,8 +106,48 @@ not proof that operations are available on the v10 runtime.
 
 ## Default WebGUI (English, responsive, light/dark)
 
+### Approved visual design reference (2026-12-15)
+
+The operator explicitly selected the earlier compact dark workspace
+wireframe (screenshot supplied in the design review). Use its visual
+language for the default native frontend, not the earlier desktop-sidebar
+proposal. This is a design reference, not a literal screenshot of the
+finished application or a mandate to retain outdated tab labels.
+
+- Full-width workspace header: small Postmaster mark, product name and
+  version/workspace subtitle on the left; verified Access status on the
+  right. Never display a verified status unless the session is verified.
+- Prominent rounded search input below the header, searching the current
+  section by default with a clear way to reach global search.
+- Horizontal top-level icon + text navigation directly below search,
+  wrapping naturally on narrower screens. No mandatory permanent left
+  sidebar in the default frontend. Clearly distinct active section and
+  visible keyboard focus; use restrained blue accent, not color alone.
+- Subtle divider, then horizontal secondary tabs for the selected section;
+  selected tab uses a compact rounded filled background.
+- Contextual labeled filters below tabs, side by side where space permits,
+  stacked on narrow screens. Project and tag filters where relevant;
+  Mail also has its explicit account filter. Do not reintroduce owner
+  or a global account selector.
+- Main content begins with a clear section title and count/status on
+  the opposite side, then compact content lists, panels, tables or
+  calendars as appropriate. Maintain spacing, consistent line icons,
+  rounded controls, subtle neutral borders and minimal decoration.
+- Dark reference: near-black surrounding canvas, charcoal surfaces,
+  light text, muted secondary text and understated dividers. Also support
+  a coherent light theme, accessible contrast, keyboard navigation,
+  responsive wrapping and touch targets. Exact colors/spacing are
+  implementation choices, not fixed pixel requirements.
+- Default UI remains English. Use the approved functional navigation
+  below, including independent Tasks, Analytics Overview and dynamic
+  plugin tabs, rather than copying the older prototype labels verbatim.
+- Plugin-contributed navigation and alternate frontend/theme remain
+  supported through the versioned contracts below; the reference defines
+  the native default and recoverable fallback, not a constraint on an
+  explicitly authorized alternative shell.
+
 Global search; project/tag filters only where relevant; no owner selector.
-Default sidebar:
+Default top-level navigation and contextual secondary tabs:
 - Overview (system/application overview and quick access).
 - Mail (Inbox, Sent, Drafts, Compose, Contacts, Accounts; provider folders
   such as Spam/Archive). Explicit email account filter All accounts /
