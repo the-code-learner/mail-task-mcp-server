@@ -4,6 +4,7 @@ on:
     paths:
       - 'operator/v10_offline_synthetic_lab.py'
       - 'operator/tests/test_v10_offline_synthetic_lab.py'
+      - 'operator/tests/test_v10_offline_synthetic_lab_engine.py'
       - 'ci/v10_review_archive_receipt.py'
       - 'ci/v10_offline_image_archive_gate.py'
       - 'tests/test_v10_review_archive_receipt.py'
@@ -14,7 +15,7 @@ permissions:
 jobs:
   policy:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,3 +26,11 @@ jobs:
       - name: Five mandatory physical archive and isolated Engine policy cases
         run: |
           PYTHONPATH=ci:tests:operator:operator/tests PYTHONDONTWRITEBYTECODE=1 python -c 'import unittest; s=unittest.defaultTestLoader.loadTestsFromName("test_v10_offline_synthetic_lab.OperatorLabTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==5 and not r.skipped and not r.expectedFailures'
+      - name: Fetch disposable Engine policy fixture only
+        run: docker pull busybox:1.36.1
+      - name: Three real Docker Engine cases without running the fixture image
+        run: |
+          sudo env -i PATH=/usr/bin:/bin GITHUB_ACTIONS=true \
+            V10_EXPLICIT_DISPOSABLE_LAB_POLICY_CI=1 \
+            PYTHONPATH=ci:tests:operator:operator/tests PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -c 'import unittest; s=unittest.defaultTestLoader.loadTestsFromName("test_v10_offline_synthetic_lab_engine.RealDisposableEngineLabPolicyTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==3 and not r.skipped and not r.expectedFailures'

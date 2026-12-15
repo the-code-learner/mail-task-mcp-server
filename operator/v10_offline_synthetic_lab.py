@@ -128,6 +128,21 @@ class LocalEngine:
         return rows[0]
 
 
+def _create_probe(engine,image_id,mode,tmpfs):
+    # Shared by the real Engine policy regression; no arbitrary commands,
+    # images by mutable tag, mounts, environment or flag overrides.
+    if (re.fullmatch(r"sha256:[a-f0-9]{64}",image_id) is None
+        or (mode,tmpfs) not in tuple((m,f"rw,nosuid,nodev,size={size}m,mode=1777")
+                                     for m,_,size,_ in _MODES)):
+        _deny()
+    return engine.call("container","create","--pull=never","--init","--network=none",
+        "--read-only","--user=65532:65532","--cap-drop=ALL","--ipc=private",
+        "--security-opt=no-new-privileges:true","--pids-limit=256","--memory=3g",
+        "--cpus=2","--restart=no","--tmpfs","/tmp:"+tmpfs,
+        "--env","POSTMASTER_V10_DEV_ONLY=1","--env","POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1",
+        "--name","v10-synthetic-lab-"+secrets.token_hex(8),image_id,mode)
+
+
 def _container_policy(row,cid,image_id,mode,tmpfs):
     h,c=row["HostConfig"],row["Config"]
     if (row["Id"]!=cid or row["Image"]!=image_id or c["Cmd"]!=[mode]
@@ -214,12 +229,7 @@ def run_lab(*,archive,review_file,expected_review_sha256,expected_source_sha,
                 if engine.inventory()!=([],[image_id],[]):
                     _deny()
                 tmpfs=f"rw,nosuid,nodev,size={size}m,mode=1777"
-                cid=engine.call("container","create","--pull=never","--init","--network=none",
-                    "--read-only","--user=65532:65532","--cap-drop=ALL","--ipc=private",
-                    "--security-opt=no-new-privileges:true","--pids-limit=256","--memory=3g",
-                    "--cpus=2","--restart=no","--tmpfs","/tmp:"+tmpfs,
-                    "--env","POSTMASTER_V10_DEV_ONLY=1","--env","POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1",
-                    "--name","v10-synthetic-lab-"+secrets.token_hex(8),image_id,mode)
+                cid=_create_probe(engine,image_id,mode,tmpfs)
                 if _SHA.fullmatch(cid) is None:
                     _deny()
                 try:

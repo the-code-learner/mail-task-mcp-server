@@ -40,3 +40,10 @@ The dedicated CI tests the wrapper's physical receipt and container policy;
 the baked probe execution is already part of the full OCI regression.
 Actual execution of this wrapper against the exported candidate remains
 a separate operator-lab acceptance step, not proven by these unit cases.
+
+The additional real Docker Engine policy regression uses the exact shared
+container-create arguments on a disposable fixture image and inspects the
+three created containers without starting them. It also checks refusal of
+a nonempty Engine and unknown probe arguments with unchanged inventory.
+This verifies actual Docker metadata compatibility, not execution of the
+source-built lab image or independent VM provisioning.
