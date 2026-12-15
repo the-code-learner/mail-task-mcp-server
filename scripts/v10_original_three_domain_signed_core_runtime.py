@@ -1011,9 +1011,9 @@ def _bind_authenticated_multi_domain_tools(
                                "next_run_utc":result["next_run_utc"]}}
             _deny()
 
-    def v10_core_mailbox(
+    def _mailbox_read(
+        identity:CoreRequestIdentity,
         action:Literal["accounts","folders","messages","message","aggregate"],
-        ctx:Context,
         account_id:str|None=None,
         folder_role:Literal["received","sent","spam","drafts","trash","archive","other"]|None=None,
         mailbox:str|None=None,
@@ -1029,9 +1029,10 @@ def _bind_authenticated_multi_domain_tools(
         aggregate a logical folder role across authorized accounts.
         No network, IMAP sync, credentials, raw MIME or active HTML.
         """
-        identity=require_signed(ctx)
+        host.recheck_thread_safe_by_host()
         if (
-            host.mailbox is None or host.mailbox_approval is None
+            not isinstance(identity,CoreRequestIdentity)
+            or host.mailbox is None or host.mailbox_approval is None
             or type(action) is not str
             or type(page) is not int or not 1<=page<=100
             or type(unread_only) is not bool
@@ -1147,6 +1148,19 @@ def _bind_authenticated_multi_domain_tools(
                 return {"account_id":account,"message":message}
             _deny()
 
+    def v10_core_mailbox(
+        action:Literal["accounts","folders","messages","message","aggregate"],
+        ctx:Context,
+        account_id:str|None=None,
+        folder_role:Literal["received","sent","spam","drafts","trash","archive","other"]|None=None,
+        mailbox:str|None=None,uid:str|None=None,subject:str|None=None,
+        text:str|None=None,page:int=1,unread_only:bool=False,
+    )->dict[str,Any]:
+        """Read approved cached accounts, folders, aggregate pages or one message."""
+        return _mailbox_read(require_signed(ctx),action,account_id=account_id,
+            folder_role=folder_role,mailbox=mailbox,uid=uid,subject=subject,
+            text=text,page=page,unread_only=unread_only)
+
     mcp.add_tool(v10_core_knowledge,name=_ORIGINAL_KNOWLEDGE_TOOL)
     mcp.add_tool(v10_core_projects_tasks,name=_ORIGINAL_SCHEDULER_TOOL)
     expected={CORE_FILE_TOOL_NAME,_ORIGINAL_KNOWLEDGE_TOOL,_ORIGINAL_SCHEDULER_TOOL}
@@ -1231,6 +1245,10 @@ def _bind_authenticated_multi_domain_tools(
     if host.mailbox is not None:
         if host.mailbox_approval is None:
             _deny()
+        # The existing signed WSGI workspace uses the exact same native
+        # read implementation and request-local session/account fences.
+        # No additional browser API or caller-supplied identity.
+        host.signed_gateway.bind_workspace_mail_read_by_host(_mailbox_read)
         mcp.add_tool(v10_core_mailbox,name=_ORIGINAL_MAILBOX_TOOL)
         expected.add(_ORIGINAL_MAILBOX_TOOL)
     if {tool.name for tool in mcp._tool_manager.list_tools()}!=expected:
