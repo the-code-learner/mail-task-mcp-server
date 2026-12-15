@@ -64,6 +64,10 @@ def verify_original_source_built_dual_signed_registry_push(
 ) -> dict[str, Any]:
     """Only callable during the actual registry push, before digest-only pull."""
     try:
+        run=os.environ.get("GITHUB_RUN_ID","")
+        if re.fullmatch(r"[0-9]{1,24}",run) is None:
+            _deny()
+        original_archive=Path("/tmp/v10-original-image-portability-"+run+".tar")
         archive_sha = os.environ.get("POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA")
         leaf_sha = os.environ.get("POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA")
         source_pin = os.environ.get("POSTMASTER_V10_CI_ORIGINAL_SOURCE_SHA")
@@ -243,11 +247,21 @@ def verify_original_source_built_dual_signed_registry_push(
             original_diffids=original_ordered_rootfs_diffids,
             original_full_runtime_config=original_full_runtime_config,
             explicit_ephemeral_ci_only=True,
+            explicit_actual_registry_witnessed_layers=True,
+            original_physical_archive=original_archive,
         )
+        if (real_tls.get("source_built_witnessed_release_layer_count")!=actual_layers["original_source_built_full_layer_count"]
+            or real_tls.get("source_built_witnessed_release_compressed_bytes")!=actual_layers["compressed_layer_bytes_scanned"]
+            or real_tls.get("source_built_witnessed_release_uncompressed_bytes")!=actual_layers["decompressed_layer_bytes_verified"]):
+            _deny()
         if any(real_tls.get(k) is not True for k in (
             "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS",
             "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures",
             "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified",
+            "source_built_witnessed_release_full_TLS_layers_verified",
+            "source_built_witnessed_release_same_head_after_stream",
+            "source_built_witnessed_original_offline_archive_verified",
+            "source_built_witnessed_original_archive_rehashed_after_stream",
         )) or any(real_tls.get(k) is not False for k in (
             "real_GHCR_origin_or_publisher_contacted",
             "real_operator_signing_key_used",

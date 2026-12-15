@@ -139,6 +139,9 @@ pub(crate) fn handle(request: &Value, runner: &RunnerEngine) -> Value {
         return reject("invalid_request");
     };
     let operation = o.get("op").and_then(Value::as_str);
+    if operation==Some("native_event_v1") {
+        return handle_native_event_v1(o,runner);
+    }
     let is_probe = operation == Some("probe");
     let is_loaded = operation == Some("signed_wasm_loaded");
     let is_proposal = operation == Some("propose");
@@ -242,6 +245,43 @@ pub(crate) fn handle(request: &Value, runner: &RunnerEngine) -> Value {
         "engine_revision":runner.revision(),
         "capabilities":"none"
     })
+}
+
+/// Fixed reviewed native event ABI, separate from legacy scalar callbacks.
+fn handle_native_event_v1(o:&serde_json::Map<String,Value>,runner:&RunnerEngine)->Value {
+    use sha2::{Digest,Sha256};
+    let schema=format!("{:x}",Sha256::digest(b"postmaster:native-events/opaque-event@1.0.0|kind:u32(1=knowledge.create,2=knowledge.update,3=knowledge.delete,4=scheduler.reminder.created)|event-id:u128|resource-handle:u128|source-context-sha256:u256|result:u64"));
+    if o.len()!=8 || o.get("v").and_then(Value::as_u64)!=Some(PROTOCOL_VERSION)
+        || o.get("schema_sha256").and_then(Value::as_str)!=Some(schema.as_str())
+        || o.keys().any(|key|!matches!(key.as_str(),"v"|"op"|"plugin_id"|"installation_id"
+            |"artifact_sha256"|"generation"|"schema_sha256"|"event_words"))
+    {return reject("invalid_request");}
+    let (Some(plugin),Some(installation),Some(digest),Some(generation),Some(fields))=(
+        o.get("plugin_id").and_then(Value::as_str),
+        o.get("installation_id").and_then(Value::as_str),
+        o.get("artifact_sha256").and_then(Value::as_str),
+        o.get("generation").and_then(Value::as_u64),
+        o.get("event_words").and_then(Value::as_array),
+    ) else {return reject("invalid_request");};
+    if plugin!="com.postmaster.extensions" || fields.len()!=9 {
+        return reject("invalid_request");
+    }
+    let Some(kind)=fields[0].as_u64() else {return reject("invalid_request");};
+    if !(1..=4).contains(&kind) {return reject("invalid_request");}
+    let mut words=[0_u64;8];
+    for (slot,field) in words.iter_mut().zip(fields.iter().skip(1)) {
+        let Some(value)=field.as_u64() else {return reject("invalid_request");};
+        *slot=value;
+    }
+    let Some(installed)=runner.lookup(installation) else {return reject("stale_or_unavailable");};
+    if installed.plugin_id!=plugin || installed.artifact_sha256!=digest || installed.generation!=generation {
+        return reject("stale_or_unavailable");
+    }
+    match runner.invoke_native_event_v1(installation,digest,generation,kind as u32,words) {
+        Ok(value)=>json!({"ok":true,"generation":generation,"native_event_result":value,
+                         "schema_sha256":schema,"capabilities":"none"}),
+        Err(_)=>reject("component_failed"),
+    }
 }
 
 /// Bounded, synchronous callback over the *same* authenticated Core IPC
@@ -592,6 +632,34 @@ mod tests {
         assert!(!authenticated_core_peer(&client, uid, trusted_core_parent_pid().unwrap()).unwrap());
     }
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn typed_native_event_real_fixture_consumes_all_words_and_refuses_wrong_contract() {
+        let mut runner=RunnerEngine::new(SandboxLimits::default()).unwrap();
+        let bytes=wat::parse_str(include_str!("../fixtures/extension-proposal.wat")).unwrap();
+        let digest=format!("{:x}",Sha256::digest(&bytes));
+        let id=runner.load(VerifiedWasm{plugin_id:"com.postmaster.extensions",
+            installation_id:"inst_extensions123",expected_sha256:&digest,component_bytes:&bytes}).unwrap();
+        let schema=format!("{:x}",Sha256::digest(b"postmaster:native-events/opaque-event@1.0.0|kind:u32(1=knowledge.create,2=knowledge.update,3=knowledge.delete,4=scheduler.reminder.created)|event-id:u128|resource-handle:u128|source-context-sha256:u256|result:u64"));
+        let fields=[4_u64,1,2,3,4,5,6,7,u64::MAX];
+        let expected=fields[1..].iter().fold(fields[0],|a,b|(a ^ *b).wrapping_mul(1099511628211));
+        let base=json!({"v":1,"op":"native_event_v1","plugin_id":id.plugin_id,
+            "installation_id":id.installation_id,"artifact_sha256":digest,"generation":id.generation,
+            "schema_sha256":schema,"event_words":fields});
+        let answer=handle(&base,&runner);
+        assert_eq!(answer["native_event_result"],json!(expected));
+        assert_eq!(answer["capabilities"],"none");
+        for (field,wrong) in [
+            ("schema_sha256",json!("unreviewed")),
+            ("event_words",json!([5,1,2,3,4,5,6,7,8])),
+            ("event_words",json!([4,1,2,3,4,5,6,7,true])),
+            ("event_words",json!([4,1,2,3,4,5,6,7])),
+            ("generation",json!(999)),
+        ] {
+            let mut bad=base.clone();bad[field]=wrong;
+            assert_eq!(handle(&bad,&runner)["ok"],false);
+        }
+    }
 
     #[test]
     fn typed_wit_ipc_is_pure_and_strictly_bounded() {

@@ -919,7 +919,7 @@ def main():
         native_wit_run=unittest.TextTestRunner(
             stream=StringIO(),verbosity=0,failfast=False,
         ).run(native_wit_suite)
-        if not native_wit_run.wasSuccessful() or native_wit_run.testsRun!=7:
+        if not native_wit_run.wasSuccessful() or native_wit_run.testsRun!=9:
             bad=sorted({t.id().rsplit(".",1)[-1]
                         for t,_ in native_wit_run.failures+native_wit_run.errors})
             print("original native source to REAL Rust WIT denied: "+
@@ -943,7 +943,7 @@ def main():
                     print("original native real WIT refusal type "+
                           tail.rsplit(".",1)[-1],file=sys.stderr,flush=True)
         _require(
-            native_wit_run.wasSuccessful() and native_wit_run.testsRun==7
+            native_wit_run.wasSuccessful() and native_wit_run.testsRun==9
             and not native_wit_run.skipped and not native_wit_run.expectedFailures,
             "original source-atomic first-party Knowledge->generic outbox->real kernel Rust WIT one-use+revocation unproven",
         )
@@ -1010,6 +1010,8 @@ def main():
             "real_original_outside_host_HEAD_real_two_gen_case":outside_head_run.testsRun,
             "real_original_remote_Ed25519_monotonic_CAS_two_gen_case":remote_head_run.testsRun,
             "real_original_first_party_native_WIT_same_host_cases":native_wit_run.testsRun,
+            "original_native_typed_WIT_payload_and_schema_bound_receipt":True,
+            "original_unreviewed_native_WIT_schema_denied_before_arm":True,
             "real_first_source_free_signed_fresh_native_core_cases":fresh_native_run.testsRun,
             "first_party_native_mail_analytics_no_v9_credentials":True,
             "fresh_original_eight_complete_native_state_stores":True,

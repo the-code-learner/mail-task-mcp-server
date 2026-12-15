@@ -24,6 +24,10 @@ on:
       - 'ci/v10_local_registry_real_host_rehearsal.py'
       - 'ci/v10_local_registry_dual_signature_actual_bytes.py'
       - 'ci/v10_local_registry_real_tls_original_byte_relay.py'
+      - 'ci/v10_ci_source_built_release_witness.py'
+      - 'scripts/v10_witnessed_release_feed.py'
+      - 'scripts/v10_witnessed_complete_registry_admission.py'
+      - 'scripts/v10_witnessed_offline_install_preflight.py'
       - 'ci/v10_original_registry_complete_layer_stream_audit.py'
       - 'ci/test_v10_original_registry_complete_layer_stream_audit.py'
       - 'src/postmaster/core_v10_registry_distribution_readback.py'
@@ -38,6 +42,9 @@ on:
       - 'ci/v10_actual_packaged_core_container_generations.py'
       - 'ci/v10_actual_packaged_core_portainer_controller.py'
       - 'operator/v10_portainer_packaged_service_plan.py'
+      - 'operator/v10_portainer_active_custody_readback.py'
+      - 'ci/v10_active_portainer_custody_keeper.py'
+      - 'ci/v10_actual_active_portainer_post_crash.py'
       - 'tests/v10_packaged_container_handoff_fixture.py'
       - 'ci/v10_offline_image_archive_gate.py'
       - 'ci/v10_signed_image_archive_binding.py'
@@ -719,6 +726,90 @@ jobs:
           print(digest)
           PY
           )"
+          docker image rm "$IMAGE"
+          if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "old image tag survived before independent import" >&2
+            exit 1
+          fi
+          docker load --input "$ARCHIVE"
+          AFTER="$(docker image inspect "$IMAGE" --format '{{.Id}}')"
+          test "$BEFORE" = "$AFTER"
+          test "$(docker image inspect "$IMAGE" --format '{{.Config.User}}')" = '65532:65532'
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$SOURCE"
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.distribution"}}')" = 'NO-AUTO-UPDATE'
+          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
+          # Retain exact owner-only TAR until the witnessed registry and original installer gates finish.
+          echo 'Original v10 source-pinned Docker-save image verified, deleted and re-imported identically; all downstream networkless OCI tests now boot ONLY re-imported bytes'
+      - name: Actual host-only temporary pinned Registry v2 push, independent remote config/source SHA readback and immutable original Core Rust pull (zero GHCR publishing)
+        env:
+          POSTMASTER_V10_DEV_ONLY: '1'
+          POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
+        run: |
+          set -euo pipefail
+          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py ci/v10_local_registry_real_tls_original_byte_relay.py src/postmaster/core_v10_owner_signed_https_registry_readback.py ci/v10_original_registry_complete_layer_stream_audit.py
+          test -n "${POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA:-}" && test -n "${POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA:-}"
+          RECEIPT="$(PYTHONPATH=ci:src:scripts python ci/v10_local_registry_real_host_rehearsal.py --ci)"
+          python - "$RECEIPT" <<'PY'
+          import json,sys
+          row=json.loads(sys.argv[1])
+          assert row["kind"]=="postmaster.v10.preproduction.real-loopback-registry-manifest.v1"
+          for name in (
+              "actual_disposable_docker_registry_push_get_and_digest_pull",
+              "original_complete_Docker_save_archive_verified_before_registry",
+              "same_original_source_built_rust_core_image_after_remote_pull",
+              "actual_ephemeral_loopback_registry_OCI_bytes_verified_against_both_owner_test_signatures",
+              "original_verified_Docker_save_archive_and_leaf_retained_in_signed_release",
+              "private_atomic_four_file_dual_signature_release_reopened",
+              "requested_immutable_image_ref_matches_real_local_registry_namespace_port",
+              "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS",
+              "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures",
+              "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified",
+              "source_built_witnessed_release_full_TLS_layers_verified",
+              "source_built_witnessed_release_same_head_after_stream",
+              "source_built_witnessed_original_offline_archive_verified",
+              "source_built_witnessed_original_archive_rehashed_after_stream",
+              "actual_original_registry_full_compressed_layers_SHA256_verified",
+              "actual_original_registry_every_layer_decompressed_diffID_matched",
+              "actual_remote_registry_manifest_content_sha256_verified",
+              "actual_remote_registry_config_blob_sha256_verified",
+              "original_host_pinned_complete_rootfs_diffids_match_remote",
+              "original_host_pinned_runtime_config_matches_remote",
+              "original_pulled_index_config_id_semantics_verified",
+              "original_pulled_RepoDigest_equals_verified_index_root",
+          ):
+              assert row[name] is True,name
+          assert row["original_source_built_full_layer_count"]>0
+          assert row["compressed_layer_bytes_scanned"]>0
+          assert row["decompressed_layer_bytes_verified"]>0
+          assert row["source_built_witnessed_release_layer_count"]==row["original_source_built_full_layer_count"]
+          assert row["source_built_witnessed_release_compressed_bytes"]==row["compressed_layer_bytes_scanned"]
+          assert row["source_built_witnessed_release_uncompressed_bytes"]==row["decompressed_layer_bytes_verified"]
+          for name in (
+              "actual_GHCR_publisher_identity_proven",
+              "actual_offhost_registry_artifact_published",
+              "actual_external_registry_or_GHCR_publisher_verified",
+              "real_GHCR_origin_or_publisher_contacted",
+              "real_operator_signing_key_used",
+              "production_ready","live_cutover_authorized",
+          ):
+              assert row[name] is False,name
+          PY
+          # Marker is emitted only after the actual source-built physical
+          # archive and registry material have both passed the witness.
+          echo 'POSTMASTER_V10_CI_WITNESSED_REGISTRY_INSTALL_PREFLIGHT=verified' >> "$GITHUB_ENV"
+
+      - name: Actual original signed offline fresh and upgrade installer after witnessed registry preflight
+        run: |
+          set -euo pipefail
+          test "${POSTMASTER_V10_CI_WITNESSED_REGISTRY_INSTALL_PREFLIGHT:-}" = verified
+          IMAGE=postmaster-v10-local-ci-only:smoke
+          ARCHIVE="/tmp/v10-original-image-portability-$GITHUB_RUN_ID.tar"
+          SOURCE="$(git rev-parse --verify HEAD)"
+          DIGEST="$POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA"
+          oci_leaf="$POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA"
+          test "$SOURCE" = "$POSTMASTER_V10_CI_ORIGINAL_SOURCE_SHA"
+          test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = "$DIGEST"
+          test "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "sha256:$POSTMASTER_V10_CI_ORIGINAL_STORE_ID"
           # Join the SAME actual source-built OCI TAR with the COMPLETE
           # first-party original v9 DATA+CODE offline handoff (not the small
           # independent OCI fixture). This tests both fresh and upgrade.
@@ -787,77 +878,32 @@ jobs:
           # same exported image and complete two-generation owner proof.
           docker pull portainer/portainer-ce:2.39.0 >/dev/null
           docker pull busybox:1.36.1 >/dev/null
-          python -m py_compile operator/v10_portainer_packaged_service_plan.py ci/v10_actual_packaged_core_portainer_controller.py
+          python -m py_compile operator/v10_portainer_packaged_service_plan.py operator/v10_portainer_active_custody_readback.py ci/v10_active_portainer_custody_keeper.py ci/v10_actual_packaged_core_portainer_controller.py
           sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
             PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
             V10_CONTAINER_LEAF="$oci_leaf" \
             "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer
+          # Separate fresh owner-approved fixture, actual mutating process
+          # dies after CE POST and before durable stack ID; GET-only review.
+          python -m py_compile ci/v10_actual_active_portainer_post_crash.py
+          sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+            PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
+            V10_CONTAINER_LEAF="$oci_leaf" \
+            "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer-crash
+          # Original nine-service upgrade, clean owner-verified generation,
+          # actual DELETE succeeds but controller dies before completion WAL.
+          sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+            PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
+            V10_CONTAINER_LEAF="$oci_leaf" \
+            "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer-delete-crash
           restore_real_oci_archive
           trap - EXIT
           test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = "$DIGEST"
           echo 'ACTUAL source-built original OCI TAR + signed leaf + original nine-service upgrade/rollback + first-install passed through one immutable Compose HMAC; no deployment'
-          docker image rm "$IMAGE"
-          if docker image inspect "$IMAGE" >/dev/null 2>&1; then
-            echo "old image tag survived before independent import" >&2
-            exit 1
-          fi
-          docker load --input "$ARCHIVE"
-          AFTER="$(docker image inspect "$IMAGE" --format '{{.Id}}')"
-          test "$BEFORE" = "$AFTER"
-          test "$(docker image inspect "$IMAGE" --format '{{.Config.User}}')" = '65532:65532'
-          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$SOURCE"
-          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.distribution"}}')" = 'NO-AUTO-UPDATE'
-          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "com.postmaster.runtime.cutover"}}')" = 'DENIED'
           rm -f "$ARCHIVE"
-          echo 'Original v10 source-pinned Docker-save image verified, deleted and re-imported identically; all downstream networkless OCI tests now boot ONLY re-imported bytes'
-      - name: Actual host-only temporary pinned Registry v2 push, independent remote config/source SHA readback and immutable original Core Rust pull (zero GHCR publishing)
-        env:
-          POSTMASTER_V10_DEV_ONLY: '1'
-          POSTMASTER_V10_PERSISTENCE_DEV_ONLY: '1'
-        run: |
-          set -euo pipefail
-          python -m py_compile ci/v10_local_registry_real_host_rehearsal.py ci/v10_local_registry_dual_signature_actual_bytes.py ci/v10_local_registry_real_tls_original_byte_relay.py src/postmaster/core_v10_owner_signed_https_registry_readback.py ci/v10_original_registry_complete_layer_stream_audit.py
-          test -n "${POSTMASTER_V10_CI_ORIGINAL_ARCHIVE_SHA:-}" && test -n "${POSTMASTER_V10_CI_ORIGINAL_OCI_LEAF_SHA:-}"
-          RECEIPT="$(PYTHONPATH=ci:src:scripts python ci/v10_local_registry_real_host_rehearsal.py --ci)"
-          python - "$RECEIPT" <<'PY'
-          import json,sys
-          row=json.loads(sys.argv[1])
-          assert row["kind"]=="postmaster.v10.preproduction.real-loopback-registry-manifest.v1"
-          for name in (
-              "actual_disposable_docker_registry_push_get_and_digest_pull",
-              "original_complete_Docker_save_archive_verified_before_registry",
-              "same_original_source_built_rust_core_image_after_remote_pull",
-              "actual_ephemeral_loopback_registry_OCI_bytes_verified_against_both_owner_test_signatures",
-              "original_verified_Docker_save_archive_and_leaf_retained_in_signed_release",
-              "private_atomic_four_file_dual_signature_release_reopened",
-              "requested_immutable_image_ref_matches_real_local_registry_namespace_port",
-              "source_built_real_registry_byte_copy_reverified_over_real_CA_authenticated_TLS",
-              "source_built_real_registry_OCI_bytes_bound_to_physical_reopened_two_owner_test_signatures",
-              "source_built_actual_OCI_root_child_config_immutable_TLS_GETs_verified",
-              "actual_original_registry_full_compressed_layers_SHA256_verified",
-              "actual_original_registry_every_layer_decompressed_diffID_matched",
-              "actual_remote_registry_manifest_content_sha256_verified",
-              "actual_remote_registry_config_blob_sha256_verified",
-              "original_host_pinned_complete_rootfs_diffids_match_remote",
-              "original_host_pinned_runtime_config_matches_remote",
-              "original_pulled_index_config_id_semantics_verified",
-              "original_pulled_RepoDigest_equals_verified_index_root",
-          ):
-              assert row[name] is True,name
-          assert row["original_source_built_full_layer_count"]>0
-          assert row["compressed_layer_bytes_scanned"]>0
-          assert row["decompressed_layer_bytes_verified"]>0
-          for name in (
-              "actual_GHCR_publisher_identity_proven",
-              "actual_offhost_registry_artifact_published",
-              "actual_external_registry_or_GHCR_publisher_verified",
-              "real_GHCR_origin_or_publisher_contacted",
-              "real_operator_signing_key_used",
-              "production_ready","live_cutover_authorized",
-          ):
-              assert row[name] is False,name
-          PY
 
       - name: ACTUAL SOURCE-BUILT one-image Core/offline roles, 15 UID65532 negative/positive tests, CI continuity and denied premature cutover
         run: |
@@ -2054,7 +2100,9 @@ jobs:
           assert row["original_and_fresh_remote_signed_HEAD_CAS_host_only_available"] is True
           assert row["original_upgrade_remote_Ed25519_signed_two_Core_Rust_generations"] is True
           assert row["original_upgrade_OUTSIDE_host_HEAD_two_real_Core_Rust_generations"] is True
-          assert row["real_original_first_party_native_WIT_same_host_cases"]==7
+          assert row["real_original_first_party_native_WIT_same_host_cases"]==9
+          assert row["original_native_typed_WIT_payload_and_schema_bound_receipt"] is True
+          assert row["original_unreviewed_native_WIT_schema_denied_before_arm"] is True
           assert row["original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound"] is True
           assert row["original_live_host_never_activates_unpublished_signed_image"] is True
           assert row["real_first_source_free_signed_fresh_native_core_cases"]==35

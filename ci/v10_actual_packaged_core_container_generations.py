@@ -127,7 +127,7 @@ def _wait_ready(cid,timeout=350):
     _deny()
 
 
-def _main(*,via_portainer=False):
+def _main(*,via_portainer=False,crash_after_create=False,crash_after_delete=False):
     global _PHASE
     run=os.getenv("GITHUB_RUN_ID","")
     source=os.getenv("V10_CONTAINER_SOURCE","")
@@ -165,7 +165,7 @@ def _main(*,via_portainer=False):
             controller=IsolatedPortainerServiceController(root=parent/"external-controller",
                 run_command=_run,inspect=_inspect,run=run,source=source,archive_sha=sha,
                 leaf=leaf,image_id=image_id,archive=archive)
-        for mode in ("fresh","upgrade"):
+        for mode in (("fresh",) if crash_after_create else ("upgrade",) if crash_after_delete else ("fresh","upgrade")):
             _PHASE=mode+"-prepare"
             state=parent/mode
             state.mkdir(mode=0o700)
@@ -237,6 +237,19 @@ def _main(*,via_portainer=False):
             approval=launch["approval"]
             if any(type(x) is not str or len(x)>2048 for x in flags+approval):
                 _deny()
+            if crash_after_create:
+                if controller is None or mode!="fresh":
+                    _deny()
+                _PHASE="fresh-actual-Portainer-create-controller-SIGKILL"
+                from v10_actual_active_portainer_post_crash import crash_after_actual_create
+                candidate=crash_after_actual_create(controller=controller,args=[*flags,*approval],
+                    state=state,wait_ready=_wait_ready)
+                # Separate disposable-runner teardown ONLY after successful
+                # observation. No Portainer DELETE or recovery replay.
+                if _run("docker","rm","--force",candidate,timeout=30).stdout.strip()!=candidate:
+                    _deny()
+                print("Synthetic-only exact candidate container teardown; ambiguous journal and custody retained",flush=True)
+                return True
             def core(suffix,action,extra,*,init=True):
                 cid=start(suffix,["--core",mode,action,*flags,*extra],init=init)
                 row=_inspect(cid)
@@ -271,6 +284,23 @@ def _main(*,via_portainer=False):
             recovery=_wait_file(control,"recovery-ready.json",owner)
             if recovery.get("generation")!=2 or type(recovery.get("pins")) is not list:
                 _deny()
+            if crash_after_delete:
+                if controller is None or mode!="upgrade":
+                    _deny()
+                _PHASE="upgrade-actual-Portainer-delete-controller-SIGKILL"
+                from v10_actual_active_portainer_post_crash import crash_after_actual_delete
+                crash_after_actual_delete(controller=controller,cid=first,state=state)
+                owned.remove(first)
+                # Independent original owner already verified generation
+                # 1 before deletion; reopen same signed stopped-state proof
+                # after the actual stack and its container were removed.
+                proof=_json(_run("docker","exec",owner,_PYTHON,
+                    "/opt/postmaster/scripts/v10_candidate_runtime_entrypoint.py",
+                    "--core",mode,"verify-stopped",*flags,*recovery["pins"]).stdout)
+                if proof.get("upgrade_full_Core_generation_read_only_verified") is not True:
+                    _deny()
+                print("Actual isolated migrated upgrade clean generation reverified after ambiguous DELETE; custody retained",flush=True)
+                return True
             remove(first)
             # New independent container. Deliberately refuse replay of
             # original serve with consumed approval before recovery.
@@ -306,8 +336,10 @@ def _main(*,via_portainer=False):
                 _deny()
             remove(owner)
             print("Actual isolated "+mode+(" Portainer CE " if via_portainer else " Docker ")+"init/Core/Rust generations 1 and 2, no replay, original fixture preserved",flush=True)
-        if controller is not None and controller.active:
-            _deny()
+        if controller is not None:
+            if controller.active:
+                _deny()
+            controller.finish_custody()
         completed=True
         return True
     except BaseException as exc:
@@ -338,7 +370,10 @@ def _main(*,via_portainer=False):
 
 if __name__=="__main__":
     try:
-        if sys.argv[1:] not in (["host"],["portainer"]) or _main(via_portainer=sys.argv[1:]==["portainer"]) is not True:
+        if sys.argv[1:] not in (["host"],["portainer"],["portainer-crash"],["portainer-delete-crash"]) or _main(
+                via_portainer=sys.argv[1:]!=["host"],
+                crash_after_create=sys.argv[1:]==["portainer-crash"],
+                crash_after_delete=sys.argv[1:]==["portainer-delete-crash"]) is not True:
             _deny()
     except BaseException:
         raise SystemExit(_DENY+" at "+_PHASE) from None
