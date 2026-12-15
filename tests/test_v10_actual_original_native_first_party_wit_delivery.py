@@ -38,7 +38,7 @@ from postmaster.plugin_scoped_permissions_v10 import (
     ScopedPermissionBroker,ScopedInstallation,
 )
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
-from postmaster.plugin_runner_ipc_v10 import RunnerProbeClient
+from postmaster.plugin_runner_ipc_v10 import RunnerProbeClient,NATIVE_EVENT_SCHEMA_SHA256
 from postmaster.plugin_wit_extension_dispatch_v10 import CoreWitExtensionDispatcher
 from v10_original_native_event_outbox_materializer import (
     NativeCoreSourceEventMaterializer,
@@ -172,7 +172,8 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         registry=SurfaceRegistry(
             [Surface(
                 self.native_event_name,"event",1,"after_commit",
-                "a"*64,self.native_capability,
+                ("a"*64 if self._testMethodName=="test_native_unreviewed_typed_schema_never_arms"
+                 else NATIVE_EVENT_SCHEMA_SHA256),self.native_capability,
             )],
             can_publish=lambda art,point:art==self.artifact,
             can_publish_tenant=lambda tenant,art,point:
@@ -348,6 +349,12 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             )
             self.assertEqual(accepted.status,"accepted")
             self.assertEqual(accepted.source_event_id,queued_id)
+            self.assertEqual(proof.typed_payload.event_id,queued_id)
+            self.assertEqual(proof.typed_payload.resource_handle,proof.resource_handle)
+            self.assertEqual(proof.typed_payload.words()[0],1)
+            self.assertEqual(accepted.typed_payload_sha256,proof.typed_payload.sha256())
+            self.assertEqual(accepted.typed_result_u64,proof.typed_payload.expected_fixture_result())
+            self.assertEqual(accepted.proposal_scalar,accepted.typed_result_u64 & 127)
             self.assertFalse(accepted.external_effects_authorized)
             self.assertFalse(accepted.auto_replay_allowed)
             self.assertEqual(self.handoff.audit_all()["accepted"],1)
@@ -369,6 +376,29 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             self.assertEqual(self.core.knowledge.event_journal.audit_all()[
                 "original_first_party_atomic_signed_event_count"
             ],1)
+        asyncio.run(self.live(run))
+
+    def test_native_unreviewed_typed_schema_never_arms(self):
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            row=self.materializer.forward_page_by_host(identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True).forwarded[0]
+            args=dict(domain="knowledge",original_native_event_id=row["original_native_event_id"],
+                      generic_queued_event_id=row["generic_queued_event_id"])
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(identity=self.identity,**args)
+            self.grant(proof.resource_handle)
+            dispatch=self.dispatcher(proof.resource_handle)
+            # Even explicit actor grant and a signed selected subscription
+            # cannot authorize a different/unreviewed WIT schema.
+            self.subscriptions.approve_selected_by_host(identity=self.identity,
+                contribution=self.contribution,explicit_owner_approval=True,**args)
+            with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                await dispatch_original_native_first_party_wit_once_by_host(supervisor=self.supervisor,
+                    materializer=self.materializer,handoff=self.handoff,dispatcher=dispatch,
+                    subscription_ledger=self.subscriptions,signed_access_headers=self.headers,
+                    contribution=self.contribution,explicit_owner_approval=True,**args)
+            self.assertEqual(self.handoff.audit_all()["distinct_target_count"],0)
+            self.assertTrue(self.supervisor._runner.healthy_by_host())
         asyncio.run(self.live(run))
 
     def test_native_upgraded_source_permission_denial_never_arms_WIT(self):
@@ -635,6 +665,66 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         asyncio.run(self.live(run))
 
 
+    def test_native_typed_real_WIT_revoke_before_terminal_commit_keeps_in_doubt(self):
+        async def run(client):
+            await self.create_real_signed_first_party_source(client)
+            row=self.materializer.forward_page_by_host(
+                identity=self.identity,domain="knowledge",
+                explicit_owner_approval=True,
+            ).forwarded[0]
+            args=dict(domain="knowledge",
+                original_native_event_id=row["original_native_event_id"],
+                generic_queued_event_id=row["generic_queued_event_id"])
+            proof=self.materializer.prove_native_event_and_generic_link_by_host(
+                identity=self.identity,**args)
+            self.grant(proof.resource_handle)
+            dispatch=self.dispatcher(proof.resource_handle)
+            consent=self.subscriptions.approve_selected_by_host(
+                identity=self.identity,contribution=self.contribution,
+                explicit_owner_approval=True,**args)
+            original_ack=self.handoff.acknowledge_only_after_verified_result_by_host
+            original_ipc=dispatch._runner.evaluate_native_event_v1
+            called=[]
+            def real_ipc(*pos,**kw):
+                result=original_ipc(*pos,**kw)
+                called.append(result)
+                return result
+            def revoke_immediately_before_terminal(**kwargs):
+                # The actual Rust call and every outer broker check succeeded.
+                self.assertEqual(called,[proof.typed_payload.expected_fixture_result()])
+                self.assertEqual(self.handoff.audit_all()["in_doubt"],1)
+                self.subscriptions.revoke_selected_by_host(
+                    identity=self.identity,contribution=self.contribution,
+                    subscription_id=consent.subscription_id,
+                    explicit_owner_approval=True,**args)
+                return original_ack(**kwargs)
+            async def deliver():
+                return await dispatch_original_native_first_party_wit_once_by_host(
+                    supervisor=self.supervisor,materializer=self.materializer,
+                    handoff=self.handoff,dispatcher=dispatch,
+                    subscription_ledger=self.subscriptions,
+                    signed_access_headers=self.headers,
+                    contribution=self.contribution,
+                    explicit_owner_approval=True,**args)
+            with patch.object(dispatch._runner,"evaluate_native_event_v1",
+                              side_effect=real_ipc), patch.object(
+                    self.handoff,"acknowledge_only_after_verified_result_by_host",
+                    side_effect=revoke_immediately_before_terminal) as ack:
+                with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                    await deliver()
+                self.assertEqual(ack.call_count,1)
+                self.assertEqual(self.handoff.audit_all()["accepted"],0)
+                self.assertEqual(self.handoff.audit_all()["in_doubt"],1)
+                self.assertEqual(self.subscriptions.audit_by_host()[
+                    "revoked_selected_subscriptions"],1)
+                with self.assertRaises(OriginalNativeFirstPartyWitDenied):
+                    await deliver()
+                self.assertEqual(called,[proof.typed_payload.expected_fixture_result()])
+            self.assertEqual(self.handoff.audit_all()["in_doubt"],1)
+            self.assertEqual(self.source.audit_all()["event_count"],1)
+            self.assertTrue(self.supervisor._runner.healthy_by_host())
+        asyncio.run(self.live(run))
+
     def test_scheduler_original_private_reminder_real_rust_WIT_one_use(self):
         """Actual original SchedulerEngine._record SQLite job+history+HMAC.
 
@@ -690,6 +780,9 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
             )
             self.assertEqual(accepted.status,"accepted")
             self.assertEqual(accepted.source_event_id,generic)
+            self.assertEqual(source.typed_payload.words()[0],4)
+            self.assertEqual(accepted.typed_payload_sha256,source.typed_payload.sha256())
+            self.assertEqual(accepted.typed_result_u64,source.typed_payload.expected_fixture_result())
             self.assertFalse(accepted.external_effects_authorized)
             self.assertFalse(accepted.auto_replay_allowed)
             self.assertFalse(accepted.production_ready)

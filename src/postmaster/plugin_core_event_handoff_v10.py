@@ -434,14 +434,15 @@ class CoreGenericEventHandoffV10:
                 ):
                     _deny()
                 if (
-                    new_state=="in_doubt"
+                    new_state in ("in_doubt","accepted")
                     and self._owner_subscription_arm_guard is not None
                 ):
                     # A concurrent owner revoke on this SAME generic Core
                     # SQLite WAL either commits BEFORE this BEGIN IMMEDIATE
-                    # (and the HMAC guard DENIES arming) or blocks until the
-                    # in_doubt commit is durable. No TOCTOU gap between
-                    # subscription approval and the one-use arm claim.
+                    # (and the HMAC guard DENIES arming or acceptance) or
+                    # blocks until the transition is durable. A revoke
+                    # after WIT but before acknowledgement leaves in_doubt.
+                    # Operator review remains available without consent.
                     self._owner_subscription_arm_guard(
                         db,caller,contribution,generation,event_id,
                     )

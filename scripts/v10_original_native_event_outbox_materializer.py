@@ -26,6 +26,7 @@ from postmaster.plugin_core_transactional_event_outbox_v10 import (
     CoreGenericTransactionalEventOutboxV10,
 )
 from postmaster.plugin_extension_surfaces_v10 import SurfaceDenied
+from postmaster.plugin_runner_ipc_v10 import NativeEventPayloadV10
 from v10_original_signed_native_event_inventory import (
     read_native_signed_core_events_by_host,
 )
@@ -80,6 +81,7 @@ class NativeCoreOutboxVerifiedSource:
     event_name:str
     resource_handle:str
     deterministic_source_scalar:int
+    typed_payload:NativeEventPayloadV10
     source_full_HMAC_chain_verified:bool=True
     generic_link_full_HMAC_chain_verified:bool=True
     external_effects_authorized:bool=False
@@ -455,7 +457,7 @@ class NativeCoreSourceEventMaterializer:
         HMAC predecessor chain are intact, and the matching generic WAL
         event/link has its own separately keyed complete HMAC chain. No
         model, guest or provider can pick a source payload or resource
-        scope. Returns only opaque handles and a 0..7 numeric smoke input.
+        scope. Returns opaque handles, authenticated typed metadata and a legacy numeric discriminator.
         """
         try:
             if (
@@ -531,13 +533,19 @@ class NativeCoreSourceEventMaterializer:
                     ):
                         _deny()
                 self.host.recheck_thread_safe_by_host()
-            # A pure fixture consumes ONLY a bounded source-derived
-            # numeric discriminator. NEVER a raw Knowledge/job value.
+            # Build typed metadata solely from the exact HMAC-audited
+            # source+link. No source body, raw resource ID, owner or time
+            # string is disclosed. The authenticated context digest binds
+            # source event time and owner without transferring them.
+            typed=NativeEventPayloadV10(event_name=event["event_name"],
+                event_id=generic_queued_event_id,resource_handle=handle,
+                source_context_sha256=digest)
+            typed.words()
             return NativeCoreOutboxVerifiedSource(
                 original_native_event_id=original_native_event_id,
                 queued_event_id=generic_queued_event_id,
                 event_name=event["event_name"],
-                resource_handle=handle,
+                resource_handle=handle,typed_payload=typed,
                 deterministic_source_scalar=int(
                     original_native_event_id[4:6],16,
                 ) & 7,

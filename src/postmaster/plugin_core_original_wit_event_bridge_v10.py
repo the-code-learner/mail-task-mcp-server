@@ -31,7 +31,7 @@ from .plugin_extension_surfaces_v10 import ActiveContribution, SurfaceDenied
 from .plugin_permissions_v10 import (
     PermissionRequest, PluginPermissionDenied,
 )
-from .plugin_runner_ipc_v10 import RunnerIPCError, RunnerIPCRejected
+from .plugin_runner_ipc_v10 import RunnerIPCError, RunnerIPCRejected,NATIVE_EVENT_SCHEMA_SHA256
 from .plugin_scoped_permissions_v10 import ScopedInstallation
 from .plugin_tool_catalog_v10 import TrustedCaller
 from .plugin_wit_extension_dispatch_v10 import (
@@ -99,6 +99,8 @@ class OriginalPureWitEventReceiptV10:
     external_effects_authorized:bool=False
     auto_replay_allowed:bool=False
     production_ready:bool=False
+    typed_payload_sha256:str|None=None
+    typed_result_u64:int|None=None
 
 
 class OriginalCorePureWitEventBridgeV10:
@@ -231,6 +233,13 @@ class OriginalCorePureWitEventBridgeV10:
                 "original Core v10 source event fingerprint denied"
             ) from exc
 
+    async def _propose_after_arm_by_host(self,*,caller,contribution,
+                                        resource_id,scalar_input)->ExtensionProposal:
+        return await self._dispatcher.propose(
+            caller,contribution,surface_kind="event",
+            resource_id=resource_id,scalar_input=scalar_input,
+        )
+
     async def evaluate_original_after_commit_once(
         self,*,caller:TrustedCaller,
         contribution:ActiveContribution,
@@ -284,10 +293,9 @@ class OriginalCorePureWitEventBridgeV10:
         # NO further Core mutation or guest I/O before the in_doubt
         # transaction is committed. This real probe is import-free and
         # returns a pure bounded scalar, never performing external effects.
-        proposal=await self._dispatcher.propose(
-            caller,contribution,surface_kind="event",
-            resource_id=original_host_resource_id,
-            scalar_input=pure_scalar_input,
+        proposal=await self._propose_after_arm_by_host(
+            caller=caller,contribution=contribution,
+            resource_id=original_host_resource_id,scalar_input=pure_scalar_input,
         )
         if (
             not isinstance(proposal,ExtensionProposal)
@@ -306,14 +314,25 @@ class OriginalCorePureWitEventBridgeV10:
         self._broker_fence(
             caller,contribution,resource_id=original_host_resource_id,
         )
-        body=json.dumps(
-            ["postmaster.v10.pure-wit-event-receipt.v1",
+        evidence=["postmaster.v10.pure-wit-event-receipt.v1",
              event_id,armed.claim_hash,caller.tenant_id,
              contribution.identity.installation_id,
              contribution.identity.artifact_sha256,generation,
-             proposal.surface_name,proposal.scalar_value],
-            separators=(",",":"),ensure_ascii=True,allow_nan=False,
-        ).encode("ascii")
+             proposal.surface_name,proposal.scalar_value]
+        point=self._dispatcher._authorize_surface(caller,contribution,"event",original_host_resource_id)
+        if point.schema_digest==NATIVE_EVENT_SCHEMA_SHA256:
+            if (type(proposal.typed_payload_sha256) is not str
+                or re.fullmatch(r"[a-f0-9]{64}",proposal.typed_payload_sha256) is None
+                or type(proposal.typed_result_u64) is not int
+                or not 0<=proposal.typed_result_u64<=0xffffffffffffffff
+                or proposal.scalar_value!=proposal.typed_result_u64 & 127):
+                _deny()
+            evidence[0]="postmaster.v10.typed-wit-event-receipt.v1"
+            evidence.extend([NATIVE_EVENT_SCHEMA_SHA256,proposal.typed_payload_sha256,
+                             proposal.typed_result_u64])
+        elif proposal.typed_payload_sha256 is not None or proposal.typed_result_u64 is not None:
+            _deny()
+        body=json.dumps(evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")
         digest=hashlib.sha256(body).hexdigest()
         terminal=self._handoff.acknowledge_only_after_verified_result_by_host(
             caller=caller,contribution=contribution,
@@ -326,6 +345,8 @@ class OriginalCorePureWitEventBridgeV10:
         return OriginalPureWitEventReceiptV10(
             source_event_id=event_id,claim_hash=armed.claim_hash,
             result_sha256=digest,proposal_scalar=proposal.scalar_value,
+            typed_payload_sha256=proposal.typed_payload_sha256,
+            typed_result_u64=proposal.typed_result_u64,
         )
 
 

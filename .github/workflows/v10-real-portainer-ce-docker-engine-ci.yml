@@ -5,6 +5,9 @@ on:
       - 'ci/v10_actual_portainer_ce_docker_engine_compatibility.py'
       - 'ci/v10_actual_packaged_core_portainer_controller.py'
       - 'operator/v10_portainer_packaged_service_plan.py'
+      - 'operator/v10_portainer_active_custody_readback.py'
+      - 'ci/v10_active_portainer_custody_keeper.py'
+      - 'ci/test_v10_portainer_active_custody_readback.py'
       - 'ci/test_v10_portainer_packaged_service_plan.py'
       - 'ci/test_v10_real_portainer_api_token_wire_safety.py'
       - 'ci/test_v10_actual_portainer_original_oci_image_admission.py'
@@ -94,7 +97,23 @@ jobs:
         run: |
           set -euo pipefail
           python -m py_compile operator/v10_portainer_packaged_service_plan.py ci/v10_actual_packaged_core_portainer_controller.py
-          PYTHONPATH=operator:ci python -m unittest -v test_v10_portainer_packaged_service_plan
+          PYTHONPATH=operator:ci python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_portainer_packaged_service_plan")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==9
+          assert not result.skipped and not result.expectedFailures
+          PY
+      - name: Four actual journal writer SIGKILL boundaries and independent custody readback
+        run: |
+          set -euo pipefail
+          PYTHONPATH=operator:ci python - <<'PY'
+          import unittest
+          suite=unittest.defaultTestLoader.loadTestsFromName("test_v10_portainer_active_custody_readback")
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.wasSuccessful() and result.testsRun==2
+          assert not result.skipped and not result.expectedFailures
+          PY
       - name: Eight original source-built Core+Rust image identity, runtime refusal and no-volume real CE admission regressions
         run: |
           set -euo pipefail

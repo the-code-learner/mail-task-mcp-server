@@ -17,6 +17,9 @@ import re
 import stat
 import tarfile
 
+from v10_portainer_isolated_stack_rehearsal import _FILES,_SCHEMA
+from v10_portainer_isolated_journal_recovery import _KEYS,_STATES,_PHASES
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 _DOMAIN=b"postmaster.v10.preproduction.packaged-service-stack-approval.v1\0"
@@ -455,3 +458,148 @@ def verify_isolated_packaged_service_stack_approval(*,expected_claim,raw,public,
         return _sha(raw)
     except Exception:
         _deny()
+
+
+def readback_isolated_packaged_service_journal(*,journal,run,expected_claim,
+        controller_public_sha,owner_public,publisher_public,journal_key,
+        retained_count,retained_mac,explicit_offline_preproduction_only=False):
+    """Independently verify signed active Compose and a retained HMAC prefix.
+
+    No Docker, HTTP, source archive access, key generation or mutations.
+    A valid prior record does not establish current remote state. Missing
+    keys/pins or a truncated retained prefix deny; never resume a request.
+    """
+    fd=-1
+    try:
+        if (explicit_offline_preproduction_only is not True
+            or os.name!="posix" or os.getenv("GITHUB_ACTIONS")!="true"
+            or type(run) is not str or not re.fullmatch(r"[0-9]{1,24}",run)
+            or os.getenv("GITHUB_RUN_ID")!=run or not isinstance(journal,Path)
+            or journal.parent.name!="external-controller"
+            or journal.parent.parent.parent!=Path("/tmp")
+            or not journal.parent.parent.name.startswith("v10-ci-actual-core-container-"+run+"-")
+            or type(expected_claim) is not dict or journal.name!=expected_claim.get("job")
+            or not re.fullmatch(r"v10-stack-[a-z0-9-]{1,80}",journal.name)
+            or type(journal_key) is not bytes or len(journal_key)!=32
+            or type(retained_count) is not int or not 1<=retained_count<=4
+            or not _is_sha(retained_mac)
+            or type(owner_public) is not bytes or len(owner_public)!=32
+            or type(publisher_public) is not bytes or len(publisher_public)!=32
+            or owner_public==publisher_public):
+            _deny()
+        def fp(s):
+            return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,
+                    s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+        roots=(journal.parent.parent,journal.parent,journal)
+        before=[]
+        for root in roots:
+            s=root.lstat()
+            if (not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.geteuid()
+                or stat.S_IMODE(s.st_mode)!=0o700):
+                _deny()
+            before.append(fp(s))
+        fd=os.open(journal,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        if fp(os.fstat(fd))!=before[-1]:
+            _deny()
+        entries=set(os.listdir(fd))
+        fixed={"active-compose.yml","controller-approval.json","controller.pub"}
+        count=len(entries)-len(fixed)
+        if not retained_count<=count<=4 or entries!=fixed|set(_FILES[:count]):
+            _deny()
+        pins={}
+        def read(name,limit):
+            st=os.stat(name,dir_fd=fd,follow_symlinks=False)
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid()
+                or stat.S_IMODE(st.st_mode)!=0o600 or st.st_nlink!=1
+                or not 1<=st.st_size<=limit):
+                _deny()
+            f=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=fd)
+            try:
+                if fp(os.fstat(f))!=fp(st):
+                    _deny()
+                buf=bytearray()
+                while len(buf)<=limit:
+                    part=os.read(f,min(65536,limit+1-len(buf)))
+                    if not part:
+                        break
+                    buf.extend(part)
+                if (len(buf)!=st.st_size or fp(os.fstat(f))!=fp(st)
+                    or fp(os.stat(name,dir_fd=fd,follow_symlinks=False))!=fp(st)):
+                    _deny()
+                pins[name]=fp(st)
+                return bytes(buf)
+            finally:
+                os.close(f)
+        compose=read("active-compose.yml",512*1024)
+        raw=read("controller-approval.json",8192)
+        public=read("controller.pub",32)
+        approval_sha=verify_isolated_packaged_service_stack_approval(
+            expected_claim=expected_claim,raw=raw,public=public,
+            public_sha=controller_public_sha,owner_public=owner_public,
+            publisher_public=publisher_public)
+        claim=expected_claim
+        if (claim.get("schema")!="postmaster.v10.preproduction.packaged-service-stack-approval.v1"
+            or claim.get("decision")!="APPROVE_ONE_ISOLATED_CORE_STACK_CREATE_AND_OWN_DELETE_ONLY"
+            or claim.get("active_compose_sha256")!=_sha(compose)
+            or type(claim.get("name")) is not str or not _NAME.fullmatch(claim["name"])
+            or any(type(claim.get(k)) is not int or not 1<=claim[k]<=2**31-1
+                   for k in ("old_stack_id","endpoint_id"))
+            or not all(_is_sha(claim.get(k)) for k in
+                ("old_stack_metadata_sha256","old_stack_compose_sha256"))):
+            _deny()
+        intent={"v9_metadata_sha256":claim["old_stack_metadata_sha256"],
+                "v9_compose_sha256":claim["old_stack_compose_sha256"],
+                "candidate_sha256":_sha(compose),"v9_stack_id":claim["old_stack_id"],
+                "endpoint_id":claim["endpoint_id"],"candidate_stack_name":claim["name"],
+                "operator_approval_sha256":approval_sha}
+        prior="0"*64
+        stack=None
+        for index,name in enumerate(_FILES[:count]):
+            raw=read(name,4096)
+            if not raw.endswith(b"\n"):
+                _deny()
+            record=_unique(raw[:-1])
+            if (set(record)!=_KEYS[index] or canonical(record)+b"\n"!=raw
+                or record["schema"]!=_SCHEMA or record["state"]!=_STATES[index]
+                or record["previous_mac"]!=prior):
+                _deny()
+            mac=record.pop("mac")
+            if not _is_sha(mac) or not hmac.compare_digest(mac,hmac.new(
+                    journal_key,b"v10-portainer-isolated-journal\0"+canonical(record),
+                    hashlib.sha256).hexdigest()):
+                _deny()
+            body={k:v for k,v in record.items() if k not in ("schema","state","previous_mac")}
+            if index==0:
+                if canonical(body)!=canonical(intent):
+                    _deny()
+            else:
+                value=body["stack_id"]
+                if (type(value) is not int or not 1<=value<=2**31-1
+                    or value==claim["old_stack_id"] or (stack is not None and value!=stack)):
+                    _deny()
+                stack=value
+                expected={"stack_id":stack}
+                if index==3:
+                    expected.update(v9_metadata_sha256=intent["v9_metadata_sha256"],
+                                    v9_compose_sha256=intent["v9_compose_sha256"])
+                if canonical(body)!=canonical(expected):
+                    _deny()
+            if index+1==retained_count and not hmac.compare_digest(mac,retained_mac):
+                _deny()
+            prior=mac
+        if (set(os.listdir(fd))!=entries or fp(os.fstat(fd))!=before[-1]
+            or any(fp(root.lstat())!=old for root,old in zip(roots,before))
+            or any(fp(os.stat(n,dir_fd=fd,follow_symlinks=False))!=p for n,p in pins.items())):
+            _deny()
+        return {"previous_process_journal_stage":_PHASES[count-1],
+                "record_count":count,"last_mac":prior,"candidate_stack_id":stack,
+                "controller_signature_reverified":True,
+                "retained_prefix_reverified":True,
+                "current_remote_state_verified":False,
+                "automatic_create_or_delete_authorized":False,
+                "production_ready":False,"live_cutover_authorized":False}
+    except Exception:
+        _deny()
+    finally:
+        if fd>=0:
+            os.close(fd)

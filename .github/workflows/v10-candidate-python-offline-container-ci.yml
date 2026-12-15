@@ -42,6 +42,9 @@ on:
       - 'ci/v10_actual_packaged_core_container_generations.py'
       - 'ci/v10_actual_packaged_core_portainer_controller.py'
       - 'operator/v10_portainer_packaged_service_plan.py'
+      - 'operator/v10_portainer_active_custody_readback.py'
+      - 'ci/v10_active_portainer_custody_keeper.py'
+      - 'ci/v10_actual_active_portainer_post_crash.py'
       - 'tests/v10_packaged_container_handoff_fixture.py'
       - 'ci/v10_offline_image_archive_gate.py'
       - 'ci/v10_signed_image_archive_binding.py'
@@ -875,12 +878,27 @@ jobs:
           # same exported image and complete two-generation owner proof.
           docker pull portainer/portainer-ce:2.39.0 >/dev/null
           docker pull busybox:1.36.1 >/dev/null
-          python -m py_compile operator/v10_portainer_packaged_service_plan.py ci/v10_actual_packaged_core_portainer_controller.py
+          python -m py_compile operator/v10_portainer_packaged_service_plan.py operator/v10_portainer_active_custody_readback.py ci/v10_active_portainer_custody_keeper.py ci/v10_actual_packaged_core_portainer_controller.py
           sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
             PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
             V10_CONTAINER_LEAF="$oci_leaf" \
             "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer
+          # Separate fresh owner-approved fixture, actual mutating process
+          # dies after CE POST and before durable stack ID; GET-only review.
+          python -m py_compile ci/v10_actual_active_portainer_post_crash.py
+          sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+            PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
+            V10_CONTAINER_LEAF="$oci_leaf" \
+            "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer-crash
+          # Original nine-service upgrade, clean owner-verified generation,
+          # actual DELETE succeeds but controller dies before completion WAL.
+          sudo env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin \
+            PYTHONPATH=operator:ci GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            V10_CONTAINER_SOURCE="$SOURCE" V10_CONTAINER_ARCHIVE_SHA="$DIGEST" \
+            V10_CONTAINER_LEAF="$oci_leaf" \
+            "$(command -v python)" ci/v10_actual_packaged_core_container_generations.py portainer-delete-crash
           restore_real_oci_archive
           trap - EXIT
           test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = "$DIGEST"
@@ -2082,7 +2100,9 @@ jobs:
           assert row["original_and_fresh_remote_signed_HEAD_CAS_host_only_available"] is True
           assert row["original_upgrade_remote_Ed25519_signed_two_Core_Rust_generations"] is True
           assert row["original_upgrade_OUTSIDE_host_HEAD_two_real_Core_Rust_generations"] is True
-          assert row["real_original_first_party_native_WIT_same_host_cases"]==7
+          assert row["real_original_first_party_native_WIT_same_host_cases"]==9
+          assert row["original_native_typed_WIT_payload_and_schema_bound_receipt"] is True
+          assert row["original_unreviewed_native_WIT_schema_denied_before_arm"] is True
           assert row["original_live_host_signed_full_offline_upgrade_and_OCI_archive_bound"] is True
           assert row["original_live_host_never_activates_unpublished_signed_image"] is True
           assert row["real_first_source_free_signed_fresh_native_core_cases"]==35
