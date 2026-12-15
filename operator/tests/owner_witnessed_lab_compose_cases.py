@@ -201,6 +201,32 @@ class OwnerWitnessedLabComposeTests(unittest.TestCase):
         with self.assertRaises(PermissionError):verify_envelope(**{**inputs,"ci_fixture":False})
         self.assertEqual(self.f.f.client().read()[:2],self.f.before)
 
+    def test_REAL_fresh_witness_rechecked_for_distinct_expiring_launch(self):
+        from v10_owner_lab_controller_launch import (_DOMAIN,_SCHEMA,verify_launch,match_fresh_report,_command_check)
+        from v10_owner_lab_local_image_review import canonical
+        receipt=self.call()
+        claim=receipt["unsigned_external_controller_review_claim"]
+        signer=Ed25519PrivateKey.generate()
+        public=signer.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
+        body={"schema":_SCHEMA,"decision":"APPROVE_ONE_EXPLICIT_ISOLATED_LAB_CREATE_START",
+              "review_envelope_sha256":"a"*64,"preflight_intent_file":str(self.f.path),
+              "preflight_intent_sha256":self.f.digest,"not_before":100,"expires_at":160,
+              "production_ready":False,"live_cutover_authorized":False}
+        raw=canonical({"claim":body,"signature_ed25519_base64":
+            base64.b64encode(signer.sign(_DOMAIN+canonical(body))).decode("ascii")})
+        args=dict(raw=raw,pin=sha(raw),public=public,review_pin="a"*64,now=120)
+        self.assertEqual(verify_launch(**args),body)
+        for changes in ({"now":160},{"now":99},{"review_pin":"b"*64},{"pin":"b"*64}):
+            with self.assertRaises(PermissionError):verify_launch(**{**args,**changes})
+        report=self.f.verify()
+        match_fresh_report(claim,report)
+        with self.assertRaises(PermissionError):
+            match_fresh_report(claim,{**report,"trusted_release_witness_generation":report["trusted_release_witness_generation"]+1})
+        service=json.loads(self.output.read_bytes())["services"]["core"]
+        _command_check(service,claim)
+        with self.assertRaises(PermissionError):_command_check({**service,"command":service["command"]+["--unknown"]},claim)
+        self.assertEqual(self.f.f.client().read()[:2],self.f.before)
+
     def test_REAL_root_not_local_leaf_and_one_explicitly_profiled_service(self):
         receipt=self.call()
         self.assertFalse(receipt["docker_called"])
