@@ -83,3 +83,13 @@ not expose it to the Internet. This is not a production service or a guarantee
 of independent rollback domains. CI proves the private-IP protocol in one
 isolated network namespace on one runner, not two physical hosts. Existing
 Core bootstrap is unchanged. No automated provisioning or live deployment.
+
+The release-specific operator factory `build_private_network_release_witness_by_host`
+derives its one stream from the independently pinned release owner policy.
+It reads distinct owner-only token, raw Ed25519 public key and CA files,
+requires independent SHA256 pins for the witness key and CA, refuses reuse
+of the release signing key as witness, and returns a typed client for the
+verified publication and complete registry admission functions. No witness
+private key or registry upload token is accepted. Dedicated isolated CI
+joins the real private-address authority executable to a separate actual TLS
+registry. This is still one runner, not deployed external infrastructure.
