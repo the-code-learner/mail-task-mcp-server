@@ -32,6 +32,7 @@ from v10_owner_file_clean_profile_state import (
     seal_first_party_clean_profile_by_host, verify_first_party_clean_profile_by_host,
     consume_fresh_profile_recovery_by_host,
 )
+from v10_owner_file_remote_head_files import load_optional_owner_remote_head_files_by_host
 from v10_upgrade_native_bootstrap_files import (
     UpgradeNativeBootstrap, load_upgrade_native_bootstrap_by_host,
 )
@@ -289,6 +290,16 @@ def _verified_material(
             _deny()
         fresh_core_parameters=native.core_args()
         fresh_runner_parameters=native.runner_args()
+    if native is not None:
+        native.remote_head=load_optional_owner_remote_head_files_by_host(
+            native_root=native.root,mode=args["mode"],stage=stage,
+            excluded_keys=tuple(native.keys.values())+tuple(profile._keys.values())+
+                tuple(k for k in (preview["host_evidence_key"],stage["admission_host_key"],
+                    stage.get("no_send_host_key"),stage.get("adoption_host_key")) if k is not None),
+            excluded_public_keys=(public,preview["owner_release_policy"].public_ed25519_key),
+        )
+        if native.remote_head is not None:
+            native.claim.update(native.remote_head.claim)
     wiring=_runtime_claim_fields(
         mode=preview["mode"],upgrade_host_parameters=upgrade_host_parameters,
         fresh_core_parameters=fresh_core_parameters,
@@ -464,6 +475,10 @@ class OriginalV10OwnerFileCoreActivation:
                 _deny()
             clean_profile={}
             if native is not None:
+                if native.remote_head is not None and done.get(
+                    "independent_signed_remote_monotonic_HEAD_committed"
+                ) is not True:
+                    _deny()
                 clean_profile=seal_first_party_clean_profile_by_host(
                     profile=profile,native=native,args=args,claim=claim,
                     signed=self._approval,marker=self._marker_bytes,
@@ -719,6 +734,9 @@ def assemble_original_v10_owner_file_core_activation_by_host(
                 args["offline_install_parameters"]["workspace"],
                 args["offline_install_parameters"]["job_id"],
             )
+            if native.remote_head is not None:
+                # Refuse stale/unavailable authority before consuming or opening profile SQL.
+                native.remote_head.client_by_host().assert_prior(None)
         marker,body=_consume_once(ledger_root=ledger,identity=identity,
                                   claim=claim,signed=signed)
         # File-backed profile mode eliminates caller-provided identity,

@@ -148,6 +148,7 @@ def _outside(native,args,claim):
         expected_source_commit=args["expected_source_commit"],
         expected_archive_sha256=claim["original_signed_archive_sha256"],
         host_key=runner["external_anchor_host_key"],
+        remote_monotonic_client_by_host=runner.get("remote_monotonic_head_client_by_host"),
     )
     try:
         yield anchor

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from v10_offline_handoff_cli import _private_bytes, _require_ci
 from v10_owner_file_first_party_runtime_profile import _identity, _disjoint
+from v10_owner_file_remote_head_files import OwnerRemoteHeadFiles, allowed_native_files
 
 _RUNNER=Path("/opt/postmaster/bin/postmaster-plugin-runner")
 _KEYS=("fresh-witness","knowledge-event","scheduler-event","outside-head")
@@ -43,6 +44,7 @@ class FreshNativeBootstrap:
     keys:dict[str,bytes]
     runner_sha:str
     claim:dict
+    remote_head:OwnerRemoteHeadFiles|None=None
 
     def assert_first_boot_by_host(self,workspace:Path,job_id:str)->None:
         if (
@@ -64,7 +66,7 @@ class FreshNativeBootstrap:
         )
 
     def runner_args(self)->dict:
-        return dict(
+        args=dict(
             runner_binary=_RUNNER,expected_original_runner_sha256=self.runner_sha,
             runner_private_directory=self.ipc_root,
             startup_signed_wit_identity=VerifiedArtifact(
@@ -76,6 +78,9 @@ class FreshNativeBootstrap:
             external_anchor_host_key=self.keys["outside-head"],
             explicit_development_opt_in=True,
         )
+        if self.remote_head is not None:
+            args["remote_monotonic_head_client_by_host"]=self.remote_head.client_by_host()
+        return args
 
 
 def load_fresh_native_bootstrap_by_host(
@@ -90,7 +95,7 @@ def load_fresh_native_bootstrap_by_host(
             or not _disjoint(root,ipc_root)
             or any(not _disjoint(path,other) for path in (root,ipc_root)
                    for other in excluded_roots)
-            or set(p.name for p in root.iterdir())!=_FILES
+            or not allowed_native_files(root,_FILES)
             or len(set(identities.values()))!=3
             or not _RUNNER.is_file() or _RUNNER.is_symlink()
         ):
@@ -116,7 +121,7 @@ def load_fresh_native_bootstrap_by_host(
             _identity(root)!=identities["root"]
             or _identity(ipc_root)!=identities["ipc"]
             or _identity(root/_ANCHOR)!=identities["outside_head"]
-            or set(p.name for p in root.iterdir())!=_FILES
+            or not allowed_native_files(root,_FILES)
         ):
             _deny()
         claim={

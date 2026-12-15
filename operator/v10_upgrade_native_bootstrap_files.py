@@ -16,6 +16,7 @@ import re
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
 from v10_offline_handoff_cli import _private_bytes, _require_ci
 from v10_owner_file_first_party_runtime_profile import _identity, _disjoint
+from v10_owner_file_remote_head_files import OwnerRemoteHeadFiles, allowed_native_files
 from v10_original_stage_sqlite_core_mount import open_original_migrated_eight_sqlite_in_core
 from v10_original_migrated_file_store_core_binding import OriginalV10MigratedCoreReadOnlyFileStore
 from v10_original_eight_db_private_derivative import derive_private_original_eight_sqlite, _locked_root
@@ -53,6 +54,7 @@ class UpgradeNativeBootstrap:
     keys:dict
     runner_sha:str
     claim:dict
+    remote_head:OwnerRemoteHeadFiles|None=None
 
     def assert_first_boot_by_host(self,workspace:Path,job_id:str):
         if (
@@ -85,7 +87,7 @@ class UpgradeNativeBootstrap:
         )
 
     def runner_args(self):
-        return dict(
+        args=dict(
             runner_binary=_RUNNER,expected_original_runner_sha256=self.runner_sha,
             runner_private_directory=self.ipc_root,
             startup_signed_wit_identity=VerifiedArtifact(
@@ -97,6 +99,9 @@ class UpgradeNativeBootstrap:
             external_anchor_host_key=self.keys["outside-head"],
             explicit_development_opt_in=True,
         )
+        if self.remote_head is not None:
+            args["remote_monotonic_head_client_by_host"]=self.remote_head.client_by_host()
+        return args
 
     def _open_recovery_source(self,*,stage,settings,proof_only):
         if (
@@ -242,7 +247,7 @@ def load_upgrade_native_bootstrap_by_host(*,root,ipc_root,workspace,excluded_roo
             or not _disjoint(root,ipc_root)
             or any(not _disjoint(path,other) for path in (root,ipc_root)
                    for other in (workspace,*excluded_roots))
-            or set(p.name for p in root.iterdir())!=_FILES
+            or not allowed_native_files(root,_FILES)
             or len(set(identities.values()))!=4
             or not _RUNNER.is_file() or _RUNNER.is_symlink()
         ):
@@ -267,7 +272,7 @@ def load_upgrade_native_bootstrap_by_host(*,root,ipc_root,workspace,excluded_roo
             or _identity(ipc_root)!=identities["ipc"]
             or _identity(root/_ANCHOR)!=identities["outside_head"]
             or _identity(workspace)!=identities["workspace"]
-            or set(p.name for p in root.iterdir())!=_FILES
+            or not allowed_native_files(root,_FILES)
         ):
             _deny()
         claim={
