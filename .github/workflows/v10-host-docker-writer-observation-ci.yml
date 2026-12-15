@@ -1,0 +1,26 @@
+name: v10 host Docker GET-only writer observation
+on:
+  pull_request:
+    paths:
+      - 'operator/v10_host_docker_writer_observation.py'
+      - 'operator/v10_host_storage_topology_preflight.py'
+      - 'operator/tests/test_v10_host_docker_writer_observation.py'
+      - '.github/workflows/v10-host-docker-writer-observation-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Seven cases including real private Unix HTTP socket
+        run: |
+          sudo env -i PATH=/usr/bin:/bin PYTHONPATH=operator:operator/tests PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -c 'import unittest; s=unittest.defaultTestLoader.loadTestsFromName("test_v10_host_docker_writer_observation.DockerWriterObservationTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==7 and not r.skipped and not r.expectedFailures'
