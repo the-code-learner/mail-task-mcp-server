@@ -182,12 +182,15 @@ def _source_rows(mount:OriginalV10MountedEightSQLiteSource)->dict:
         or mount.audit_by_core()["actual_migrated_sqlite_connections_open"]!=8
     ):
         _deny()
+    return _records_from_source_stores(mount._stores,mount._stage)
+
+
+def _records_from_source_stores(stores,stage)->dict:
     records={}
-    for name in sorted(_NAMES):
-        item=mount._stores[name]
+    for name,item in sorted(stores.items()):
         relative=PurePosixPath(item.relative)
         if (
-            not item.path.is_relative_to(mount._stage/"data")
+            not item.path.is_relative_to(stage/"data")
             or relative.is_absolute() or ".." in relative.parts
             or "." in relative.parts or len(relative.parts)>5
             or str(relative)!=item.relative or item.path.is_symlink()
@@ -307,11 +310,13 @@ def _verify_clone_file(path:Path,source:dict,*,expected_hash:str)->None:
         connection.close()
 
 
-def _verify_clones(directory:Path,records:dict,hashes:dict)->None:
+def _verify_clones(directory:Path,records:dict,hashes:dict,*,native_ninth=False)->None:
+    if type(native_ninth) is not bool:_deny()
+    names=set(_NAMES)|({"structured_data"} if native_ninth else set())
     data=directory/"data"
     _regular_private(data,directory=True)
     expected={PurePosixPath(x["relative"]) for x in records.values()}
-    if len(expected)!=8 or set(records)!=set(_NAMES) or set(hashes)!=set(_NAMES):
+    if len(expected)!=len(names) or set(records)!=names or set(hashes)!=names:
         _deny()
     for name,record in records.items():
         relative=PurePosixPath(record["relative"])
@@ -321,6 +326,10 @@ def _verify_clones(directory:Path,records:dict,hashes:dict)->None:
         db=sqlite3.connect(uri,uri=True,timeout=0.25)
         try:
             db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
+            if name=="structured_data":
+                from v10_original_structured_data_backup import _schema
+                _schema(db)
             if (
                 db.execute("PRAGMA query_only").fetchone()[0]!=1
                 or db.execute("PRAGMA quick_check").fetchone()[0]!="ok"
