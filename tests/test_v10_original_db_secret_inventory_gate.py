@@ -170,6 +170,9 @@ class CompleteOriginalDBAndKeySentinelTests(unittest.TestCase):
             self.assertNotEqual(mount.backup_store.identity[:2],mount.stage_store.identity[:2])
             self.assertEqual(os.fstat(mount.stage_store.fd).st_ino,mount.stage_store.identity[1])
             mount.prove_unchanged()
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(mount.prove_physical_unchanged).result(timeout=10)
         with self.assertRaises(OSError):os.fstat(mount.stage_store.fd)
         staged=self.stage/"data"/path.name
         replacement=self.stage/"data"/"fixture-replacement.db"
