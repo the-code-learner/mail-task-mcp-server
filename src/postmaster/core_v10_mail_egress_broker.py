@@ -479,7 +479,8 @@ class OriginalMailBrokerIPCProviderV10:
         if (
             explicit_development_opt_in is not True
             or os.getenv("POSTMASTER_V10_DEV_ONLY")!="1"
-            or fake_provider_mode not in ("accepted","unknown","sigkill","drop_after_data","tls_no_starttls","tls_untrusted_ca","tls_wrong_hostname")
+            or fake_provider_mode not in ("accepted","unknown","sigkill","drop_after_data","tls_no_starttls","tls_untrusted_ca","tls_wrong_hostname",
+                "ci_sigkill_after_250","ci_sigkill_after_broker_commit")
             or not isinstance(original_scheduler,Path)
             or not original_scheduler.is_absolute()
             or not original_scheduler.is_file()

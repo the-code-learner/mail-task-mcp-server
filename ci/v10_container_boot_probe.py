@@ -118,7 +118,7 @@ def main():
         run=unittest.TextTestRunner(
             stream=sink,verbosity=0,failfast=False,
         ).run(suite)
-        if not run.wasSuccessful() or run.testsRun!=37:
+        if not run.wasSuccessful() or run.testsRun!=38:
             failed=sorted({t.id().rsplit(".",1)[-1]
                            for t,_ in run.failures+run.errors})
             print("original migrated owner runtime test denial: "+
@@ -134,9 +134,9 @@ def main():
                               matched.group(1).rsplit("/",1)[-1]+":"+
                               matched.group(2)+" "+
                               matched.group(3),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==37
+        _require(run.wasSuccessful() and run.testsRun==38
                  and not run.skipped and not run.expectedFailures,
-                 "37 original signed source owner real localhost TLS, review-only native cross-WAL SIGKILL and no-replay cases unproven")
+                 "38 original signed source owner real localhost TLS, review-only native cross-WAL SIGKILL and no-replay cases unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-original-migrated-owner-scheduler.v1",
             "original_git_commit":source,
@@ -144,7 +144,8 @@ def main():
             "skips":len(run.skipped),
             "real_full_v9_nine_service_mail_and_code_migrated":True,
             "original_scheduler_private_sqlite_copy_verified":True,
-            "original_signed_owner_query_only_cross_wal_recovery_cases":6,
+            "original_signed_owner_query_only_cross_wal_recovery_cases":7,
+            "original_before_scheduler_claim_SIGKILL_no_automatic_restart":True,
             "native_crash_recovery_does_not_instantiate_scheduler":True,
             "original_rs256_jwt_owner_asgi_post_verified":True,
             "original_owner_approval_and_revoke_same_wal":True,
@@ -1548,18 +1549,20 @@ def main():
         run=unittest.TextTestRunner(
             stream=sink,verbosity=0,failfast=True,
         ).run(suite)
-        if not run.wasSuccessful() or run.testsRun!=13:
+        if not run.wasSuccessful() or run.testsRun!=16:
             failed=sorted({t.id().rsplit(".",1)[-1]
                            for t,_ in run.failures+run.errors})
             print("original parent pinned Runner test denied: "+
                   ",".join(failed[:10]),file=sys.stderr,flush=True)
-        _require(run.wasSuccessful() and run.testsRun==13
+        _require(run.wasSuccessful() and run.testsRun==16
                  and not run.skipped and not run.expectedFailures,
-                 "13 original parent-pinned compiled Rust Runner host checks unproven")
+                 "16 original parent-pinned compiled Rust Runner host checks unproven")
         print(json.dumps({
             "kind":"postmaster.v10.preproduction.ci-only-core-parent-runner-host.v1",
             "original_git_commit":source,
             "real_original_runner_host_cases":run.testsRun,
+            "actual_parent_runner_mandatory_landlock_seccomp_and_null_stdio":True,
+            "actual_parent_runner_missing_policy_or_inherited_descriptor_denied":True,
             "skips":len(run.skipped),
             "original_core_parent_kernel_uid_pid_authenticated":True,
             "actual_compiled_rust_wasmtime_probes_exercised":True,
@@ -2017,8 +2020,8 @@ def main():
         )
         proof=run_actual_original_mail_kernel_broker()
         _require(
-            proof["distinct_actual_linux_broker_processes"]==6
-            and proof["real_original_v9_guarded_process_once_cases"]==6
+            proof["distinct_actual_linux_broker_processes"]==8
+            and proof["real_original_v9_guarded_process_once_cases"]==8
             and proof["real_original_kernel_tls_negative_fail_closed_cases"]==3
             and proof["original_kernel_starttls_missing_denied"] is True
             and proof["original_kernel_untrusted_smtp_ca_denied"] is True
@@ -2032,6 +2035,8 @@ def main():
             and proof["two_sqlite_wal_handoff_commits_before_fake_provider"] is True
             and proof["explicit_fake_provider_accepted_exactly_once"] is True
             and proof["crashed_broker_actually_sigkilled_after_durable_commit"] is True
+            and proof["actual_smtp_250_before_broker_receipt_SIGKILL_no_replay"] is True
+            and proof["actual_broker_receipt_before_core_ack_SIGKILL_no_replay"] is True
             and proof["fresh_host_cannot_replay_original_mail"] is True
             and proof["real_smtp_imap_transport_calls"]==0
             and proof["production_ready"] is False

@@ -41,6 +41,24 @@ class OriginalCoreParentPinnedRunnerHostSourceGate(unittest.TestCase):
         self.assertIn('unsafe {libc::getppid()} == pinned_parent_pid',rust)
         self.assertIn('"unauthorized_peer"',rust)
 
+    def test_actual_parent_runner_kernel_policy_is_mandatory_before_fixture_load(self):
+        main=self.read("plugin-runner/src/main.rs")
+        boundary=main.index('if cmd == "--ipc-smoke" || cmd == "--ipc-parent-fenced-smoke"')
+        self.assertLess(main.index("enforce_original_parent_runner_kernel_policy(Path::new(socket),parent)?",boundary),
+                        main.index("let (mut runner, _) = loaded_runner()?",boundary))
+        for marker in ("fd_guard_v10::require_clean_inherited_fds()?",
+                       "fd_guard_v10::require_null_stdio()?",
+                       "landlock_v10::enforce_if_requested(socket_path)?",
+                       "libc::kill(parent,0)",".runner-kernel-probe-denied"):
+            self.assertIn(marker,main)
+        seccomp=self.read("plugin-runner/src/seccomp_v10.rs")
+        for marker in ("libc::SYS_pidfd_send_signal","libc::SYS_tgkill","libc::PR_SET_PDEATHSIG"):
+            self.assertIn(marker,seccomp)
+        host=self.read("src/postmaster/plugin_runner_process_host_v10.py")
+        for marker in ('"POSTMASTER_V10_REQUIRE_LANDLOCK":"1"','_kernel_status(os.getpid())[2]+1',
+                       "self._kernel_fenced_by_host()"):
+            self.assertIn(marker,host)
+
     def test_private_uds_mode_and_directory_owner_protection(self):
         src=self.read("src/postmaster/plugin_runner_process_host_v10.py")
         for marker in ('stat.S_ISSOCK(st.st_mode)',
@@ -78,9 +96,9 @@ class OriginalCoreParentPinnedRunnerHostSourceGate(unittest.TestCase):
         self.assertIn('os.kill(oldpid,signal.SIGKILL)',test)
         self.assertIn('await new.start()',test)
 
-    def test_13_real_compiled_wasmtime_and_kernel_parent_ipc_cases(self):
+    def test_16_real_compiled_wasmtime_and_kernel_parent_ipc_cases(self):
         test=self.read("tests/test_v10_actual_original_runner_process_host.py")
-        self.assertEqual(test.count("    def test_"),13)
+        self.assertEqual(test.count("    def test_"),16)
         for marker in ('self.assertEqual(h.probe(self.identity),1)',
                        'RunnerIPCRejected',
                        'intruder=subprocess.run(',
@@ -88,12 +106,12 @@ class OriginalCoreParentPinnedRunnerHostSourceGate(unittest.TestCase):
                        'OriginalV10RunnerProcessDenied'):
             self.assertIn(marker,test)
 
-    def test_actual_reimported_oci_requires_13_runner_host_zero_skip_cases(self):
+    def test_actual_reimported_oci_requires_16_runner_host_zero_skip_cases(self):
         boot=self.read("ci/v10_container_boot_probe.py")
         ci=self.read(".github/workflows/v10-candidate-python-offline-container-ci.yml")
         self.assertIn('["--ci-original-parent-runner-host"]',boot)
         self.assertIn('RealOriginalV10ParentPinnedRunnerHostTests',boot)
-        self.assertIn('run.testsRun==13',boot)
+        self.assertIn('run.testsRun==16',boot)
         self.assertIn('--ci-original-parent-runner-host',ci)
         self.assertIn('real_original_runner_host_cases',ci)
         self.assertIn('docker load --input "$ARCHIVE"',ci)

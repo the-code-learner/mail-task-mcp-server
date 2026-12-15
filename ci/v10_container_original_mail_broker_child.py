@@ -19,7 +19,7 @@ import socket
 import sys
 
 from postmaster.core_v10_mail_egress_broker import (
-    dispatch_original_source_pinned_offline_request,
+    dispatch_original_source_pinned_offline_request,OriginalMailBrokerDispatchAdmissionV10,
 )
 
 _MODE="--ci-original-mail-egress-broker-child"
@@ -86,10 +86,40 @@ def main():
         request=json.loads(raw)
     except (ValueError,TypeError,UnicodeError) as exc:
         raise RuntimeError("broker cannot parse trusted host-only IPC") from exc
+    mode=request.get("fake_provider_mode")
+    if mode in ("ci_sigkill_after_250","ci_sigkill_after_broker_commit"):
+        # CI child ONLY. The production-facing source-pinned dispatch
+        # handler retains the original strict synthetic provider list.
+        # This method is reached only after verified X509 STARTTLS,
+        # exact envelope/wire DATA and actual synthetic final SMTP 250.
+        # Do not simulate acceptance by inventing a receipt or callback.
+        original_confirm=OriginalMailBrokerDispatchAdmissionV10.confirm_simulated_provider_accepted
+        def crash_at_receipt(self,*,grant,ticket,explicit_trusted_fake_provider_acceptance):
+            before=self.audit_dispatch(grant=grant,ticket=ticket)
+            if (explicit_trusted_fake_provider_acceptance is not True
+                or before is None or before.phase!="in_doubt" or before.revision!=1
+                or self.journal.read_original(original_job_id=grant.original_job_id).state!="in_doubt"):
+                _deny("post-250 crash did not reach actual pending broker receipt")
+            if mode=="ci_sigkill_after_broker_commit":
+                accepted=original_confirm(self,grant=grant,ticket=ticket,
+                    explicit_trusted_fake_provider_acceptance=True)
+                persisted=self.audit_dispatch(grant=grant,ticket=ticket)
+                if (accepted.phase!="accepted" or accepted.revision!=2
+                    or persisted is None or persisted.phase!="accepted" or persisted.revision!=2
+                    or self.journal.read_original(original_job_id=grant.original_job_id).state!="in_doubt"):
+                    _deny("post-broker-commit crash did not reach actual durable acknowledgement")
+            # No affirmative IPC reply has been emitted. An actual kill
+            # here, even after 250, may NOT permit another send.
+            os.kill(os.getpid(),signal.SIGKILL)
+            _deny("post-250 SIGKILL was intercepted")
+        OriginalMailBrokerDispatchAdmissionV10.confirm_simulated_provider_accepted=crash_at_receipt
+        request={**request,"fake_provider_mode":"accepted"}
     receipt,_=dispatch_original_source_pinned_offline_request(
         request,real_kernel_fenced=True,
         explicitly_fake_provider_accepts=True,
     )
+    if mode in ("ci_sigkill_after_250","ci_sigkill_after_broker_commit"):
+        _deny("post-250 crash injection unexpectedly returned")
     if request["fake_provider_mode"]=="sigkill":
         if receipt.phase!="in_doubt":
             _deny("crash injection did not first durably arm broker send")

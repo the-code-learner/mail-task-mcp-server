@@ -95,6 +95,19 @@ def _private_directory(path:Path)->None:
         _deny()
 
 
+def _kernel_status(pid:int)->tuple[int,int,int]:
+    values={}
+    for line in Path("/proc",str(pid),"status").read_text(encoding="ascii").splitlines():
+        field,_,value=line.partition(":")
+        if field in ("NoNewPrivs","Seccomp","Seccomp_filters"):
+            if field in values or not value.strip().isascii() or not value.strip().isdigit():
+                _deny()
+            values[field]=int(value.strip())
+    if set(values)!={"NoNewPrivs","Seccomp","Seccomp_filters"}:
+        _deny()
+    return values["NoNewPrivs"],values["Seccomp"],values["Seccomp_filters"]
+
+
 class OriginalV10CoreRunnerProcessHost:
     """One exact original Core parent → compiled Rust Runner child lifecycle.
 
@@ -127,6 +140,7 @@ class OriginalV10CoreRunnerProcessHost:
         self._child:subprocess.Popen|None=None
         self._pid:int|None=None
         self._pidfd:int|None=None
+        self._kernel_filter_floor:int|None=None
 
     def _preflight(self)->None:
         if (
@@ -155,6 +169,9 @@ class OriginalV10CoreRunnerProcessHost:
         self._preflight()
         child=None
         try:
+            # The child's new seccomp filter must be in ADDITION to the
+            # actual inherited container/Core filter, not merely mode 2.
+            self._kernel_filter_floor=_kernel_status(os.getpid())[2]+1
             child=subprocess.Popen(
                 [
                     str(self._binary),"--ipc-parent-fenced-smoke",str(self._socket),
@@ -166,6 +183,7 @@ class OriginalV10CoreRunnerProcessHost:
                 env={
                     "POSTMASTER_V10_DEV_ONLY":"1",
                     "POSTMASTER_V10_CORE_PARENT_PID":str(os.getpid()),
+                    "POSTMASTER_V10_REQUIRE_LANDLOCK":"1",
                     "HOME":"/tmp","PATH":"/usr/bin:/bin",
                 },
                 close_fds=True,restore_signals=True,
@@ -188,6 +206,7 @@ class OriginalV10CoreRunnerProcessHost:
                 not stat.S_ISSOCK(st.st_mode)
                 or st.st_uid!=os.geteuid()
                 or stat.S_IMODE(st.st_mode)!=0o600
+                or not self._kernel_fenced_by_host()
                 or _hash_binary(self._binary)!=self._expected_sha
             ):
                 _deny()
@@ -201,6 +220,9 @@ class OriginalV10CoreRunnerProcessHost:
             "private_owned_mode_0600_uds_socket":True,
             "core_parent_kernel_uid_and_pid_required":True,
             "runner_pid_pinned_for_python_core_peer":True,
+            "actual_runner_additional_kernel_seccomp_filter_verified":True,
+            "mandatory_runner_landlock_and_negative_checks_before_Wasmtime":True,
+            "runner_no_new_privileges_and_clean_null_stdio":True,
             "actual_original_rust_pid":self._pid,
             "bounded_connection_limit":self._connections,
             "external_network_enabled":False,
@@ -208,6 +230,15 @@ class OriginalV10CoreRunnerProcessHost:
             "production_ready":False,
             "live_cutover_authorized":False,
         }
+
+    def _kernel_fenced_by_host(self)->bool:
+        if self._pid is None or self._kernel_filter_floor is None:
+            return False
+        try:
+            nnp,mode,filters=_kernel_status(self._pid)
+            return nnp==1 and mode==2 and filters>=self._kernel_filter_floor
+        except (OSError,ValueError,OriginalV10RunnerProcessDenied):
+            return False
 
     def healthy_by_host(self)->bool:
         """Host-only kernel process/socket liveness; NO guest or MCP input.
@@ -234,6 +265,7 @@ class OriginalV10CoreRunnerProcessHost:
                 and meta.st_uid==os.geteuid()
                 and stat.S_IMODE(meta.st_mode)==0o600
                 and self._socket.parent==self._dir
+                and self._kernel_fenced_by_host()
             )
         except (OSError,ValueError):
             return False
@@ -244,6 +276,7 @@ class OriginalV10CoreRunnerProcessHost:
             child is None or child.poll() is not None
             or self._pid is None or self._pid!=child.pid
             or self._pidfd is None
+            or not self._kernel_fenced_by_host()
             or not isinstance(artifact,VerifiedArtifact)
         ):
             _deny()
@@ -260,6 +293,7 @@ class OriginalV10CoreRunnerProcessHost:
         child=self._child
         self._child=None
         self._pid=None
+        self._kernel_filter_floor=None
         pidfd=self._pidfd
         self._pidfd=None
         if child is None:

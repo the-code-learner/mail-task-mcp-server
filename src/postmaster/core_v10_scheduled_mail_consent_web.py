@@ -243,6 +243,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
             if method=="GET" and path==_MAIL:
                 fields=[]
                 csrf=self._seal("csrf",ctx)
+                recovery_by_job={}
                 if self._trusted_recovery is not None:
                     # Only the existing HTTPS/RS256 JWT protected owner
                     # page receives these exact aggregate states. The host
@@ -259,6 +260,7 @@ class CoreOriginalScheduledMailOwnerWSGI:
                             "uncertain_manual_review_only",
                             "accepted_observation_only",
                             "source_owned_job_count",
+                            "source_owned_recovery_rows",
                             "automatic_replay_allowed",
                             "smtp_or_mail_worker_started",
                             "production_ready",
@@ -291,6 +293,28 @@ class CoreOriginalScheduledMailOwnerWSGI:
                         raise V10ScheduledMailPageDenied(
                             "original signed recovery source status unavailable"
                         )
+                    # Bind every classification to the exact full source
+                    # grant already independently authenticated for this
+                    # browser, not display index or message SHA alone.
+                    ordered=tuple(sorted(grants,key=lambda grant:grant.original_job_id))
+                    rows=summary["source_owned_recovery_rows"]
+                    if (
+                        type(rows) is not tuple or len(rows)!=len(ordered)
+                        or any(type(row) is not tuple or len(row)!=2
+                               or type(row[0]) is not str
+                               or not hmac.compare_digest(row[0],self._authority._digest_grant(grant))
+                               or row[1] not in ("held","quarantined","acknowledged_read_only")
+                               for row,grant in zip(rows,ordered))
+                    ):
+                        raise V10ScheduledMailPageDenied("original signed recovery job binding unavailable")
+                    states=tuple(row[1] for row in rows)
+                    if (
+                        states.count("held")!=summary["held_without_transport"]
+                        or states.count("quarantined")!=summary["uncertain_manual_review_only"]
+                        or states.count("acknowledged_read_only")!=summary["accepted_observation_only"]
+                    ):
+                        raise V10ScheduledMailPageDenied("original signed recovery job counts differ")
+                    recovery_by_job={grant.original_job_id:state for grant,state in zip(ordered,states)}
                     fields.append(
                         '<section><h2>Original crash recovery, read-only</h2>'
                         '<p>Held original jobs: '
@@ -315,8 +339,19 @@ class CoreOriginalScheduledMailOwnerWSGI:
                         '<section><h2>Scheduled mail '+str(i)+'</h2>'
                         "<p>Original approved message fingerprint: "
                         +escape(g.original_message_sha256[:16])+"</p>"
-                        "<p>Consent: "+escape(state)+"</p>"
+                        +"<p>"+("Historical consent (not send authority): " if self._trusted_recovery is not None
+                         else "Consent: ")+escape(state)+"</p>"
                     )
+                    recovery=recovery_by_job.get(g.original_job_id)
+                    if self._trusted_recovery is not None:
+                        if recovery is None:
+                            raise V10ScheduledMailPageDenied("original signed recovery row missing")
+                        notice={
+                            "held":"Recovery status: held; automatic sending is disabled. A new operation needs separate signed owner authorization.",
+                            "quarantined":"Recovery status: uncertain, manual review only. The original message may already have been delivered; never resend this operation.",
+                            "acknowledged_read_only":"Recovery status: recorded SMTP acknowledgement only; this does not prove recipient delivery. Never resend this operation.",
+                        }[recovery]
+                        fields.append("<p>"+escape(notice)+"</p>")
                     if state=="already-claimed":
                         mail=self._authority.journal.read_original(
                             original_job_id=g.original_job_id,
@@ -328,8 +363,11 @@ class CoreOriginalScheduledMailOwnerWSGI:
                         }.get(mail.state)
                         if notice is None:
                             raise V10ScheduledMailPageDenied("invalid original claimed SMTP state")
-                        fields.append("<p>"+escape(notice)+"</p>")
-                        if mail.state=="in_doubt":
+                        # Do not let a locally accepted SMTP row override
+                        # the cross-WAL classification of an incomplete job.
+                        if self._trusted_recovery is None or mail.state=="operator_review":
+                            fields.append("<p>"+escape(notice)+"</p>")
+                        if mail.state=="in_doubt" and (recovery is None or recovery=="quarantined"):
                             event=self._seal("original-uncertain-review-event",ctx,claim)
                             fields.append(
                                 '<form method="post" action="'+_MAIL+'/review">'

@@ -21,7 +21,7 @@ import unittest
 from unittest.mock import patch
 
 from postmaster.plugin_runner_process_host_v10 import (
-    OriginalV10CoreRunnerProcessHost,OriginalV10RunnerProcessDenied,
+    OriginalV10CoreRunnerProcessHost,OriginalV10RunnerProcessDenied,_kernel_status,
 )
 from postmaster.plugin_runner_ipc_v10 import RunnerIPCRejected
 from postmaster.plugin_tool_catalog_v10 import VerifiedArtifact
@@ -67,6 +67,13 @@ class RealOriginalV10ParentPinnedRunnerHostTests(unittest.TestCase):
                 self.assertTrue(report["actual_rust_runner_process_spawned"])
                 self.assertTrue(report["core_parent_kernel_uid_and_pid_required"])
                 self.assertTrue(report["runner_pid_pinned_for_python_core_peer"])
+                self.assertTrue(report["actual_runner_additional_kernel_seccomp_filter_verified"])
+                self.assertTrue(report["mandatory_runner_landlock_and_negative_checks_before_Wasmtime"])
+                self.assertTrue(report["runner_no_new_privileges_and_clean_null_stdio"])
+                nnp,mode,filters=_kernel_status(h.pinned_child_pid)
+                self.assertEqual((nnp,mode),(1,2))
+                self.assertGreater(filters,_kernel_status(os.getpid())[2])
+                self.assertFalse((self.root/".runner-kernel-probe-denied").exists())
                 self.assertFalse(report["production_ready"])
                 self.assertEqual(report["actual_original_rust_pid"],h.pinned_child_pid)
                 self.assertIsInstance(h._pidfd,int)
@@ -77,6 +84,41 @@ class RealOriginalV10ParentPinnedRunnerHostTests(unittest.TestCase):
             self.assertIsNone(h.pinned_child_pid)
             self.assertIsNone(h._pidfd)
         asyncio.run(run())
+
+    def direct_parent_runner(self,*,landlock=True,stdin=subprocess.DEVNULL,pass_fds=()):
+        env={"POSTMASTER_V10_DEV_ONLY":"1","POSTMASTER_V10_CORE_PARENT_PID":str(os.getpid()),
+             "HOME":"/tmp","PATH":"/usr/bin:/bin"}
+        if landlock:
+            env["POSTMASTER_V10_REQUIRE_LANDLOCK"]="1"
+        return subprocess.run(
+            [str(self.binary),"--ipc-parent-fenced-smoke",str(self.root/"original-core-runner.sock"),
+             str(os.geteuid()),"1"],env=env,stdin=stdin,stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,close_fds=True,pass_fds=pass_fds,timeout=8,check=False)
+
+    def test_actual_parent_runner_cannot_skip_mandatory_landlock(self):
+        result=self.direct_parent_runner(landlock=False)
+        self.assertNotEqual(result.returncode,0)
+        self.assertFalse((self.root/"original-core-runner.sock").exists())
+
+    def test_actual_parent_runner_refuses_inherited_private_file_descriptor(self):
+        canary=self.root/"synthetic-owner-secret"
+        canary.write_bytes(b"synthetic-only-secret")
+        canary.chmod(0o600)
+        with canary.open("rb") as private:
+            result=self.direct_parent_runner(pass_fds=(private.fileno(),))
+        self.assertNotEqual(result.returncode,0)
+        self.assertFalse((self.root/"original-core-runner.sock").exists())
+        self.assertEqual(canary.read_bytes(),b"synthetic-only-secret")
+
+    def test_actual_parent_runner_refuses_private_file_as_stdio(self):
+        canary=self.root/"synthetic-owner-secret"
+        canary.write_bytes(b"synthetic-only-secret")
+        canary.chmod(0o600)
+        with canary.open("rb") as private:
+            result=self.direct_parent_runner(stdin=private)
+        self.assertNotEqual(result.returncode,0)
+        self.assertFalse((self.root/"original-core-runner.sock").exists())
+        self.assertEqual(canary.read_bytes(),b"synthetic-only-secret")
 
     def test_original_rust_wrong_generation_then_valid_generation(self):
         async def run():

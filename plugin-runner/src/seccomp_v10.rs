@@ -76,6 +76,11 @@ mod native {
             libc::SYS_io_uring_register,
             // Prevent obtaining other-process descriptors using a pidfd.
             libc::SYS_pidfd_getfd,
+            // A same-UID worker must not signal or kill the real Core,
+            // other workers or its supervisor. Preserve self-thread
+            // tgkill separately for libc/Rust fault and abort machinery.
+            libc::SYS_kill, libc::SYS_tkill, libc::SYS_pidfd_send_signal,
+            libc::SYS_rt_sigqueueinfo, libc::SYS_rt_tgsigqueueinfo,
             // Abstract AF_UNIX datagram sendto can reach another local
             // process without connect(2). Ancillary sendmsg/recvmsg can
             // transfer SCM_RIGHTS despite the Core-owned typed IPC. The
@@ -111,6 +116,20 @@ mod native {
         f.push(ins(RET_K, 0, 0, DENY));
         f.push(ins(RET_K, 0, 0, ALLOW));
 
+        // libc raise/pthread_kill may use tgkill for the current thread
+        // group. Only the exact Runner PID is accepted as tgid.
+        f.push(ins(JMP_JEQ_K, 0, 4, libc::SYS_tgkill as u32));
+        f.push(ins(LD_W_ABS, 0, 0, 16));
+        f.push(ins(JMP_JEQ_K, 1, 0, unsafe {libc::getpid()} as u32));
+        f.push(ins(RET_K, 0, 0, DENY));
+        f.push(ins(RET_K, 0, 0, ALLOW));
+        // Once the trusted Core armed PDEATHSIG, native code cannot clear
+        // or alter it. GET remains available for the independent check.
+        f.push(ins(JMP_JEQ_K, 0, 3, libc::SYS_prctl as u32));
+        f.push(ins(LD_W_ABS, 0, 0, 16));
+        f.push(ins(JMP_JEQ_K, 0, 1, libc::PR_SET_PDEATHSIG as u32));
+        f.push(ins(RET_K, 0, 0, DENY));
+        f.push(ins(LD_W_ABS, 0, 0, 0)); // reload syscall number
         // A plugin must not establish an outbound socket connection even if
         // a future host function supplies a descriptor.
         deny_syscall(&mut f, libc::SYS_connect);
