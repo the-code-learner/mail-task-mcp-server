@@ -815,7 +815,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertIn(title,knowledge(port,"create",kind="memory",title=title,
                                        content="Native file-only generation persistence"))
         first=stop(proc,1)
-        original=initial_marker.read_bytes()
+        original_marker_bytes=initial_marker.read_bytes()
         first_witness=(files.ledger/(install+".profile-clean.json")).read_bytes()
         verify=checked(action("verify-stopped",first))
         self.assertTrue(verify["upgrade_full_Core_generation_read_only_verified"])
@@ -866,7 +866,7 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self._fresh_cli_denied(recover2)
         self._fresh_cli_denied(action("verify-stopped",second))
         self._fresh_cli_denied(command+approval)
-        self.assertEqual(initial_marker.read_bytes(),original)
+        self.assertEqual(initial_marker.read_bytes(),original_marker_bytes)
         self.assertEqual((files.ledger/(install+".profile-clean.json")).read_bytes(),first_witness)
         self.assertEqual(spent1.read_bytes(),spent1_bytes)
         original.base.assert_original_untouched()

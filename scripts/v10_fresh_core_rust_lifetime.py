@@ -382,6 +382,10 @@ class FreshNativeCoreRustLifetime:
                 and published.get("external_host_append_only_head_published")
                     is True
             ),
+            "independent_signed_remote_monotonic_HEAD_committed":(
+                published is not None and published.get(
+                    "independent_signed_remote_monotonic_HEAD_committed") is True
+            ),
             "production_external_monotonic_publisher_still_required":True,
             "production_ready":False,
             "live_cutover_authorized":False,

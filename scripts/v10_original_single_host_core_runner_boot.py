@@ -163,6 +163,7 @@ class OriginalV10CompositeHostBoot:
         ):
             _deny()
         outside=self._outside_head
+        outside_receipt=None
         if outside is not None:
             witness=self.supervisor.clean_host_witness_receipt
             outside_receipt=self.supervisor._tls.clean_outside_head_receipt
@@ -186,6 +187,10 @@ class OriginalV10CompositeHostBoot:
             **receipt,
             "original_outside_host_HEAD_verified_and_published":(
                 outside is not None
+            ),
+            "independent_signed_remote_monotonic_HEAD_committed":(
+                outside_receipt is not None and outside_receipt.get(
+                    "independent_signed_remote_monotonic_HEAD_committed") is True
             ),
             "original_full_host_composite_boot_and_clean_stop":True,
             "operator_v9_source_and_rollback_unchanged":True,
