@@ -368,6 +368,41 @@ impl RunnerEngine {
         Ok(proposal)
     }
 
+    /// Actual typed source event envelope, fixed import-free fixture only.
+    /// No source plaintext, WASI, filesystem, network or effect permission.
+    pub fn invoke_native_event_v1(
+        &self, installation_id: &str, digest: &str, generation: u64,
+        kind: u32, words: [u64; 8],
+    ) -> Result<u64> {
+        if !(1..=4).contains(&kind) {
+            return Err(Error::msg("unrecognized native event kind"));
+        }
+        let entry=self.plugins.get(installation_id).context("plugin is not installed")?;
+        if entry.identity.plugin_id!="com.postmaster.extensions"
+            || entry.identity.artifact_sha256!=digest || entry.identity.generation!=generation
+        {
+            return Err(Error::msg("stale native event fixture incarnation"));
+        }
+        let limits=StoreLimitsBuilder::new()
+            .memory_size(self.limits.linear_memory_bytes)
+            .memories(self.limits.max_memories)
+            .tables(self.limits.max_tables).instances(16).build();
+        let mut store=Store::new(&self.engine,PluginStore{limits});
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(self.limits.fuel_per_call)?;
+        store.set_epoch_deadline(1);
+        let linker=Linker::<PluginStore>::new(&self.engine);
+        let instance=linker.instantiate(&mut store,&entry.component)
+            .context("native event requires empty host imports")?;
+        let guest=instance.get_typed_func::<(u32,u64,u64,u64,u64,u64,u64,u64,u64),(u64,)>(
+            &mut store,"evaluate-native-event-v1",
+        ).context("native event WIT contract mismatch")?;
+        let (value,)=guest.call(&mut store,(kind,words[0],words[1],words[2],words[3],
+            words[4],words[5],words[6],words[7]))?;
+        guest.post_return(&mut store)?;
+        Ok(value)
+    }
+
     /// Invoke an actual guest-initiated Component Model host import.
     ///
     /// The callback is a trusted Core-only bridge. The guest calls the
