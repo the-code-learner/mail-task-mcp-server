@@ -190,3 +190,21 @@ actual installer test reads and updates the same migrated row on that
 copy, checks the original receipt and source remain unchanged, and
 verifies lease revocation. No parallel service implementation or new
 journal authority; the original joint generation integration remains open.
+
+## Original cached Mail: independently approved account selector
+
+The existing source-bound mailbox grant v1 remains single-account. An
+explicit host-only `multi_account_by_host=True` issues a signed v2 grant
+for several distinct original account IDs under the same signed Access
+session identity. The project is not used as a mail account ownership
+rule. The catalog exposes `mail.accounts`, `mail.folders`, `mail.messages`
+and `mail.message` with exact account selection; when multiple accounts
+are approved an absent selector fails closed. Unapproved selectors,
+unknown principals, duplicate mappings and modified signed grants are
+refused. Account IDs are returned only to an authorized session, never
+credentials. Cache lookup remains account+folder+UID scoped and body
+reads do not include active HTML or provider network operations. The
+actual original SDK fixture covers single-account compatibility, two
+host-approved accounts, colliding UIDs, forged selector and grant drift.
+This is cached read parity, not live IMAP/SMTP, mailbox writes or a combined
+all-accounts inbox; those remain product requirements.
