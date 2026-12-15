@@ -1373,7 +1373,9 @@ def assemble_first_original_three_domain_signed_core(
             def visible(identity,operation):
                 if operation not in operations:return False
                 owner,project=runtime.effective_scope_by_host(identity)
-                return any(row.get("id")==project for row in scheduler.scheduler.list_projects(owner))
+                return any(row.get("id")==project and row.get("owner_id")==owner
+                           and row.get("active")==1
+                           for row in scheduler.scheduler.list_projects(owner))
             def scope(identity,project_id,operation,request):
                 resolved=runtime.effective_scope_by_host(identity)
                 if (project_id!=resolved[1] or not visible(identity,operation)
