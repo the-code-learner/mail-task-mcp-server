@@ -30,6 +30,7 @@ from v10_fresh_native_bootstrap_files import (
 )
 from v10_owner_file_clean_profile_state import (
     seal_first_party_clean_profile_by_host, verify_first_party_clean_profile_by_host,
+    consume_fresh_profile_recovery_by_host,
 )
 from v10_upgrade_native_bootstrap_files import (
     UpgradeNativeBootstrap, load_upgrade_native_bootstrap_by_host,
@@ -400,6 +401,7 @@ class OriginalV10OwnerFileCoreActivation:
         material_parameters:dict[str,Any],approval_file:Path,
         expected_claim:dict[str,Any],expected_approval:bytes,
         marker:Path,marker_bytes:bytes,owned_source_mount=None,
+        recovery_lease=None,recovery_approval=None,recovery_claim=None,recovery_signed=None,
     ):
         self._host=host
         self._owner=os.getpid()
@@ -411,6 +413,10 @@ class OriginalV10OwnerFileCoreActivation:
         self._marker_bytes=marker_bytes
         self._started=False
         self._owned_source_mount=owned_source_mount
+        self._recovery_lease=recovery_lease
+        self._recovery_approval=recovery_approval
+        self._recovery_claim=recovery_claim
+        self._recovery_signed=recovery_signed
 
     def _verify(self):
         if os.getpid()!=self._owner:
@@ -432,6 +438,11 @@ class OriginalV10OwnerFileCoreActivation:
             ))
         ):
             _deny()
+        if self._recovery_lease is not None:
+            self._recovery_lease.assert_spent(profile,_sha(_canonical(claim)))
+            if not hmac.compare_digest(_verify_approval(claim=self._recovery_claim,public=public,
+                    approval_file=self._recovery_approval),self._recovery_signed):
+                _deny()
         return claim,args,identity,profile,native
 
     async def serve(self)->dict[str,Any]:
@@ -459,8 +470,10 @@ class OriginalV10OwnerFileCoreActivation:
                     ledger_root=self._material["ledger_root"],ledger_identity=identity,
                     generation=done["clean_signed_generation"],
                     head=done["trusted_independent_host_generation_head_sha256"],
+                    lease=self._recovery_lease,
                 )
             return {**done,**clean_profile,"independent_owner_file_activation_signature_verified":True,
+                    "explicit_native_recovery_performed":self._recovery_lease is not None,
                     "one_use_activation_consumption_preserved":True,
                     "first_party_runtime_identity_loaded_from_signed_profile":
                         "first_party_runtime_profile_sha256" in self._claim,
@@ -486,8 +499,13 @@ class OriginalV10OwnerFileCoreActivation:
                 pass
             _deny()
         finally:
-            if owns_lifetime and self._owned_source_mount is not None:
-                self._owned_source_mount.close()
+            if owns_lifetime and os.getpid()==self._owner:
+                try:
+                    if self._owned_source_mount is not None:
+                        self._owned_source_mount.close()
+                finally:
+                    if self._recovery_lease is not None:
+                        self._recovery_lease.close()
 
     async def wait_until_ready(self)->int:
         if os.getpid()!=self._owner:
@@ -521,7 +539,7 @@ def _approval_path(signed_operator_approval_file,args,parameters,profile,native)
 
 def verify_stopped_original_v10_owner_file_core_by_host(
     *,signed_operator_approval_file:Path,expected_clean_head_sha256:str,
-    expected_clean_profile_receipt_sha256:str,**parameters,
+    expected_clean_profile_receipt_sha256:str,expected_clean_generation:int=1,**parameters,
 )->dict[str,Any]:
     """Independently verify one clean native generation; never restart it."""
     try:
@@ -534,11 +552,118 @@ def verify_stopped_original_v10_owner_file_core_by_host(
         report=verify_first_party_clean_profile_by_host(
             profile=profile,native=native,args=args,claim=claim,signed=signed,
             marker=marker,ledger_root=parameters["ledger_root"],ledger_identity=identity,
-            generation=1,head=expected_clean_head_sha256,
+            generation=expected_clean_generation,head=expected_clean_head_sha256,
             expected_receipt_sha256=expected_clean_profile_receipt_sha256,
         )
         return {**report,"install_mode":args["mode"],"read_only_recovery_admission":True}
     except BaseException:
+        _deny()
+
+
+def _fresh_recovery_material(*,signed_operator_approval_file,expected_clean_head_sha256,
+                             expected_clean_profile_receipt_sha256,expected_clean_generation,
+                             parameters):
+    claim,args,public,identity,profile,native=_verified_material(**parameters)
+    if (
+        args["mode"]!="fresh" or type(native) is not FreshNativeBootstrap or profile is None
+        or type(expected_clean_generation) is not int or not 1<=expected_clean_generation<10000
+        or any(type(pin) is not str or _SHA.fullmatch(pin) is None for pin in (
+            expected_clean_head_sha256,expected_clean_profile_receipt_sha256))
+    ):
+        _deny()
+    approval=_approval_path(signed_operator_approval_file,args,parameters,profile,native)
+    signed=_verify_approval(claim=claim,public=public,approval_file=approval)
+    recovery_claim={
+        "schema":"postmaster.v10.preproduction.fresh-file-recovery.v1",
+        "decision":"RECOVER_EXACT_CLEAN_GENERATION_ONCE",
+        "mode":"fresh","original_claim_sha256":_sha(_canonical(claim)),
+        "original_owner_approval_sha256":_sha(signed),
+        "original_handoff_receipt_hmac_sha256":claim["original_handoff_receipt_hmac_sha256"],
+        "prior_generation":expected_clean_generation,
+        "next_generation":expected_clean_generation+1,
+        "prior_core_head_sha256":expected_clean_head_sha256,
+        "prior_profile_receipt_sha256":expected_clean_profile_receipt_sha256,
+        "production_ready":False,"live_cutover_authorized":False,
+    }
+    marker=_consumption_body(claim,signed)
+    proof=dict(profile=profile,native=native,args=args,claim=claim,signed=signed,marker=marker,
+               ledger_root=parameters["ledger_root"],ledger_identity=identity,
+               generation=expected_clean_generation,head=expected_clean_head_sha256,
+               expected_receipt_sha256=expected_clean_profile_receipt_sha256)
+    return recovery_claim,proof,public,approval
+
+
+def preview_fresh_owner_file_recovery_by_host(
+    *,signed_operator_approval_file:Path,expected_clean_head_sha256:str,
+    expected_clean_profile_receipt_sha256:str,expected_clean_generation:int,**parameters,
+):
+    try:
+        claim,proof,_,_=_fresh_recovery_material(
+            signed_operator_approval_file=signed_operator_approval_file,
+            expected_clean_head_sha256=expected_clean_head_sha256,
+            expected_clean_profile_receipt_sha256=expected_clean_profile_receipt_sha256,
+            expected_clean_generation=expected_clean_generation,parameters=parameters,
+        )
+        verified=verify_first_party_clean_profile_by_host(**proof)
+        if verified.get("fresh_full_Core_generation_read_only_verified") is not True:
+            _deny()
+        return claim
+    except BaseException:
+        _deny()
+
+
+def assemble_fresh_owner_file_recovery_by_host(
+    *,signed_operator_approval_file:Path,signed_recovery_approval_file:Path,
+    expected_clean_head_sha256:str,expected_clean_profile_receipt_sha256:str,
+    expected_clean_generation:int,**parameters,
+):
+    """New owner signature per prior generation; spend before any profile SQLite."""
+    lease=host=None
+    try:
+        recovery,proof,public,approval=_fresh_recovery_material(
+            signed_operator_approval_file=signed_operator_approval_file,
+            expected_clean_head_sha256=expected_clean_head_sha256,
+            expected_clean_profile_receipt_sha256=expected_clean_profile_receipt_sha256,
+            expected_clean_generation=expected_clean_generation,parameters=parameters,
+        )
+        profile,native,args,claim=(proof[k] for k in ("profile","native","args","claim"))
+        recovery_file=_approval_path(signed_recovery_approval_file,args,parameters,profile,native)
+        if recovery_file==approval:
+            _deny()
+        recovery_signed=_verify_approval(claim=recovery,public=public,approval_file=recovery_file)
+        lease=consume_fresh_profile_recovery_by_host(
+            **proof,recovery_claim=recovery,recovery_approval=recovery_signed,
+        )
+        wiring=profile.construct_wiring_by_host(
+            consumed_claim_sha256=_sha(_canonical(claim)),recovery_lease=lease,
+        )
+        fresh={**native.core_args(),**wiring,
+               "externally_pinned_fresh_head_sha256":expected_clean_head_sha256,
+               "expected_prior_clean_fresh_generation":expected_clean_generation}
+        runner=native.runner_args()
+        runner["runner_private_directory"]=lease.new_runner_directory_by_host(
+            profile,_sha(_canonical(claim)),
+        )
+        host=assemble_original_v10_both_modes_receipt_bound_host_by_host(
+            **args,fresh_core_parameters=fresh,fresh_runner_parameters=runner,
+            explicit_preproduction_only=True,
+        )
+        marker=parameters["ledger_root"]/(claim["original_handoff_receipt_hmac_sha256"]+".consumed.json")
+        result=OriginalV10OwnerFileCoreActivation(
+            host=host,material_parameters=dict(parameters),approval_file=approval,
+            expected_claim=claim,expected_approval=proof["signed"],marker=marker,
+            marker_bytes=proof["marker"],recovery_lease=lease,
+            recovery_approval=recovery_file,recovery_claim=recovery,recovery_signed=recovery_signed,
+        )
+        result._verify()
+        return result
+    except BaseException:
+        try:
+            if host is not None and host._host.runner_pid is None and not host._host._served:
+                host._host.core.close()
+        finally:
+            if lease is not None:
+                lease.close()
         _deny()
 
 

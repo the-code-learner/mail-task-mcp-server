@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import signal
 import select
+import shutil
 import subprocess
 import sys
 import time
@@ -517,6 +518,113 @@ class RealOwnerFileCoreActivationTests(unittest.TestCase):
         self.assertFalse(result["live_cutover_authorized"])
         self.assertTrue((files.native_root/_ANCHOR/"host-head-00000001.json").is_file())
         self._verify_stopped_cli(files,command,approval,result)
+        f.unchanged()
+
+    def test_REAL_fresh_cli_explicit_signed_recovery_generations_and_SIGKILL_spend(self):
+        f,files,root,command,approval=self._fresh_cli_material()
+        install=files.claim["original_handoff_receipt_hmac_sha256"]
+        initial_marker=files.ledger/(install+".consumed.json")
+        claim_sha=hashlib.sha256(_canonical(files.claim)).hexdigest()
+        for generation in (2,3):
+            new_ipc=Path("/tmp")/("v10-recovery-ipc-"+claim_sha[:32]+f"-{generation:08d}")
+            self.assertFalse(new_ipc.exists())
+            self.addCleanup(shutil.rmtree,new_ipc,ignore_errors=True)
+        recovery_file=files.approval.parent/"recovery-approval.json"
+        def action(name,report):
+            return [*command[:3],name,*command[4:],*approval,
+                    "--expected-clean-generation",str(report["clean_signed_generation"]),
+                    "--expected-clean-head-sha256",report["trusted_independent_host_generation_head_sha256"],
+                    "--expected-clean-profile-receipt-sha256",report["first_party_profile_clean_receipt_sha256"]]
+        def checked(command):
+            result=subprocess.run(command,stdin=subprocess.DEVNULL,capture_output=True,
+                                  timeout=90,close_fds=True)
+            self.assertEqual(result.returncode,0)
+            return json.loads(result.stdout)
+        def sign_recovery(claim,signer):
+            sig=signer.sign(_DOMAIN+_canonical(claim))
+            recovery_file.write_bytes(_canonical({
+                "claim":claim,"signature_ed25519_base64":base64.b64encode(sig).decode("ascii"),
+            }))
+            recovery_file.chmod(0o600)
+        def stop(proc,generation):
+            proc.send_signal(signal.SIGTERM)
+            stdout,_=proc.communicate(timeout=120)
+            self.assertEqual(proc.returncode,0)
+            report=json.loads(stdout)
+            self.assertEqual(report["event"],"clean_stop")
+            self.assertEqual(report["clean_signed_generation"],generation)
+            self.assertTrue(report["first_party_profile_clean_state_verified"])
+            self.assertFalse(report["production_ready"])
+            return report
+        def knowledge(port,action_name,**args):
+            with httpx.Client(verify=ssl.create_default_context(cafile=str(f.ca)),trust_env=False,
+                              base_url=f"https://127.0.0.1:{port}",timeout=30) as client:
+                response=client.post("/mcp",headers={**f.fresh.sdk.headers,"Host":HOST},json={
+                    "jsonrpc":"2.0","id":5321,"method":"tools/call",
+                    "params":{"name":"v10_core_knowledge","arguments":{"action":action_name,**args}},
+                })
+                self.assertEqual(response.status_code,200)
+                self.assertNotIn('"isError":true',response.text)
+                return response.text
+        proc,port=self._fresh_cli_ready(command+approval)
+        title="Synthetic persistent fresh recovery knowledge"
+        self.assertIn(title,knowledge(port,"create",kind="memory",title=title,
+                                       content="Native file-only generation persistence"))
+        first=stop(proc,1)
+        original=initial_marker.read_bytes()
+        first_witness=(files.ledger/(install+".profile-clean.json")).read_bytes()
+        verify=checked(action("verify-stopped",first))
+        self.assertTrue(verify["fresh_full_Core_generation_read_only_verified"])
+        preview=checked(action("recovery-preview",first))
+        self.assertEqual(preview["prior_generation"],1)
+        self.assertEqual(preview["next_generation"],2)
+        self.assertEqual(preview,checked(action("recovery-preview",first)))
+        recover=action("recover",first)
+        extra=["--signed-recovery-approval-file",str(recovery_file)]
+        spent1=files.ledger/(install+".profile-recovery-00000001.consumed.json")
+        self._fresh_cli_denied(recover)
+        sign_recovery(preview,Ed25519PrivateKey.generate())
+        self._fresh_cli_denied(recover+extra)
+        self.assertFalse(spent1.exists())
+        sign_recovery(preview,files.signer)
+        proc,port=self._fresh_cli_ready(recover+extra)
+        self.assertTrue(spent1.is_file())
+        self.assertTrue((Path("/tmp")/("v10-recovery-ipc-"+claim_sha[:32]+"-00000002")).is_dir())
+        spent1_bytes=spent1.read_bytes()
+        self.assertIn(title,knowledge(port,"search",query="persistent fresh recovery"))
+        title2="Synthetic second generation recovery record"
+        self.assertIn(title2,knowledge(port,"create",kind="memory",title=title2,
+                                        content="Second recovered generation persisted"))
+        self._fresh_cli_denied(recover+extra)
+        second=stop(proc,2)
+        self.assertTrue(second["explicit_native_recovery_performed"])
+        self.assertNotEqual(first["trusted_independent_host_generation_head_sha256"],
+                            second["trusted_independent_host_generation_head_sha256"])
+        self.assertTrue((files.native_root/_ANCHOR/"host-head-00000002.json").is_file())
+        self.assertTrue((files.ledger/(install+".profile-clean-00000002.json")).is_file())
+        self._fresh_cli_denied(action("verify-stopped",first))
+        self._fresh_cli_denied(recover+extra)
+        self.assertTrue(checked(action("verify-stopped",second))["fresh_full_Core_generation_read_only_verified"])
+        preview2=checked(action("recovery-preview",second))
+        self.assertEqual(preview2["next_generation"],3)
+        sign_recovery(preview2,files.signer)
+        recover2=action("recover",second)+extra
+        proc,port=self._fresh_cli_ready(recover2)
+        self.assertIn(title2,knowledge(port,"search",query="second generation recovery"))
+        spent2=files.ledger/(install+".profile-recovery-00000002.consumed.json")
+        self.assertTrue(spent2.is_file())
+        os.killpg(proc.pid,signal.SIGKILL)
+        stdout,_=proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode,-signal.SIGKILL)
+        self.assertNotIn(b"clean_stop",stdout)
+        self.assertFalse((files.ledger/(install+".profile-clean-00000003.json")).exists())
+        self.assertFalse((files.native_root/_ANCHOR/"host-head-00000003.json").exists())
+        self._fresh_cli_denied(recover2)
+        self._fresh_cli_denied(action("verify-stopped",second))
+        self._fresh_cli_denied(command+approval)
+        self.assertEqual(initial_marker.read_bytes(),original)
+        self.assertEqual((files.ledger/(install+".profile-clean.json")).read_bytes(),first_witness)
+        self.assertEqual(spent1.read_bytes(),spent1_bytes)
         f.unchanged()
 
     def test_fresh_cli_missing_approval_changed_key_and_runner_pin_no_state(self):
