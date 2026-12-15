@@ -208,3 +208,12 @@ actual original SDK fixture covers single-account compatibility, two
 host-approved accounts, colliding UIDs, forged selector and grant drift.
 This is cached read parity, not live IMAP/SMTP, mailbox writes or a combined
 all-accounts inbox; those remain product requirements.
+
+The same host now also provides `mail.aggregate` for one explicit logical
+folder role across the signed account set, optionally filtered to one
+approved account. It reuses original MailboxCacheStore's single global
+SQL page, resolves provider folder names from the cache rather than model
+input, returns account + mailbox + UID on every row, and suppresses body
+snippets. The test exercises ordering, exact account filtering, subject
+search, empty folders, forged pairs and legacy single-account isolation.
+Live sync, provider writes, UI and nine-store integration remain open.
