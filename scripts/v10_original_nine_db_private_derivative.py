@@ -126,38 +126,44 @@ def _readback_locked(p,mount,root,candidate,key,signed=None,*,initial=True):
 def derive_private_original_nine_sqlite(*,offline_install_parameters,root:Path,
         candidate_name:str,host_key:bytes,explicit_development_opt_in=False,
         mount=None,preview_parameters=None):
-    p=offline_install_parameters
-    _admit(p,root,candidate_name,host_key,explicit_development_opt_in)
-    with _mount_for_derivative(p,mount,preview_parameters,host_key) as (mount,signed), \
-         _locked_root(root,exclusive=True):
-        if any(root.iterdir()):_deny()
-        records=_records(mount)
-        pending=root/(candidate_name+".partial-"+secrets.token_hex(12))
-        pending.mkdir(mode=0o700)
-        data=pending/"data"
-        data.mkdir(mode=0o700)
-        for name,item in sorted(mount._stores.items()):
-            if _one_off_copy_fd(item,data/item.relative)!=records[name]["source_sha256"]:_deny()
-        expected=_payload(p,mount,records,signed)
-        _verify_clones(pending,records,expected["initial_derived_sha256"],native_ninth=True)
-        if records!=_records(mount):_deny()
-        _write_once(pending/"manifest.json",
-                    _canonical({"payload":expected,"mac":_sign(host_key,expected)})+b"\n")
-        for parent,_,_ in os.walk(data,topdown=False,followlinks=False):_sync_dir(Path(parent))
-        _sync_dir(pending)
-        os.rename(pending,root/candidate_name)
-        _sync_dir(root)
-        return _readback_locked(p,mount,root,candidate_name,host_key,signed)
+    try:
+        p=offline_install_parameters
+        _admit(p,root,candidate_name,host_key,explicit_development_opt_in)
+        with _mount_for_derivative(p,mount,preview_parameters,host_key) as (mount,signed), \
+             _locked_root(root,exclusive=True):
+            if any(root.iterdir()):_deny()
+            records=_records(mount)
+            pending=root/(candidate_name+".partial-"+secrets.token_hex(12))
+            pending.mkdir(mode=0o700)
+            data=pending/"data"
+            data.mkdir(mode=0o700)
+            for name,item in sorted(mount._stores.items()):
+                if _one_off_copy_fd(item,data/item.relative)!=records[name]["source_sha256"]:_deny()
+            expected=_payload(p,mount,records,signed)
+            _verify_clones(pending,records,expected["initial_derived_sha256"],native_ninth=True)
+            if records!=_records(mount):_deny()
+            _write_once(pending/"manifest.json",
+                        _canonical({"payload":expected,"mac":_sign(host_key,expected)})+b"\n")
+            for parent,_,_ in os.walk(data,topdown=False,followlinks=False):_sync_dir(Path(parent))
+            _sync_dir(pending)
+            os.rename(pending,root/candidate_name)
+            _sync_dir(root)
+            return _readback_locked(p,mount,root,candidate_name,host_key,signed)
+    except Exception:
+        _deny()
 
 
 def verify_private_original_nine_sqlite(*,offline_install_parameters,root:Path,
         candidate_name:str,host_key:bytes,explicit_development_opt_in=False,
         mount=None,preview_parameters=None):
-    p=offline_install_parameters
-    _admit(p,root,candidate_name,host_key,explicit_development_opt_in)
-    with _mount_for_derivative(p,mount,preview_parameters,host_key) as (mount,signed), \
-         _locked_root(root,exclusive=False):
-        return _readback_locked(p,mount,root,candidate_name,host_key,signed)
+    try:
+        p=offline_install_parameters
+        _admit(p,root,candidate_name,host_key,explicit_development_opt_in)
+        with _mount_for_derivative(p,mount,preview_parameters,host_key) as (mount,signed), \
+             _locked_root(root,exclusive=False):
+            return _readback_locked(p,mount,root,candidate_name,host_key,signed)
+    except Exception:
+        _deny()
 
 
 def verify_nine_initial_lineage_under_core_lock(*,offline_install_parameters,root,
@@ -166,8 +172,12 @@ def verify_nine_initial_lineage_under_core_lock(*,offline_install_parameters,roo
     Verify original signed initial manifest, NOT post-write byte parity.
     The existing clean generation proof separately verifies all live bytes.
     """
-    p=offline_install_parameters
-    _admit(p,root,candidate_name,host_key,explicit_development_opt_in)
-    if preview_parameters is None or mount is None:_deny()
-    with _mount_for_derivative(p,mount,preview_parameters,host_key) as (mount,signed):
-        return _readback_locked(p,mount,root,candidate_name,host_key,signed,initial=False)
+    try:
+        p=offline_install_parameters
+        _admit(p,root,candidate_name,host_key,explicit_development_opt_in)
+        if preview_parameters is None or mount is None:_deny()
+        with _mount_for_derivative(p,mount,preview_parameters,host_key) as (mount,signed):
+            return _readback_locked(p,mount,root,candidate_name,host_key,signed,initial=False)
+    except Exception:
+        _deny()
+
