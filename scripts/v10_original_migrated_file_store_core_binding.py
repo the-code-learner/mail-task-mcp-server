@@ -50,7 +50,7 @@ from v10_original_migrated_mailbox_analytics_core_binding import (
     OriginalV10MigratedMailAndTrackingBinding,
 )
 from v10_original_stage_sqlite_core_mount import (
-    OriginalV10MountedEightSQLiteSource,_identity,
+    OriginalV10MountedEightSQLiteSource,OriginalV10MountedNineSQLiteSource,_identity,
 )
 
 _MAX_ORIGINAL_FILES=100000
@@ -76,10 +76,13 @@ class OriginalV10MigratedCoreReadOnlyFileStore(FileStore):
         host_system_settings:SystemSettingsV10|None,
         explicit_development_opt_in:bool=False,
         explicit_readonly_generation_proof:bool=False,
+        explicit_native_ninth_by_host:bool=False,
     )->None:
         if (
             explicit_development_opt_in is not True
-            or not isinstance(mount,OriginalV10MountedEightSQLiteSource)
+            or type(explicit_native_ninth_by_host) is not bool
+            or not isinstance(mount,OriginalV10MountedNineSQLiteSource if explicit_native_ninth_by_host
+                              else OriginalV10MountedEightSQLiteSource)
             or not mount.open or os.geteuid()==0 or os.name!="posix"
             or os.environ.get("POSTMASTER_V10_DEV_ONLY")!="1"
             or os.environ.get("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
@@ -88,6 +91,7 @@ class OriginalV10MigratedCoreReadOnlyFileStore(FileStore):
             or (explicit_readonly_generation_proof and host_system_settings is not None)
             or (not explicit_readonly_generation_proof and not isinstance(host_system_settings,SystemSettingsV10))
             or offline_install_parameters.get("mode")!="upgrade"
+            or offline_install_parameters.get("native_ninth_staging_only",False) is not explicit_native_ninth_by_host
         ):
             _deny()
         # The physical mount reopens/validates ALL original DATA+CODE
@@ -95,7 +99,7 @@ class OriginalV10MigratedCoreReadOnlyFileStore(FileStore):
         # creates this narrower first-party FileStore service.
         try:
             proof=mount.audit_by_core()
-            if proof["actual_migrated_sqlite_connections_open"]!=8:
+            if proof["actual_migrated_sqlite_connections_open"]!=(9 if explicit_native_ninth_by_host else 8):
                 _deny()
             original=mount._stores["files"]
             backup=mount._backup
@@ -136,6 +140,7 @@ class OriginalV10MigratedCoreReadOnlyFileStore(FileStore):
                 _deny()
             self._source=original
             self._mount=mount
+            self._native_ninth_by_host=explicit_native_ninth_by_host
             self._owner_pid=os.getpid()
             self._lock=threading.RLock()
             self._settings=host_system_settings
