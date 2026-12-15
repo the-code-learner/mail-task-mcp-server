@@ -209,11 +209,15 @@ def _host_source(
             _deny()
         # Independently reverify the whole signed original nine-service
         # source, eight private SQLite copies and their first HMAC baseline.
-        eight=verify_private_original_eight_sqlite(
-            **database_derivative_parameters,
-        )
+        ninth=store._native_ninth_by_host
+        if ninth:
+            from v10_original_nine_db_private_derivative import verify_private_original_nine_sqlite
+            eight=verify_private_original_nine_sqlite(**database_derivative_parameters)
+        else:
+            eight=verify_private_original_eight_sqlite(**database_derivative_parameters)
         if (
-            eight.get("actual_first_party_original_sqlite_copies_verified")!=8
+            eight.get("actual_first_party_original_sqlite_copies_verified")!=(9 if ninth else 8)
+            or (ninth and eight.get("signed_original_archive_bound") is not True)
             or eight.get("production_ready") is not False
             or eight.get("live_cutover_authorized") is not False
         ):
@@ -230,7 +234,7 @@ def _host_source(
         db_hash=hashlib.sha256(db_raw).hexdigest()
         proof,source=_blob_inventory(store)
         return {
-            "eight_db_manifest_sha256":db_hash,
+            ("nine_db_manifest_sha256" if ninth else "eight_db_manifest_sha256"):db_hash,
             "original_file_store_first_party_proof_sha256":
                 source["source_file_metadata_integrity_sha256"],
         },source
@@ -396,7 +400,7 @@ def verify_private_original_file_blobs(
                     mac,hmac.new(host_key,_canonical(payload),hashlib.sha256).hexdigest()
                 )
                 or set(payload)!={
-                    "kind","eight_db_manifest_sha256",
+                    "kind",("nine_db_manifest_sha256" if store._native_ninth_by_host else "eight_db_manifest_sha256"),
                     "original_file_store_first_party_proof_sha256",
                     "blobs","metadata_rows","referenced_blobs","orphan_blobs",
                     "source_file_metadata_integrity_sha256","total_blob_bytes",
@@ -409,8 +413,8 @@ def verify_private_original_file_blobs(
                 }
                 or payload.get("kind")!=
                    "postmaster.v10.preproduction.original-file-blobs-derivative.v1"
-                or payload.get("eight_db_manifest_sha256")!=
-                   context["eight_db_manifest_sha256"]
+                or payload.get("nine_db_manifest_sha256" if store._native_ninth_by_host else "eight_db_manifest_sha256")!=
+                   context["nine_db_manifest_sha256" if store._native_ninth_by_host else "eight_db_manifest_sha256"]
                 or payload.get("original_file_store_first_party_proof_sha256")!=
                    context["original_file_store_first_party_proof_sha256"]
                 or any(payload.get(k)!=source[k] for k in source)
@@ -436,7 +440,8 @@ def verify_private_original_file_blobs(
             "source_and_cloned_file_blob_sha256_verified":True,
             "all_stored_file_references_physically_preserved":True,
             "first_party_original_file_metadata_hmac_sealed":True,
-            "original_eight_db_private_derivative_manifest_bound":True,
+            ("original_nine_db_private_derivative_manifest_bound" if store._native_ninth_by_host
+             else "original_eight_db_private_derivative_manifest_bound"):True,
             "new_file_upload_or_download_mcp_tools_enabled":False,
             "smtp_or_imap_network_enabled":False,
             "full_v10_writable_runtime_authorized":False,
