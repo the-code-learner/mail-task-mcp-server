@@ -1,0 +1,47 @@
+# Witnessed registry-root owner lab single YAML
+
+This is a **separate disposable owner-lab launch plan**, NOT the final
+v10 Portainer stack. It may not be pasted over a v9 deployment. The owner
+first completes the detached offline staging, independently previews and
+signs the original activation claim, and separately obtains the exact
+witnessed release, including a reviewed immutable registry root digest.
+
+Run operator/v10_owner_witnessed_lab_compose.py as UID65532 with the two
+development flags and the canonical independently pinned owner intent,
+--expected-intent-sha256 and --explicit-isolated-lab-yaml-only.
+Schema postmaster.v10.preproduction.owner-witnessed-lab-compose-intent.v1.
+Required fields: schema, mode, preflight_intent_file, preflight_intent_sha256,
+expected_registry_root_ref, state_root, paths, installation_intent_sha256,
+release_public_key_sha256, operator_public_key_sha256, backup_manifest_sha256,
+output. The mode is fresh or upgrade; backup pin must be null for fresh.
+Paths map the exact existing owner service CLI argument names (underscores,
+not dashes) to container paths under /tmp: intent_file,
+trusted_release_root_file, operator_public_key_file, ledger_root,
+runtime_profile_file, runtime_profile_key_root, runtime_profile_state_root,
+fresh_native_bootstrap_root/fresh_native_ipc_root or corresponding upgrade
+names, signed_operator_approval_file. The state root must be a private
+/tmp/postmaster-v10-owner-lab-* directory without nested mount overlays.
+It is a detached copy, never a live source volume. All preflight trust
+material, feed and archive are separate. The archive parent contains only
+image.oci.tar; it is mounted read-only at the existing baked path.
+
+The generator compares the local signed manifest and signature bytes with
+the separate preflight pair, verifies the independent operator signature
+and the activation context's source/archive/leaf/mode/intent/key bindings,
+then runs the entire existing witnessed registry preflight itself. It
+does not trust a caller-supplied receipt. The YAML image reference is the
+remote registry root, **not** the signed local OCI leaf. The local leaf
+remains in the runtime proof environment. The existing original baked
+runtime must independently reconstruct and consume the FULL approval;
+the generator checks only the signature and the listed subset.
+
+The service is explicitly profiled operator-lab, network none, init,
+read-only root, UID65532, all capabilities dropped, no restart and exactly
+two binds. Pull policy never requires the independently verified immutable
+registry image already to be present under the exact remote reference.
+No automatic Docker action, no public port, no actual ingress attachment,
+no live migration and no automatic restart. This plan has not yet been
+validated by running a real external registry image or by Portainer.
+The existing isolated ingress/controller, source writer fence and provider
+authorization remain separate gates. The synthetic tests do not attest a
+real host state or a full runtime activation claim.
