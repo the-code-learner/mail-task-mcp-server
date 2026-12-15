@@ -93,3 +93,40 @@ verified publication and complete registry admission functions. No witness
 private key or registry upload token is accepted. Dedicated isolated CI
 joins the real private-address authority executable to a separate actual TLS
 registry. This is still one runner, not deployed external infrastructure.
+
+## Explicit owner-file release publication command
+
+The operator-only `operator/v10_verified_release_publication_cli.py` accepts
+`--intent-file`, an independently retained `--expected-intent-sha256`, and
+`--explicit-preproduction-publication`. Run only as the dedicated nonroot
+UID 65532 with the existing two development flags and reviewed source on
+PYTHONPATH (src:scripts:operator). The public CLI accepts **only**
+`ghcr.io/the-code-learner/postmaster-v10` as a proposed separate v10 package;
+it does not create that package, upload images, or write GitHub Releases.
+The operator must provision the namespace and upload the independently
+built candidate by a separate approved process before this command.
+
+The owner-only canonical JSON intent schema is
+`postmaster.v10.preproduction.owner-release-publication-intent.v1`.
+Exact fields: schema, feed_root, bundle_directory, release_public_key_file,
+release_public_key_sha256, owner (image_repository, channel,
+previous_version, sequence_floor), pins (the five independently_pinned_*
+arguments of the witnessed publisher), runtime_config (independently
+reviewed original image configuration), witness (endpoint_https_url,
+operator_token_file, pinned_public_key_file, pinned_tls_ca_file,
+expected_witness_public_key_sha256, expected_ca_sha256).
+Use canonical sorted compact ASCII JSON without a trailing newline; retain
+its SHA256 separately. Paths must be existing canonical absolute paths;
+owner directories 0700, files 0600 or 0400. The bundle directory has exactly
+v1-manifest.json, v1-signature.ed25519, v2-registry-link.json and
+v2-signature.ed25519; no private key. The feed root must use the existing
+postmaster-v10-private-distribution- prefix. The intent's original source
+pins must be independently reviewed, not copied from untrusted manifest
+claims. The witness uses its own public identity and CA pins. No paths or
+credentials printed. Exit 71 means refused or uncertain: inspect both
+authorities manually, never automatically retry. The successful receipt
+does not authorize activation. Three additional real isolated CI cases
+exercise signed physical input files and private-address witness with
+a separate actual TLS registry, and prove that the public command
+refuses local/legacy namespaces. External GHCR publication and off-host
+rollback independence are not established by this test.
