@@ -23,8 +23,10 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import socket
 import ssl
 import stat
+import threading
 from typing import Any
 from urllib.parse import parse_qs,urlsplit
 
@@ -35,6 +37,9 @@ _RECORD="postmaster.v10.preproduction.independent-remote-monotonic-record.v1"
 _HEX=re.compile(r"[0-9a-f]{64}\Z")
 _MAX_GENERATIONS=128
 _ZERO="0"*64
+_PRIVATE_MAX_CONNECTIONS=8
+_PRIVATE_IDLE_SECONDS=2
+_PRIVATE_CONNECTION_SECONDS=6
 _PRIVATE_NETWORKS=tuple(ipaddress.IPv4Network(n) for n in
                         ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
 
@@ -277,10 +282,26 @@ class _HTTPSHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type","application/json")
         self.send_header("Cache-Control","no-store")
         self.send_header("Content-Length",str(len(data)))
+        if self.server.private_network:
+            self.close_connection=True
+            self.send_header("Connection","close")
         self.end_headers()
         self.wfile.write(data)
 
+    def handle_expect_100(self):
+        if self.server.private_network:
+            self._response(417)
+            return False
+        return super().handle_expect_100()
+
     def _authorized(self)->bool:
+        if self.server.private_network and (
+            len(self.headers.get_all("Authorization",[]))!=1
+            or self.headers.get_all("Transfer-Encoding",[])
+            or len(self.headers.get_all("Content-Length",[]))>1
+            or (self.command=="GET" and self.headers.get("Content-Length","0")!="0")
+        ):
+            return False
         header=self.headers.get("Authorization","")
         expected="Bearer "+self.server.operator_token
         return (
@@ -371,14 +392,74 @@ class V10RemoteMonotonicHTTPServer(ThreadingHTTPServer):
         self.allowed_stream=allowed_stream
         self.authority=authority
         self.operator_token=operator_token
+        self.private_network=private
+        self._tls=tls
+        self._slots=threading.BoundedSemaphore(_PRIVATE_MAX_CONNECTIONS)
+        if private:
+            # No TLS handshake on the accepting thread. A bounded worker
+            # owns each accepted socket; restart may reclaim the same port
+            # (not SO_REUSEPORT, never a second active listener).
+            self.allow_reuse_address=True
+            self.request_queue_size=_PRIVATE_MAX_CONNECTIONS
         try:
             self.server_bind()
-            self.socket=tls.wrap_socket(self.socket,server_side=True)
+            if not private:
+                self.socket=tls.wrap_socket(self.socket,server_side=True)
             self.server_activate()
         except BaseException:
             self.server_close()
             _deny()
 
+
+    def process_request(self,request,client_address):
+        if not self.private_network:
+            return super().process_request(request,client_address)
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request,client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    @staticmethod
+    def _expire(sock):
+        # Interrupt only this socket, even during slow trickled headers.
+        # This is not a transaction rollback or permission to replay CAS.
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def process_request_thread(self,request,client_address):
+        if not self.private_network:
+            return super().process_request_thread(request,client_address)
+        conn=request
+        deadline=None
+        try:
+            request.settimeout(_PRIVATE_IDLE_SECONDS)
+            conn=self._tls.wrap_socket(request,server_side=True,
+                                       do_handshake_on_connect=False)
+            deadline=threading.Timer(_PRIVATE_CONNECTION_SECONDS,self._expire,args=(conn,))
+            deadline.daemon=True
+            deadline.start()
+            conn.do_handshake()
+            self.finish_request(conn,client_address)
+        except Exception:
+            # No raw traceback, address, headers or token at network edge.
+            pass
+        finally:
+            if deadline is not None:
+                deadline.cancel()
+            try:
+                self.shutdown_request(conn)
+            finally:
+                self._slots.release()
+
+    def handle_error(self,request,client_address):
+        if not self.private_network:
+            super().handle_error(request,client_address)
 
     def require_stream(self,stream):
         if self.allowed_stream is not None and (
