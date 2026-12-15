@@ -112,7 +112,7 @@ jobs:
               env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
                 V10_PRIVATE_NETWORK_ISOLATED_CI=1 PYTHONDONTWRITEBYTECODE=1 \
                 PYTHONPATH="$1/scripts:$1/tests:$1/operator:$1/operator/tests" \
-                "$2" -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName(\"private_network_head_authority_cases.PrivateNetworkAuthorityTests\"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==3 and not r.skipped and not r.expectedFailures"
+                "$2" -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName(\"private_network_head_authority_cases.PrivateNetworkAuthorityTests\"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==6 and not r.skipped and not r.expectedFailures"
           ' _ "$SAFE_STAGE" "$PINNED_PYTHON"
       - name: Two mandatory real private witness and independent TLS Registry release cases
         run: |

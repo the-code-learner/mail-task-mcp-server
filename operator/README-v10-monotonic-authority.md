@@ -130,3 +130,17 @@ exercise signed physical input files and private-address witness with
 a separate actual TLS registry, and prove that the public command
 refuses local/legacy namespaces. External GHCR publication and off-host
 rollback independence are not established by this test.
+
+Private-network connection admission now uses a raw listening socket and
+bounded TLS workers: eight simultaneous connections, two-second socket
+idle timeout and six-second absolute connection deadline; excess sockets
+are closed without a handshake, one request per connection. Duplicate
+Authorization or Content-Length, Transfer-Encoding, and Expect: 100-continue
+are refused. This bounds concurrent slow clients, not aggregate DoS, OS
+backlog pressure or SQLite transaction duration. Closing a connection
+never proves a CAS did not commit; no replay. The private endpoint can
+restart on the same address/port without SO_REUSEPORT. Six mandatory real
+private-network cases include stalled TLS, capacity recovery, trickled
+headers, duplicate authorization and same-port restart. Still require
+separate rollback domain, firewall, owner-controlled keys and service
+monitoring; no public listener or automatic deployment.
