@@ -9,7 +9,8 @@ def preview_from_verified_original_mount(mount,*,explicit_development_opt_in=Fal
     before=mount.audit_by_core()
     stores=mount._stores
     result=preview_legacy_organization(scheduler=stores["scheduler"].connection,
-        knowledge=stores["knowledge"].connection,files=stores["files"].connection)
+        knowledge=stores["knowledge"].connection,files=stores["files"].connection,
+        contacts=stores["contacts"].connection,analytics=stores["analytics"].connection)
     if mount.audit_by_core()!=before:
         raise PermissionError("original project organization source changed")
     return result

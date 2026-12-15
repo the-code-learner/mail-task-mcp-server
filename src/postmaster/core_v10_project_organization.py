@@ -102,7 +102,23 @@ def _readonly(db):
         _deny()
 
 
-def preview_legacy_organization(*,scheduler,knowledge,files):
+def _legacy_table(db,name):
+    # Only constant host-owned table names are passed. Absence and a
+    # present-but-empty table are distinct in the source coverage report.
+    row=db.execute("SELECT type FROM sqlite_master WHERE name=?",(name,)).fetchone()
+    if row is None:return False
+    if row[0]!="table":_deny()
+    return True
+
+
+def _legacy_description(value):
+    # Preserve legitimate multiline original project descriptions exactly.
+    if type(value) is not str or len(value)>16384 or "\x00" in value:_deny()
+    return value
+
+
+def preview_legacy_organization(*,scheduler,knowledge,files,contacts=None,
+                                analytics=None,structured_data=None):
     """Read three verified, quiescent original sources; never write them.
 
     Preserve exact original project, resource and secondary Knowledge
@@ -110,7 +126,11 @@ def preview_legacy_organization(*,scheduler,knowledge,files):
     pair is explicit and blocks staging; never silently merge by project
     name or by old project ID alone.
     """
-    for db in (scheduler,knowledge,files):_readonly(db)
+    for db in (scheduler,knowledge,files,contacts,analytics,structured_data):
+        if db is not None:_readonly(db)
+    covered=["memory","skill","file","task"]
+    coverage={"contacts":"not_supplied","tracked_links":"not_supplied","structured_data":"not_supplied",
+              "email":"not_mapped","calendar_event":"not_mapped"}
     owners={}
     projects={}
     resources=set()
@@ -126,13 +146,13 @@ def preview_legacy_organization(*,scheduler,knowledge,files):
         key=(_text(owner),_text(old))
         if key in projects or owner not in owners or type(active) is not int or active not in (0,1):_deny()
         projects[key]={"id":_project_id(*key),"name":_text(name,maximum=1024),
-                       "description":_text(description,maximum=16384,empty=True),"active":active,
+                       "description":_legacy_description(description),"active":active,
                        "legacy_owner_id":owner,"legacy_project_id":old}
     if len({p["id"] for p in projects.values()})!=len(projects):_deny()
 
     def scope(kind,rid,owner,project,origin,primary=None):
         ref=(kind,_text(rid))
-        owner=_text(owner)
+        owner=_text(owner,empty=(kind=="contact"))
         if ref not in resources:_deny()
         if project is not None:_text(project,empty=True)
         if primary is not None and (type(primary) is not int or primary not in (0,1)):_deny()
@@ -168,6 +188,48 @@ def preview_legacy_organization(*,scheduler,knowledge,files):
     for rid,owner,project in _rows(scheduler,
             "SELECT id,owner_id,project_id FROM jobs ORDER BY id"):
         native("task",rid,owner,project)
+    if contacts is not None:
+        coverage["contacts"]="table_absent"
+        if _legacy_table(contacts,"contacts_v984"):
+            for rid,owner,project in _rows(contacts,
+                    "SELECT email,owner_id,project_id FROM contacts_v984 ORDER BY email"):
+                # source_account_id deliberately never becomes ownership.
+                # A global contact with an empty old owner is valid.
+                native("contact",rid,owner,project)
+            covered.append("contact")
+            coverage["contacts"]="mapped"
+
+    if analytics is not None:
+        coverage["tracked_links"]="table_absent"
+        if _legacy_table(analytics,"generic_tracking_links"):
+            columns={r[1] for r in analytics.execute("PRAGMA table_info(generic_tracking_links)")}
+            if "target_type" not in columns:
+                # The earlier URL-only schema is not the v9.8.11 file-link
+                # schema. Preserve known URL IDs; don't claim file coverage.
+                for rid,owner,project in _rows(analytics,
+                        "SELECT id,owner_id,project_id FROM generic_tracking_links ORDER BY id"):
+                    native("tracked_url",rid,owner,project)
+                covered.append("tracked_url")
+                coverage["tracked_links"]="url_only_schema"
+            else:
+                for rid,owner,project,target in _rows(analytics,
+                        "SELECT id,owner_id,project_id,target_type FROM generic_tracking_links ORDER BY id"):
+                    if target not in ("url","stored_file"):_deny()
+                    native("tracked_url" if target=="url" else "tracked_file",rid,owner,project)
+                covered.extend(("tracked_url","tracked_file"))
+                coverage["tracked_links"]="mapped"
+
+    if structured_data is not None:
+        coverage["structured_data"]="table_absent"
+        if _legacy_table(structured_data,"sd_tables"):
+            for rid,owner,project in _rows(structured_data,
+                    "SELECT id,owner_id,project_id FROM sd_tables ORDER BY id"):
+                # The native ID identifies the table in the original shared
+                # structured-data database; never duplicate its physical rows.
+                native("database",rid,owner,project)
+            covered.append("database")
+            coverage["structured_data"]="mapped"
+
     if len(provenance)>_MAX_ROWS or len(resources)>_MAX_ROWS:_deny()
     result={"schema":_SCHEMA,"projects":sorted(projects.values(),key=lambda p:p["id"]),
             "legacy_owners":[{"id":k,"display_name":v} for k,v in sorted(owners.items())],
@@ -176,7 +238,7 @@ def preview_legacy_organization(*,scheduler,knowledge,files):
             "legacy_scopes":sorted(provenance,key=lambda r:_json(r)),
             "unresolved":[{"kind":k,"resource_id":r,"legacy_owner_id":o,"legacy_project_id":p}
                           for k,r,o,p in sorted(unresolved)],
-            "covered_kinds":["memory","skill","file","task"],
+            "covered_kinds":covered,"source_coverage":coverage,
             "full_migration_verified":False,"live_cutover_authorized":False}
     result["plan_sha256"]=_digest(result)
     return result
