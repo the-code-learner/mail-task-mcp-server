@@ -108,11 +108,18 @@ class OriginalV10FirstWorkingFileRuntime:
     original_frozen_stored_file_count:int
     owner_pid:int
     recovered_clean_generation:OriginalV10CleanGeneration|None=None
+    native_initial_manifests:tuple[tuple[Path,str],...]|None=None
 
     def _active(self)->None:
         self.lease.assert_active()
         if self.owner_pid!=os.getpid():
             _deny()
+        if self.source._native_ninth_by_host:
+            from v10_original_mutable_generation_recovery import _pinned_private_file
+            import hashlib
+            if (self.native_initial_manifests is None or len(self.native_initial_manifests)!=2
+                or any(hashlib.sha256(_pinned_private_file(path,minimum=50,maximum=64*1024)).hexdigest()!=pin
+                       for path,pin in self.native_initial_manifests)):_deny()
 
     def assemble_signed_files_core_app(
         self,*,signed_gateway:CoreSignedWitAccessGateway,
@@ -260,6 +267,13 @@ def open_first_working_original_v10_file_service(
             verify_nine_initial_lineage_under_core_lock(**db)
             if (recovered_clean_generation_by_host is not None
                 and recovered_clean_generation_by_host.host_head_guard is None):_deny()
+        initial_manifests=None
+        if ninth:
+            from v10_original_mutable_generation_recovery import _pinned_private_file
+            import hashlib
+            initial_manifests=tuple((root/candidate/"manifest.json",
+                hashlib.sha256(_pinned_private_file(root/candidate/"manifest.json",minimum=50,maximum=64*1024)).hexdigest())
+                for root in (root_db,root_blobs))
         db_records={}
         for name,item in source._mount._stores.items():
             db_records[name]={
@@ -312,6 +326,7 @@ def open_first_working_original_v10_file_service(
                 original_proof["actual_original_migrated_file_store_rows"],
             owner_pid=os.getpid(),
             recovered_clean_generation=recovered_clean_generation_by_host,
+            native_initial_manifests=initial_manifests,
         )
         state=result.host_status()
         expected_rows=(
