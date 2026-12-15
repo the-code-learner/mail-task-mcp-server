@@ -132,3 +132,18 @@ and original upgrade SDK regressions cover the new operations and cross-
 scope refusal. Lifecycle actions and recurring calendar expansion remain
 blocked on the existing signed scheduler journal (created-only) and
 independent approval policy; no attempt to weaken either.
+
+## Original migrated Core progressive native catalog (explicit host opt-in)
+
+The actual original eight-store signed Core can now opt into the same
+four-tool gateway and action-specific projections, without allocating or
+claiming the not-yet-admitted ninth store. The shared attachment registers
+only the existing original SDK handlers and preserves their JWT, scope,
+resource and effect checks. Catalog explicitly reports that Structured Data
+is not attached; no database operation is advertised or dispatchable.
+The original strict wire ingress separately pins the native catalog opt-in;
+existing grouped endpoints remain transitional. The genuine original signed
+Scheduler SDK regression exercises this gateway over the same original
+native row, schema digest, nested identity/action refusal, unsigned and
+foreign-scope refusal, and original source invariance. This is not automatic
+production activation, ninth-store migration, or full v9 product parity.
