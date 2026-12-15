@@ -144,3 +144,32 @@ private-network cases include stalled TLS, capacity recovery, trickled
 headers, duplicate authorization and same-port restart. Still require
 separate rollback domain, firewall, owner-controlled keys and service
 monitoring; no public listener or automatic deployment.
+
+## Read-only owner-file install preflight
+
+After the independently approved image upload and witnessed metadata publication,
+run `operator/v10_owner_witnessed_install_preflight_cli.py` on a separate
+nonroot operator host (UID65532; PYTHONPATH=src:scripts:operator:ci) with
+the two original development flags, `--intent-file`,
+`--expected-intent-sha256` and `--explicit-preproduction-readonly-only`.
+The private canonical JSON schema is
+`postmaster.v10.preproduction.owner-witnessed-install-intent.v1`.
+Exact fields: schema, feed_root, archive, offline_manifest_file,
+offline_signature_file, release_public_key_file, release_public_key_sha256,
+owner and witness (same fields as the publication intent), and pins
+(independently_pinned_source_commit, independently_pinned_archive_sha256,
+independently_pinned_original_store_id_sha256, expected_release_version,
+expected_release_sequence). Independently retain the intent hash.
+The detached offline manifest must be separately signed under the same
+release key and repository/channel/version/sequence as the current
+witnessed registry release, but name the exact original local OCI **leaf**,
+not the registry index. The archive must be owner-only mode 0400 or 0600.
+No supplied runtime configuration: the existing physical archive verifier
+derives it and ordered diffIDs from the actual signed TAR, verifies all
+remote layers and rechecks the witness and original bytes after streaming.
+The public CLI only accepts the dedicated v10 GHCR namespace and never
+a loopback registry. Three real CI cases exercise the private-address
+witness and separate TLS registry with a physical synthetic TAR.
+This receipt is not an installer or an activation grant; no Core network
+permission, automatic retry, data migration, production readiness or real
+external publisher proof is implied.

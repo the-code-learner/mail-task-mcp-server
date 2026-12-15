@@ -30,6 +30,9 @@ class WitnessedOfflineInstallPreflightTests(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         f.setUp()
         self.f=f
+        self._prepare_archive_and_release(f)
+
+    def _prepare_archive_and_release(self,f):
         a=RealOfflineImageArchiveAdmissibilityTests()
         self.addCleanup(a.doCleanups)
         a.setUp()
