@@ -1,0 +1,51 @@
+name: v10 release feed independent TLS monotonic witness (preproduction)
+on:
+  pull_request:
+    paths:
+      - 'scripts/v10_witnessed_release_feed.py'
+      - 'scripts/v10_local_dual_signed_distribution_publisher.py'
+      - 'scripts/v10_remote_monotonic_head_*.py'
+      - 'src/postmaster/core_v10_*release_feed.py'
+      - 'src/postmaster/core_v10_registry_distribution_feed.py'
+      - 'tests/test_v10_witnessed_release_feed.py'
+      - '.github/workflows/v10-witnessed-release-feed-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pinned crypto
+        run: |
+          set -euo pipefail
+          grep -E '^(cryptography|cffi|pycparser)==' ci/v10-python-linux-cp312.lock >/tmp/v10-release-witness.lock
+          test "$(wc -l </tmp/v10-release-witness.lock)" -eq 3
+          python -m pip install --only-binary=:all: --require-hashes -r /tmp/v10-release-witness.lock
+      - name: Four actual release witness cases with independent TLS signer process
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d /tmp/v10-release-witness-ci.XXXXXX)"
+          sudo chown 65532:65532 "$stage"
+          sudo install -d -o 65532 -g 65532 -m 0700 "$stage/scripts" "$stage/tests" "$stage/src" "$stage/src/postmaster"
+          for name in v10_remote_monotonic_head_authority v10_remote_monotonic_head_client v10_original_external_head_anchor v10_fresh_external_head_anchor v10_local_dual_signed_distribution_publisher v10_witnessed_release_feed; do
+            sudo install -o 65532 -g 65532 -m 0600 "scripts/$name.py" "$stage/scripts/$name.py"
+          done
+          for name in core_v10_signed_release_feed core_v10_registry_distribution_feed; do
+            sudo install -o 65532 -g 65532 -m 0600 "src/postmaster/$name.py" "$stage/src/postmaster/$name.py"
+          done
+          for name in test_v10_ci_remote_monotonic_head_authority test_v10_signed_registry_distribution_v2 test_v10_local_dual_signed_distribution_publisher test_v10_witnessed_release_feed; do
+            sudo install -o 65532 -g 65532 -m 0600 "tests/$name.py" "$stage/tests/$name.py"
+          done
+          sudo --non-interactive -- setpriv --reuid=65532 --regid=65532 --clear-groups -- \
+            env POSTMASTER_V10_DEV_ONLY=1 POSTMASTER_V10_PERSISTENCE_DEV_ONLY=1 \
+                PYTHONDONTWRITEBYTECODE=1 SAFE_STAGE="$stage" PINNED_PYTHON="$(command -v python)" \
+                PYTHONPATH="$stage/src:$stage/scripts:$stage/tests" \
+            bash -c 'cd "$SAFE_STAGE" && exec "$PINNED_PYTHON" -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName(\"test_v10_witnessed_release_feed.WitnessedReleaseFeedTests\"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==4 and not r.skipped and not r.expectedFailures"'
