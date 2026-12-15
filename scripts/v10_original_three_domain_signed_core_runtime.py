@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime,timezone as utc_timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 from postmaster.scheduler_engine import VALID_JOB_STATUSES,VALID_SCHEDULE_TYPES
 import asyncio
@@ -72,7 +73,7 @@ from v10_original_signed_project_owner_adoption import (
     OriginalV10ApprovedOwnerAdoption,
 )
 from v10_original_stage_sqlite_core_mount import (
-    OriginalV10MountedEightSQLiteSource,
+    OriginalV10MountedEightSQLiteSource,OriginalV10MountedNineSQLiteSource,
     _identity,
 )
 from v10_original_migrated_file_store_core_binding import (
@@ -375,6 +376,7 @@ class OriginalV10ThreeDomainCore:
     owner_adoption:OriginalV10ApprovedOwnerAdoption|None
     historical_owner_ids:frozenset[str]
     catalog:ToolCatalog|None=None
+    structured_data:Any|None=None
     _closed:bool=False
 
     def recheck_by_host(self)->dict[str,Any]:
@@ -420,8 +422,11 @@ class OriginalV10ThreeDomainCore:
         # and ALL legacy file blobs must remain unchanged after v10 writes.
         mount=self.source._mount
         receipt=mount.audit_by_core()
-        if receipt.get("actual_migrated_sqlite_connections_open")!=8:
+        ninth=self.source._native_ninth_by_host
+        if receipt.get("actual_migrated_sqlite_connections_open")!=(9 if ninth else 8):
             _deny()
+        if (self.structured_data is not None) is not ninth:_deny()
+        if ninth and self.structured_data._pin()!=self.structured_data._inode:_deny()
         self.source.prove_migrated_original_source()
         knowledge=self.knowledge.host_status()
         scheduler=self.projects.host_status()
@@ -437,8 +442,8 @@ class OriginalV10ThreeDomainCore:
             _deny()
         return {
             "kind":"postmaster.v10.preproduction.one-actual-three-domain-core.v1",
-            "source_original_sqlite_stores_unchanged":8,
-            "actual_first_party_writable_core_domains":3,
+            "source_original_sqlite_stores_unchanged":9 if ninth else 8,
+            "actual_first_party_writable_core_domains":4 if ninth else 3,
             "original_readonly_cached_mailbox_core_enabled":
                 self.mailbox is not None,
             "signed_source_pinned_account_mapping_required":True,
@@ -456,7 +461,7 @@ class OriginalV10ThreeDomainCore:
             "original_catalog_guest_invoke_or_install_enabled":False,
             "original_native_progressive_catalog_enabled":
                 self.app._native_progressive_catalog_enabled,
-            "original_native_structured_data_attached":False,
+            "original_native_structured_data_attached":ninth,
             "original_signed_owner_session_reverified_each_domain_call":True,
             "kernel_directory_lock_generation_shared_across_three_domains":True,
             "legacy_smtp_and_automatic_worker_allowed":False,
@@ -512,7 +517,7 @@ class OriginalV10ThreeDomainCore:
             mount=self.source._mount
             if (
                 not mount.open or mount._owner_pid!=os.getpid()
-                or len(mount._stores)!=8
+                or len(mount._stores)!=(9 if self.source._native_ninth_by_host else 8)
             ):
                 _deny()
             for item in mount._stores.values():
@@ -543,6 +548,9 @@ class OriginalV10ThreeDomainCore:
                     or _identity(item.path)!=item.identity
                 ):
                     _deny()
+            if self.source._native_ninth_by_host:
+                mount._native.prove_physical_unchanged()
+                if self.structured_data is None or self.structured_data._pin()!=self.structured_data._inode:_deny()
             self.files.host_status()
             self.knowledge.host_status()
             self.projects.host_status()
@@ -1240,7 +1248,12 @@ def assemble_first_original_three_domain_signed_core(
                      or not approved_plugin_catalog_by_host.multi_tenant))
             or type(public_host) is not str or not 3<=len(public_host)<=250
             or source._owner_pid!=os.getpid()
-            or not isinstance(source._mount,OriginalV10MountedEightSQLiteSource)
+            or not isinstance(source._mount,OriginalV10MountedNineSQLiteSource if source._native_ninth_by_host
+                              else OriginalV10MountedEightSQLiteSource)
+            or (source._native_ninth_by_host and (
+                approved_native_catalog_by_host is not True
+                or approved_mailbox_accounts_by_host is not None
+            ))
             or (
                 approved_owner_adoption_by_host is not None and (
                     not isinstance(approved_owner_adoption_by_host,
@@ -1274,12 +1287,15 @@ def assemble_first_original_three_domain_signed_core(
         # SQLite domains, including global FileStore/Knowledge records.
         # A coincidentally identical Access JWT subject is NOT approval.
         old_owners=set()
-        for domain,statement in (
+        owner_queries=[
             ("files","SELECT DISTINCT owner_id FROM stored_files"),
             ("knowledge","SELECT DISTINCT owner_id FROM knowledge_items"),
             ("scheduler","SELECT id FROM owners"),
             ("scheduler","SELECT DISTINCT owner_id FROM projects"),
-        ):
+        ]
+        if source._native_ninth_by_host:
+            owner_queries.append(("structured_data","SELECT DISTINCT owner_id FROM sd_tables"))
+        for domain,statement in owner_queries:
             for row in source._mount._stores[domain].connection.execute(statement):
                 if type(row[0]) is not str or not row[0]:
                     _deny()
@@ -1337,7 +1353,39 @@ def assemble_first_original_three_domain_signed_core(
             catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(runtime)
-        if approved_native_catalog_by_host:
+        if source._native_ninth_by_host:
+            from postmaster.core_mcp_structured_data_v10 import (
+                PrivateStructuredData,attach_native_structured_data_catalog,READ,
+            )
+            # One private generation lease: no second root or standalone writer.
+            db_params=blob_derivative_parameters["database_derivative_parameters"]
+            path=db_params["root"]/db_params["candidate_name"]/"data"/source._mount._stores["structured_data"].relative
+            def native_lease():
+                try:
+                    files._active()
+                    source._mount._native.prove_physical_unchanged()
+                    return not runtime._closed
+                except Exception:
+                    return False
+            runtime.structured_data=PrivateStructuredData(path,lease_by_host=native_lease,
+                explicit_private_development=True)
+            operations=READ|frozenset({"db_create_table","db_alter_table","db_insert","db_upsert",
+                "db_update","db_create_index","db_create_view","db_set_override"})
+            def visible(identity,operation):
+                if operation not in operations:return False
+                owner,project=runtime.effective_scope_by_host(identity)
+                return any(row.get("id")==project for row in scheduler.scheduler.list_projects(owner))
+            def scope(identity,project_id,operation,request):
+                resolved=runtime.effective_scope_by_host(identity)
+                if (project_id!=resolved[1] or not visible(identity,operation)
+                    or request["kwargs"].get("memory_id") is not None):return None
+                return resolved
+            registered=tuple(sorted(t.name for t in app.state.v10_core_mcp._tool_manager.list_tools()
+                                    if t.name!=CORE_FILE_TOOL_NAME))
+            attach_native_structured_data_catalog(app,service=runtime.structured_data,
+                resolve_scope_by_host=scope,visible_by_host=visible,existing_core_tools_by_host=registered,
+                include_existing_native_catalog_by_host=True,explicit_development_opt_in=True)
+        elif approved_native_catalog_by_host:
             from postmaster.core_mcp_structured_data_v10 import attach_existing_native_operation_catalog
             registered=tuple(sorted(t.name for t in app.state.v10_core_mcp._tool_manager.list_tools()
                                     if t.name!=CORE_FILE_TOOL_NAME))
@@ -1349,6 +1397,7 @@ def assemble_first_original_three_domain_signed_core(
                 and runtime.projects.event_journal is not None
             ),
             native_progressive_catalog_enabled=approved_native_catalog_by_host,
+            native_structured_data_enabled=source._native_ninth_by_host,
         )
         runtime.recheck_by_host()
         return runtime
