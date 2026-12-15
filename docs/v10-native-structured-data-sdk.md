@@ -232,3 +232,21 @@ new signed SDK runtime and second generation/stale HEAD denial.
 This remains nonroot isolated preproduction. Joint Rust Runner, real
 packaged controller, outside host monotonic anchor and full product parity
 still require validation/integration for this explicit ninth mode.
+
+## Unified signed upgrade Core + Rust Runner + outside HEAD
+
+The existing fresh-or-upgrade host factory now accepts the ninth-store
+upgrade receipt only with explicit host catalog opt-in and a distinct
+outside-Core HEAD anchor. It verifies the same signed archive/install
+parameters as the nine-store derivative before any writer is opened.
+The original composite Core/Runner supervisor uses exact four-domain and
+nine-source evidence, not the legacy three-domain/eight-store claims.
+The existing actual recovery fixture now runs through the common host
+factory, real SHA-pinned compiled Runner child and independently keyed
+outside-Core HEAD, including rejection before construction when the
+native opt-in or outside witness is missing. Both signed TLS/MCP
+lifetimes require clean Runner reaping and outside HEAD publication.
+This is the isolated preproduction route; remote CAS integration for
+this exact mode, packaged deployment/controller and full product parity
+remain distinct validation obligations. No automatic mail, guest effects,
+production activation or live v9 changes.
