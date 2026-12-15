@@ -228,9 +228,31 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             self.assertEqual(
                 self.runtime.knowledge.knowledge.get_item(item["id"])["revision"],2
             )
+            for action,marker in (("history","cryptogrove unique source-backed"),
+                                  ("audit","update")):
+                history=await self.rpc(client,"v10_core_knowledge",{
+                    "action":action,"item_id":item["id"],"limit":10,
+                },self.headers,316)
+                self.assertEqual(history.status_code,200)
+                self.assertIn(marker,history.text)
+            export=await self.rpc(client,"v10_core_knowledge",{"action":"export","limit":1},self.headers,317)
+            self.assertIn("postmaster-knowledge-v1",export.text)
+            self.assertIn(item["id"],export.text)
+            stale_restore=await self.rpc(client,"v10_core_knowledge",{
+                "action":"restore","item_id":item["id"],"revision":1,"expected_revision":1,
+            },self.headers,318)
+            self.assertNotIn("restored_from_revision",stale_restore.text)
+            restored=await self.rpc(client,"v10_core_knowledge",{
+                "action":"restore","item_id":item["id"],"revision":1,"expected_revision":2,
+            },self.headers,319)
+            self.assertEqual(restored.status_code,200)
+            self.assertIn("restored_from_revision",restored.text)
+            restored_row=self.runtime.knowledge.knowledge.get_item(item["id"])
+            self.assertEqual(restored_row["revision"],3)
+            self.assertEqual(restored_row["content"],item["content"])
             deleted=await self.rpc(
                 client,"v10_core_knowledge",{
-                    "action":"delete","item_id":item["id"],"expected_revision":2,
+                    "action":"delete","item_id":item["id"],"expected_revision":3,
                 },self.headers,315,
             )
             self.assertEqual(deleted.status_code,200,deleted.text[:250])
@@ -278,6 +300,15 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             )
             self.assertNotIn("secret-alpha-memory-only-tenant-a",forge.text)
             self.assertNotIn(mine[0]["id"],forge.text)
+            for action in ("history","audit","restore"):
+                args={"action":action,"item_id":mine[0]["id"]}
+                if action=="restore":args.update(revision=1,expected_revision=1)
+                denied=await self.rpc(client,"v10_core_knowledge",args,other_headers,324)
+                self.assertNotIn("secret-alpha-memory-only-tenant-a",denied.text)
+                self.assertNotIn(mine[0]["id"],denied.text)
+                self.assertTrue(denied.json().get("error") or denied.json().get("result",{}).get("isError"))
+            bundle=await self.rpc(client,"v10_core_knowledge",{"action":"export"},other_headers,325)
+            self.assertNotIn(mine[0]["id"],bundle.text)
             self.assertEqual(
                 self.runtime.knowledge.knowledge.get_item(mine[0]["id"])["owner_id"],
                 self.sdk.fixture.admin_principal,
@@ -316,6 +347,36 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             self.assertIn("Future manual no-send original task",listed.text)
             self.assertNotIn("payload_json",listed.text)
             self.assertNotIn("password",listed.text.lower())
+            job=self.runtime.projects.scheduler.list_jobs(owner_id=owner,project_id="tenant-a")[0]
+            for action,args,marker in (
+                ("inspect_job",{"job_id":job["id"]},job["id"]),
+                ("job_history",{"job_id":job["id"]},"created"),
+                ("calendar",{"start_utc":"2032-01-01T00:00:00Z","end_utc":"2032-01-02T00:00:00Z"},job["id"]),
+                ("preview_schedule",{"schedule_type":"once","schedule_value":"2032-01-01T10:00:00Z","timezone":"UTC"},"occurrences_utc"),
+                ("status",{},"scheduled"),("due_jobs",{},"execution_enabled"),
+            ):
+                response=await self.rpc(client,"v10_core_projects_tasks",{"action":action,**args},self.headers,335)
+                self.assertEqual(response.status_code,200)
+                self.assertFalse(response.json().get("result",{}).get("isError"),response.text[:200])
+                self.assertIn(marker,response.text)
+                self.assertNotIn("payload_json",response.text)
+                self.assertNotIn("result_json",response.text)
+            other={**self.headers,"Cf-Access-Jwt-Assertion":self.sdk.fixture.sign(subject="person-2")}
+            denied=await self.rpc(client,"v10_core_projects_tasks",{"action":"job_history","job_id":job["id"]},other,336)
+            self.assertNotIn(job["id"],denied.text)
+            self.assertTrue(denied.json().get("error") or denied.json().get("result",{}).get("isError"))
+            missing=await self.rpc(client,"v10_core_projects_tasks",{"action":"job_history","job_id":"missing-task-id"},self.headers,337)
+            self.assertNotIn("missing-task-id",missing.text)
+            self.assertTrue(missing.json().get("error") or missing.json().get("result",{}).get("isError"))
+            for args in (
+                {"action":"calendar","start_utc":"2032-01-01","end_utc":"2032-01-02"},
+                {"action":"calendar","start_utc":"2032-01-02T00:00:00Z","end_utc":"2032-01-01T00:00:00Z"},
+                {"action":"calendar","start_utc":"2032-01-01T00:00:00Z","end_utc":"2033-01-01T00:00:00Z"},
+                {"action":"calendar","start_utc":"2032-01-01T00:00:00Z","end_utc":"2032-01-02T00:00:00Z","title":"unexpected"},
+                {"action":"preview_schedule","schedule_type":"interval","schedule_value":"1"},
+            ):
+                invalid=await self.rpc(client,"v10_core_projects_tasks",args,self.headers,338)
+                self.assertTrue(invalid.json().get("error") or invalid.json().get("result",{}).get("isError"))
             project2=await self.rpc(
                 client,"v10_core_projects_tasks",{
                     "action":"projects",

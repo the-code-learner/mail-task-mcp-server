@@ -1,0 +1,150 @@
+"""Default native v10 workspace shell, behind the existing signed Access gateway.
+
+This is the first actual server-rendered frontend based on the approved
+horizontal workspace wireframe. No fabricated application records. The
+existing independently protected admin/file/consent routes are linked;
+unbound domain panels and filters are explicitly unavailable. No JS,
+database reads, plugin HTML, session credentials, or direct Core effects.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+from html import escape
+from typing import Mapping
+from urllib.parse import parse_qsl,urlencode
+
+WORKSPACE_PATH="/workspace/v10"
+_SECTIONS=(
+    ("overview","Overview","layout",(("overview","Overview"),)),
+    ("mail","Mail","mail",(("inbox","Inbox"),("sent","Sent"),("drafts","Drafts"),("compose","Compose"),("contacts","Contacts"),("accounts","Accounts"))),
+    ("projects","Projects","folder",(("projects","All projects"),("tags","Tags"))),
+    ("tasks","Tasks","calendar",(("agenda","Agenda"),("calendar","Calendar"))),
+    ("knowledge","Knowledge","book",(("memories","Memories"),("skills","Skills"),("files","Files"),("database","Database"))),
+    ("analytics","Analytics","chart",(("overview","Overview"),("events","All events"),("email","Email"),("links","URL links"),("files","File links"))),
+    ("plugins","Plugin Manager","puzzle",(("installed","Installed"),("marketplace","Marketplace"),("upload","Upload ZIP"),("updates","Updates"),("permissions","Permissions"),("logs","Logs"))),
+    ("system","System","settings",(("settings","Settings"),("security","Security"),("versions","Versions"),("backup","Backup"),("catalog","MCP Catalog"))),
+)
+# All icon data is source-owned. No guest-provided SVG or HTML is accepted.
+_ICONS={
+    "brand":'<path d="M3 9 12 3l9 6v3H3zM3 16h18M3 20h18"/>',
+    "layout":'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    "mail":'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    "folder":'<path d="M3 6h7l2 3h9v10H3z"/>',
+    "calendar":'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18m5 5h4"/>',
+    "book":'<path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1zm0 0v15"/>',
+    "chart":'<path d="M3 20V4m0 16h18M7 15l4-5 4 2 6-7"/>',
+    "puzzle":'<path d="M3 8h6V6a3 3 0 0 1 6 0v2h6v5h-2a3 3 0 0 0 0 6h2v2H3v-6h2a3 3 0 0 0 0-6H3z"/>',
+    "settings":'<circle cx="12" cy="12" r="3"/><path d="m10 3-1 3-3 1-3 3 3 2-1 4 3 3 3-1 3 3 3-3-1-3 3-3-3-2 1-4-3-2-3 1z"/>',
+    "shield":'<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6zM9 12l2 2 4-5"/>',
+}
+_STYLE="""*{box-sizing:border-box}html{color-scheme:dark;--canvas:#101112;--panel:#1b1c1e;--text:#f0f0f2;--muted:#b7b9bf;--line:#494b50;--fill:#303236;--accent:#69acff;--safe:#64cc90}
+@media(prefers-color-scheme:light){html{color-scheme:light;--canvas:#f3f4f6;--panel:#fff;--text:#202124;--muted:#565b65;--line:#c8cbd1;--fill:#e9edf3;--accent:#075dbb;--safe:#176f3b}}
+body{margin:0;background:var(--canvas);color:var(--text);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1320px;margin:18px auto;padding:24px;border:1px solid var(--line);border-radius:24px;background:var(--panel)}a{color:inherit;text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}a:hover{background:var(--fill)}.head{display:flex;align-items:center;gap:14px}.brand{display:grid;place-items:center;width:48px;height:48px;background:var(--fill);border-radius:10px}.brand svg{width:24px;height:24px}.title{font-size:23px;font-weight:650;line-height:1.2}.sub,.muted,small{color:var(--muted)}.access{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--safe)}svg{width:19px;height:19px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.search{display:flex;gap:8px;margin:22px 0 14px}.search input[type=search]{flex:1;min-width:0;border:1px solid var(--line);border-radius:28px;background:transparent;color:var(--text);font:inherit;padding:12px 18px}.search button{background:var(--fill);color:var(--text);border:1px solid var(--line);border-radius:24px;padding:8px 18px;font:inherit}.nav,.tabs,.modes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nav a{display:flex;align-items:center;gap:7px;padding:11px 12px;border:2px solid transparent;border-radius:12px;min-height:44px}.nav a[aria-current=page]{border-color:var(--accent);font-weight:650}.tabs a,.modes a{padding:9px 16px;border-radius:24px;font-weight:550;min-height:42px}.tabs a[aria-current=page],.modes a[aria-current=page]{background:var(--fill)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}.filters label{display:block;color:var(--muted)}.filters select{width:100%;margin-top:5px;border:1px solid var(--line);border-radius:22px;background:transparent;color:var(--muted);padding:10px 12px;font:inherit;opacity:1}.heading{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:16px 0}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 8px}.panel{padding:18px;border:1px solid var(--line);border-radius:13px;margin:12px 0}.panel p{margin:5px 0 12px}.links{display:grid;gap:8px}.links a{padding:12px;border:1px solid var(--line);border-radius:10px}.links small{display:block}.notice{color:var(--muted);font-size:13px}.skip{position:absolute;left:8px;top:-100px;background:var(--panel);padding:10px}.skip:focus{top:8px}footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}@media(max-width:600px){main{margin:0;border-radius:0;padding:16px;border-width:0}.nav{gap:4px}.nav a{padding:9px 7px}.tabs{gap:4px}.tabs a{padding:8px 10px}.title{font-size:20px}.filters{grid-template-columns:1fr}}"""
+_CSP="default-src 'none'; style-src 'sha256-"+base64.b64encode(hashlib.sha256(_STYLE.encode("utf-8")).digest()).decode("ascii")+"'; img-src 'none'; script-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+
+
+def _e(value):
+    return escape(str(value),quote=True)
+
+
+def _icon(name):
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+_ICONS[name]+"</svg>"
+
+
+def _url(section,tab=None,mode=None):
+    params={"section":section}
+    if tab is not None:params["tab"]=tab
+    if mode is not None:params["mode"]=mode
+    return WORKSPACE_PATH+"?"+urlencode(params)
+
+
+def _link(section,tab,label,active=False,icon=None,mode=None):
+    return '<a href="'+_e(_url(section,tab,mode))+'"'+(' aria-current="page"' if active else '')+'>'+(_icon(icon) if icon else '')+_e(label)+'</a>'
+
+
+def _filter(label,value):
+    # No dummy data/interaction before an authoritative domain adapter.
+    return '<label>'+_e(label)+'<select disabled aria-describedby="filter-status"><option>'+_e(value)+'</option></select></label>'
+
+
+def _links_for(section,tab,available):
+    # These are actual existing signed Core endpoints, not new authority.
+    # The target page still performs its own role/consent checks.
+    all_links={
+        "plugins":("Plugin review and permissions","/admin/v10/wit","Open the protected existing plugin review console."),
+        "settings":("System settings","/admin/v10/settings","Open the protected existing settings editor."),
+        "files":("File Store","/admin/v10/files","Open the protected existing File Store management."),
+        "consent":("Resource consent","/owner/v10/wit","Open the protected existing resource-consent page."),
+        "mail":("Scheduled mail consent","/owner/v10/mail","Open the protected existing scheduled mail review."),
+    }
+    keys=()
+    if section=="overview":keys=("plugins","settings","files","consent","mail")
+    elif section=="plugins" and tab in ("installed","permissions"):keys=("plugins","consent")
+    elif section=="system" and tab=="settings":keys=("settings",)
+    elif section=="system" and tab=="security":keys=("plugins","consent")
+    elif section=="knowledge" and tab=="files":keys=("files",)
+    elif section=="tasks":keys=("mail",)
+    return [all_links[k] for k in keys if k in available]
+
+
+def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
+    """Call only inside the original authenticated gateway and response fence."""
+    method=environ.get("REQUEST_METHOD")
+    if method not in ("GET","HEAD"):
+        return _response(start_response,"405 Method Not Allowed","Method not allowed.",method,allow=True)
+    try:
+        raw=environ.get("QUERY_STRING","")
+        if type(raw) is not str or len(raw)>1024 or not raw.isascii():raise ValueError()
+        pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=4,encoding="utf-8",errors="strict")
+        values=dict(pairs)
+        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q"}:raise ValueError()
+        section=values.get("section","overview")
+        selected=next((s for s in _SECTIONS if s[0]==section),None)
+        if selected is None:raise ValueError()
+        tab=values.get("tab",selected[3][0][0])
+        label=next((name for key,name in selected[3] if key==tab),None)
+        if label is None:raise ValueError()
+        mode=values.get("mode","week")
+        if mode not in ("week","month") or ("mode" in values and (section,tab)!=("tasks","calendar")):raise ValueError()
+        q=values.get("q","").strip()
+        if len(q)>160 or any(ord(c)<32 or ord(c)==127 for c in q):raise ValueError()
+    except (ValueError,TypeError):
+        return _response(start_response,"400 Bad Request","Invalid workspace navigation.",method)
+    nav="".join(_link(key,None,name,key==section,icon) for key,name,icon,_ in _SECTIONS)
+    tabs="".join(_link(section,key,name,key==tab) for key,name in selected[3])
+    filters=""
+    if section in ("mail","projects","tasks","knowledge","analytics") and (section,tab) not in (("mail","accounts"),("projects","tags")):
+        filters='<div class="filters">'+_filter("Project","All projects")+_filter("Project tag","All tags")
+        if section=="mail" or (section,tab)==("analytics","email"):filters+=_filter("Email account","All accounts")
+        filters+='</div><p class="notice" id="filter-status">Resource filters will be enabled when the authoritative domain adapter is connected.</p>'
+    modes=""
+    if (section,tab)==("tasks","calendar"):
+        modes='<nav class="modes" aria-label="Calendar range">'+_link(section,tab,"Week",mode=="week",mode="week")+_link(section,tab,"Month",mode=="month",mode="month")+'</nav>'
+    links=_links_for(section,tab,available)
+    if q:
+        # Only search real navigation destinations; never pretend to query
+        # mail or persistent resources that are not integrated yet.
+        query=q.casefold()
+        links=[entry for entry in links if query in (entry[0]+" "+entry[2]).casefold()]
+        matches=[(key,name) for key,name in selected[3] if query in name.casefold()]
+        results='<div class="panel"><h2>Section navigation results</h2>'+("".join(_link(section,k,n) for k,n in matches) or "<p>No matching tabs.</p>")+'</div>'
+    else:results=""
+    content='<div class="panel"><h2>Application panel not yet connected</h2><p class="muted">This section follows the approved v10 navigation. Its full application service is not available in this workspace build. No example records or invented counts are shown.</p></div>'
+    if links:
+        content+='<div class="panel"><h2>Existing protected Core pages</h2><p class="notice">Access to each page depends on its existing role and consent policy.</p><div class="links">'+''.join('<a href="'+_e(path)+'">'+_e(name)+'<small>'+_e(description)+'</small></a>' for name,path,description in links)+'</div></div>'
+    body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+'<input type="search" name="q" aria-label="Search section navigation" placeholder="Search current section..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
+    return _response(start_response,"200 OK",body,method)
+
+
+def _response(start,status,text,method,allow=False):
+    data=text.encode("utf-8")
+    headers=[("Content-Type","text/html; charset=utf-8"),("Content-Length",str(len(data))),
+             ("Cache-Control","no-store, private, max-age=0"),("X-Frame-Options","DENY"),
+             ("X-Content-Type-Options","nosniff"),("Referrer-Policy","no-referrer"),
+             ("Content-Security-Policy",_CSP)]
+    if allow:headers.append(("Allow","GET, HEAD"))
+    start(status,headers)
+    # The verified ASGI adapter requires zero HEAD response bytes while
+    # preserving the corresponding representation Content-Length.
+    return [] if method=="HEAD" else [data]

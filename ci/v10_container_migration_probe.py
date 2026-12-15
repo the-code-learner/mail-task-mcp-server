@@ -34,9 +34,9 @@ _MODULE_CASES={
     "test_v10_legacy_v7_v8_app_migrations":3,
     "test_v10_scheduled_mail_cutover_audit":10,
     "test_v10_install_preflight":6,
-    "test_v10_original_db_secret_inventory_gate":23,
+    "test_v10_original_db_secret_inventory_gate":27,
 }
-_MIN_CASES=70
+_MIN_CASES=74
 
 
 class V10SyntheticMigrationDenied(RuntimeError):

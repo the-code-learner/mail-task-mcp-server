@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import ast
 import unittest
 
 from v10_container_migration_probe import (
-    _ORIGINAL_V9_TO_V10_MODULES,_MIN_CASES,
+    _ORIGINAL_V9_TO_V10_MODULES,_MIN_CASES,_MODULE_CASES,
 )
 from v10_ci_python_base_pin import audit_original_python_base_pin
 
@@ -24,7 +25,21 @@ class ImmutableOCISyntheticMigrationContract(unittest.TestCase):
 
     def test_eight_first_party_unittest_modules_cover_actual_original_state(self):
         self.assertEqual(len(_ORIGINAL_V9_TO_V10_MODULES),8)
-        self.assertEqual(_MIN_CASES,70)
+        self.assertEqual(_MIN_CASES,74)
+        self.assertEqual(set(_MODULE_CASES),set(_ORIGINAL_V9_TO_V10_MODULES))
+        self.assertEqual(_MODULE_CASES["test_v10_original_db_secret_inventory_gate"],27)
+        self.assertEqual(sum(_MODULE_CASES.values()),_MIN_CASES)
+        # Catch stale counts before the long OCI build without importing
+        # legacy runtime modules. The real container still verifies class
+        # ownership, actual unittest counts, execution and absence of skips.
+        for module,expected_count in _MODULE_CASES.items():
+            with self.subTest(module=module):
+                tree=ast.parse((_ROOT/"tests"/(module+".py")).read_text())
+                methods=[method.name for cls in tree.body if isinstance(cls,ast.ClassDef)
+                    for method in cls.body if isinstance(method,(ast.FunctionDef,ast.AsyncFunctionDef))
+                    and method.name.startswith("test_")]
+                self.assertEqual(len(methods),expected_count)
+                self.assertEqual(len(set(methods)),expected_count)
         for expected in (
             "test_v10_full_real_app_upgrade_pipeline",
             "test_v10_real_v9_services_roundtrip",

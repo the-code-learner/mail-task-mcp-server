@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'src/postmaster/core_mcp_structured_data_v10.py'
+      - 'src/postmaster/core_mcp_native_operation_projection_v10.py'
+      - 'tests/test_v10_core_native_operation_projection.py'
       - 'scripts/v10_original_structured_data_private_runtime.py'
       - 'scripts/v10_original_structured_data_backup.py'
       - 'scripts/v10_original_db_secret_inventory_gate.py'
@@ -31,4 +33,5 @@ jobs:
       - name: Compile and run original 21 native operations through signed SDK
         run: |
           python -m py_compile scripts/v10_original_structured_data_private_runtime.py src/postmaster/core_mcp_structured_data_v10.py tests/test_v10_native_structured_data_sdk.py
+          python -m unittest discover -s tests -p 'test_v10_core_native_operation_projection.py' -v
           python -m unittest discover -s tests -p 'test_v10_native_structured_data_sdk.py' -v

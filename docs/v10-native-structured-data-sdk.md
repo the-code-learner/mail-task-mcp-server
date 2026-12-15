@@ -49,3 +49,86 @@ row ID, changed value on the copy, unchanged original and staged source,
 and refusal after lease revocation. No caller path or storage owner input.
 This is a one-use development handoff, not generation persistence or
 production runtime admission; no automatic resume or cleanup.
+
+## Source-free signed fresh Core and clean generation
+
+The actual fresh signed host now initializes the original Structured Data
+schema in its ninth private SQLite database. Its root lease and the same
+fresh witness cover the entire native database and sidecars. Recovery
+requires the original external HEAD before SQL, then opens the existing
+native database rather than recreating it. Older eight-database development
+fresh trees are deliberately not silently upgraded by this path.
+
+The actual fresh ASGI ingress admits the four progressive database gateway
+tools with exact outer wire arguments, preserving all existing grouped
+native endpoints during transition. Nested arguments retain schema and
+effect checks. Current transitional authorization restricts operations to
+the authenticated existing native project namespace; destructive operations,
+explicit migration, imports and memory linkage remain unavailable on this
+host pending the unified shared resource/effect policy. Existing test-only
+adapter supports all 21 actions. The fresh signed boot/reopen test now
+creates a real native table/row through MCP, seals generation one and
+reads the same row ID/value after verified restart; the old direct native
+names and identity injection remain refused. The catalog is still
+Structured Data only, not the complete native/plugin catalog. Upgrade-mode
+generation integration and shared resource authorization remain required.
+
+## Unified native operation discovery on fresh Core
+
+The existing progressive registry now includes action-specific projections
+of the actual registered Knowledge, Tasks, Projects, account, FileStore,
+and signed event SDK handlers. No model-supplied action/domain, no new
+resource authority, no second domain implementation. Each projection
+uses the original SDK schema with a fixed host-selected action and exact
+allowed arguments, revalidates before dispatch, and preserves the actual
+request Context and SDK result. Unregistered mailbox/plugin metadata
+handlers are not advertised; optional plugin metadata is not invocation.
+File import remains on the direct protocol-native tool and file deletion
+is advertised only if a trusted host deletion policy exists. Knowledge
+delete retains the existing scoped revision guard (not an independent
+new consent system); final unified destructive policy remains required.
+
+Fresh Core uses one progressive catalog for these registered services and
+Structured Data, with explicit scope and incomplete-product marker.
+Existing grouped direct endpoints remain available for transition and
+regression compatibility, not the final four-tool exposure contract.
+The real fresh signed two-generation regression now creates a project,
+Knowledge memory and manual reminder through progressive tools, reads
+FileStore/account/events through the same catalog, rejects action
+injection, and checks both Knowledge/Tasks and Structured Data after
+restart. Separate actual SDK schema-projection tests check typed arguments,
+fixed action, exact Context forwarding and original authorization refusal.
+The ninth database live recheck also now compares its pinned inode.
+
+## Original Knowledge history and recovery
+
+The shared signed native Knowledge handler (fresh and upgrade) and fresh
+progressive catalog now expose scoped status, original revision history,
+per-item audit, exact-revision restore and paginated export. The global
+v9 status/audit endpoints are not reused as unfiltered outputs. History
+and audit require current item access and filter historical scope. Restore
+pins the exact historical snapshot, refuses a different historical scope,
+requires the current revision, and uses the original restore_revision
+and same signed atomic update/audit/event transaction. Exports are bounded
+live pages, not an atomic full backup across requests. No new content
+store. Import, reindex, richer editing and true shared project activation
+remain unfinished. The existing actual upgrade and fresh signed restart
+tests now check restoration, stale rejection, foreign access denial and
+persistence of the restored revision. Direct grouped tools still exist
+for transition; no release or live v9 changes.
+
+## Native Tasks agenda and calendar reads
+
+The shared signed Scheduler handler and progressive catalog now expose
+scoped status, individual task details, due registry entries, history
+metadata, schedule preview and bounded calendar date-range reads. The
+calendar reads existing native jobs (including completed occurrence dates),
+not synthetic recurrence expansion. No separate calendar records or new
+execution, worker, mail effects or job state mutations. History strips
+opaque provider results, scheduler payloads and private error details.
+Strict action-specific fields, explicit offset-aware date bounds and
+bounded paging prevent accidental broad queries. Actual fresh restart
+and original upgrade SDK regressions cover the new operations and cross-
+scope refusal. Lifecycle actions and recurring calendar expansion remain
+blocked on the existing signed scheduler journal (created-only) and
+independent approval policy; no attempt to weaken either.
