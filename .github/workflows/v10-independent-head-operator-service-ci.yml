@@ -225,6 +225,13 @@ jobs:
               PYTHONPATH="$1/src:$1/scripts:$1/tests:$1/operator:$1/operator/tests" \
               "$2" -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName(\"isolated_private_tls_ingress_cases.IsolatedPrivateIngressTests\"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==3 and not r.skipped and not r.expectedFailures"
           ' _ "$SAFE_STAGE" "$PINNED_PYTHON"
+      - name: Fast exact host ingress harness with separate TLS fixture namespace and client UID
+        run: |
+          set -euo pipefail
+          sudo --non-interactive env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            PYTHONDONTWRITEBYTECODE=1 \
+            /usr/bin/python3 ci/v10_actual_packaged_private_ingress_fixture.py
       - name: Three witnessed registry-root owner lab Compose cases
         run: |
           set -euo pipefail
