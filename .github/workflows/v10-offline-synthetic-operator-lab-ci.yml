@@ -1,0 +1,27 @@
+name: v10 explicit empty-VM synthetic operator lab policy
+on:
+  pull_request:
+    paths:
+      - 'operator/v10_offline_synthetic_lab.py'
+      - 'operator/tests/test_v10_offline_synthetic_lab.py'
+      - 'ci/v10_review_archive_receipt.py'
+      - 'ci/v10_offline_image_archive_gate.py'
+      - 'tests/test_v10_review_archive_receipt.py'
+      - '.github/workflows/v10-offline-synthetic-operator-lab-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Five mandatory physical archive and isolated Engine policy cases
+        run: |
+          PYTHONPATH=ci:tests:operator:operator/tests PYTHONDONTWRITEBYTECODE=1 python -c 'import unittest; s=unittest.defaultTestLoader.loadTestsFromName("test_v10_offline_synthetic_lab.OperatorLabTests"); r=unittest.TextTestRunner(verbosity=2).run(s); assert r.wasSuccessful() and r.testsRun==5 and not r.skipped and not r.expectedFailures'
