@@ -298,6 +298,24 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
                 self.assertFalse(r.get("isError"),str(r)[:200])
                 return r.get("structuredContent") or json.loads(next(
                     c["text"] for c in r["content"] if c["type"]=="text"))
+            url="/workspace/v10?section=mail&tab=inbox"
+            no_auth=await client.get(url)
+            self.assertEqual(no_auth.status_code,403)
+            page=await client.get(url,headers=fixture.headers)
+            self.assertEqual(page.status_code,200,page.text[:200])
+            self.assertIn("All accounts",page.text)
+            self.assertIn("Source-migrated private mailbox subject",page.text)
+            self.assertIn("OTHER-ACCOUNT-SAME-UID-203",page.text)
+            self.assertNotIn("First-party private original mail body",page.text)
+            self.assertIn("no-store",page.headers["cache-control"])
+            from urllib.parse import urlencode
+            filtered=await client.get(url+"&"+urlencode({"account":self.account}),headers=fixture.headers)
+            self.assertEqual(filtered.status_code,200,filtered.text[:200])
+            self.assertIn("Source-migrated private mailbox subject",filtered.text)
+            self.assertNotIn("OTHER-ACCOUNT-SAME-UID-203",filtered.text)
+            forged=await client.get(url+"&account=unapproved-account",headers=fixture.headers)
+            self.assertEqual(forged.status_code,403)
+            self.assertNotIn("Source-migrated private mailbox subject",forged.text)
             catalog=decode(await self.rpc(client,"postmaster_catalog",{},fixture.headers,610))
             ops={op["operation_id"]:op for op in catalog["operations"]}
             async def call(op,arguments):
@@ -363,6 +381,9 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             self.manifest.path.write_bytes(
                 self.manifest.path.read_bytes()+b"tamper"
             )
+            blocked=await client.get(url,headers=fixture.headers)
+            self.assertEqual(blocked.status_code,503)
+            self.assertNotIn("Source-migrated private mailbox subject",blocked.text)
             for name,args in (
                 ("v10_core_mailbox",{"action":"folders"}),
                 ("v10_core_files",{"action":"list"}),
