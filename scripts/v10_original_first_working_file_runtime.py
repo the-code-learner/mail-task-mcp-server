@@ -37,8 +37,8 @@ from v10_original_eight_db_private_derivative import (
 )
 from v10_original_file_blobs_private_derivative import (
     OriginalV10MigratedCoreReadOnlyFileStore,
-    _blob_inventory,_verify_blob_clone_tree,
-    verify_private_original_file_blobs,
+    _blob_inventory,_verify_blob_clone_tree,_MANIFEST_LIMIT,
+    verify_private_original_file_blobs,verify_nine_initial_blob_lineage_under_core_lock,
 )
 
 
@@ -118,8 +118,9 @@ class OriginalV10FirstWorkingFileRuntime:
             from v10_original_mutable_generation_recovery import _pinned_private_file
             import hashlib
             if (self.native_initial_manifests is None or len(self.native_initial_manifests)!=2
-                or any(hashlib.sha256(_pinned_private_file(path,minimum=50,maximum=64*1024)).hexdigest()!=pin
-                       for path,pin in self.native_initial_manifests)):_deny()
+                or any(hashlib.sha256(_pinned_private_file(
+                    path,minimum=50,maximum=64*1024 if index==0 else _MANIFEST_LIMIT
+                )).hexdigest()!=pin for index,(path,pin) in enumerate(self.native_initial_manifests))):_deny()
 
     def assemble_signed_files_core_app(
         self,*,signed_gateway:CoreSignedWitAccessGateway,
@@ -262,18 +263,19 @@ def open_first_working_original_v10_file_service(
         for root in sorted((root_db,root_blobs),key=lambda path:str(path)):
             stack.enter_context(_locked_root(root,exclusive=True))
         _runtime_source_rows(source._mount)
-        if ninth:
-            from v10_original_nine_db_private_derivative import verify_nine_initial_lineage_under_core_lock
-            verify_nine_initial_lineage_under_core_lock(**db)
-            if (recovered_clean_generation_by_host is not None
-                and recovered_clean_generation_by_host.host_head_guard is None):_deny()
         initial_manifests=None
         if ninth:
-            from v10_original_mutable_generation_recovery import _pinned_private_file
-            import hashlib
-            initial_manifests=tuple((root/candidate/"manifest.json",
-                hashlib.sha256(_pinned_private_file(root/candidate/"manifest.json",minimum=50,maximum=64*1024)).hexdigest())
-                for root in (root_db,root_blobs))
+            from v10_original_nine_db_private_derivative import verify_nine_initial_lineage_under_core_lock
+            db_pin=verify_nine_initial_lineage_under_core_lock(**db)
+            blob_pin=verify_nine_initial_blob_lineage_under_core_lock(
+                **blob_derivative_parameters,verified_db_manifest_sha256=db_pin,
+            )
+            initial_manifests=((root_db/candidate/"manifest.json",db_pin),
+                               (root_blobs/candidate/"manifest.json",blob_pin))
+            if recovered_clean_generation_by_host is not None:
+                if (recovered_clean_generation_by_host.host_head_guard is None
+                    or recovered_clean_generation_by_host.payload["first_copy_hmac_manifest_sha256"]
+                       !={"db":db_pin,"blobs":blob_pin}):_deny()
         db_records={}
         for name,item in source._mount._stores.items():
             db_records[name]={
