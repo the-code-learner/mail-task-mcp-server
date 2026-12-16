@@ -191,6 +191,66 @@ copy, checks the original receipt and source remain unchanged, and
 verifies lease revocation. No parallel service implementation or new
 journal authority; the original joint generation integration remains open.
 
+## Unified nine-store derivative and shared recovery inventory
+
+A separate host-only nine-source mount now holds all eight original staged
+SQLite handles plus the independently verified ninth native source handle.
+The legacy public eight-store mount still rejects a ninth staging receipt.
+One canonical private SQLite candidate root is populated atomically with
+all nine files, one HMAC initial derivative receipt, exact namespace and
+independent physical readback. The existing original clean-generation
+SQLite inventory now has a strict explicit nine-store variant using native
+schema validation and row/table counts (legitimate native table creation
+may change cardinality). The legacy inventory still requires eight.
+The actual installer fixture verifies nine-store copy, wrong-key rejection,
+extra-file rejection, native table creation and invalidated initial parity.
+This does not yet seal a joint signed clean generation or allow runtime
+activation; existing legacy bootstrap and external HEAD stay fail-closed.
+
+## Actual original signed nine-store Core and common clean recovery
+
+The explicit ninth-source installer receipt is bound to the existing
+Ed25519 release/archive and normalized Compose evidence; it still cannot
+pass the legacy eight-store signed staging gate. The nine-store initial
+HMAC derivative includes that exact signed-stage evidence. The existing
+blob derivative binds the same database manifest. Files, Knowledge,
+Scheduler and native Structured Data share the existing private kernel
+lease and signed MCP/Access host, with historical owner reservation and
+explicit source-bound project adoption. Structured operations follow the
+same restricted fresh-Core subset; no destructive or memory-link effects
+are newly granted. The legacy eight-store API remains unchanged for
+its own inputs, and unsigned ninth staging cannot start the Core.
+
+The original clean-generation inventory and host HEAD now cover all nine
+private databases plus content-addressed blobs in the same journal.
+Initial DB/blob receipts are pinned during the nine-store live lease;
+clean recovery requires the independently pinned host HEAD before any
+new mutating constructor. The existing genuine recovery case additionally
+exercises original native row lookup, signed MCP update, foreign-scope
+refusal, clean TLS drain, nine-store HMAC generation, independent HEAD,
+new signed SDK runtime and second generation/stale HEAD denial.
+This remains nonroot isolated preproduction. Joint Rust Runner, real
+packaged controller, outside host monotonic anchor and full product parity
+still require validation/integration for this explicit ninth mode.
+
+## Unified signed upgrade Core + Rust Runner + outside HEAD
+
+The existing fresh-or-upgrade host factory now accepts the ninth-store
+upgrade receipt only with explicit host catalog opt-in and a distinct
+outside-Core HEAD anchor. It verifies the same signed archive/install
+parameters as the nine-store derivative before any writer is opened.
+The original composite Core/Runner supervisor uses exact four-domain and
+nine-source evidence, not the legacy three-domain/eight-store claims.
+The existing actual recovery fixture now runs through the common host
+factory, real SHA-pinned compiled Runner child and independently keyed
+outside-Core HEAD, including rejection before construction when the
+native opt-in or outside witness is missing. Both signed TLS/MCP
+lifetimes require clean Runner reaping and outside HEAD publication.
+This is the isolated preproduction route; remote CAS integration for
+this exact mode, packaged deployment/controller and full product parity
+remain distinct validation obligations. No automatic mail, guest effects,
+production activation or live v9 changes.
+
 ## Original cached Mail: independently approved account selector
 
 The existing source-bound mailbox grant v1 remains single-account. An
@@ -243,3 +303,15 @@ search retain the selected account. Real browser test adds same UID across
 accounts, hostile text escaping, malformed and forged selector refusal,
 HEAD and signed grant revocation. Live mail, Compose, Contacts, Project/Tag
 filtering and nine-store attachment remain separate release requirements.
+
+### Cached Mail in the unified nine-store host
+
+The existing source-bound mailbox approval and same-generation read-only
+cache are now admitted by the explicit native ninth-store host as well
+as the legacy eight-store host. The original signed account map remains
+an independent opt-in; no mailbox rights follow from database/project
+adoption. The actual two-generation Core/Rust/TLS recovery fixture
+loads an independent account grant on both boots, verifies cached mail
+through the progressive SDK and browser, and retains the native database
+mutation/recovery and outside HEAD checks. No live provider network,
+SMTP or automatic mail authorization is introduced.

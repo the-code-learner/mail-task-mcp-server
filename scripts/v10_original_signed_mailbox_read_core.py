@@ -1,7 +1,7 @@
 """Fourth original v9→v10 Core domain: offline cached mailbox READS only.
 
 Reuses the canonical v9 MailboxCacheStore query implementation on the SAME
-private eight-SQLite source-migrated writable-generation kernel lease as
+private source-migrated writable-generation kernel lease as
 FileStore/Knowledge/Scheduler. Never create an IMAP client, network synchronizer,
 provider credential, SMTP sender, HTML renderer or background thread.
 
@@ -26,7 +26,7 @@ from typing import Any
 
 from postmaster.mailbox_cache_v963 import MailboxCacheStore
 from v10_original_eight_db_private_derivative import (
-    _file_sha256,_regular_private,_source_rows,_sync_dir,
+    _file_sha256,_regular_private,_runtime_source_rows,_sync_dir,
 )
 from v10_original_signed_project_owner_adoption import (
     _fingerprint,_canonical,_private_path,_read_pinned,_unique_pairs,
@@ -69,7 +69,7 @@ def _host_bound(source,root:Path,host_key:bytes,explicit:bool)->None:
         or os.path.exists("/data") or os.path.exists("/var/run/docker.sock")
     ):
         _deny()
-    if source._mount.audit_by_core()["actual_migrated_sqlite_connections_open"]!=8:
+    if source._mount.audit_by_core()["actual_migrated_sqlite_connections_open"]!=(9 if source._native_ninth_by_host else 8):
         _deny()
     source.prove_migrated_original_source()
 
@@ -362,7 +362,7 @@ def attach_original_v10_readonly_mailbox_core(
         file_runtime._active()
         source=file_runtime.source
         mount=source._mount
-        _source_rows(mount)
+        _runtime_source_rows(source)
         stage=mount._stage
         workspace=stage.parents[1]
         db_root=workspace/"candidate-derived-v10-sqlite"

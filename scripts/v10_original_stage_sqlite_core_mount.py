@@ -19,6 +19,7 @@ Scheduler, Mail Accounts, Knowledge, Analytics or SMTP service instances.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import os
@@ -193,6 +194,18 @@ def open_original_migrated_eight_sqlite_in_core(
     *,offline_install_parameters:dict[str,Any],
     explicit_readonly_core_opt_in:bool=False,
 )->OriginalV10MountedEightSQLiteSource:
+    """Legacy eight-store boot never consumes a ninth staging receipt."""
+    return _open_original_eight_source_subset(
+        offline_install_parameters=offline_install_parameters,
+        explicit_readonly_core_opt_in=explicit_readonly_core_opt_in,
+        ninth_stage_only=False,
+    )
+
+
+def _open_original_eight_source_subset(
+    *,offline_install_parameters:dict[str,Any],
+    explicit_readonly_core_opt_in:bool=False,ninth_stage_only:bool=False,
+)->OriginalV10MountedEightSQLiteSource:
     """Physically open the original, fully verified upgrade stage in Core.
 
     A readback of *actual* source DATA+CODE, HMAC secrets, original 8-DB
@@ -209,6 +222,8 @@ def open_original_migrated_eight_sqlite_in_core(
             or os.getenv("POSTMASTER_V10_PERSISTENCE_DEV_ONLY")!="1"
             or not isinstance(offline_install_parameters,dict)
             or offline_install_parameters.get("mode")!="upgrade"
+            or type(ninth_stage_only) is not bool
+            or offline_install_parameters.get("native_ninth_staging_only",False) is not ninth_stage_only
             or any(os.getenv(k) for k in (
                 "SMTP_HOST","IMAP_HOST","MAIL_EMAIL","MAIL_PASSWORD",
                 "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
@@ -220,7 +235,11 @@ def open_original_migrated_eight_sqlite_in_core(
         )
         if (
             verified.get("original_full_v9_data_code_restore_verified") is not True
-            or verified.get("original_9_service_and_unknown_secrets_verified") is not True
+            or verified.get("original_9_service_and_unknown_secrets_verified") is not (not ninth_stage_only)
+            or (ninth_stage_only and (
+                verified.get("original_native_ninth_stage_verified") is not True
+                or verified.get("native_ninth_runtime_admission_verified") is not False
+            ))
             or verified.get("original_external_config_and_crypto_verified") is not True
             or verified.get("automatic_delivery_allowed") is not False
             or verified.get("production_ready") is not False
@@ -333,3 +352,66 @@ def open_original_migrated_eight_sqlite_in_core(
             finally:
                 os.close(item.fd)
         _deny()
+
+
+class OriginalV10MountedNineSQLiteSource:
+    """Separate host-only source type; never satisfies legacy runtime admission."""
+    def __init__(self,eight,native):
+        self._eight=eight
+        self._native=native
+        self._owner_pid=os.getpid()
+        self._closed=False
+        self._stage=eight._stage
+        self._backup=eight._backup
+        self._stores={**eight._stores,"structured_data":native.stage_store}
+
+    @property
+    def names(self):
+        return tuple(self._stores)
+
+    @property
+    def open(self):
+        return not self._closed and self._eight.open
+
+    def audit_by_core(self):
+        if (self._closed or self._owner_pid!=os.getpid() or not self._eight.open
+            or set(self._stores)!=set(_NAMES)|{"structured_data"}
+            or len({s.relative for s in self._stores.values()})!=9
+            or len({s.identity[:2] for s in self._stores.values()})!=9
+            or any(self._stores[n] is not self._eight._stores[n] for n in _NAMES)
+            or self._stores["structured_data"] is not self._native.stage_store):_deny()
+        self._eight.audit_by_core()
+        self._native.prove_unchanged()
+        return {"actual_migrated_sqlite_connections_open":9,
+                "original_native_structured_data_schema_verified":True,
+                "legacy_eight_store_runtime_admission_verified":False,
+                "live_cutover_authorized":False}
+
+
+@contextmanager
+def open_original_migrated_nine_sqlite_in_core(*,offline_install_parameters,
+                                               explicit_readonly_core_opt_in=False):
+    """Hold the exact eight plus native ninth source handles as one custody set.
+
+    The ninth stage has its own explicit authenticated installer receipt.
+    No legacy eight-store object is returned to the caller.
+    """
+    from v10_original_structured_data_backup import mount_offline_staged_original_structured_data
+    if explicit_readonly_core_opt_in is not True:_deny()
+    with mount_offline_staged_original_structured_data(
+        offline_install_parameters=offline_install_parameters,explicit_development_opt_in=True,
+    ) as (native,receipt):
+        eight=_open_original_eight_source_subset(
+            offline_install_parameters=offline_install_parameters,
+            explicit_readonly_core_opt_in=True,ninth_stage_only=True,
+        )
+        mounted=OriginalV10MountedNineSQLiteSource(eight,native)
+        try:
+            mounted.audit_by_core()
+            yield mounted
+        finally:
+            try:mounted.audit_by_core()
+            finally:
+                mounted._closed=True
+                eight.close()
+                mounted._stores.clear()

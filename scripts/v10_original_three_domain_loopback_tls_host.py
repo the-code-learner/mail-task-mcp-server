@@ -289,8 +289,8 @@ class OriginalV10MutableCoreLoopbackTLS:
         ):
             _deny()
         if (
-            receipt.get("actual_first_party_writable_core_domains")!=3
-            or receipt.get("source_original_sqlite_stores_unchanged")!=8
+            receipt.get("actual_first_party_writable_core_domains")!=(4 if self.core.source._native_ninth_by_host else 3)
+            or receipt.get("source_original_sqlite_stores_unchanged")!=(9 if self.core.source._native_ninth_by_host else 8)
             or receipt.get("legacy_smtp_and_automatic_worker_allowed") is not False
             or receipt.get("signed_rust_runner_supervision_enabled") is not False
             or receipt.get("production_ready") is not False
@@ -392,8 +392,10 @@ class OriginalV10MutableCoreLoopbackTLS:
                 "kind":"postmaster.v10.preproduction.original-migrated-three-domain-real-https.v1",
                 "tls_host":"127.0.0.1",
                 "ephemeral_tls_port":self._port,
-                "three_original_writable_domains_on_one_signed_https_core":True,
-                "original_sqlite_source_physical_sha256_fenced":8,
+                "three_original_writable_domains_on_one_signed_https_core":not self.core.source._native_ninth_by_host,
+                "original_sqlite_source_physical_sha256_fenced":9 if self.core.source._native_ninth_by_host else 8,
+                **({"four_original_writable_domains_on_one_signed_https_core":True}
+                   if self.core.source._native_ninth_by_host else {}),
                 "all_original_file_blobs_source_immutable":True,
                 "original_sdk_jwt_session_and_browser_lifespan":True,
                 "host_source_watch_and_python_fork_fence_active":True,

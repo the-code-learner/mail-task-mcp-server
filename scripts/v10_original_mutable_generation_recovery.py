@@ -28,7 +28,7 @@ from typing import Any
 from urllib.parse import quote
 
 from v10_original_eight_db_private_derivative import (
-    _file_sha256,_regular_private,_source_rows,_sync_dir,_write_once,
+    _file_sha256,_regular_private,_runtime_source_rows,_sync_dir,_write_once,
 )
 from v10_original_file_blobs_private_derivative import _blob_sha_from_fd
 from v10_original_migrated_file_store_core_binding import (
@@ -188,7 +188,7 @@ def _source_fingerprint(source:OriginalV10MigratedCoreReadOnlyFileStore)->str:
         or source._mount._owner_pid!=os.getpid()
     ):
         _deny()
-    records=_source_rows(source._mount)
+    records=_runtime_source_rows(source._mount)
     source.prove_migrated_original_source()
     return hashlib.sha256(_canonical({
         "stage":str(source._mount._stage),
@@ -247,13 +247,18 @@ def _admit(source,root_db,root_blobs,candidate,journal,host_key,explicit)->tuple
 
 
 def _db_inventory(source,data:Path)->tuple[dict,dict]:
-    # The entire private SQLite namespace must match the eight REAL
-    # original source database paths exactly. No hidden ninth DB, symlinks,
-    # SQLite journals, replacement inodes or extra user files are accepted.
-    expected={PurePosixPath(item.relative).as_posix()
-              for item in source._mount._stores.values()}
-    if len(expected)!=8:
-        _deny()
+    return _db_inventory_for_stores(source._mount._stores,data,
+                                    native_ninth=source._native_ninth_by_host)
+
+
+def _db_inventory_for_stores(stores,data:Path,*,native_ninth=False)->tuple[dict,dict]:
+    # Exact shared private SQLite namespace. Legacy callers still require
+    # exactly eight, and may not silently recover a ninth.
+    from v10_original_stage_sqlite_core_mount import _NAMES
+    if type(native_ninth) is not bool:_deny()
+    names=set(_NAMES)|({"structured_data"} if native_ninth else set())
+    expected={PurePosixPath(item.relative).as_posix() for item in stores.values()}
+    if set(stores)!=names or len(expected)!=len(names):_deny()
     observed=set()
     for dirpath,dirs,files in os.walk(data,followlinks=False):
         for d in dirs:
@@ -266,7 +271,7 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
         _deny()
     manifest={}
     rows={}
-    for name,item in sorted(source._mount._stores.items()):
+    for name,item in sorted(stores.items()):
         path=data.joinpath(*PurePosixPath(item.relative).parts)
         _regular_private(path,directory=False)
         actual_sha=_file_sha256(path)
@@ -276,11 +281,13 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
         db=sqlite3.connect(uri,uri=True,timeout=.25)
         try:
             db.execute("PRAGMA query_only=ON")
+            if name=="structured_data":db.execute("PRAGMA trusted_schema=OFF")
             if (
                 db.execute("PRAGMA query_only").fetchone()[0]!=1
                 or db.execute("PRAGMA quick_check").fetchone()[0]!="ok"
-                or db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
-                     !=item.table_count
+                or (name!="structured_data" and db.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+                ).fetchone()[0]!=item.table_count)
             ):
                 _deny()
             if name=="files":
@@ -298,19 +305,28 @@ def _db_inventory(source,data:Path)->tuple[dict,dict]:
                 ).fetchone()[0]
             elif name=="scheduler":
                 original_ids={x[0] for x in
-                              source._mount._stores["scheduler"].connection.execute(
+                              stores["scheduler"].connection.execute(
                                   "SELECT id FROM jobs")}
                 cloned_ids={x[0] for x in db.execute("SELECT id FROM jobs")}
                 if not original_ids.issubset(cloned_ids):
                     _deny()
                 rows["scheduler"]=len(cloned_ids)
+            elif name=="structured_data":
+                # Native tables can legitimately be created after initial
+                # handoff. Validate the real metadata/physical schema, not
+                # the source's frozen table count.
+                from v10_original_structured_data_backup import _schema
+                native=_schema(db)
+                rows["structured_data"]=native["native_rows"]
+                rows["structured_data_tables"]=native["native_tables"]
         finally:
             db.close()
         state=path.lstat()
         manifest[name]={"relative":item.relative,"sha256":actual_sha,
                         "bytes":state.st_size,
                         "inode_identity":list(_stat_identity(state))}
-    if set(rows)!={"files","knowledge","scheduler","mailbox_cache"}:
+    if set(rows)!=({"files","knowledge","scheduler","mailbox_cache"}|
+                  ({"structured_data","structured_data_tables"} if native_ninth else set())):
         _deny()
     return manifest,{"rows":rows,"references":file_rows}
 
@@ -577,6 +593,12 @@ def _seal_original_clean_mutable_generation_by_host(
         core.source,root_db,root_blobs,candidate,journal,host_key,True,
         generation=generation,previous_sha256=previous_sha,
     )
+    if core.source._native_ninth_by_host:
+        # The same two initial receipts must remain pinned from boot
+        # through all requests, checkpoint and the final seal.
+        core.files._active()
+        expected=dict(zip(("db","blobs"),(pin for _,pin in core.files.native_initial_manifests)))
+        if payload["first_copy_hmac_manifest_sha256"]!=expected:_deny()
     raw_payload=_canonical(payload)
     signed=_canonical({
         "payload":payload,
@@ -603,8 +625,8 @@ def _seal_original_clean_mutable_generation_by_host(
         "previous_generation_sha256":previous_sha,
         "sha256":hashlib.sha256(signed).hexdigest(),
         "original_source_fingerprint":payload["original_source_fingerprint"],
-        "source_sqlite_stores_unchanged":8,
-        "working_first_party_domains_restorable":3,
+        "source_sqlite_stores_unchanged":len(core.source._mount._stores),
+        "working_first_party_domains_restorable":4 if core.source._native_ninth_by_host else 3,
         "sql_private_tables_verified":len(payload["db"]),
         "all_content_addressed_file_blobs_verified":len(payload["blobs"]),
         "original_v9_data_and_rollback_untouched":True,

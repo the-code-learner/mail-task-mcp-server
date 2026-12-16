@@ -103,3 +103,15 @@ a real machine. Every acceptance receipt states
 Keep v9 operational until the entire v10 feature set, installed runtime,
 security/supply chain, fresh and upgrade path, full rollback and automated
 operator safeguards are genuinely completed and tested in isolation.
+
+### Explicit native ninth database in the existing offline role
+
+The isolated image entrypoint accepts `--native-ninth-staging-only` for
+both upgrade stage and verify. It is rejected for source-free fresh
+install, forwarded only on explicit request, and the redacted role
+receipt distinguishes verified ninth staging from runtime admission.
+The ordinary eight-store route does not accept a ninth receipt. The
+actual OCI entrypoint test adds a real native table/row, one-use backup,
+stage, verification and downgrade refusal with unchanged source. This
+switch does not activate the Core, authorize mail or replace Portainer;
+packaged active-host/controller handoff remains separate.
