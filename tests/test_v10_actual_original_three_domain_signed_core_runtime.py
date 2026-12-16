@@ -256,6 +256,22 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                 browser=await client.get("/workspace/v10?"+urlencode(params),headers=self.headers)
                 self.assertEqual(browser.status_code,403)
                 self.assertNotIn("cryptogrove",browser.text)
+            # Exercise the actual FTS chunk-to-item projection, including
+            # duplicate ranked chunks, without mutating the source.
+            from postmaster.webgui_workspace_v10 import _resource_panel
+            seen=[]
+            def ranked_read(*,action,**args):
+                seen.append((action,args))
+                if action=="search":
+                    return {"items":[{"kind":"memory","item_id":item["id"],"chunk_id":str(i)}
+                                      for i in range(3)]}
+                if action=="inspect" and args=={"item_id":item["id"]}:
+                    return {"item":restored_for_browser}
+                self.fail("unexpected native read")
+            restored_for_browser=self.runtime.knowledge.knowledge.get_item(item["id"])
+            projected=_resource_panel(ranked_read,"memories","cryptogrove",0,None,"detail","")
+            self.assertEqual(projected.count("Updated original migrated v10 Core"),1)
+            self.assertEqual([x[0] for x in seen],["search","inspect"])
             export=await self.rpc(client,"v10_core_knowledge",{"action":"export","limit":1},self.headers,317)
             self.assertIn("postmaster-knowledge-v1",export.text)
             self.assertIn(item["id"],export.text)

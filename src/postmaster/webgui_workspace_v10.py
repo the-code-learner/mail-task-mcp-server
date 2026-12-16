@@ -310,8 +310,19 @@ def _resource_panel(read,tab,q,offset,record_id,view,tag):
             form+='<p class="notice">Filename search applies to this page only.</p>'
     elif q:
         result=read(action="search",query=q)
-        rows=[r for r in result["items"] if r.get("kind")==kind]
-        form='<p class="notice">Native lexical search · Up to 30 results across both kinds, filtered to this tab.</p>'
+        # FTS5 returns ranked chunks, not record snapshots. Preserve
+        # first-hit order and show one canonical resource per item.
+        seen=set()
+        rows=[]
+        for hit in result["items"]:
+            if hit.get("kind")!=kind:continue
+            item_id=hit["item_id"]
+            if item_id in seen:continue
+            seen.add(item_id)
+            row=read(action="inspect",item_id=item_id)["item"]
+            if row["id"]!=item_id or row["kind"]!=kind:raise ValueError("unexpected resource")
+            rows.append(row)
+        form='<p class="notice">Native lexical search · Up to 30 ranked chunks across both kinds, deduplicated and filtered to this tab.</p>'
     else:
         rows=read(action="list",kind=kind,limit=21,offset=offset)["items"]
         form=""

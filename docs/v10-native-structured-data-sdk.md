@@ -350,3 +350,7 @@ retain independent authorization. Real signed ASGI tests cover fresh and
 migrated records, historical owner adoption and foreign file refusal.
 Shared project/tag associations, full file search, browser editing and
 structured database panels remain open.
+
+FTS5 browser search normalizes ranked chunk results using their native
+item_id, deduplicates by item, and reuses the authorized inspect handler
+for canonical revision metadata. MCP search output is unchanged.
