@@ -221,6 +221,13 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     },headers,7004)
                     self.assertEqual(listing.status_code,200,listing.text[:240])
                     self.assertIn(saved["id"],listing.text)
+                    from urllib.parse import urlencode
+                    for params in ({"section":"knowledge","tab":"files"},
+                                   {"section":"knowledge","tab":"files","record_id":saved["id"]}):
+                        browser=await client.get("/workspace/v10?"+urlencode(params),headers=headers)
+                        self.assertEqual(browser.status_code,200,browser.text[:200])
+                        self.assertIn("fresh-first-party-signed-source-free.txt",browser.text)
+                        self.assertNotIn("first signed native v10 Core has NO legacy data",browser.text)
                     found=await self.rpc(client,"v10_core_knowledge",{
                         "action":"search","query":"first-party empty",
                     },headers,7005)
@@ -767,6 +774,16 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     bundle=await native("knowledge.export",limit=1)
                     self.assertTrue(bundle["complete"])
                     self.assertEqual(bundle["items"][0]["revision"],3)
+                    from urllib.parse import urlencode
+                    for params,marker in (
+                        ({"section":"knowledge","tab":"memories"},"Progressive native memory"),
+                        ({"section":"knowledge","tab":"memories","q":"persisted memory"},"Progressive native memory"),
+                        ({"section":"knowledge","tab":"memories","record_id":bundle["items"][0]["id"]},"persisted memory"),
+                        ({"section":"knowledge","tab":"memories","record_id":bundle["items"][0]["id"],"view":"history"},"updated content"),
+                    ):
+                        browser=await client.get("/workspace/v10?"+urlencode(params),headers=headers)
+                        self.assertEqual(browser.status_code,200,browser.text[:200])
+                        self.assertIn(marker,browser.text)
                     jobs=await native("tasks.list",status="scheduled")
                     job=next(j for j in jobs["jobs"] if j["title"]=="Progressive native reminder")
                     jid=job["id"]

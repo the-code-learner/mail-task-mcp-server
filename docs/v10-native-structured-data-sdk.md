@@ -336,3 +336,17 @@ paging rather than invent recurring instances. The real original and fresh
 SDK tests now read the same tasks via authenticated ASGI workspace pages.
 The current project scope is explicitly limited; global project/tag
 associations, editing/execution and complete agenda search remain open.
+
+### Native Knowledge and Files workspace
+
+Both fresh and original upgrade hosts share the native signed Knowledge
+handler and FileStore list/inspect dispatch with read-only browser bindings.
+Memories and Skills have paginated lists, native lexical search, bounded
+escaped content, revision history and audit metadata. File metadata uses
+native paginated/tag-filtered listing and scoped detail; filename matching
+is explicitly limited to the current page. No browser mutation or new
+file download authority is added. Existing protected upload/download routes
+retain independent authorization. Real signed ASGI tests cover fresh and
+migrated records, historical owner adoption and foreign file refusal.
+Shared project/tag associations, full file search, browser editing and
+structured database panels remain open.

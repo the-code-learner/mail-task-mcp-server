@@ -240,6 +240,22 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                 },self.headers,316)
                 self.assertEqual(history.status_code,200)
                 self.assertIn(marker,history.text)
+            from urllib.parse import urlencode
+            for params,marker in (
+                ({"section":"knowledge","tab":"memories"},"Updated original migrated v10 Core"),
+                ({"section":"knowledge","tab":"memories","q":"cryptogrove"},"Updated original migrated v10 Core"),
+                ({"section":"knowledge","tab":"memories","record_id":item["id"]},"cryptogrove source-backed revision two"),
+                ({"section":"knowledge","tab":"memories","record_id":item["id"],"view":"history"},"cryptogrove unique source-backed"),
+                ({"section":"knowledge","tab":"skills"}, "No matching resources"),
+            ):
+                browser=await client.get("/workspace/v10?"+urlencode(params),headers=self.headers)
+                self.assertEqual(browser.status_code,200,browser.text[:200])
+                self.assertIn(marker,browser.text)
+            for params in ({"section":"knowledge","tab":"skills","record_id":item["id"]},
+                           {"section":"knowledge","tab":"memories","record_id":"unknown-fixture-id"}):
+                browser=await client.get("/workspace/v10?"+urlencode(params),headers=self.headers)
+                self.assertEqual(browser.status_code,403)
+                self.assertNotIn("cryptogrove",browser.text)
             export=await self.rpc(client,"v10_core_knowledge",{"action":"export","limit":1},self.headers,317)
             self.assertIn("postmaster-knowledge-v1",export.text)
             self.assertIn(item["id"],export.text)
@@ -508,6 +524,15 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                                    {"action":"list"},other_headers,362)
             self.assertEqual(foreign.status_code,200,foreign.text[:250])
             self.assertNotIn(record["id"],foreign.text)
+            from urllib.parse import urlencode
+            file_url="/workspace/v10?"+urlencode({"section":"knowledge","tab":"files","record_id":record["id"]})
+            browser=await client.get(file_url,headers=self.headers)
+            self.assertEqual(browser.status_code,200,browser.text[:200])
+            self.assertIn("historical-mapped-source.txt",browser.text)
+            self.assertNotIn("private-original-project-historical-mcp-proof",browser.text)
+            denied=await client.get(file_url,headers=other_headers)
+            self.assertEqual(denied.status_code,403)
+            self.assertNotIn(record["id"],denied.text)
             projects=await self.rpc(client,"v10_core_projects_tasks",
                                     {"action":"projects"},self.headers,363)
             self.assertEqual(projects.status_code,200,projects.text[:250])
