@@ -588,13 +588,15 @@ def _register_native(private,invoke):
 
 def attach_native_structured_data_catalog(app,*,service,resolve_scope_by_host,
                 visible_by_host,existing_core_tools_by_host=(),
-                include_existing_native_catalog_by_host=False,explicit_development_opt_in=False):
+                include_existing_native_catalog_by_host=False,explicit_development_opt_in=False,
+                workspace_gateway_by_host=None):
     """Attach the real private Structured Data service, optionally with native projections."""
     if type(service) is not PrivateStructuredData:_deny()
     return _attach_native_catalog(app,service=service,resolve_scope_by_host=resolve_scope_by_host,
         visible_by_host=visible_by_host,existing_core_tools_by_host=existing_core_tools_by_host,
         include_existing_native_catalog_by_host=include_existing_native_catalog_by_host,
-        explicit_development_opt_in=explicit_development_opt_in)
+        explicit_development_opt_in=explicit_development_opt_in,
+        workspace_gateway_by_host=workspace_gateway_by_host)
 
 
 def attach_existing_native_operation_catalog(app,*,existing_core_tools_by_host,
@@ -608,7 +610,8 @@ def attach_existing_native_operation_catalog(app,*,existing_core_tools_by_host,
 
 def _attach_native_catalog(app,*,service,resolve_scope_by_host,
                 visible_by_host,existing_core_tools_by_host,
-                include_existing_native_catalog_by_host,explicit_development_opt_in):
+                include_existing_native_catalog_by_host,explicit_development_opt_in,
+                workspace_gateway_by_host=None):
     """Attach to the existing signed FileStore ASGI integration app before startup.
 
     Four public gateway tools plus the native file tool and, during the
@@ -639,17 +642,22 @@ def _attach_native_catalog(app,*,service,resolve_scope_by_host,
     if (not isinstance(public,MCPServer) or not isinstance(router,CoreMcpFileStoreV10)
         or app.state.v10_live_readiness_policy is not None
         or {t.name for t in public._tool_manager.list_tools()}!=previous):_deny()
+    if workspace_gateway_by_host is not None:
+        from .plugin_signed_wit_access_gateway_v10 import CoreSignedWitAccessGateway
+        if (service is None or not isinstance(workspace_gateway_by_host,CoreSignedWitAccessGateway)
+            or workspace_gateway_by_host._bridge is not router._bridge
+            or workspace_gateway_by_host._files is None
+            or workspace_gateway_by_host._files._store is not router._store):_deny()
     private=MCPServer("Postmaster private native structured data")
 
     def identity(ctx):
         if not isinstance(ctx,Context):_deny()
         return router._identity(ctx.headers)
 
-    def invoke(ctx,project_id,operation_name,method,*args,**kwargs):
+    def invoke_current(current,project_id,operation_name,method,*args,**kwargs):
         try:
             if (operation_name not in NATIVE_NAMES or type(project_id) is not str
                 or not project_id or len(project_id)>200):_deny()
-            current=identity(ctx)
             # Original session writer fence serializes revocation with
             # original native DB effects; no network calls inside it.
             with router._original_session_guard(current):
@@ -690,6 +698,29 @@ def _attach_native_catalog(app,*,service,resolve_scope_by_host,
                 return result
         except Exception:
             _deny()
+
+    def invoke(ctx,project_id,operation_name,method,*args,**kwargs):
+        try:
+            return invoke_current(identity(ctx),project_id,operation_name,method,*args,**kwargs)
+        except Exception:
+            _deny()
+
+    def workspace_database_read(current,*,action,table=None,columns=None,offset=0):
+        # No client project or owner selection, SQL, write action or
+        # shared-table inference. Use the same native effect boundary.
+        project=router._effective_scope(current)[1]
+        if action=="tables" and table is None and columns is None and offset==0:
+            return invoke_current(current,project,"db_describe_project","describe_project")
+        if (type(table) is not str or not 1<=len(table)<=63
+            or type(offset) is not int or not 0<=offset<=100000):_deny()
+        if action=="describe" and columns is None and offset==0:
+            return invoke_current(current,project,"db_describe_table","describe_table",table)
+        if (action=="rows" and type(columns) is list and 1<=len(columns)<=12
+            and all(type(c) is str and 1<=len(c)<=63 for c in columns)
+            and len(set(columns))==len(columns)):
+            return invoke_current(current,project,"db_query","query",table,
+                                  columns=columns,sort=["_row_id"],limit=21,offset=offset)
+        _deny()
 
     bindings=()
     if service is not None:
@@ -772,4 +803,6 @@ def _attach_native_catalog(app,*,service,resolve_scope_by_host,
     for fn in (postmaster_search,postmaster_describe,postmaster_execute,postmaster_catalog):
         public.add_tool(fn,name=fn.__name__)
     if {t.name for t in public._tool_manager.list_tools()}!=GATEWAY|previous:_deny()
+    if workspace_gateway_by_host is not None:
+        workspace_gateway_by_host.bind_workspace_database_read_by_host(workspace_database_read)
     return facade

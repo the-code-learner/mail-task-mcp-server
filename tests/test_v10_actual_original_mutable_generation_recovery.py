@@ -414,6 +414,19 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
                                 "arguments":{"project_id":project,"table":"inventory",**args}})
                         value=decode(await native_call("db_query"))["rows"][0]
                         self.assertEqual((value["_row_id"],value["amount"]),(row["row_id"],expected))
+                        db_url="/workspace/v10?section=knowledge&tab=database"
+                        inventory=await client.get(db_url,headers=headers)
+                        self.assertEqual(inventory.status_code,200,inventory.text[:200])
+                        self.assertIn("inventory",inventory.text)
+                        table_view=await client.get(db_url+"&table=inventory",headers=headers)
+                        self.assertEqual(table_view.status_code,200,table_view.text[:200])
+                        self.assertIn("<td>"+str(expected)+"</td>",table_view.text)
+                        self.assertNotIn("physical_name",table_view.text)
+                        self.assertNotIn(owner,table_view.text)
+                        for suffix,status in (("&table=unknown_table",403),("&table=inventory&owner_id=foreign",400),
+                                              ("&table=inventory&db_offset=1",400)):
+                            denied=await client.get(db_url+suffix,headers=headers)
+                            self.assertEqual(denied.status_code,status,denied.text[:200])
                         if mutate:
                             decode(await native_call("db_update",filters={"_row_id":row["row_id"]},values={"amount":29}))
                             self.assertEqual(decode(await native_call("db_query"))["rows"][0]["amount"],29)
@@ -429,6 +442,9 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
                         try:
                             inactive=await native_call("db_query")
                             self.assertTrue(inactive.get("isError"))
+                            browser_inactive=await client.get(db_url+"&table=inventory",headers=headers)
+                            self.assertEqual(browser_inactive.status_code,403)
+                            self.assertNotIn("<td>29</td>",browser_inactive.text)
                         finally:
                             with registry._connect() as db:
                                 db.execute("UPDATE projects SET active=1 WHERE id=? AND owner_id=?",

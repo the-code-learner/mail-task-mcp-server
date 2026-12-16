@@ -43,7 +43,7 @@ _ICONS={
 }
 _STYLE="""*{box-sizing:border-box}html{color-scheme:dark;--canvas:#101112;--panel:#1b1c1e;--text:#f0f0f2;--muted:#b7b9bf;--line:#494b50;--fill:#303236;--accent:#69acff;--safe:#64cc90}
 @media(prefers-color-scheme:light){html{color-scheme:light;--canvas:#f3f4f6;--panel:#fff;--text:#202124;--muted:#565b65;--line:#c8cbd1;--fill:#e9edf3;--accent:#075dbb;--safe:#176f3b}}
-body{margin:0;background:var(--canvas);color:var(--text);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1320px;margin:18px auto;padding:24px;border:1px solid var(--line);border-radius:24px;background:var(--panel)}a{color:inherit;text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}a:hover{background:var(--fill)}.head{display:flex;align-items:center;gap:14px}.brand{display:grid;place-items:center;width:48px;height:48px;background:var(--fill);border-radius:10px}.brand svg{width:24px;height:24px}.title{font-size:23px;font-weight:650;line-height:1.2}.sub,.muted,small{color:var(--muted)}.access{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--safe)}svg{width:19px;height:19px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.search{display:flex;gap:8px;margin:22px 0 14px}.search input[type=search]{flex:1;min-width:0;border:1px solid var(--line);border-radius:28px;background:transparent;color:var(--text);font:inherit;padding:12px 18px}.search button{background:var(--fill);color:var(--text);border:1px solid var(--line);border-radius:24px;padding:8px 18px;font:inherit}.nav,.tabs,.modes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nav a{display:flex;align-items:center;gap:7px;padding:11px 12px;border:2px solid transparent;border-radius:12px;min-height:44px}.nav a[aria-current=page]{border-color:var(--accent);font-weight:650}.tabs a,.modes a{padding:9px 16px;border-radius:24px;font-weight:550;min-height:42px}.tabs a[aria-current=page],.modes a[aria-current=page]{background:var(--fill)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}.filters label{display:block;color:var(--muted)}.filters select{width:100%;margin-top:5px;border:1px solid var(--line);border-radius:22px;background:transparent;color:var(--muted);padding:10px 12px;font:inherit;opacity:1}.heading{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:16px 0}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 8px}.panel{padding:18px;border:1px solid var(--line);border-radius:13px;margin:12px 0}.panel p{margin:5px 0 12px}.links{display:grid;gap:8px}.links a{padding:12px;border:1px solid var(--line);border-radius:10px}.links small{display:block}.task-calendar{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}.task-day{min-height:90px;padding:12px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}.task-day h2{font-size:14px}.task-day a{color:var(--accent)}.mail-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font:inherit}.notice{color:var(--muted);font-size:13px}.skip{position:absolute;left:8px;top:-100px;background:var(--panel);padding:10px}.skip:focus{top:8px}footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}@media(max-width:600px){main{margin:0;border-radius:0;padding:16px;border-width:0}.nav{gap:4px}.nav a{padding:9px 7px}.tabs{gap:4px}.tabs a{padding:8px 10px}.title{font-size:20px}.filters{grid-template-columns:1fr}}"""
+body{margin:0;background:var(--canvas);color:var(--text);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1320px;margin:18px auto;padding:24px;border:1px solid var(--line);border-radius:24px;background:var(--panel)}a{color:inherit;text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}a:hover{background:var(--fill)}.head{display:flex;align-items:center;gap:14px}.brand{display:grid;place-items:center;width:48px;height:48px;background:var(--fill);border-radius:10px}.brand svg{width:24px;height:24px}.title{font-size:23px;font-weight:650;line-height:1.2}.sub,.muted,small{color:var(--muted)}.access{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--safe)}svg{width:19px;height:19px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.search{display:flex;gap:8px;margin:22px 0 14px}.search input[type=search]{flex:1;min-width:0;border:1px solid var(--line);border-radius:28px;background:transparent;color:var(--text);font:inherit;padding:12px 18px}.search button{background:var(--fill);color:var(--text);border:1px solid var(--line);border-radius:24px;padding:8px 18px;font:inherit}.nav,.tabs,.modes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nav a{display:flex;align-items:center;gap:7px;padding:11px 12px;border:2px solid transparent;border-radius:12px;min-height:44px}.nav a[aria-current=page]{border-color:var(--accent);font-weight:650}.tabs a,.modes a{padding:9px 16px;border-radius:24px;font-weight:550;min-height:42px}.tabs a[aria-current=page],.modes a[aria-current=page]{background:var(--fill)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}.filters label{display:block;color:var(--muted)}.filters select{width:100%;margin-top:5px;border:1px solid var(--line);border-radius:22px;background:transparent;color:var(--muted);padding:10px 12px;font:inherit;opacity:1}.heading{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:16px 0}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 8px}.panel{padding:18px;border:1px solid var(--line);border-radius:13px;margin:12px 0}.panel p{margin:5px 0 12px}.links{display:grid;gap:8px}.links a{padding:12px;border:1px solid var(--line);border-radius:10px}.links small{display:block}.task-calendar{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}.task-day{min-height:90px;padding:12px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}.task-day h2{font-size:14px}.task-day a{color:var(--accent)}.data-scroll{overflow:auto}.data-table{width:100%;border-collapse:collapse}.data-table th,.data-table td{padding:9px;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere;min-width:110px;max-width:320px}.mail-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font:inherit}.notice{color:var(--muted);font-size:13px}.skip{position:absolute;left:8px;top:-100px;background:var(--panel);padding:10px}.skip:focus{top:8px}footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}@media(max-width:600px){main{margin:0;border-radius:0;padding:16px;border-width:0}.nav{gap:4px}.nav a{padding:9px 7px}.tabs{gap:4px}.tabs a{padding:8px 10px}.title{font-size:20px}.filters{grid-template-columns:1fr}}"""
 _CSP="default-src 'none'; style-src 'sha256-"+base64.b64encode(hashlib.sha256(_STYLE.encode("utf-8")).digest()).decode("ascii")+"'; img-src 'none'; script-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 
 
@@ -345,8 +345,55 @@ def _resource_panel(read,tab,q,offset,record_id,view,tag):
     return content
 
 
+def _database_panel(read,table,offset,q):
+    def link(label,**extra):
+        params={"section":"knowledge","tab":"database",**extra}
+        return '<a href="'+_e(WORKSPACE_PATH+"?"+urlencode(params))+'">'+_e(label)+'</a>'
+    def bounded(value,n=240):
+        if value is None:return "NULL"
+        raw=str(value)
+        return _e(raw[:n])+("…" if len(raw)>n else "")
+    notice='<p class="notice">Read-only native database · Current authorized project scope only.</p>'
+    if table is None:
+        data=read(action="tables")
+        rows=data["tables"]
+        matches=[r for r in rows if not q or q.casefold() in r["name"].casefold()]
+        content=notice+'<p>'+_e(len(matches))+' matching tables · '+_e(data["migration_count"])+' migrations</p>'
+        for row in matches[:100]:
+            name=row["name"]
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,62}",name) is None:raise ValueError("unexpected table")
+            content+='<div class="panel"><h2>'+link(name,table=name)+'</h2><p>'+bounded(row.get("description"),400)+'</p><small>'+bounded(row["row_count"])+' rows · '+bounded(row["column_count"])+' columns</small></div>'
+        if not matches:content+='<div class="panel">No matching tables.</div>'
+        if len(matches)>100:content+='<p class="notice">First 100 matching tables. Narrow by table name.</p>'
+        return content
+    schema=read(action="describe",table=table)
+    if schema["table"]!=table:raise ValueError("unexpected table")
+    columns=schema["columns"]
+    names=[c["name"] for c in columns[:12]]
+    content=notice+link("Back to tables")+'<div class="panel"><h2>'+_e(table)+'</h2><p>'+bounded(schema.get("description"),1000)+'</p>'
+    content+='<h2>Schema</h2>'
+    for column in columns[:100]:
+        content+='<p>'+bounded(column["name"])+' · '+bounded(column["data_type"])+(" · Required" if column.get("required") else "")+'</p>'
+    if len(columns)>100:content+='<p>First 100 columns.</p>'
+    content+='</div>'
+    if not names:return content+'<p>No declared columns.</p>'
+    data=read(action="rows",table=table,columns=names,offset=offset)
+    if data["table"]!=table or len(data["rows"])>21:raise ValueError("unexpected rows")
+    content+='<div class="panel"><h2>Rows</h2><div class="data-scroll"><table class="data-table"><thead><tr>'
+    content+=''.join('<th scope="col">'+_e(n)+'</th>' for n in names)+'</tr></thead><tbody>'
+    for row in data["rows"][:20]:
+        if any(n not in row for n in names):raise ValueError("unexpected row")
+        content+='<tr>'+''.join('<td>'+bounded(row[n])+'</td>' for n in names)+'</tr>'
+    content+='</tbody></table></div>'
+    if not data["rows"]:content+='<p>No rows on this page.</p>'
+    content+='<p class="notice">First 12 columns, 20 rows per page, cell previews limited to 240 characters. Live pages, not a frozen snapshot.</p>'
+    if offset:content+=link("Previous rows",table=table,db_offset=max(0,offset-20))
+    if len(data["rows"])>20 and offset<100000:content+=link("Next rows",table=table,db_offset=offset+20)
+    return content+'</div>'
+
+
 def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,mail_read=None,tasks_read=None,
-                     knowledge_read=None,files_read=None):
+                     knowledge_read=None,files_read=None,database_read=None):
     """Call only inside the original authenticated gateway and response fence."""
     method=environ.get("REQUEST_METHOD")
     if method not in ("GET","HEAD"):
@@ -356,7 +403,7 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         if type(raw) is not str or len(raw)>1024 or not raw.isascii():raise ValueError()
         pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=9,encoding="utf-8",errors="strict")
         values=dict(pairs)
-        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid","day","tz","offset","job_id","completed","record_id","view","resource_offset","tag"}:raise ValueError()
+        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid","day","tz","offset","job_id","completed","record_id","view","resource_offset","tag","table","db_offset"}:raise ValueError()
         section=values.get("section","overview")
         selected=next((s for s in _SECTIONS if s[0]==section),None)
         if selected is None:raise ValueError()
@@ -423,6 +470,15 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         if resource_offset>100000 or resource_offset%20 or (q and tab!="files" and resource_offset):raise ValueError()
         tag=values.get("tag","")
         if "tag" in values and tab!="files" or len(tag)>64 or any(ord(c)<32 or ord(c)==127 for c in tag):raise ValueError()
+        database_bound=database_read is not None and (section,tab)==("knowledge","database")
+        if {"table","db_offset"}&set(values) and not database_bound:raise ValueError()
+        db_table=values.get("table")
+        if db_table is not None and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,62}",db_table) is None:raise ValueError()
+        db_raw=values.get("db_offset","0")
+        if re.fullmatch(r"[0-9]{1,6}",db_raw) is None:raise ValueError()
+        db_offset=int(db_raw)
+        if db_offset>100000 or db_offset%20 or (db_table is None and "db_offset" in values):raise ValueError()
+        if database_bound and db_table is not None and q:raise ValueError()
     except (ValueError,TypeError):
         return _response(start_response,"400 Bad Request","Invalid workspace navigation.",method)
     nav="".join(_link(key,None,name,key==section,icon) for key,name,icon,_ in _SECTIONS)
@@ -470,12 +526,19 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
             return _response(start_response,"403 Forbidden","Resource unavailable.",method)
         filters='<p class="notice">Shared project/tag associations are not yet connected.</p>'
         results=""
+    if database_bound:
+        try:
+            content=_database_panel(database_read,db_table,db_offset,q)
+        except Exception:
+            return _response(start_response,"403 Forbidden","Database unavailable.",method)
+        filters='<p class="notice">Shared project/tag associations are not yet connected.</p>'
+        results=""
     if links:
         content+='<div class="panel"><h2>Existing protected Core pages</h2><p class="notice">Access to each page depends on its existing role and consent policy.</p><div class="links">'+''.join('<a href="'+_e(path)+'">'+_e(name)+'<small>'+_e(description)+'</small></a>' for name,path,description in links)+'</div></div>'
     mail_search=mail_bound and tab!="accounts"
     account_search_field=('<input type="hidden" name="account" value="'+_e(account)+'">') if mail_search else ""
     search_label=("Search cached mail" if mail_search else "Filter filenames on this page" if resource_bound and tab=="files"
-                  else "Search native knowledge" if resource_bound else "Search section navigation")
+                  else "Search native knowledge" if resource_bound else "Search table names" if database_bound else "Search section navigation")
     body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+account_search_field+'<input type="search" name="q" aria-label="'+search_label+'" placeholder="'+search_label+'..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
     return _response(start_response,"200 OK",body,method)
 

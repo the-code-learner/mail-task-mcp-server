@@ -1512,7 +1512,8 @@ def assemble_first_original_three_domain_signed_core(
                                     if t.name!=CORE_FILE_TOOL_NAME))
             attach_native_structured_data_catalog(app,service=runtime.structured_data,
                 resolve_scope_by_host=scope,visible_by_host=visible,existing_core_tools_by_host=registered,
-                include_existing_native_catalog_by_host=True,explicit_development_opt_in=True)
+                include_existing_native_catalog_by_host=True,explicit_development_opt_in=True,
+                workspace_gateway_by_host=gateway)
         elif approved_native_catalog_by_host:
             from postmaster.core_mcp_structured_data_v10 import attach_existing_native_operation_catalog
             registered=tuple(sorted(t.name for t in app.state.v10_core_mcp._tool_manager.list_tools()
