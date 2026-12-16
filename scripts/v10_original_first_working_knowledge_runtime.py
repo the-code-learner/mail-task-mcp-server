@@ -25,7 +25,7 @@ from v10_original_knowledge_atomic_event_journal import (
 )
 
 from v10_original_eight_db_private_derivative import (
-    _file_sha256,_regular_private,_source_rows,
+    _file_sha256,_regular_private,_runtime_source_rows,
 )
 from v10_original_first_working_file_runtime import (
     OriginalV10FirstWorkingFileRuntime,
@@ -199,7 +199,7 @@ def attach_original_v10_private_working_knowledge(
             _deny()
         file_runtime._active()
         original=file_runtime.source._mount
-        _source_rows(original)
+        _runtime_source_rows(original)
         if (
             not original.open or original._owner_pid!=os.getpid()
             or "knowledge" not in original._stores
@@ -298,7 +298,7 @@ def attach_original_v10_private_working_knowledge(
         if count!=expected:
             _deny()
         # All original v9 source handles remain read-only and hash-pinned.
-        _source_rows(original)
+        _runtime_source_rows(original)
         return runtime
     except BaseException:
         _deny()

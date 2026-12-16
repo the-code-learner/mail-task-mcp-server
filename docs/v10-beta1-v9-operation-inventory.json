@@ -1,0 +1,1081 @@
+{
+  "schema": "postmaster.v10.product-baseline-operations.v1",
+  "baseline": "v9.8.11-beta.2",
+  "baseline_server_blob": "7e1407eb75932a99133ac0d5762b0c88f0e0f3ab",
+  "expected_count": 134,
+  "scope": "Static inventory of original registered tool names; not proof of runtime parity. Owner organization intentionally retired. Operation identifiers are proposed migration targets, not claims of currently registered implementations.",
+  "operations": [
+    {
+      "legacy_name": "build_status",
+      "source": "src/postmaster/server.py",
+      "domain": "system",
+      "decision": "retain",
+      "proposed_operation_id": "system.build_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_email_accounts",
+      "source": "src/postmaster/server.py",
+      "domain": "mail_accounts",
+      "decision": "retain",
+      "proposed_operation_id": "mail_accounts.list_email_accounts",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "test_email_account",
+      "source": "src/postmaster/server.py",
+      "domain": "mail_accounts",
+      "decision": "retain",
+      "proposed_operation_id": "mail_accounts.test_email_account",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "amp_account_status",
+      "source": "src/postmaster/server.py",
+      "domain": "mail_accounts",
+      "decision": "simplify_preserve_capability",
+      "proposed_operation_id": "mail_accounts.amp_account_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "set_amp_account_state",
+      "source": "src/postmaster/server.py",
+      "domain": "mail_accounts",
+      "decision": "simplify_preserve_capability",
+      "proposed_operation_id": "mail_accounts.set_amp_account_state",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "validate_amp_email",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "simplify_preserve_capability",
+      "proposed_operation_id": "mail.validate_amp_email",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "mailbox_status",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.mailbox_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_mailboxes",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.list_mailboxes",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "search_emails",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.search_emails",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_email",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.get_email",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_known_contacts",
+      "source": "src/postmaster/server.py",
+      "domain": "contacts",
+      "decision": "retain",
+      "proposed_operation_id": "contacts.list_known_contacts",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_email_attachments",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.list_email_attachments",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_email_attachment",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.get_email_attachment",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "read_email_attachment",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.read_email_attachment",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "email_security_status",
+      "source": "src/postmaster/server.py",
+      "domain": "security",
+      "decision": "retain",
+      "proposed_operation_id": "security.email_security_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "recipient_authorization_status",
+      "source": "src/postmaster/server.py",
+      "domain": "security",
+      "decision": "retain",
+      "proposed_operation_id": "security.recipient_authorization_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_authorized_recipients",
+      "source": "src/postmaster/server.py",
+      "domain": "security",
+      "decision": "retain",
+      "proposed_operation_id": "security.list_authorized_recipients",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_authorized_domains",
+      "source": "src/postmaster/server.py",
+      "domain": "security",
+      "decision": "retain",
+      "proposed_operation_id": "security.list_authorized_domains",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "authorize_domain",
+      "source": "src/postmaster/server.py",
+      "domain": "security",
+      "decision": "retain",
+      "proposed_operation_id": "security.authorize_domain",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "revoke_domain",
+      "source": "src/postmaster/server.py",
+      "domain": "security",
+      "decision": "retain",
+      "proposed_operation_id": "security.revoke_domain",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "authorize_recipient",
+      "source": "src/postmaster/server.py",
+      "domain": "security",
+      "decision": "retain",
+      "proposed_operation_id": "security.authorize_recipient",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "revoke_recipient",
+      "source": "src/postmaster/server.py",
+      "domain": "security",
+      "decision": "retain",
+      "proposed_operation_id": "security.revoke_recipient",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "tracking_status",
+      "source": "src/postmaster/server.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.tracking_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_tracking_campaigns",
+      "source": "src/postmaster/server.py",
+      "domain": "tracking",
+      "decision": "simplify_preserve_capability",
+      "proposed_operation_id": "tracking.list_tracking_campaigns",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_tracking_campaign",
+      "source": "src/postmaster/server.py",
+      "domain": "tracking",
+      "decision": "simplify_preserve_capability",
+      "proposed_operation_id": "tracking.get_tracking_campaign",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_tracking_deliveries",
+      "source": "src/postmaster/server.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.list_tracking_deliveries",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_open_events",
+      "source": "src/postmaster/server.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.list_open_events",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "send_email",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.send_email",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "reply_email",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.reply_email",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_draft",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.create_draft",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_reply_draft",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.create_reply_draft",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "move_email",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.move_email",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "mark_not_spam",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.mark_not_spam",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "mark_as_spam",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.mark_as_spam",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "set_email_seen",
+      "source": "src/postmaster/server.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.set_email_seen",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "knowledge_status",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.knowledge_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_memory",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.create_memory",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_memory",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.get_memory",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "update_memory",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.update_memory",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "delete_memory",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.delete_memory",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_memories",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.list_memories",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_skill",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.create_skill",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_skill",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.get_skill",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "update_skill",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.update_skill",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "delete_skill",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.delete_skill",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_skills",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.list_skills",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "search_knowledge",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.search_knowledge",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_project_context",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.get_project_context",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_knowledge_history",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.get_knowledge_history",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "restore_knowledge_revision",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.restore_knowledge_revision",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_knowledge_audit",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.get_knowledge_audit",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "export_knowledge",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.export_knowledge",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "import_knowledge",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.import_knowledge",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "reindex_knowledge",
+      "source": "src/postmaster/server.py",
+      "domain": "knowledge",
+      "decision": "retain",
+      "proposed_operation_id": "knowledge.reindex_knowledge",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "file_store_status",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.file_store_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "save_file",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.save_file",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "save_uploaded_file",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.save_uploaded_file",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "save_uploaded_files",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.save_uploaded_files",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "save_text_file",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.save_text_file",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_files",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.list_files",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_file_info",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.get_file_info",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "read_text_file",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.read_text_file",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_file_base64",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.get_file_base64",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "update_file_metadata",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.update_file_metadata",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "delete_stored_file",
+      "source": "src/postmaster/server.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.delete_stored_file",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "scheduler_status",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.scheduler_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_owner",
+      "source": "src/postmaster/server.py",
+      "domain": "projects",
+      "decision": "retire_organizational_owner",
+      "proposed_operation_id": null,
+      "acceptance": "requires_lossless_owner_flattening_and_security_principal_regression"
+    },
+    {
+      "legacy_name": "list_owners",
+      "source": "src/postmaster/server.py",
+      "domain": "projects",
+      "decision": "retire_organizational_owner",
+      "proposed_operation_id": null,
+      "acceptance": "requires_lossless_owner_flattening_and_security_principal_regression"
+    },
+    {
+      "legacy_name": "create_project",
+      "source": "src/postmaster/server.py",
+      "domain": "projects",
+      "decision": "retain",
+      "proposed_operation_id": "projects.create_project",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_projects",
+      "source": "src/postmaster/server.py",
+      "domain": "projects",
+      "decision": "retain",
+      "proposed_operation_id": "projects.list_projects",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_execution_profile",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.create_execution_profile",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_execution_profiles",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.list_execution_profiles",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "preview_schedule",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.preview_schedule",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_job",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.create_job",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_jobs",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.list_jobs",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_due_jobs",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.list_due_jobs",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_job",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.get_job",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "update_job",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.update_job",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "pause_job",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.pause_job",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "resume_job",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.resume_job",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "approve_job",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.approve_job",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "complete_job",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.complete_job",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "delete_job",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.delete_job",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_job_history",
+      "source": "src/postmaster/server.py",
+      "domain": "tasks",
+      "decision": "retain",
+      "proposed_operation_id": "tasks.get_job_history",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "follow_up_email",
+      "source": "src/postmaster/runtime_core.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.follow_up_email",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_follow_up_draft",
+      "source": "src/postmaster/runtime_core.py",
+      "domain": "mail",
+      "decision": "retain",
+      "proposed_operation_id": "mail.create_follow_up_draft",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_stored_file_resource",
+      "source": "src/postmaster/runtime_core.py",
+      "domain": "files",
+      "decision": "retain",
+      "proposed_operation_id": "files.get_stored_file_resource",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_tracking_summary",
+      "source": "src/postmaster/runtime_core.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.get_tracking_summary",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_tracking_links",
+      "source": "src/postmaster/runtime_core.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.list_tracking_links",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_tracking_events",
+      "source": "src/postmaster/runtime_core.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.list_tracking_events",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "runtime_status",
+      "source": "src/postmaster/runtime_v967.py",
+      "domain": "system",
+      "decision": "retain",
+      "proposed_operation_id": "system.runtime_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "runtime_version_change_preview",
+      "source": "src/postmaster/runtime_v967.py",
+      "domain": "system",
+      "decision": "retain",
+      "proposed_operation_id": "system.runtime_version_change_preview",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "runtime_version_change_execute",
+      "source": "src/postmaster/runtime_v967.py",
+      "domain": "system",
+      "decision": "retain",
+      "proposed_operation_id": "system.runtime_version_change_execute",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "privacy_proxy_status",
+      "source": "src/postmaster/runtime_v967.py",
+      "domain": "privacy",
+      "decision": "retain",
+      "proposed_operation_id": "privacy.privacy_proxy_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "privacy_proxy_provisioning_preview",
+      "source": "src/postmaster/runtime_v967.py",
+      "domain": "privacy",
+      "decision": "retain",
+      "proposed_operation_id": "privacy.privacy_proxy_provisioning_preview",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "privacy_proxy_provisioning_execute",
+      "source": "src/postmaster/runtime_v967.py",
+      "domain": "privacy",
+      "decision": "retain",
+      "proposed_operation_id": "privacy.privacy_proxy_provisioning_execute",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "fetch_email_remote_content",
+      "source": "src/postmaster/runtime_v969.py",
+      "domain": "privacy",
+      "decision": "retain",
+      "proposed_operation_id": "privacy.fetch_email_remote_content",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_status",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_describe_project",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_describe_project",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_describe_table",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_describe_table",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_create_table",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_create_table",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_alter_table",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_alter_table",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_query",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_query",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_query_sql_readonly",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_query_sql_readonly",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_insert",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_insert",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_import",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_import",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_upsert",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_upsert",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_update",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_update",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_delete",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_delete",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_create_index",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_create_index",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_create_view",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_create_view",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_create_migration",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_create_migration",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_list_migrations",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_list_migrations",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_rollback_migration",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_rollback_migration",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_audit_log",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_audit_log",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_export",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_export",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_set_override",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_set_override",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "db_link_memory",
+      "source": "src/postmaster/runtime_v980.py",
+      "domain": "database",
+      "decision": "retain",
+      "proposed_operation_id": "database.db_link_memory",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_tracked_link",
+      "source": "src/postmaster/runtime_v982.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.create_tracked_link",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_tracked_links",
+      "source": "src/postmaster/runtime_v982.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.list_tracked_links",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_tracked_link",
+      "source": "src/postmaster/runtime_v982.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.get_tracked_link",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_tracked_link_events",
+      "source": "src/postmaster/runtime_v982.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.list_tracked_link_events",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "revoke_tracked_link",
+      "source": "src/postmaster/runtime_v982.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.revoke_tracked_link",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "create_tracked_file_link",
+      "source": "src/postmaster/runtime_v983.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.create_tracked_file_link",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "email_search_status",
+      "source": "src/postmaster/runtime_mail_v984.py",
+      "domain": "mail",
+      "decision": "simplify_preserve_capability",
+      "proposed_operation_id": "mail.email_search_status",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "search_emails_hybrid",
+      "source": "src/postmaster/runtime_mail_v984.py",
+      "domain": "mail",
+      "decision": "simplify_preserve_capability",
+      "proposed_operation_id": "mail.search_emails_hybrid",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_email_calendar_invites",
+      "source": "src/postmaster/runtime_mail_v984.py",
+      "domain": "calendar",
+      "decision": "retain",
+      "proposed_operation_id": "calendar.get_email_calendar_invites",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "send_job_calendar_invite",
+      "source": "src/postmaster/runtime_mail_v984.py",
+      "domain": "calendar",
+      "decision": "retain",
+      "proposed_operation_id": "calendar.send_job_calendar_invite",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_tracking_network_events",
+      "source": "src/postmaster/runtime_tracking_v984.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.list_tracking_network_events",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "get_tracking_network_event",
+      "source": "src/postmaster/runtime_tracking_v984.py",
+      "domain": "tracking",
+      "decision": "retain",
+      "proposed_operation_id": "tracking.get_tracking_network_event",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_contacts",
+      "source": "src/postmaster/runtime_contacts_v984.py",
+      "domain": "contacts",
+      "decision": "retain",
+      "proposed_operation_id": "contacts.list_contacts",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "list_incoming_contact_candidates",
+      "source": "src/postmaster/runtime_contacts_v984.py",
+      "domain": "contacts",
+      "decision": "retain",
+      "proposed_operation_id": "contacts.list_incoming_contact_candidates",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "save_contact",
+      "source": "src/postmaster/runtime_contacts_v984.py",
+      "domain": "contacts",
+      "decision": "retain",
+      "proposed_operation_id": "contacts.save_contact",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    },
+    {
+      "legacy_name": "set_contact_ignored",
+      "source": "src/postmaster/runtime_contacts_v984.py",
+      "domain": "contacts",
+      "decision": "retain",
+      "proposed_operation_id": "contacts.set_contact_ignored",
+      "acceptance": "unverified_requires_actual_fresh_and_upgrade_parity"
+    }
+  ]
+}

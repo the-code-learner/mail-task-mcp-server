@@ -239,7 +239,9 @@ class OriginalV10MutableCoreRunnerServiceLifetime:
             "host_shutdown_requested":True,
             "trusted_host_stop_reason":self._reason,
             "real_signed_jwt_ASGI_FastMCP_listener_drained":True,
-            "original_first_party_three_writable_SQLite_domains":True,
+            "original_first_party_three_writable_SQLite_domains":not sup.core.source._native_ninth_by_host,
+            **({"original_first_party_four_writable_SQLite_domains":True}
+               if sup.core.source._native_ninth_by_host else {}),
             "original_fourth_readonly_mailbox_requires_separate_account_grant":True,
             "actual_compiled_rust_runner_exact_kernel_child_reaped":True,
             "original_source_kernel_SQLite_and_blobs_leases_released_after_sdk_drain":True,

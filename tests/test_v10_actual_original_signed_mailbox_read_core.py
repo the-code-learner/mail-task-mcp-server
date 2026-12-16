@@ -72,17 +72,29 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
                         explicit_development_opt_in=True,
                     )
                 fixture.assertFalse(root.exists())
+                self.multi=self._testMethodName=="test_hmac_account_binding_corruption_revokes_ALL_signed_core_domains"
+                bindings=[{
+                    "signed_principal":fixture.sdk.fixture.admin_principal,
+                    "signed_tenant":"tenant-a","account_id":self.account,
+                }]
+                if self.multi:
+                    other=source._mount._stores["mail_accounts"].connection.execute(
+                        "SELECT id FROM mail_accounts WHERE id!=? ORDER BY id LIMIT 1",(self.account,)
+                    ).fetchone()
+                    fixture.assertIsNotNone(other)
+                    bindings.append({**bindings[0],"account_id":other[0]})
+                    with fixture.assertRaises(OriginalV10MailboxCoreDenied):
+                        approve_original_v10_mailbox_accounts_by_host(
+                            source=source,root=root,host_key=self.host_key,bindings=bindings,
+                            explicit_development_opt_in=True)
+                    fixture.assertFalse(root.exists())
                 self.manifest=approve_original_v10_mailbox_accounts_by_host(
-                    source=source,root=root,host_key=self.host_key,
-                    bindings=[{
-                        "signed_principal":fixture.sdk.fixture.admin_principal,
-                        "signed_tenant":"tenant-a",
-                        "account_id":self.account,
-                    }],
-                    explicit_development_opt_in=True,
+                    source=source,root=root,host_key=self.host_key,bindings=bindings,
+                    explicit_development_opt_in=True,multi_account_by_host=self.multi,
                 )
                 fixture.addCleanup(self.manifest.close)
             changes.setdefault("approved_mailbox_accounts_by_host",self.manifest)
+            if self.multi:changes["approved_native_catalog_by_host"]=True
             return original_open(**changes)
 
         fixture.open_core=approved_open
@@ -101,7 +113,8 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
         # source v9 fixture. Core itself uses a read-only subclass.
         native=MailboxCacheStore(fixture.runtime.mailbox.reader.db_path)
         native.replace_mailboxes(
-            self.account,[{"name":"INBOX","role":"received","flags":[]}],
+            self.account,[{"name":"INBOX","role":"received","flags":[]},
+                          {"name":"Fixture Archive A","role":"archive","flags":[]}],
             synced_at="2030-01-01T00:00:00+00:00",
         )
         native.upsert_header(
@@ -126,7 +139,8 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
         self.other_account=other[0]
         self.assertNotEqual(self.other_account,self.account)
         native.replace_mailboxes(
-            self.other_account,[{"name":"INBOX","role":"received","flags":[]}],
+            self.other_account,[{"name":"INBOX","role":"received","flags":[]},
+                                {"name":"Fixture Archivio B","role":"archive","flags":[]}],
             synced_at="2030-01-01T00:00:00+00:00",
         )
         native.upsert_header(
@@ -141,13 +155,40 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             },
             flags=[],size_bytes=128,header_bytes=b"foreign-synthetic-source-cache",
         )
+        # The same IMAP UID is meaningful only inside its account/mailbox.
+        native.upsert_header(
+            account_id=self.other_account,mailbox="INBOX",uid="203",
+            uidvalidity=202,
+            row={
+                "message_id":"<other-same-uid-203@example.invalid>",
+                "date":"2030-01-03T00:00:00+00:00",
+                "from":"Other Sender <other@example.invalid>",
+                "to":"Other Recipient <other2@example.invalid>",
+                "subject":"OTHER-ACCOUNT-SAME-UID-203",
+            },
+            flags=[],size_bytes=128,header_bytes=b"other-account-same-uid-203",
+        )
+        # Provider folder names may differ for the same logical role.
+        # These fixture-only archive names cannot collide with original rows.
+        for account,folder,day in (
+            (self.account,"Fixture Archive A",4),
+            (self.other_account,"Fixture Archivio B",5),
+        ):
+            native.upsert_header(
+                account_id=account,mailbox=folder,uid="301",uidvalidity=301,
+                row={"message_id":f"<archive-{day}@example.invalid>",
+                     "date":f"2030-01-0{day}T00:00:00+00:00",
+                     "subject":"Fixture shared logical archive"},
+                flags=[],size_bytes=128,header_bytes=b"fixture-logical-archive",
+            )
         native.store_body(
             self.account,"INBOX","203",
             b"From: Private Sender <private@example.invalid>\r\n"
             b"To: Private Recipient <recipient@example.invalid>\r\n"
             b"Subject: Source-migrated private mailbox subject\r\n"
             b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
-            b"First-party private original mail body, no IMAP egress.",
+            b"First-party private original mail body, no IMAP egress.\r\n"
+            b"<script>fixture-unsafe-mail</script><img src=https://example.invalid/pixel>",
             truncated=False,
         )
 
@@ -218,13 +259,33 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
                 "action":"messages","mailbox":"INBOX",
             },forged,604)
             self.assertNotIn("Source-migrated private mailbox subject",other.text)
-            # SDK must never drop an attacker account_id silently before
-            # the signed host's exact JSON-RPC whitelist inspects it.
-            direct=await self.rpc(client,"v10_core_mailbox",{
-                "action":"messages","mailbox":"INBOX",
-                "account_id":self.account,
+            explicit=await self.rpc(client,"v10_core_mailbox",{
+                "action":"messages","mailbox":"INBOX","account_id":self.account,
             },headers,605)
-            self.assertEqual(direct.status_code,403,direct.text[:200])
+            self.assertEqual(explicit.status_code,200,explicit.text[:200])
+            self.assertIn("Source-migrated private mailbox subject",explicit.text)
+            denied=await self.rpc(client,"v10_core_mailbox",{
+                "action":"messages","mailbox":"INBOX","account_id":self.other_account,
+            },headers,6051)
+            # The original direct ingress refuses forged account selectors
+            # before SDK decoding; progressive nested calls still use the
+            # native operation error contract and repeat the same ACL.
+            self.assertEqual(denied.status_code,403,denied.text[:200])
+            self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",denied.text)
+            for unauthorized in ("nonexistent-fixture-account",{"id":self.account},123):
+                refused=await self.rpc(client,"v10_core_mailbox",{
+                    "action":"messages","mailbox":"INBOX","account_id":unauthorized,
+                },headers,6053)
+                self.assertEqual(refused.status_code,403,refused.text[:200])
+                self.assertNotIn("Source-migrated private mailbox subject",refused.text)
+            aggregate=await self.rpc(client,"v10_core_mailbox",{
+                "action":"aggregate","folder_role":"received",
+            },headers,6052)
+            self.assertEqual(aggregate.status_code,200)
+            self.assertIn("Source-migrated private mailbox subject",aggregate.text)
+            self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",aggregate.text)
+            self.assertNotIn("OTHER-ACCOUNT-SAME-UID-203",aggregate.text)
+            self.assertNotIn("First-party private original mail body",aggregate.text)
             for name,args in (
                 ("v10_core_files",{"action":"list"}),
                 ("v10_core_knowledge",{"action":"list"}),
@@ -240,16 +301,128 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
     def test_hmac_account_binding_corruption_revokes_ALL_signed_core_domains(self):
         fixture=self.fixture
         async def run(client):
-            initial=await self.rpc(client,"v10_core_mailbox",{
-                "action":"messages","mailbox":"INBOX",
-            },fixture.headers,611)
-            self.assertEqual(initial.status_code,200,initial.text[:200])
-            self.assertIn("Source-migrated private mailbox subject",initial.text)
+            import json
+            def decode(response):
+                self.assertEqual(response.status_code,200,response.text[:200])
+                r=response.json()["result"]
+                self.assertFalse(r.get("isError"),str(r)[:200])
+                return r.get("structuredContent") or json.loads(next(
+                    c["text"] for c in r["content"] if c["type"]=="text"))
+            url="/workspace/v10?section=mail&tab=inbox"
+            no_auth=await client.get(url)
+            self.assertEqual(no_auth.status_code,403)
+            page=await client.get(url,headers=fixture.headers)
+            self.assertEqual(page.status_code,200,page.text[:200])
+            self.assertIn("All accounts",page.text)
+            self.assertIn("Source-migrated private mailbox subject",page.text)
+            self.assertIn("OTHER-ACCOUNT-SAME-UID-203",page.text)
+            self.assertNotIn("First-party private original mail body",page.text)
+            self.assertIn("no-store",page.headers["cache-control"])
+            from urllib.parse import urlencode
+            filtered=await client.get(url+"&"+urlencode({"account":self.account}),headers=fixture.headers)
+            self.assertEqual(filtered.status_code,200,filtered.text[:200])
+            self.assertIn("Source-migrated private mailbox subject",filtered.text)
+            self.assertNotIn("OTHER-ACCOUNT-SAME-UID-203",filtered.text)
+            forged=await client.get(url+"&account=unapproved-account",headers=fixture.headers)
+            self.assertEqual(forged.status_code,403)
+            self.assertNotIn("Source-migrated private mailbox subject",forged.text)
+            # Same UID in two accounts, explicit selection and escaped
+            # plain text body in the browser. No network or active content.
+            detail_url=url+"&"+urlencode({"message_account":self.account,"mailbox":"INBOX","uid":"203"})
+            message=await client.get(detail_url,headers=fixture.headers)
+            self.assertEqual(message.status_code,200,message.text[:200])
+            self.assertIn("First-party private original mail body",message.text)
+            self.assertIn("&lt;script&gt;fixture-unsafe-mail&lt;/script&gt;",message.text)
+            self.assertNotIn("<script>fixture-unsafe-mail",message.text)
+            self.assertNotIn("<img src=https://example.invalid/pixel>",message.text)
+            self.assertIn("Back to messages",message.text)
+            self.assertIn("script-src 'none'",message.headers["content-security-policy"])
+            other_detail=url+"&"+urlencode({"message_account":self.other_account,"mailbox":"INBOX","uid":"203"})
+            other=await client.get(other_detail,headers=fixture.headers)
+            self.assertEqual(other.status_code,200,other.text[:200])
+            self.assertIn("OTHER-ACCOUNT-SAME-UID-203",other.text)
+            self.assertNotIn("First-party private original mail body",other.text)
+            for invalid,status in (
+                (url+"&message_account=unapproved-account&mailbox=INBOX&uid=203",403),
+                (url+"&message_account=unapproved-account",400),
+                (detail_url+"&uid=204",400),
+                (detail_url+"&"+urlencode({"account":self.other_account}),403),
+            ):
+                denied=await client.get(invalid,headers=fixture.headers)
+                self.assertEqual(denied.status_code,status,denied.text[:200])
+                self.assertNotIn("First-party private original mail body",denied.text)
+            head=await client.head(detail_url,headers=fixture.headers)
+            self.assertEqual(head.status_code,200)
+            self.assertEqual(head.content,b"")
+            catalog=decode(await self.rpc(client,"postmaster_catalog",{},fixture.headers,610))
+            ops={op["operation_id"]:op for op in catalog["operations"]}
+            async def call(op,arguments):
+                return await self.rpc(client,"postmaster_execute",{
+                    "operation_id":op,"arguments":arguments,
+                    "expected_schema_digest":ops[op]["schema_digest"],
+                },fixture.headers,611)
+            accounts=decode(await call("mail.accounts",{}))
+            self.assertEqual({a["account_id"] for a in accounts["accounts"]},
+                             {self.account,self.other_account})
+            ambiguous=await call("mail.messages",{"mailbox":"INBOX"})
+            self.assertTrue(ambiguous.json()["result"].get("isError"))
+            initial=decode(await call("mail.messages",{"mailbox":"INBOX","account_id":self.account}))
+            self.assertEqual(initial["account_id"],self.account)
+            self.assertIn("Source-migrated private mailbox subject",str(initial))
+            self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",str(initial))
+            second=decode(await call("mail.messages",{"mailbox":"INBOX","account_id":self.other_account}))
+            self.assertEqual(second["account_id"],self.other_account)
+            self.assertIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",str(second))
+            self.assertNotIn("Source-migrated private mailbox subject",str(second))
+            first_detail=decode(await call("mail.message",{
+                "mailbox":"INBOX","uid":"203","account_id":self.account}))
+            second_detail=decode(await call("mail.message",{
+                "mailbox":"INBOX","uid":"203","account_id":self.other_account}))
+            self.assertIn("First-party private original mail body",str(first_detail))
+            self.assertNotIn("First-party private original mail body",str(second_detail))
+            self.assertIn("OTHER-ACCOUNT-SAME-UID-203",str(second_detail))
+            denied=await call("mail.message",{"mailbox":"INBOX","uid":"203","account_id":"unapproved-account"})
+            self.assertTrue(denied.json()["result"].get("isError"))
+            all_mail=decode(await call("mail.aggregate",{"folder_role":"received"}))
+            # The frozen v9 source may contain other cached rows. Check
+            # our known fixtures in their global date order, not a guessed
+            # total of the entire original database.
+            fixtures=[(r["account_id"],r["uid"]) for r in all_mail["messages"]
+                      if r["subject"] in {"Source-migrated private mailbox subject",
+                         "MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT","OTHER-ACCOUNT-SAME-UID-203"}]
+            self.assertEqual(fixtures,[(self.other_account,"203"),
+                                      (self.other_account,"204"),(self.account,"203")])
+            archive=decode(await call("mail.aggregate",{
+                "folder_role":"archive","subject":"Fixture shared logical archive"}))
+            self.assertEqual(archive["total"],2)
+            self.assertEqual([(r["account_id"],r["mailbox"],r["uid"]) for r in archive["messages"]],
+                             [(self.other_account,"Fixture Archivio B","301"),
+                              (self.account,"Fixture Archive A","301")])
+            self.assertNotIn("First-party private original mail body",str(all_mail))
+            filtered=decode(await call("mail.aggregate",{
+                "folder_role":"received","account_id":self.account,
+                "subject":"Source-migrated private mailbox subject"}))
+            self.assertEqual(filtered["total"],1)
+            self.assertEqual(filtered["messages"][0]["account_id"],self.account)
+            search=decode(await call("mail.aggregate",{"folder_role":"received","subject":"SAME-UID"}))
+            self.assertEqual(search["total"],1)
+            self.assertEqual(search["messages"][0]["account_id"],self.other_account)
+            empty=decode(await call("mail.aggregate",{"folder_role":"drafts"}))
+            self.assertEqual(empty["total"],0)
+            for bad in ({"folder_role":"received","account_id":"unapproved-account"},
+                        {"folder_role":"received","account_mailboxes":[[self.other_account,"INBOX"]]},
+                        {"folder_role":"received","mailbox":"INBOX"}):
+                result=await call("mail.aggregate",bad)
+                self.assertTrue(result.json()["result"].get("isError"),result.text[:200])
             # A signed host-account mapping that disappears or changes
             # invalidates the entire original ASGI/MCP Core immediately.
             self.manifest.path.write_bytes(
                 self.manifest.path.read_bytes()+b"tamper"
             )
+            for target in (url,detail_url):
+                blocked=await client.get(target,headers=fixture.headers)
+                self.assertEqual(blocked.status_code,503)
+                self.assertNotIn("Source-migrated private mailbox subject",blocked.text)
             for name,args in (
                 ("v10_core_mailbox",{"action":"folders"}),
                 ("v10_core_files",{"action":"list"}),

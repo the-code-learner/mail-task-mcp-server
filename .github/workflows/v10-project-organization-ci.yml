@@ -1,0 +1,31 @@
+name: v10 single-tenant project organization and migration preview
+
+on:
+  pull_request:
+    paths:
+      - 'src/postmaster/core_v10_project_organization.py'
+      - 'scripts/v10_original_project_organization_preview.py'
+      - 'tests/test_v10_core_project_organization.py'
+      - 'tests/test_v10_actual_original_first_working_scheduler_registry.py'
+      - '.github/workflows/v10-project-organization-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  organization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: src:scripts
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile private organization and original source preview
+        run: python -m py_compile src/postmaster/core_v10_project_organization.py scripts/v10_original_project_organization_preview.py tests/test_v10_core_project_organization.py tests/test_v10_actual_original_first_working_scheduler_registry.py
+      - name: Real SQLite transactions, shared resources and deterministic migration
+        run: python -m unittest discover -s tests -p 'test_v10_core_project_organization.py' -v

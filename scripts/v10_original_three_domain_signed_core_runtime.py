@@ -19,6 +19,9 @@ automatic restart/rollback is enabled by this source candidate.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime,timezone as utc_timezone
+from zoneinfo import ZoneInfo
+from postmaster.scheduler_engine import VALID_JOB_STATUSES,VALID_SCHEDULE_TYPES
 import asyncio
 import hashlib
 import json
@@ -69,7 +72,7 @@ from v10_original_signed_project_owner_adoption import (
     OriginalV10ApprovedOwnerAdoption,
 )
 from v10_original_stage_sqlite_core_mount import (
-    OriginalV10MountedEightSQLiteSource,
+    OriginalV10MountedEightSQLiteSource,OriginalV10MountedNineSQLiteSource,
     _identity,
 )
 from v10_original_migrated_file_store_core_binding import (
@@ -99,6 +102,7 @@ def _deny()->None:
 
 _STRICT_KNOWLEDGE_FIELDS=frozenset({
     "action","item_id","kind","query","title","content","expected_revision",
+    "revision","limit","offset",
 })
 _STRICT_PLUGIN_SEARCH_FIELDS=frozenset({
     "query","category","plugin_id","limit","cursor",
@@ -107,10 +111,11 @@ _STRICT_PLUGIN_DESCRIBE_FIELDS=frozenset({"tool_id"})
 _STRICT_FRESH_MAIL_ACCOUNT_FIELDS=frozenset({"action","account_id"})
 _STRICT_NATIVE_EVENTS_FIELDS=frozenset({"domain","cursor","limit"})
 _STRICT_MAILBOX_FIELDS=frozenset({
-    "action","mailbox","uid","subject","text","page","unread_only",
+    "action","mailbox","uid","subject","text","page","unread_only","account_id","folder_role",
 })
 _STRICT_TASK_FIELDS=frozenset({
-    "action","name","title","when_utc",
+    "action","name","title","when_utc","job_id","status","limit","offset",
+    "start_utc","end_utc","schedule_type","schedule_value","timezone","count",
 })
 _STRICT_FILE_FIELDS=frozenset({
     "action","file_id","native_file_id","filename","description",
@@ -131,6 +136,8 @@ def _check_exact_original_mcp_jsonrpc(
     raw:bytes,*,catalog_enabled:bool=False,
     fresh_mail_account_enabled:bool=False,
     native_event_enabled:bool=False,
+    native_structured_data_enabled:bool=False,
+    native_progressive_catalog_enabled:bool=False,
 )->None:
     """Deny unrecognized agent JSON arguments BEFORE official SDK drops them."""
     try:
@@ -156,6 +163,33 @@ def _check_exact_original_mcp_jsonrpc(
         ):
             _deny()
         name=rpc["params"]["name"]
+        progressive_fields={
+            "postmaster_search":({"query","domain","limit","cursor"},set()),
+            "postmaster_describe":({"operation_id"},{"operation_id"}),
+            "postmaster_execute":({"operation_id","arguments","expected_schema_digest"},
+                                  {"operation_id","arguments","expected_schema_digest"}),
+            "postmaster_catalog":({"include_schemas"},set()),
+        }
+        if name in progressive_fields:
+            if (native_structured_data_enabled is not True
+                and native_progressive_catalog_enabled is not True):_deny()
+            args=rpc["params"]["arguments"]
+            permitted,required=progressive_fields[name]
+            if set(args)-permitted or required-set(args):_deny()
+            for key,value in args.items():
+                if key=="include_schemas":
+                    if type(value) is not bool:_deny()
+                elif key=="limit":
+                    if type(value) is not int or not 1<=value<=30:_deny()
+                elif key=="arguments":
+                    if type(value) is not dict:_deny()
+                elif key in ("domain","cursor"):
+                    if value is not None and type(value) is not str:_deny()
+                elif type(value) is not str:
+                    _deny()
+            # Nested native arguments get the exact registered JSON Schema
+            # and current scope/effect checks in the progressive dispatcher.
+            return
         allowed={
             CORE_FILE_TOOL_NAME:_STRICT_FILE_FIELDS,
             _ORIGINAL_KNOWLEDGE_TOOL:_STRICT_KNOWLEDGE_FIELDS,
@@ -235,11 +269,15 @@ class _PrivateSignedThreeDomainIngress:
         self,original:Starlette,owner:"OriginalV10ThreeDomainCore",
         *,fresh_mail_account_enabled:bool=False,
         native_event_enabled:bool=False,
+        native_structured_data_enabled:bool=False,
+        native_progressive_catalog_enabled:bool=False,
     ):
         self._app=original
         self._owner=owner
         self._fresh_mail_account_enabled=fresh_mail_account_enabled
         self._native_event_enabled=native_event_enabled
+        self._native_structured_data_enabled=native_structured_data_enabled
+        self._native_progressive_catalog_enabled=native_progressive_catalog_enabled
         self.router=original.router
 
     async def __call__(self,scope,receive,send):
@@ -300,7 +338,32 @@ class _PrivateSignedThreeDomainIngress:
                     wire,catalog_enabled=self._owner.catalog is not None,
                     fresh_mail_account_enabled=self._fresh_mail_account_enabled,
                     native_event_enabled=self._native_event_enabled,
+                    native_structured_data_enabled=self._native_structured_data_enabled,
+                    native_progressive_catalog_enabled=self._native_progressive_catalog_enabled,
                 )
+                # Preserve the original HTTP refusal for forged direct
+                # mailbox selectors. The strict parser above already
+                # rejected duplicate fields and unrecognized wire shapes.
+                # This is an admission check, not an authorization grant:
+                # the SDK handler still revalidates the signed identity,
+                # session and account under the same runtime lease.
+                rpc=json.loads(wire,object_pairs_hook=_unique_pairs)
+                if (rpc.get("method")=="tools/call"
+                    and rpc["params"]["name"]==_ORIGINAL_MAILBOX_TOOL
+                    and "account_id" in rpc["params"]["arguments"]):
+                    account=rpc["params"]["arguments"]["account_id"]
+                    if account is not None:
+                        from postmaster.core_v10_asgi_assembly import _admit_asgi_headers
+                        approval=self._owner.mailbox_approval
+                        if approval is None or type(account) is not str:_deny()
+                        headers=_admit_asgi_headers(scope,self._owner.signed_gateway._host)
+                        identity=self._owner.access_bridge.authenticate_headers({
+                            "Cf-Access-Jwt-Assertion":headers["cf-access-jwt-assertion"],
+                        })
+                        router=self._owner.original_app.state.v10_core_files
+                        with router._original_session_guard(identity):
+                            approval.resolve(identity.caller.principal_id,
+                                             identity.caller.tenant_id,account)
             except BaseException:
                 from postmaster.core_v10_asgi_assembly import _reject
                 await _reject(send,403)
@@ -335,6 +398,7 @@ class OriginalV10ThreeDomainCore:
     owner_adoption:OriginalV10ApprovedOwnerAdoption|None
     historical_owner_ids:frozenset[str]
     catalog:ToolCatalog|None=None
+    structured_data:Any|None=None
     _closed:bool=False
 
     def recheck_by_host(self)->dict[str,Any]:
@@ -380,8 +444,11 @@ class OriginalV10ThreeDomainCore:
         # and ALL legacy file blobs must remain unchanged after v10 writes.
         mount=self.source._mount
         receipt=mount.audit_by_core()
-        if receipt.get("actual_migrated_sqlite_connections_open")!=8:
+        ninth=self.source._native_ninth_by_host
+        if receipt.get("actual_migrated_sqlite_connections_open")!=(9 if ninth else 8):
             _deny()
+        if (self.structured_data is not None) is not ninth:_deny()
+        if ninth and self.structured_data._pin()!=self.structured_data._inode:_deny()
         self.source.prove_migrated_original_source()
         knowledge=self.knowledge.host_status()
         scheduler=self.projects.host_status()
@@ -397,8 +464,8 @@ class OriginalV10ThreeDomainCore:
             _deny()
         return {
             "kind":"postmaster.v10.preproduction.one-actual-three-domain-core.v1",
-            "source_original_sqlite_stores_unchanged":8,
-            "actual_first_party_writable_core_domains":3,
+            "source_original_sqlite_stores_unchanged":9 if ninth else 8,
+            "actual_first_party_writable_core_domains":4 if ninth else 3,
             "original_readonly_cached_mailbox_core_enabled":
                 self.mailbox is not None,
             "signed_source_pinned_account_mapping_required":True,
@@ -414,6 +481,9 @@ class OriginalV10ThreeDomainCore:
             "original_signed_progressive_catalog_metadata_only_enabled":
                 self.catalog is not None,
             "original_catalog_guest_invoke_or_install_enabled":False,
+            "original_native_progressive_catalog_enabled":
+                self.app._native_progressive_catalog_enabled,
+            "original_native_structured_data_attached":ninth,
             "original_signed_owner_session_reverified_each_domain_call":True,
             "kernel_directory_lock_generation_shared_across_three_domains":True,
             "legacy_smtp_and_automatic_worker_allowed":False,
@@ -469,7 +539,7 @@ class OriginalV10ThreeDomainCore:
             mount=self.source._mount
             if (
                 not mount.open or mount._owner_pid!=os.getpid()
-                or len(mount._stores)!=8
+                or len(mount._stores)!=(9 if self.source._native_ninth_by_host else 8)
             ):
                 _deny()
             for item in mount._stores.values():
@@ -500,6 +570,9 @@ class OriginalV10ThreeDomainCore:
                     or _identity(item.path)!=item.identity
                 ):
                     _deny()
+            if self.source._native_ninth_by_host:
+                mount._native.prove_physical_unchanged()
+                if self.structured_data is None or self.structured_data._pin()!=self.structured_data._inode:_deny()
             self.files.host_status()
             self.knowledge.host_status()
             self.projects.host_status()
@@ -587,7 +660,8 @@ def _bind_authenticated_multi_domain_tools(
             _deny()
 
     def v10_core_knowledge(
-        action:Literal["list","search","inspect","create","update","delete"],
+        action:Literal["list","search","inspect","create","update","delete",
+                       "status","history","audit","restore","export"],
         ctx:Context,
         item_id:str|None=None,
         kind:Literal["memory","skill"]|None=None,
@@ -595,6 +669,9 @@ def _bind_authenticated_multi_domain_tools(
         title:str|None=None,
         content:str|None=None,
         expected_revision:int|None=None,
+        revision:int|None=None,
+        limit:int|None=None,
+        offset:int|None=None,
     )->dict[str,Any]:
         """Manage only YOUR verified v10 memories and skills, with original signed JWT.
 
@@ -618,6 +695,15 @@ def _bind_authenticated_multi_domain_tools(
                      or not 1<=expected_revision<=1000000000))
         ):
             _deny()
+        if (
+            (revision is not None and (action!="restore" or type(revision) is not int
+                                       or not 1<=revision<=1000000000))
+            or (limit is not None and (action not in ("history","audit","export","list")
+                                      or type(limit) is not int or not 1<=limit<=50))
+            or (offset is not None and (action not in ("export","list")
+                                       or type(offset) is not int or not 0<=offset<=10000000))
+        ):
+            _deny()
         owner,project=host.effective_scope_by_host(identity)
         knowledge=host.knowledge.knowledge
         with (
@@ -630,7 +716,7 @@ def _bind_authenticated_multi_domain_tools(
                 host.knowledge.event_journal.audit_all()[
                     "original_first_party_atomic_signed_event_count"
                 ] if host.knowledge.event_journal is not None
-                and action in ("create","update","delete") else None
+                and action in ("create","update","delete","restore") else None
             )
             def verify_committed_knowledge_event()->None:
                 if signed_event_before is not None and (
@@ -639,12 +725,39 @@ def _bind_authenticated_multi_domain_tools(
                     ] != signed_event_before+1
                 ):
                     _deny()
+            if action in ("status","export"):
+                if any(x is not None for x in (item_id,query,title,content,expected_revision,kind)):
+                    _deny()
+                if action=="status":
+                    # The v9 status() counts every owner/project and
+                    # returns its DB path. Use the same native tables but
+                    # exact authorized scope, not the global result.
+                    with knowledge._conn(read_only=True) as db:
+                        counts={r[0]:r[1] for r in db.execute(
+                            "SELECT kind,COUNT(*) FROM knowledge_items WHERE owner_id=? AND project_id=? GROUP BY kind",
+                            (owner,project))}
+                    return {"ok":True,"memories":counts.get("memory",0),
+                            "skills":counts.get("skill",0),"fts5":True,
+                            "scope":"current_signed_project"}
+                size=limit or 20
+                start=offset or 0
+                rows=knowledge.list_items(owner_id=owner,project_id=project,
+                    include_global=False,limit=size+1,offset=start)
+                for row in rows:_owned(row,(owner,project))
+                # Explicit live paginated export; never claim an atomic
+                # full-project snapshot across multiple requests.
+                result={"format":"postmaster-knowledge-v1","items":rows[:size],
+                        "offset":start,"next_offset":start+size if len(rows)>size else None,
+                        "complete":start==0 and len(rows)<=size,
+                        "snapshot_across_pages":False}
+                if len(json.dumps(result,ensure_ascii=True).encode("ascii"))>1024*1024:_deny()
+                return result
             if action=="list":
                 if any(x is not None for x in (item_id,query,title,content,expected_revision)):
                     _deny()
                 return {"items":knowledge.list_items(
                     kind=kind,owner_id=owner,project_id=project,
-                    include_global=False,limit=50,
+                    include_global=False,limit=limit or 50,offset=offset or 0,
                 )}
             if action=="search":
                 if query is None or any(x is not None for x in (
@@ -674,6 +787,21 @@ def _bind_authenticated_multi_domain_tools(
                 _deny()
             current=knowledge.get_item(item_id)
             _owned(current,(owner,project))
+            if action in ("history","audit"):
+                if any(x is not None for x in (title,content,expected_revision)):_deny()
+                if action=="history":
+                    rows=knowledge.revisions(item_id,limit=limit or 30)
+                    # A currently visible item may once have belonged to
+                    # another scope. Never disclose those snapshots.
+                    entries=[r for r in rows if isinstance(r.get("snapshot"),dict)
+                        and (r["snapshot"].get("owner_id"),r["snapshot"].get("project_id"))==(owner,project)]
+                    result={"item_id":item_id,"revisions":entries,"limit":limit or 30}
+                else:
+                    rows=knowledge.audit(item_id,limit=limit or 30)
+                    result={"item_id":item_id,"events":[r for r in rows
+                        if (r.get("owner_id"),r.get("project_id"))==(owner,project)],"limit":limit or 30}
+                if len(json.dumps(result,ensure_ascii=True).encode("ascii"))>1024*1024:_deny()
+                return result
             if action=="inspect":
                 if any(x is not None for x in (title,content,expected_revision)):
                     _deny()
@@ -683,6 +811,23 @@ def _bind_authenticated_multi_domain_tools(
                 or current["revision"]!=expected_revision
             ):
                 _deny()
+            if action=="restore":
+                if title is not None or content is not None or revision is None:_deny()
+                # Original restore_revision restores owner/project as
+                # well as content. Pin and authorize the exact historical
+                # snapshot first, under the same native lock and signed
+                # event/session guard. Never move an item across scopes.
+                with knowledge._conn(read_only=True) as db:
+                    row=db.execute("SELECT snapshot_json FROM knowledge_revisions WHERE item_id=? AND revision=?",
+                        (item_id,revision)).fetchone()
+                if row is None:_deny()
+                snapshot=json.loads(row[0])
+                if type(snapshot) is not dict or snapshot.get("id")!=item_id:_deny()
+                _owned(snapshot,(owner,project))
+                restored=knowledge.restore_revision(item_id,revision,actor="signed-core-mcp")
+                _owned(restored,(owner,project))
+                verify_committed_knowledge_event()
+                return {"item":restored,"restored_from_revision":revision}
             if action=="update":
                 if title is None and content is None:
                     _deny()
@@ -703,11 +848,22 @@ def _bind_authenticated_multi_domain_tools(
             _deny()
 
     def v10_core_projects_tasks(
-        action:Literal["projects","jobs","create_project","create_reminder"],
+        action:Literal["projects","jobs","create_project","create_reminder",
+                       "inspect_job","due_jobs","job_history","calendar","preview_schedule","status"],
         ctx:Context,
         name:str|None=None,
         title:str|None=None,
         when_utc:str|None=None,
+        job_id:str|None=None,
+        status:str|None=None,
+        limit:int|None=None,
+        offset:int|None=None,
+        start_utc:str|None=None,
+        end_utc:str|None=None,
+        schedule_type:str|None=None,
+        schedule_value:str|None=None,
+        timezone:str|None=None,
+        count:int|None=None,
     )->dict[str,Any]:
         """Manage YOUR signed project and manual task registry; never send mail.
 
@@ -728,7 +884,45 @@ def _bind_authenticated_multi_domain_tools(
                 and (type(when_utc) is not str or not 10<=len(when_utc)<=64))
         ):
             _deny()
+        # Strict action-specific field admission also protects direct
+        # grouped calls retained during the catalog transition.
+        values={"name":name,"title":title,"when_utc":when_utc,"job_id":job_id,
+                "status":status,"limit":limit,"offset":offset,"start_utc":start_utc,
+                "end_utc":end_utc,"schedule_type":schedule_type,
+                "schedule_value":schedule_value,"timezone":timezone,"count":count}
+        fields={
+            "projects":set(),"create_project":{"name"},
+            "create_reminder":{"title","when_utc"},"jobs":{"status","limit"},
+            "inspect_job":{"job_id"},"due_jobs":{"limit"},
+            "job_history":{"job_id","limit"},"calendar":{"start_utc","end_utc","limit","offset"},
+            "preview_schedule":{"schedule_type","schedule_value","timezone","count"},
+            "status":set(),
+        }.get(action)
+        if fields is None or any(v is not None and k not in fields for k,v in values.items()):_deny()
+        if (
+            (job_id is not None and (type(job_id) is not str or _ID.fullmatch(job_id) is None))
+            or (status is not None and status not in VALID_JOB_STATUSES)
+            or (limit is not None and (type(limit) is not int or not 1<=limit<=100))
+            or (offset is not None and (type(offset) is not int or not 0<=offset<=100000))
+            or (count is not None and (type(count) is not int or not 1<=count<=20))
+        ):_deny()
         scheduler=host.projects.scheduler
+        # Historical mail and provider payloads, result_json, execution
+        # identities and last_error never leave this read projection.
+        safe_fields=("id","title","action_type","status","next_run_utc",
+                     "scheduled_for_utc","completed_at_utc","approval_mode",
+                     "created_at","updated_at","schedule_type","timezone")
+        def safe_job(job):
+            _owned(job,(owner,project))
+            return {k:job[k] for k in safe_fields if k in job}
+        def instant(value):
+            if type(value) is not str or not 10<=len(value)<=64:_deny()
+            try:
+                dt=datetime.fromisoformat(value)
+                if dt.tzinfo is None or dt.utcoffset() is None:_deny()
+                return dt.astimezone(utc_timezone.utc)
+            except (ValueError,OverflowError,TypeError):
+                _deny()
         with (
             router._original_session_guard(identity),
             scheduler._lock,
@@ -748,18 +942,76 @@ def _bind_authenticated_multi_domain_tools(
                 # every project belonging to the historical v9 owner.
                 return {"projects":[row for row in scheduler.list_projects(owner)
                                     if row.get("id")==project]}
-            if action=="jobs":
-                if any(x is not None for x in (name,title,when_utc)):
+            if action in ("jobs","due_jobs"):
+                size=limit or 50
+                if action=="jobs":
+                    jobs=scheduler.list_jobs(owner_id=owner,project_id=project,status=status,limit=size+1)
+                else:
+                    jobs=scheduler.list_due_jobs(owner_id=owner,project_id=project,limit=size+1)
+                return {"jobs":[safe_job(job) for job in jobs[:size]],
+                        "truncated":len(jobs)>size,"execution_enabled":False}
+            if action=="status":
+                with scheduler._connect(read_only=True) as db:
+                    counts={r[0]:r[1] for r in db.execute(
+                        "SELECT status,COUNT(*) FROM jobs WHERE owner_id=? AND project_id=? GROUP BY status",
+                        (owner,project))}
+                return {"counts":counts,"total":sum(counts.values()),"execution_enabled":False}
+            if action in ("inspect_job","job_history"):
+                if job_id is None:_deny()
+                # Missing and foreign IDs have the same fixed refusal.
+                # Select only the authorized row, never return an original
+                # exception containing the caller's guessed identifier.
+                with scheduler._connect(read_only=True) as db:
+                    job=db.execute("SELECT * FROM jobs WHERE id=? AND owner_id=? AND project_id=?",
+                                   (job_id,owner,project)).fetchone()
+                if job is None:_deny()
+                safe=safe_job(dict(job))
+                if action=="inspect_job":return {"job":safe}
+                size=limit or 30
+                history=scheduler.get_job_history(job_id,limit=size+1)
+                # History metadata only; opaque original result can
+                # include SMTP recipients or another historical identity.
+                return {"job_id":job_id,"events":[
+                    {k:r[k] for k in ("id","job_id","occurred_at_utc","event_type") if k in r}
+                    for r in history[:size]],"truncated":len(history)>size}
+            if action=="calendar":
+                start,end=instant(start_utc),instant(end_utc)
+                if end<=start or (end-start).total_seconds()>93*86400:_deny()
+                size=limit or 50
+                skip=offset or 0
+                # Native scheduled/completed occurrence, not a projection
+                # of future recurring executions. Same job ID, one row.
+                # julianday normalizes old ISO representations and offsets.
+                with scheduler._connect(read_only=True) as db:
+                    rows=db.execute(
+                        """SELECT * FROM jobs WHERE owner_id=? AND project_id=?
+                           AND julianday(CASE WHEN status='completed' THEN completed_at_utc
+                               ELSE next_run_utc END)>=julianday(?)
+                           AND julianday(CASE WHEN status='completed' THEN completed_at_utc
+                               ELSE next_run_utc END)<julianday(?)
+                           ORDER BY julianday(CASE WHEN status='completed' THEN completed_at_utc
+                               ELSE next_run_utc END),id LIMIT ? OFFSET ?""",
+                        (owner,project,start.isoformat(),end.isoformat(),size+1,skip)).fetchall()
+                return {"jobs":[safe_job(dict(r)) for r in rows[:size]],
+                        "start_utc":start.isoformat(),"end_utc":end.isoformat(),
+                        "next_offset":skip+size if len(rows)>size else None,
+                        "snapshot_across_pages":False,"recurrences_expanded":False}
+            if action=="preview_schedule":
+                if (schedule_type not in VALID_SCHEDULE_TYPES
+                    or type(schedule_value) is not str or not 1<=len(schedule_value)<=120
+                    or (timezone is not None and (type(timezone) is not str or not 1<=len(timezone)<=64))):_deny()
+                tz=timezone or "UTC"
+                try:
+                    ZoneInfo(tz)
+                    if schedule_type=="interval" and not 60<=int(schedule_value)<=366*86400:_deny()
+                    # This preview does not accept extended cron syntax
+                    # with year/seconds or unbounded provider expressions.
+                    if schedule_type=="cron" and (len(schedule_value.split())!=5
+                        or re.fullmatch(r"[0-9*/,\- \t]+",schedule_value) is None):_deny()
+                    return scheduler.preview_schedule(schedule_type=schedule_type,
+                        schedule_value=schedule_value,timezone=tz,count=count or 5)
+                except Exception:
                     _deny()
-                jobs=scheduler.list_jobs(
-                    owner_id=owner,project_id=project,limit=50,
-                )
-                # Historic mail payloads can contain recipient/provider
-                # details; never serialize them back to v10 tool results.
-                allowed=("id","title","action_type","status","next_run_utc",
-                         "approval_mode","created_at")
-                return {"jobs":[{k:job[k] for k in allowed if k in job}
-                                for job in jobs]}
             if action=="create_project":
                 if name is None or title is not None or when_utc is not None:
                     _deny()
@@ -789,9 +1041,11 @@ def _bind_authenticated_multi_domain_tools(
                                "next_run_utc":result["next_run_utc"]}}
             _deny()
 
-    def v10_core_mailbox(
-        action:Literal["folders","messages","message"],
-        ctx:Context,
+    def _mailbox_read(
+        identity:CoreRequestIdentity,
+        action:Literal["accounts","folders","messages","message","aggregate"],
+        account_id:str|None=None,
+        folder_role:Literal["received","sent","spam","drafts","trash","archive","other"]|None=None,
         mailbox:str|None=None,
         uid:str|None=None,
         subject:str|None=None,
@@ -801,20 +1055,21 @@ def _bind_authenticated_multi_domain_tools(
     )->dict[str,Any]:
         """Read ONLY a HOST-approved account's original v9 cached email.
 
-        No account_id, network, IMAP sync, provider credentials, raw MIME or
-        HTML active resources are exposed. Unapproved JWTs cannot select an
-        original account by guessing its ID, even if they own a project.
+        List approved account IDs, select one account, or explicitly
+        aggregate a logical folder role across authorized accounts.
+        No network, IMAP sync, credentials, raw MIME or active HTML.
         """
-        identity=require_signed(ctx)
+        host.recheck_thread_safe_by_host()
         if (
-            host.mailbox is None or host.mailbox_approval is None
+            not isinstance(identity,CoreRequestIdentity)
+            or host.mailbox is None or host.mailbox_approval is None
             or type(action) is not str
             or type(page) is not int or not 1<=page<=100
             or type(unread_only) is not bool
             or any(
                 type(value) is not str or len(value)>200
                 or any(c in value for c in ("\x00","\r","\n"))
-                for value in (mailbox,subject,text) if value is not None
+                for value in (account_id,mailbox,subject,text) if value is not None
             )
             or (uid is not None and (
                 type(uid) is not str
@@ -822,12 +1077,48 @@ def _bind_authenticated_multi_domain_tools(
             ))
         ):
             _deny()
-        account=host.mailbox_approval.resolve(
-            identity.caller.principal_id,identity.caller.tenant_id,
-        )
         reader=host.mailbox.reader
         with router._original_session_guard(identity),reader._lock:
             host.recheck_thread_safe_by_host()
+            principal=identity.caller.principal_id
+            tenant=identity.caller.tenant_id
+            if action=="accounts":
+                if (any(v is not None for v in (account_id,folder_role,mailbox,uid,subject,text))
+                    or page!=1 or unread_only):_deny()
+                return {"accounts":[{"account_id":a} for a in
+                                    host.mailbox_approval.accounts(principal,tenant)]}
+            if action=="aggregate":
+                # Never accept arbitrary account/mailbox pairs. Resolve
+                # each provider folder from its actual cached role and
+                # from the signed account grant while holding both guards.
+                if (folder_role not in ("received","sent","spam","drafts","trash","archive","other")
+                    or mailbox is not None or uid is not None or page>50):_deny()
+                granted=host.mailbox_approval.accounts(principal,tenant)
+                selected=(host.mailbox_approval.resolve(principal,tenant,account_id),) if account_id is not None else granted
+                pairs=[]
+                for account in selected:
+                    for folder in reader.list_mailboxes(account):
+                        if folder["role"]==folder_role:
+                            name=folder["name"]
+                            if not name or len(name)>1024 or any(c in name for c in ("\x00","\r","\n")):_deny()
+                            pairs.append((account,name))
+                            if len(pairs)>256:_deny()
+                result=reader.query_messages_across_accounts(
+                    account_mailboxes=pairs,page=page,page_size=20,
+                    subject=subject or "",text=text or "",unread_only=unread_only,since_days=-1)
+                safe=("account_id","mailbox","uid","message_id","date","from","to",
+                      "subject","seen","size_bytes","body_cached")
+                allowed=set(pairs)
+                if any((row.get("account_id"),row.get("mailbox")) not in allowed
+                       for row in result["messages"]):_deny()
+                # Revalidate signed account grant before releasing data.
+                if host.mailbox_approval.accounts(principal,tenant)!=granted:_deny()
+                return {"folder_role":folder_role,"account_id":account_id,
+                        "messages":[{k:row[k] for k in safe if k in row}
+                                    for row in result["messages"]],
+                        "total":result["total"],"page":page,"page_size":20}
+            if folder_role is not None:_deny()
+            account=host.mailbox_approval.resolve(principal,tenant,account_id)
             if action=="folders":
                 if (
                     any(v is not None for v in (mailbox,uid,subject,text))
@@ -835,7 +1126,7 @@ def _bind_authenticated_multi_domain_tools(
                 ):
                     _deny()
                 folders=reader.list_mailboxes(account)
-                return {"folders":folders[:100],"truncated":len(folders)>100}
+                return {"account_id":account,"folders":folders[:100],"truncated":len(folders)>100}
             if action=="messages":
                 if (
                     not mailbox or uid is not None
@@ -855,6 +1146,7 @@ def _bind_authenticated_multi_domain_tools(
                 safe=("mailbox","uid","message_id","date","from","to",
                       "subject","seen","size_bytes","body_cached")
                 return {
+                    "account_id":account,
                     "messages":[
                         {k:value[k] for k in safe if k in value}
                         for value in result["messages"]
@@ -873,7 +1165,7 @@ def _bind_authenticated_multi_domain_tools(
                     account,mailbox,uid,include_body=True,
                 )
                 if value is None:
-                    return {"message":None}
+                    return {"account_id":account,"message":None}
                 safe=("mailbox","uid","message_id","date","from","to",
                       "cc","subject","snippet","seen","size_bytes",
                       "body_cached","content_truncated")
@@ -883,8 +1175,21 @@ def _bind_authenticated_multi_domain_tools(
                     _deny()
                 message["body"]=body[:16384]
                 message["body_response_truncated"]=len(body)>16384
-                return {"message":message}
+                return {"account_id":account,"message":message}
             _deny()
+
+    def v10_core_mailbox(
+        action:Literal["accounts","folders","messages","message","aggregate"],
+        ctx:Context,
+        account_id:str|None=None,
+        folder_role:Literal["received","sent","spam","drafts","trash","archive","other"]|None=None,
+        mailbox:str|None=None,uid:str|None=None,subject:str|None=None,
+        text:str|None=None,page:int=1,unread_only:bool=False,
+    )->dict[str,Any]:
+        """Read approved cached accounts, folders, aggregate pages or one message."""
+        return _mailbox_read(require_signed(ctx),action,account_id=account_id,
+            folder_role=folder_role,mailbox=mailbox,uid=uid,subject=subject,
+            text=text,page=page,unread_only=unread_only)
 
     mcp.add_tool(v10_core_knowledge,name=_ORIGINAL_KNOWLEDGE_TOOL)
     mcp.add_tool(v10_core_projects_tasks,name=_ORIGINAL_SCHEDULER_TOOL)
@@ -970,6 +1275,7 @@ def _bind_authenticated_multi_domain_tools(
     if host.mailbox is not None:
         if host.mailbox_approval is None:
             _deny()
+        host.signed_gateway.bind_workspace_mail_read_by_host(_mailbox_read)
         mcp.add_tool(v10_core_mailbox,name=_ORIGINAL_MAILBOX_TOOL)
         expected.add(_ORIGINAL_MAILBOX_TOOL)
     if {tool.name for tool in mcp._tool_manager.list_tools()}!=expected:
@@ -989,6 +1295,7 @@ def assemble_first_original_three_domain_signed_core(
     approved_original_scheduler_event_host_key:bytes|None=None,
     approved_plugin_catalog_by_host:ToolCatalog|None=None,
     recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
+    approved_native_catalog_by_host:bool=False,
     explicit_development_opt_in:bool=False,
 )->OriginalV10ThreeDomainCore:
     """ONE original v9 DATA+CODE→3 writable services→signed MCP/ASGI boot."""
@@ -996,6 +1303,7 @@ def assemble_first_original_three_domain_signed_core(
     try:
         if (
             explicit_development_opt_in is not True
+            or type(approved_native_catalog_by_host) is not bool
             or os.name!="posix" or os.geteuid()==0
             or not isinstance(source,OriginalV10MigratedCoreReadOnlyFileStore)
             or not isinstance(settings,SystemSettingsV10)
@@ -1016,7 +1324,11 @@ def assemble_first_original_three_domain_signed_core(
                      or not approved_plugin_catalog_by_host.multi_tenant))
             or type(public_host) is not str or not 3<=len(public_host)<=250
             or source._owner_pid!=os.getpid()
-            or not isinstance(source._mount,OriginalV10MountedEightSQLiteSource)
+            or not isinstance(source._mount,OriginalV10MountedNineSQLiteSource if source._native_ninth_by_host
+                              else OriginalV10MountedEightSQLiteSource)
+            or (source._native_ninth_by_host and (
+                approved_native_catalog_by_host is not True
+            ))
             or (
                 approved_owner_adoption_by_host is not None and (
                     not isinstance(approved_owner_adoption_by_host,
@@ -1050,12 +1362,15 @@ def assemble_first_original_three_domain_signed_core(
         # SQLite domains, including global FileStore/Knowledge records.
         # A coincidentally identical Access JWT subject is NOT approval.
         old_owners=set()
-        for domain,statement in (
+        owner_queries=[
             ("files","SELECT DISTINCT owner_id FROM stored_files"),
             ("knowledge","SELECT DISTINCT owner_id FROM knowledge_items"),
             ("scheduler","SELECT id FROM owners"),
             ("scheduler","SELECT DISTINCT owner_id FROM projects"),
-        ):
+        ]
+        if source._native_ninth_by_host:
+            owner_queries.append(("structured_data","SELECT DISTINCT owner_id FROM sd_tables"))
+        for domain,statement in owner_queries:
             for row in source._mount._stores[domain].connection.execute(statement):
                 if type(row[0]) is not str or not row[0]:
                     _deny()
@@ -1113,11 +1428,53 @@ def assemble_first_original_three_domain_signed_core(
             catalog=approved_plugin_catalog_by_host,
         )
         _bind_authenticated_multi_domain_tools(runtime)
+        if source._native_ninth_by_host:
+            from postmaster.core_mcp_structured_data_v10 import (
+                PrivateStructuredData,attach_native_structured_data_catalog,READ,
+            )
+            # One private generation lease: no second root or standalone writer.
+            db_params=blob_derivative_parameters["database_derivative_parameters"]
+            path=db_params["root"]/db_params["candidate_name"]/"data"/source._mount._stores["structured_data"].relative
+            def native_lease():
+                try:
+                    files._active()
+                    source._mount._native.prove_physical_unchanged()
+                    return not runtime._closed
+                except Exception:
+                    return False
+            runtime.structured_data=PrivateStructuredData(path,lease_by_host=native_lease,
+                explicit_private_development=True)
+            operations=READ|frozenset({"db_create_table","db_alter_table","db_insert","db_upsert",
+                "db_update","db_create_index","db_create_view","db_set_override"})
+            def visible(identity,operation):
+                if operation not in operations:return False
+                owner,project=runtime.effective_scope_by_host(identity)
+                return any(row.get("id")==project and row.get("owner_id")==owner
+                           and row.get("active")==1
+                           for row in scheduler.scheduler.list_projects(owner))
+            def scope(identity,project_id,operation,request):
+                resolved=runtime.effective_scope_by_host(identity)
+                if (project_id!=resolved[1] or not visible(identity,operation)
+                    or request["kwargs"].get("memory_id") is not None):return None
+                return resolved
+            registered=tuple(sorted(t.name for t in app.state.v10_core_mcp._tool_manager.list_tools()
+                                    if t.name!=CORE_FILE_TOOL_NAME))
+            attach_native_structured_data_catalog(app,service=runtime.structured_data,
+                resolve_scope_by_host=scope,visible_by_host=visible,existing_core_tools_by_host=registered,
+                include_existing_native_catalog_by_host=True,explicit_development_opt_in=True)
+        elif approved_native_catalog_by_host:
+            from postmaster.core_mcp_structured_data_v10 import attach_existing_native_operation_catalog
+            registered=tuple(sorted(t.name for t in app.state.v10_core_mcp._tool_manager.list_tools()
+                                    if t.name!=CORE_FILE_TOOL_NAME))
+            attach_existing_native_operation_catalog(app,existing_core_tools_by_host=registered,
+                                                     explicit_development_opt_in=True)
         runtime.app=_PrivateSignedThreeDomainIngress(
             app,runtime,native_event_enabled=(
                 runtime.knowledge.event_journal is not None
                 and runtime.projects.event_journal is not None
             ),
+            native_progressive_catalog_enabled=approved_native_catalog_by_host,
+            native_structured_data_enabled=source._native_ninth_by_host,
         )
         runtime.recheck_by_host()
         return runtime

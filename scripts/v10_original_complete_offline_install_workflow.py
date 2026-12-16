@@ -133,19 +133,29 @@ def _config_fingerprint(
 
 def _verify_strict_original(
     *,backup:Path,stage:Path,manifest:str,
-    old_env:Path,candidate_env:Path,
+    old_env:Path,candidate_env:Path,native_ninth_staging_only:bool=False,
 )->dict:
     # Unlike a loose full-byte backup, original typed 9 service verification
     # refuses unknown old v9 plugin SQLite files or secret containers until
     # there is a trusted versioned legacy adapter.
-    record=audit_strict_original_db_secret_inventory_v10(
-        backup=backup,stage=stage,
-        expected_manifest_sha256=manifest,
-        old_environment=read_private_env_values(old_env),
-        candidate_environment=read_private_env_values(candidate_env),
-    )
+    params=dict(backup=backup,stage=stage,expected_manifest_sha256=manifest,
+                old_environment=read_private_env_values(old_env),
+                candidate_environment=read_private_env_values(candidate_env))
+    if type(native_ninth_staging_only) is not bool:_deny()
+    if native_ninth_staging_only:
+        from v10_original_db_secret_inventory_gate import preview_original_native_inventory_with_structured_data
+        record=preview_original_native_inventory_with_structured_data(
+            **params,explicit_development_opt_in=True)
+        if (record.get("strict_original_native_inventory_preview_verified") is not True
+            or record.get("strict_original_db_secret_inventory_source_pinned") is not False
+            or record.get("native_ninth_runtime_admission_verified") is not False
+            or record.get("original_sqlite_databases_classified")!=9
+            or record.get("structured_data_backup_receipt",{}).get("state")
+                !="verified_native_snapshot_and_stage"):_deny()
+    else:
+        record=audit_strict_original_db_secret_inventory_v10(**params)
     if (
-        record.get("strict_original_db_secret_inventory_source_pinned") is not True
+        record.get("strict_original_db_secret_inventory_source_pinned") is not (not native_ninth_staging_only)
         or record.get("strict_nine_service_source_pinned") is not True
         or record.get("strict_original_smtp_replay_fence_source_pinned") is not True
         or record.get("unclassified_original_sqlite_databases")!=0
@@ -168,7 +178,9 @@ def _readback_evidence(
     runtime_generation_sha256:str|None,
     scheduler_relative:str,
     reliability_relative:str,
+    native_ninth_staging_only:bool=False,
 )->dict[str,Any]:
+    if type(native_ninth_staging_only) is not bool or (native_ninth_staging_only and mode!="upgrade"):_deny()
     _key_guard(mode,admission_key,no_send_key,adoption_key,
                runtime_generation_sha256)
     stage,root,completed=_paths(workspace,job_id)
@@ -196,6 +208,7 @@ def _readback_evidence(
     mail_count=0
     mailbox_historical=0
     original_nine=False
+    ninth_receipt=None
     if mode=="upgrade":
         if (
             original_backup is None or pinned_manifest_sha256 is None
@@ -207,8 +220,13 @@ def _readback_evidence(
             backup=original_backup,stage=stage,
             manifest=pinned_manifest_sha256,
             old_env=old_environment,candidate_env=candidate_environment,
+            native_ninth_staging_only=native_ninth_staging_only,
         )
-        original_nine=True
+        # Never issue the established eight-store runtime admission flag
+        # on a ninth-store staging-only transaction.
+        original_nine=not native_ninth_staging_only
+        if native_ninth_staging_only:
+            ninth_receipt=strict["structured_data_backup_receipt"]
         holds=verify_original_scheduled_mail_holds(
             backup=original_backup,stage=stage,
             expected_manifest_sha256=pinned_manifest_sha256,
@@ -249,7 +267,7 @@ def _readback_evidence(
     env_fingerprint=_config_fingerprint(
         workspace,candidate_environment,old_environment,admission_key,
     )
-    return {
+    result={
         "kind":_VERSION,
         "mode":mode,
         "original_manifest_sha256":pinned_manifest_sha256,
@@ -264,6 +282,11 @@ def _readback_evidence(
         "production_ready":False,
         "live_cutover_authorized":False,
     }
+    if native_ninth_staging_only:
+        # Keep legacy receipts byte-compatible. The optional new field is
+        # HMAC-bound to the same one-use original installer transaction.
+        result["native_ninth_staging_only"]=ninth_receipt
+    return result
 
 
 def _write_once(path:Path,payload:dict,secret:bytes)->None:
@@ -325,7 +348,7 @@ def _read_once(path:Path,secret:bytes)->dict:
 
 
 def _receipt(record:dict)->dict:
-    return {
+    result={
         "kind":record["kind"],
         "install_mode":record["mode"],
         "original_full_v9_data_code_restore_verified":
@@ -348,6 +371,13 @@ def _receipt(record:dict)->dict:
         "production_ready":False,
         "live_cutover_authorized":False,
     }
+    if "native_ninth_staging_only" in record:
+        result.update({
+            "original_native_ninth_stage_verified":True,
+            "structured_data_backup_receipt":record["native_ninth_staging_only"],
+            "native_ninth_runtime_admission_verified":False,
+        })
+    return result
 
 
 def complete_original_v10_offline_install(
@@ -362,9 +392,11 @@ def complete_original_v10_offline_install(
     runtime_generation_sha256:str|None=None,
     scheduler_relative:str="scheduler.db",
     reliability_relative:str="analytics.db",
+    native_ninth_staging_only:bool=False,
 )->dict:
     """One-use real COMPLETE offline workflow, always nondeployed."""
     try:
+        if type(native_ninth_staging_only) is not bool or (native_ninth_staging_only and mode!="upgrade"):_deny()
         _key_guard(mode,admission_host_key,no_send_host_key,
                    adoption_host_key,runtime_generation_sha256)
         _verify_workspace(workspace)
@@ -394,6 +426,7 @@ def complete_original_v10_offline_install(
                 backup=original_backup,stage=stage,
                 manifest=pinned_manifest_sha256,
                 old_env=old_environment,candidate_env=candidate_environment,
+                native_ninth_staging_only=native_ninth_staging_only,
             )
             create_original_scheduled_mail_holds(
                 backup=original_backup,stage=stage,
@@ -425,6 +458,7 @@ def complete_original_v10_offline_install(
             runtime_generation_sha256=runtime_generation_sha256,
             scheduler_relative=scheduler_relative,
             reliability_relative=reliability_relative,
+            native_ninth_staging_only=native_ninth_staging_only,
         )
         root.mkdir(mode=0o700)
         _sync(stage)
@@ -441,6 +475,7 @@ def complete_original_v10_offline_install(
             runtime_generation_sha256=runtime_generation_sha256,
             scheduler_relative=scheduler_relative,
             reliability_relative=reliability_relative,
+            native_ninth_staging_only=native_ninth_staging_only,
         )
     except Exception:
         _deny()
@@ -458,9 +493,11 @@ def verify_original_v10_complete_offline_install(
     runtime_generation_sha256:str|None=None,
     scheduler_relative:str="scheduler.db",
     reliability_relative:str="analytics.db",
+    native_ninth_staging_only:bool=False,
 )->dict:
     """Read back EVERY actual original source, not a JSON status shortcut."""
     try:
+        if type(native_ninth_staging_only) is not bool or (native_ninth_staging_only and mode!="upgrade"):_deny()
         _key_guard(mode,admission_host_key,no_send_host_key,
                    adoption_host_key,runtime_generation_sha256)
         stage,root,completed=_paths(workspace,job_id)
@@ -476,6 +513,7 @@ def verify_original_v10_complete_offline_install(
             runtime_generation_sha256=runtime_generation_sha256,
             scheduler_relative=scheduler_relative,
             reliability_relative=reliability_relative,
+            native_ninth_staging_only=native_ninth_staging_only,
         )
         if (
             root.is_symlink() or not root.is_dir()

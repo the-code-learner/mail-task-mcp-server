@@ -26,7 +26,7 @@ from v10_original_scheduler_manual_job_atomic_events import (
     OriginalV10SchedulerManualJobEventJournal,
 )
 from v10_original_eight_db_private_derivative import (
-    _file_sha256,_regular_private,_source_rows,
+    _file_sha256,_regular_private,_runtime_source_rows,
 )
 from v10_original_first_working_knowledge_runtime import (
     OriginalV10FirstWorkingKnowledgeRuntime,
@@ -216,7 +216,7 @@ def attach_original_v10_private_scheduler_registry(
         file=knowledge_runtime.file_runtime
         file._active()
         original=file.source._mount
-        _source_rows(original)
+        _runtime_source_rows(original)
         if (
             not original.open or original._owner_pid!=os.getpid()
             or "scheduler" not in original._stores
@@ -323,7 +323,7 @@ def attach_original_v10_private_scheduler_registry(
                 _deny()
         if not result.host_status()["original_historical_email_jobs_readonly_and_held"]:
             _deny()
-        _source_rows(original)
+        _runtime_source_rows(original)
         return result
     except BaseException:
         _deny()

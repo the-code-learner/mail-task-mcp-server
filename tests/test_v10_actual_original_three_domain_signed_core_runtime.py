@@ -93,7 +93,12 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
                 explicit_development_opt_in=True,
             )
             self.addCleanup(self.adoption.close)
-        self.runtime=self.open_core(approved_owner_adoption_by_host=self.adoption)
+        # Other real OCI fixtures override open_core to assemble the
+        # joint Core/Runner. Keep their original host signature unchanged.
+        options={"approved_owner_adoption_by_host":self.adoption}
+        if self._testMethodName=="test_signed_project_and_manual_task_flow_one_mcp_host_no_email_worker":
+            options["approved_native_catalog_by_host"]=True
+        self.runtime=self.open_core(**options)
         self.addCleanup(self.runtime.close)
         self.headers={
             "Cf-Access-Jwt-Assertion":sdk.fixture.token,
@@ -228,9 +233,31 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             self.assertEqual(
                 self.runtime.knowledge.knowledge.get_item(item["id"])["revision"],2
             )
+            for action,marker in (("history","cryptogrove unique source-backed"),
+                                  ("audit","update")):
+                history=await self.rpc(client,"v10_core_knowledge",{
+                    "action":action,"item_id":item["id"],"limit":10,
+                },self.headers,316)
+                self.assertEqual(history.status_code,200)
+                self.assertIn(marker,history.text)
+            export=await self.rpc(client,"v10_core_knowledge",{"action":"export","limit":1},self.headers,317)
+            self.assertIn("postmaster-knowledge-v1",export.text)
+            self.assertIn(item["id"],export.text)
+            stale_restore=await self.rpc(client,"v10_core_knowledge",{
+                "action":"restore","item_id":item["id"],"revision":1,"expected_revision":1,
+            },self.headers,318)
+            self.assertNotIn("restored_from_revision",stale_restore.text)
+            restored=await self.rpc(client,"v10_core_knowledge",{
+                "action":"restore","item_id":item["id"],"revision":1,"expected_revision":2,
+            },self.headers,319)
+            self.assertEqual(restored.status_code,200)
+            self.assertIn("restored_from_revision",restored.text)
+            restored_row=self.runtime.knowledge.knowledge.get_item(item["id"])
+            self.assertEqual(restored_row["revision"],3)
+            self.assertEqual(restored_row["content"],item["content"])
             deleted=await self.rpc(
                 client,"v10_core_knowledge",{
-                    "action":"delete","item_id":item["id"],"expected_revision":2,
+                    "action":"delete","item_id":item["id"],"expected_revision":3,
                 },self.headers,315,
             )
             self.assertEqual(deleted.status_code,200,deleted.text[:250])
@@ -278,6 +305,15 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             )
             self.assertNotIn("secret-alpha-memory-only-tenant-a",forge.text)
             self.assertNotIn(mine[0]["id"],forge.text)
+            for action in ("history","audit","restore"):
+                args={"action":action,"item_id":mine[0]["id"]}
+                if action=="restore":args.update(revision=1,expected_revision=1)
+                denied=await self.rpc(client,"v10_core_knowledge",args,other_headers,324)
+                self.assertNotIn("secret-alpha-memory-only-tenant-a",denied.text)
+                self.assertNotIn(mine[0]["id"],denied.text)
+                self.assertTrue(denied.json().get("error") or denied.json().get("result",{}).get("isError"))
+            bundle=await self.rpc(client,"v10_core_knowledge",{"action":"export"},other_headers,325)
+            self.assertNotIn(mine[0]["id"],bundle.text)
             self.assertEqual(
                 self.runtime.knowledge.knowledge.get_item(mine[0]["id"])["owner_id"],
                 self.sdk.fixture.admin_principal,
@@ -316,6 +352,80 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             self.assertIn("Future manual no-send original task",listed.text)
             self.assertNotIn("payload_json",listed.text)
             self.assertNotIn("password",listed.text.lower())
+            # Same actual migrated signed Core and original scheduler rows:
+            # the projection is not a second registry or new authority.
+            import json
+            async def gateway(name,args,headers=self.headers):
+                response=await self.rpc(client,name,args,headers,339)
+                self.assertEqual(response.status_code,200,response.text[:250])
+                result=response.json()["result"]
+                self.assertFalse(result.get("isError"),response.text[:250])
+                return result.get("structuredContent") or json.loads(next(
+                    x["text"] for x in result["content"] if x["type"]=="text"))
+            catalog=await gateway("postmaster_catalog",{})
+            self.assertFalse(catalog["full_v9_product_parity_verified"])
+            self.assertFalse(catalog["native_structured_data_attached"])
+            operations={row["operation_id"]:row for row in catalog["operations"]}
+            self.assertTrue({"projects.create","knowledge.list","tasks.list","tasks.inspect",
+                             "files.list"}<=set(operations))
+            self.assertFalse(any(op.startswith("database.") for op in operations))
+            self.assertNotIn("files.delete",operations)
+            described=await gateway("postmaster_describe",{"operation_id":"tasks.list"})
+            self.assertEqual(described["schema_digest"],operations["tasks.list"]["schema_digest"])
+            args={"operation_id":"tasks.list","arguments":{},
+                  "expected_schema_digest":described["schema_digest"]}
+            projected=await gateway("postmaster_execute",args)
+            self.assertIn("Future manual no-send original task",str(projected))
+            self.assertNotIn("payload_json",str(projected))
+            for invalid in (
+                {**args,"arguments":{"action":"create_reminder"}},
+                {**args,"arguments":{"owner_id":"person-2"}},
+                {**args,"expected_schema_digest":"0"*64},
+            ):
+                refused=await self.rpc(client,"postmaster_execute",invalid,self.headers,340)
+                self.assertTrue(refused.json().get("error") or refused.json().get("result",{}).get("isError"))
+            unsigned=await self.rpc(client,"postmaster_catalog",{},
+                {k:v for k,v in self.headers.items() if k!="Cf-Access-Jwt-Assertion"},341)
+            self.assertEqual(unsigned.status_code,403)
+            forged_catalog=await self.rpc(client,"postmaster_catalog",{"owner_id":"person-2"},self.headers,342)
+            self.assertEqual(forged_catalog.status_code,403)
+            job=self.runtime.projects.scheduler.list_jobs(owner_id=owner,project_id="tenant-a")[0]
+            inspect_args={"operation_id":"tasks.inspect","arguments":{"job_id":job["id"]},
+                          "expected_schema_digest":operations["tasks.inspect"]["schema_digest"]}
+            self.assertEqual((await gateway("postmaster_execute",inspect_args))["job"]["id"],job["id"])
+            foreign={**self.headers,"Cf-Access-Jwt-Assertion":self.sdk.fixture.sign(subject="person-2")}
+            refused=await self.rpc(client,"postmaster_execute",inspect_args,foreign,343)
+            self.assertTrue(refused.json().get("error") or refused.json().get("result",{}).get("isError"))
+            self.assertNotIn(job["id"],refused.text)
+            for action,args,marker in (
+                ("inspect_job",{"job_id":job["id"]},job["id"]),
+                ("job_history",{"job_id":job["id"]},"created"),
+                ("calendar",{"start_utc":"2032-01-01T00:00:00Z","end_utc":"2032-01-02T00:00:00Z"},job["id"]),
+                ("preview_schedule",{"schedule_type":"once","schedule_value":"2032-01-01T10:00:00Z","timezone":"UTC"},"occurrences_utc"),
+                ("status",{},"scheduled"),("due_jobs",{},"execution_enabled"),
+            ):
+                response=await self.rpc(client,"v10_core_projects_tasks",{"action":action,**args},self.headers,335)
+                self.assertEqual(response.status_code,200)
+                self.assertFalse(response.json().get("result",{}).get("isError"),response.text[:200])
+                self.assertIn(marker,response.text)
+                self.assertNotIn("payload_json",response.text)
+                self.assertNotIn("result_json",response.text)
+            other={**self.headers,"Cf-Access-Jwt-Assertion":self.sdk.fixture.sign(subject="person-2")}
+            denied=await self.rpc(client,"v10_core_projects_tasks",{"action":"job_history","job_id":job["id"]},other,336)
+            self.assertNotIn(job["id"],denied.text)
+            self.assertTrue(denied.json().get("error") or denied.json().get("result",{}).get("isError"))
+            missing=await self.rpc(client,"v10_core_projects_tasks",{"action":"job_history","job_id":"missing-task-id"},self.headers,337)
+            self.assertNotIn("missing-task-id",missing.text)
+            self.assertTrue(missing.json().get("error") or missing.json().get("result",{}).get("isError"))
+            for args in (
+                {"action":"calendar","start_utc":"2032-01-01","end_utc":"2032-01-02"},
+                {"action":"calendar","start_utc":"2032-01-02T00:00:00Z","end_utc":"2032-01-01T00:00:00Z"},
+                {"action":"calendar","start_utc":"2032-01-01T00:00:00Z","end_utc":"2033-01-01T00:00:00Z"},
+                {"action":"calendar","start_utc":"2032-01-01T00:00:00Z","end_utc":"2032-01-02T00:00:00Z","title":"unexpected"},
+                {"action":"preview_schedule","schedule_type":"interval","schedule_value":"1"},
+            ):
+                invalid=await self.rpc(client,"v10_core_projects_tasks",args,self.headers,338)
+                self.assertTrue(invalid.json().get("error") or invalid.json().get("result",{}).get("isError"))
             project2=await self.rpc(
                 client,"v10_core_projects_tasks",{
                     "action":"projects",

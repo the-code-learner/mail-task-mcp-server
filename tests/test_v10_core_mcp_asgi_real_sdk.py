@@ -95,6 +95,61 @@ class RealSDKCoreFileASGIAssemblyTests(unittest.TestCase):
             json=wire,
         )
 
+    def test_actual_signed_workspace_navigation_and_existing_core_pages(self):
+        async def run(client):
+            url="/workspace/v10"
+            denied=await client.get(url)
+            self.assertEqual(denied.status_code,403)
+            page=await client.get(url,headers=self.headers)
+            self.assertEqual(page.status_code,200,page.text[:200])
+            for marker in ('Access verified','aria-label="Main navigation"','Plugin Manager',
+                           'Application panel not yet connected','/admin/v10/files','/admin/v10/settings'):
+                self.assertIn(marker,page.text)
+            self.assertIn("script-src 'none'",page.headers["content-security-policy"])
+            self.assertIn("no-store",page.headers["cache-control"])
+            self.assertNotIn(self.fixture.token,page.text)
+            self.assertNotIn("owner_id",page.text)
+            head=await client.head(url,headers=self.headers)
+            self.assertEqual(head.status_code,200)
+            self.assertEqual(head.content,b"")
+            self.assertEqual(head.headers["content-length"],page.headers["content-length"])
+            # Verify the exact CSS bytes are covered by the CSP hash.
+            import base64,re
+            css=re.search(r"<style>(.*?)</style>",page.text,re.S).group(1)
+            pin=base64.b64encode(hashlib.sha256(css.encode("utf-8")).digest()).decode("ascii")
+            self.assertIn("sha256-"+pin,page.headers["content-security-policy"])
+            mail=await client.get(url,params={"section":"mail"},headers=self.headers)
+            self.assertEqual(mail.status_code,200)
+            for marker in ("Email account","All accounts","All projects","All tags","Inbox","Compose"):
+                self.assertIn(marker,mail.text)
+            tasks=await client.get(url,params={"section":"tasks","tab":"calendar","mode":"month"},headers=self.headers)
+            self.assertEqual(tasks.status_code,200)
+            for marker in ("Agenda","Calendar","Week","Month"):
+                self.assertIn(marker,tasks.text)
+            analytics=await client.get(url,params={"section":"analytics"},headers=self.headers)
+            self.assertEqual(analytics.status_code,200)
+            for marker in ("All events","URL links","File links"):
+                self.assertIn(marker,analytics.text)
+            self.assertNotIn(">GeoIP<",analytics.text)
+            self.assertNotIn("Email account",tasks.text)
+            for params in ({"section":"bad"},{"section":"mail","tab":"bad"},{"owner_id":"spoof"},
+                           {"section":"mail","mode":"month"}):
+                refused=await client.get(url,params=params,headers=self.headers)
+                self.assertEqual(refused.status_code,400,refused.text[:160])
+            duplicate=await client.get(url+"?section=mail&section=tasks",headers=self.headers)
+            self.assertEqual(duplicate.status_code,400)
+            xss=await client.get(url,params={"q":"<script>alert(1)</script>"},headers=self.headers)
+            self.assertEqual(xss.status_code,200)
+            self.assertNotIn("<script>",xss.text)
+            self.assertIn("&lt;script&gt;",xss.text)
+            # The actual original File Store remains independently protected.
+            existing=await client.get("/admin/v10/files",headers=self.headers)
+            self.assertEqual(existing.status_code,200)
+            post=await client.post(url,headers=self.headers,content=b"")
+            self.assertEqual(post.status_code,405)
+            self.assertEqual((await client.get(url+"/unknown",headers=self.headers)).status_code,404)
+        self.run_http(run)
+
     def test_isolated_sdk_host_registers_one_schema_without_secret_fields(self):
         mcp=self.app.state.v10_core_mcp
         tools=mcp._tool_manager.list_tools()
