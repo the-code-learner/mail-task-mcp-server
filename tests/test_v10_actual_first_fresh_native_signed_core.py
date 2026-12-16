@@ -825,6 +825,15 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                         await execute("db_insert",values={"amount":29})
                     result=await execute("db_query")
                     self.assertEqual(result["rows"][0]["amount"],29)
+                    db_url="/workspace/v10?section=knowledge&tab=database"
+                    for suffix,marker in (("","inventory"),("&q=inventory","inventory"),
+                                          ("&table=inventory","<td>29</td>")):
+                        browser=await client.get(db_url+suffix,headers=headers)
+                        self.assertEqual(browser.status_code,200,browser.text[:200])
+                        self.assertIn(marker,browser.text)
+                        self.assertNotIn("physical_name",browser.text)
+                    forbidden=await client.get(db_url+"&table=inventory&sql=SELECT",headers=headers)
+                    self.assertEqual(forbidden.status_code,400)
                     forged=await self.rpc(client,"postmaster_catalog",{"owner_id":"foreign"},headers,9191)
                     self.assertEqual(forged.status_code,403)
                     hidden=await self.rpc(client,"db_query",{"project_id":"tenant-a","table":"inventory"},headers,9192)

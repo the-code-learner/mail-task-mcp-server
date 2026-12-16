@@ -354,3 +354,18 @@ structured database panels remain open.
 FTS5 browser search normalizes ranked chunk results using their native
 item_id, deduplicates by item, and reuses the authorized inspect handler
 for canonical revision metadata. MCP search output is unchanged.
+
+### Native Structured Data workspace read path
+
+The fresh and explicit nine-store upgrade hosts bind a read-only Database
+panel to the same native operation invocation as the signed SDK. The
+current authorized project is resolved by the host, never from browser
+arguments. Native describe_project, describe_table and bounded query use
+the existing current visibility, scope resolution, session and lease
+checks, with no free SQL or write endpoint. Show table names, counts,
+logical schema and bounded escaped row previews; never render physical
+names, internal owner IDs, memory-link metadata or arbitrary HTML. Legacy
+eight-store hosts have no database binding. Actual fresh and nine-store
+two-generation fixtures exercise browser readback and inactive project
+refusal. Browser edits, full column/row browsing, export, and global
+project/tag integration remain separate requirements.
