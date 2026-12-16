@@ -295,7 +295,11 @@ class OriginalV10MutableCoreRunnerSupervisor:
             if (
                 tls.get("production_ready") is not False
                 or tls.get("ephemeral_tls_port") is None
-                or tls.get("three_original_writable_domains_on_one_signed_https_core") is not True
+                or tls.get("three_original_writable_domains_on_one_signed_https_core") is not (not self.core.source._native_ninth_by_host)
+                or (self.core.source._native_ninth_by_host and (
+                    tls.get("four_original_writable_domains_on_one_signed_https_core") is not True
+                    or tls.get("original_sqlite_source_physical_sha256_fenced")!=9
+                ))
                 or not self._runner_ready_by_host()
             ):
                 _deny()
@@ -304,7 +308,9 @@ class OriginalV10MutableCoreRunnerSupervisor:
             return {
                 "kind":"postmaster.v10.preproduction.original-mutable-core-plus-original-rust-runner.v1",
                 "actual_one_original_nine_service_source_migrated_writable_core":True,
-                "three_first_party_writable_SQLite_domains_same_signed_MCP":True,
+                "three_first_party_writable_SQLite_domains_same_signed_MCP":not self.core.source._native_ninth_by_host,
+                **({"four_first_party_writable_SQLite_domains_same_signed_MCP":True}
+                   if self.core.source._native_ninth_by_host else {}),
                 "optional_host_approved_readonly_original_mailbox_remains_fenced":True,
                 "actual_source_compiled_rust_wasmtime_kernel_child":True,
                 "runner_starts_before_original_live_python_fork_fence":True,

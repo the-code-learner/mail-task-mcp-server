@@ -101,7 +101,7 @@ class OriginalV10CompositeHostBoot:
                 self.source.prove_migrated_original_source()!=self._source_evidence
                 or self.source._mount.audit_by_core()[
                     "actual_migrated_sqlite_connections_open"
-                ]!=8
+                ]!=(9 if self.source._native_ninth_by_host else 8)
             ):
                 _deny()
         except BaseException:
@@ -129,15 +129,18 @@ class OriginalV10CompositeHostBoot:
             status.get("production_ready") is not False
             or status.get("live_cutover_authorized") is not False
             or status.get("legacy_smtp_and_automatic_worker_allowed") is not False
-            or status.get("actual_first_party_writable_core_domains")!=3
-            or status.get("source_original_sqlite_stores_unchanged")!=8
+            or status.get("actual_first_party_writable_core_domains")!=(4 if self.source._native_ninth_by_host else 3)
+            or status.get("source_original_sqlite_stores_unchanged")!=(9 if self.source._native_ninth_by_host else 8)
+            or status.get("original_native_structured_data_attached") is not self.source._native_ninth_by_host
         ):
             _deny()
         return {
             "kind":"postmaster.v10.preproduction.original-composite-host-bootstrap.v1",
             "one_signed_first_party_Core_plus_compiled_Rust_Runner":True,
             "actual_original_nine_service_source_immutable":True,
-            "original_eight_private_SQLite_and_blobs_bound":True,
+            "original_eight_private_SQLite_and_blobs_bound":not self.source._native_ninth_by_host,
+            **({"original_nine_private_SQLite_and_blobs_bound":True}
+               if self.source._native_ninth_by_host else {}),
             "signed_original_MCP_Access_session_and_owner_project_scope":True,
             "real_loopback_TLS_and_Wasmtime_rust_lifetime_ready":True,
             "original_clean_generation_and_host_head_required_for_recovery":True,
@@ -239,6 +242,7 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
     approved_original_knowledge_event_host_key:bytes|None=None,
     approved_original_scheduler_event_host_key:bytes|None=None,
     approved_plugin_catalog_by_host:ToolCatalog|None=None,
+    approved_native_catalog_by_host:bool=False,
     recovered_clean_generation_by_host:OriginalV10CleanGeneration|None=None,
     register_process_signals:bool=False,
     explicit_development_opt_in:bool=False,
@@ -264,6 +268,11 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
             "CLOUDFLARE_API_TOKEN","CF_ACCESS_CLIENT_SECRET",
         ))
         or not isinstance(source,OriginalV10MigratedCoreReadOnlyFileStore)
+        or type(approved_native_catalog_by_host) is not bool
+        or (source._native_ninth_by_host and (
+            approved_native_catalog_by_host is not True
+            or outside_original_head_anchor_by_host is None
+        ))
         or not isinstance(blob_derivative_parameters,dict)
         or not isinstance(settings,SystemSettingsV10)
         or not isinstance(access_bridge,CoreAccessSessionBridge)
@@ -392,6 +401,7 @@ def assemble_original_v10_complete_one_host_core_runner_by_host(
             approved_original_scheduler_event_host_key=
                 approved_original_scheduler_event_host_key,
             approved_plugin_catalog_by_host=approved_plugin_catalog_by_host,
+            approved_native_catalog_by_host=approved_native_catalog_by_host,
             recovered_clean_generation_by_host=
                 recovered_clean_generation_by_host,
             explicit_development_opt_in=True,

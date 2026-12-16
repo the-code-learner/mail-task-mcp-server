@@ -49,7 +49,8 @@ def _fingerprint(source: OriginalV10MigratedCoreReadOnlyFileStore) -> str:
     mount=source._mount
     if (
         source._owner_pid!=os.getpid() or not mount.open
-        or mount._owner_pid!=os.getpid() or len(mount._stores)!=8
+        or mount._owner_pid!=os.getpid()
+        or len(mount._stores)!=(9 if source._native_ninth_by_host else 8)
     ):
         _deny()
     data={
@@ -101,7 +102,7 @@ def _admit_root(source,root:Path,host_key:bytes,explicit:bool)->None:
         or os.path.exists("/data") or os.path.exists("/var/run/docker.sock")
     ):
         _deny()
-    if source._mount.audit_by_core().get("actual_migrated_sqlite_connections_open")!=8:
+    if source._mount.audit_by_core().get("actual_migrated_sqlite_connections_open")!=(9 if source._native_ninth_by_host else 8):
         _deny()
     source.prove_migrated_original_source()
 

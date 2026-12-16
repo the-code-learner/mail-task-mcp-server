@@ -352,13 +352,14 @@ _STAGE_REQUIRED=frozenset((
 _STAGE_OPTIONAL=frozenset((
     "original_backup","pinned_manifest_sha256","old_environment",
     "no_send_host_key","adoption_host_key","runtime_generation_sha256",
-    "scheduler_relative","reliability_relative",
+    "scheduler_relative","reliability_relative","native_ninth_staging_only",
 ))
 
 
 def verify_original_v10_complete_install_bound_to_signed_preview(
     *,preview_parameters:dict[str,Any],
     offline_install_parameters:dict[str,Any],
+    explicit_native_ninth_stage_by_host:bool=False,
 )->dict[str,Any]:
     """Bind the REAL, original complete DATA+CODE install readback to image.
 
@@ -376,6 +377,10 @@ def verify_original_v10_complete_install_bound_to_signed_preview(
         or not _STAGE_REQUIRED.issubset(offline_install_parameters)
         or set(offline_install_parameters)-_STAGE_REQUIRED-_STAGE_OPTIONAL
         or preview_parameters["mode"]!=offline_install_parameters["mode"]
+        or type(explicit_native_ninth_stage_by_host) is not bool
+        or offline_install_parameters.get("native_ninth_staging_only",False)
+            is not explicit_native_ninth_stage_by_host
+        or (explicit_native_ninth_stage_by_host and preview_parameters["mode"]!="upgrade")
     ):
         _deny()
     try:
@@ -409,7 +414,11 @@ def verify_original_v10_complete_install_bound_to_signed_preview(
         if mode=="upgrade":
             if (
                 stage.get("original_full_v9_data_code_restore_verified") is not True
-                or stage.get("original_9_service_and_unknown_secrets_verified") is not True
+                or stage.get("original_9_service_and_unknown_secrets_verified") is not (not explicit_native_ninth_stage_by_host)
+                or (explicit_native_ninth_stage_by_host and (
+                    stage.get("original_native_ninth_stage_verified") is not True
+                    or stage.get("native_ninth_runtime_admission_verified") is not False
+                ))
                 or stage.get("original_external_config_and_crypto_verified") is not True
                 or type(stage.get("original_historical_mail_not_requeued")) is not int
                 or stage["original_historical_mail_not_requeued"]<0
@@ -445,6 +454,8 @@ def verify_original_v10_complete_install_bound_to_signed_preview(
             "rollback_verified":stage["original_full_v9_data_code_restore_verified"],
             "original_secrets_verified":stage["original_external_config_and_crypto_verified"],
         }
+        if explicit_native_ninth_stage_by_host:
+            claims["native_ninth_staging_receipt"]=stage["structured_data_backup_receipt"]
         body=json.dumps(
             claims,sort_keys=True,separators=(",",":"),ensure_ascii=True,
         ).encode("ascii")
@@ -453,14 +464,15 @@ def verify_original_v10_complete_install_bound_to_signed_preview(
             b"postmaster.v10.preproduction.signed-archive-full-original-install.v1\0"+body,
             hashlib.sha256,
         ).hexdigest()
-        return {
+        result={
             "kind":"postmaster.v10.preproduction.full-offline-install-signed-source.v1",
             "install_mode":mode,
             "pinned_source_commit":preview["pinned_source_commit"],
             "signed_archive_sha256":preview["signed_image_archive_sha256"],
             "full_first_party_offline_transaction_reverified":True,
             "original_v9_data_code_rollback_verified":mode=="upgrade",
-            "original_nine_service_and_secret_admission_verified":mode=="upgrade",
+            "original_nine_service_and_secret_admission_verified":
+                mode=="upgrade" and not explicit_native_ninth_stage_by_host,
             "original_smtp_core_wal_jobs_held":held,
             "fresh_has_zero_phantom_v9_mail":mode=="fresh",
             "legacy_volume_source_identity_verified":mode=="upgrade",
@@ -475,5 +487,9 @@ def verify_original_v10_complete_install_bound_to_signed_preview(
             "production_ready":False,
             "live_cutover_authorized":False,
         }
+        if explicit_native_ninth_stage_by_host:
+            result["original_native_ninth_signed_stage_verified"]=True
+            result["native_ninth_runtime_admission_verified"]=False
+        return result
     except Exception:
         _deny()

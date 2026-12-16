@@ -369,11 +369,16 @@ class OriginalV10MountedNineSQLiteSource:
     def names(self):
         return tuple(self._stores)
 
+    @property
+    def open(self):
+        return not self._closed and self._eight.open
+
     def audit_by_core(self):
         if (self._closed or self._owner_pid!=os.getpid() or not self._eight.open
             or set(self._stores)!=set(_NAMES)|{"structured_data"}
             or len({s.relative for s in self._stores.values()})!=9
             or len({s.identity[:2] for s in self._stores.values()})!=9
+            or any(self._stores[n] is not self._eight._stores[n] for n in _NAMES)
             or self._stores["structured_data"] is not self._native.stage_store):_deny()
         self._eight.audit_by_core()
         self._native.prove_unchanged()

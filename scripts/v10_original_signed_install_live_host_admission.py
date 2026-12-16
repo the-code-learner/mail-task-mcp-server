@@ -126,9 +126,11 @@ class OriginalV10SignedInstalledHost:
             # boolean receipt supplied by a caller or an HMAC copied from
             # a previous process. It reopens the signed archive and all
             # nine original v9 DATA+CODE staging/rollback evidence.
+            ninth=self.host.source._native_ninth_by_host
             receipt = verify_original_v10_complete_install_bound_to_signed_preview(
                 preview_parameters=self._preview,
                 offline_install_parameters=self._offline,
+                explicit_native_ninth_stage_by_host=ninth,
             )
             if (
                 receipt.get("install_mode") != "upgrade"
@@ -138,7 +140,11 @@ class OriginalV10SignedInstalledHost:
                 or receipt.get("original_v9_data_code_rollback_verified")
                    is not True
                 or receipt.get("original_nine_service_and_secret_admission_verified")
-                   is not True
+                   is not (not ninth)
+                or (ninth and (
+                    receipt.get("original_native_ninth_signed_stage_verified") is not True
+                    or receipt.get("native_ninth_runtime_admission_verified") is not False
+                ))
                 or receipt.get("signed_oci_archive_and_compose_verified")
                    is not True
                 or receipt.get("legacy_volume_source_identity_verified")
@@ -187,6 +193,8 @@ class OriginalV10SignedInstalledHost:
             ],
             "one_real_signed_Core_and_compiled_Rust_Runner_preflight": True,
             "host_release_manifest_and_installation_bound": True,
+            **({"original_native_ninth_signed_stage_verified":True}
+               if self.host.source._native_ninth_by_host else {}),
             "actual_OCI_release_image_running": False,
             "original_v9_global_writers_fenced": False,
             "external_provider_mail_or_plugin_execution_allowed": False,
@@ -307,13 +315,25 @@ def assemble_original_v10_signed_installed_live_host_by_host(
         ):
             _deny()
         source.prove_migrated_original_source()
+        ninth=source._native_ninth_by_host
+        if ninth:
+            # One archive/installation identity must bind both the signed
+            # host admission and the initial private derivative.
+            db=original_host_parameters["blob_derivative_parameters"]["database_derivative_parameters"]
+            if (db.get("mount") is not mount
+                or db.get("offline_install_parameters")!=offline_install_parameters
+                or db.get("preview_parameters")!=preview_parameters
+                or original_host_parameters.get("approved_native_catalog_by_host") is not True
+                or original_host_parameters.get("outside_original_head_anchor_by_host") is None):_deny()
         initial = verify_original_v10_complete_install_bound_to_signed_preview(
             preview_parameters=preview_parameters,
             offline_install_parameters=offline_install_parameters,
+            explicit_native_ninth_stage_by_host=ninth,
         )
         if (
             initial.get("pinned_source_commit") != expected_source_commit
             or initial.get("original_v9_data_code_rollback_verified") is not True
+            or (ninth and initial.get("original_native_ninth_signed_stage_verified") is not True)
             or initial.get("signed_oci_archive_and_compose_verified") is not True
             or initial.get("new_signed_image_deployed") is not False
             or initial.get("production_ready") is not False
