@@ -280,6 +280,13 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
         self.assertIn(self.native_event_name,source.text)
         self.assertNotIn("MUST-NOT-BE-SENT-TO-RUST",source.text)
         self.assertNotIn("PRIVATE-ORIGINAL-SCHEDULER-WIT-TITLE",source.text)
+        page=await client.get("/workspace/v10?section=analytics&tab=events&event_domain="+self.native_domain,
+                              headers=self.headers)
+        self.assertEqual(page.status_code,200,page.text[:250])
+        self.assertIn(self.native_event_name,page.text)
+        for secret in ("PRIVATE-ORIGINAL-NATIVE-WIT-TITLE","MUST-NOT-BE-SENT-TO-RUST",
+                       "PRIVATE-ORIGINAL-SCHEDULER-WIT-TITLE"):
+            self.assertNotIn(secret,page.text)
 
     async def live(self,callback):
         service=asyncio.create_task(self.outer.gated_first.serve())
@@ -1247,6 +1254,10 @@ class RealOriginalNativeFirstPartyToRustWitTests(unittest.TestCase):
                         allowed.status_code,200,allowed.text[:150],
                     )
                     self.assertIn("knowledge.create",allowed.text)
+                    page=await client.get("/workspace/v10?section=analytics&tab=overview",headers=self.headers)
+                    self.assertEqual(page.status_code,200,page.text[:250])
+                    self.assertIn("knowledge.create",page.text)
+                    self.assertNotIn("MUST-NOT-BE-SENT-TO-RUST",page.text)
                 self.assertEqual(
                     second.supervisor.audit_attached_original_native_events_by_host()[
                         "attempt_in_doubt_no_auto_replay_count"

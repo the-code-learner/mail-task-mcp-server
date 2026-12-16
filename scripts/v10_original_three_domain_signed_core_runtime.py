@@ -1249,17 +1249,8 @@ def _bind_authenticated_multi_domain_tools(
         host.knowledge.event_journal is not None
         and host.projects.event_journal is not None
     ):
-        def v10_core_events(
-            domain:Literal["knowledge","scheduler"],ctx:Context,
-            cursor:str|None=None,limit:int=20,
-        )->dict[str,Any]:
-            """Read only YOUR source-HMAC first-party events, never dispatch.
-
-            Knowledge and manual Scheduler events originate from actual
-            same-WAL first-party transactions. The Core's signed JWT and
-            legacy owner adoption, not model inputs, select owner/scope.
-            """
-            identity=require_signed(ctx)
+        def read_events(identity,*,domain,cursor=None,limit=20):
+            host.recheck_thread_safe_by_host()
             try:
                 with router._original_session_guard(identity):
                     result=read_native_signed_core_events_by_host(
@@ -1271,6 +1262,19 @@ def _bind_authenticated_multi_domain_tools(
             except NativeSignedEventInventoryDenied:
                 _deny()
 
+        def v10_core_events(
+            domain:Literal["knowledge","scheduler"],ctx:Context,
+            cursor:str|None=None,limit:int=20,
+        )->dict[str,Any]:
+            """Read only YOUR source-HMAC first-party events, never dispatch.
+
+            Knowledge and manual Scheduler events originate from actual
+            same-WAL first-party transactions. The Core's signed JWT and
+            legacy owner adoption, not model inputs, select owner/scope.
+            """
+            return read_events(require_signed(ctx),domain=domain,cursor=cursor,limit=limit)
+
+        host.signed_gateway.bind_workspace_events_read_by_host(read_events)
         mcp.add_tool(v10_core_events,name=_ORIGINAL_NATIVE_EVENTS_TOOL)
         expected.add(_ORIGINAL_NATIVE_EVENTS_TOOL)
     if host.catalog is not None:

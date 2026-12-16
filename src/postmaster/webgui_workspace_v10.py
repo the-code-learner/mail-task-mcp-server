@@ -392,8 +392,56 @@ def _database_panel(read,table,offset,q):
     return content+'</div>'
 
 
+_EVENT_DOMAINS=(("knowledge","Knowledge"),("scheduler","Scheduler"))
+_EVENT_CURSOR=re.compile(r"v1\.[1-9][0-9]{0,5}\.[a-f0-9]{64}")
+
+
+def _events_panel(read,tab,domain,cursor,q):
+    def link(label,selected,**extra):
+        params={"section":"analytics","tab":"events","event_domain":selected,**extra}
+        if q:params["q"]=q
+        return '<a href="'+_e(WORKSPACE_PATH+"?"+urlencode(params))+'"'+(
+            ' aria-current="page"' if tab=="events" and selected==domain and not extra else '')+'>'+_e(label)+'</a>'
+    def bounded(value):
+        if type(value) is not str:raise ValueError("unexpected event header")
+        return _e(value[:160])+("…" if len(value)>160 else "")
+    content='<p class="notice">Read-only source-HMAC audited events in the current signed scope · No payloads or dispatch.</p>'
+    if tab=="events":
+        content+='<nav class="tabs" aria-label="Event source">'+''.join(link(label,key) for key,label in _EVENT_DOMAINS)+'</nav>'
+    for key,label in _EVENT_DOMAINS:
+        if tab=="events" and key!=domain:continue
+        limit=5 if tab=="overview" else 20
+        result=read(domain=key,cursor=cursor if tab=="events" else None,limit=limit)
+        if (result["domain"]!=key or result["source_first_party_HMAC_audited"] is not True
+            or result["guest_dispatch_or_replay_authorized"] is not False
+            or result["plaintext_source_payload_returned"] is not False
+            or type(result["events"]) is not list or len(result["events"])>limit
+            or type(result["has_more"]) is not bool):raise ValueError("unexpected event inventory")
+        rows=result["events"]
+        visible=[r for r in rows if not q or q.casefold() in r["event_name"].casefold()]
+        content+='<div class="panel"><h2>'+_e(label)+'</h2>'
+        content+='<p>'+_e(len(visible))+' events on this page'+(' matching the filter' if q else '')+'</p>'
+        if visible:
+            content+='<div class="data-scroll"><table class="data-table"><thead><tr><th scope="col">Event</th><th scope="col">Occurred (UTC)</th><th scope="col">Resource ID</th><th scope="col">Event ID</th></tr></thead><tbody>'
+            for row in visible:
+                content+='<tr>'+''.join('<td>'+bounded(row[field])+'</td>' for field in ("event_name","occurred_utc","resource_id","event_id"))+'</tr>'
+            content+='</tbody></table></div>'
+        else:content+='<p>No matching events on this page.</p>'
+        if tab=="overview":
+            content+=link("Browse "+label+" events",key)
+        else:
+            if cursor:content+=link("First page",key)
+            if result["has_more"]:
+                follow=result["next_cursor"]
+                if type(follow) is not str or _EVENT_CURSOR.fullmatch(follow) is None or follow==cursor:
+                    raise ValueError("unexpected event cursor")
+                content+=link("Next events",key,event_cursor=follow)
+        content+='</div>'
+    return content+'<p class="notice">Source order, not a global event count. Search filters event names on the displayed pages only. Email, URL and file analytics are not connected here.</p>'
+
+
 def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,mail_read=None,tasks_read=None,
-                     knowledge_read=None,files_read=None,database_read=None):
+                     knowledge_read=None,files_read=None,database_read=None,events_read=None):
     """Call only inside the original authenticated gateway and response fence."""
     method=environ.get("REQUEST_METHOD")
     if method not in ("GET","HEAD"):
@@ -403,7 +451,7 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         if type(raw) is not str or len(raw)>1024 or not raw.isascii():raise ValueError()
         pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=9,encoding="utf-8",errors="strict")
         values=dict(pairs)
-        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid","day","tz","offset","job_id","completed","record_id","view","resource_offset","tag","table","db_offset"}:raise ValueError()
+        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid","day","tz","offset","job_id","completed","record_id","view","resource_offset","tag","table","db_offset","event_domain","event_cursor"}:raise ValueError()
         section=values.get("section","overview")
         selected=next((s for s in _SECTIONS if s[0]==section),None)
         if selected is None:raise ValueError()
@@ -479,6 +527,12 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         db_offset=int(db_raw)
         if db_offset>100000 or db_offset%20 or (db_table is None and "db_offset" in values):raise ValueError()
         if database_bound and db_table is not None and q:raise ValueError()
+        events_bound=events_read is not None and section=="analytics" and tab in ("overview","events")
+        if {"event_domain","event_cursor"}&set(values) and (not events_bound or tab!="events"):raise ValueError()
+        event_domain=values.get("event_domain","knowledge")
+        if event_domain not in dict(_EVENT_DOMAINS):raise ValueError()
+        event_cursor=values.get("event_cursor")
+        if event_cursor is not None and ("event_domain" not in values or _EVENT_CURSOR.fullmatch(event_cursor) is None):raise ValueError()
     except (ValueError,TypeError):
         return _response(start_response,"400 Bad Request","Invalid workspace navigation.",method)
     nav="".join(_link(key,None,name,key==section,icon) for key,name,icon,_ in _SECTIONS)
@@ -533,12 +587,21 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
             return _response(start_response,"403 Forbidden","Database unavailable.",method)
         filters='<p class="notice">Shared project/tag associations are not yet connected.</p>'
         results=""
+    if events_bound:
+        try:
+            content=_events_panel(events_read,tab,event_domain,event_cursor,q)
+        except Exception:
+            return _response(start_response,"403 Forbidden","Events unavailable.",method)
+        filters='<p class="notice">Current authorized scope. Shared project/tag associations are not yet connected.</p>'
+        results=""
     if links:
         content+='<div class="panel"><h2>Existing protected Core pages</h2><p class="notice">Access to each page depends on its existing role and consent policy.</p><div class="links">'+''.join('<a href="'+_e(path)+'">'+_e(name)+'<small>'+_e(description)+'</small></a>' for name,path,description in links)+'</div></div>'
     mail_search=mail_bound and tab!="accounts"
     account_search_field=('<input type="hidden" name="account" value="'+_e(account)+'">') if mail_search else ""
+    if events_bound and tab=="events":
+        account_search_field='<input type="hidden" name="event_domain" value="'+_e(event_domain)+'">'
     search_label=("Search cached mail" if mail_search else "Filter filenames on this page" if resource_bound and tab=="files"
-                  else "Search native knowledge" if resource_bound else "Search table names" if database_bound else "Search section navigation")
+                  else "Search native knowledge" if resource_bound else "Search table names" if database_bound else "Filter event names on page" if events_bound else "Search section navigation")
     body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+account_search_field+'<input type="search" name="q" aria-label="'+search_label+'" placeholder="'+search_label+'..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
     return _response(start_response,"200 OK",body,method)
 
