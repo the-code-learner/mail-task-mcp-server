@@ -323,3 +323,16 @@ Access JWT and resolves the selector under the session guard before SDK
 decoding; the shared native reader repeats all authorization checks.
 Progressive nested operation refusals remain MCP tool errors. The
 whole-system Core/Rust regression retains its original HTTP 403 assertion.
+
+### Native Tasks and Projects workspace read integration
+
+The shared signed Scheduler handler now also powers read-only Projects,
+Tasks Agenda, Week/Month, and task detail/history views in both fresh
+and original upgrade hosts. The browser binding admits read actions only,
+uses the same session and scope/lease fences, and never exposes provider
+payloads or starts a worker. Calendar periods use the selected IANA zone,
+convert to UTC at the existing native occurrence query, and expose bounded
+paging rather than invent recurring instances. The real original and fresh
+SDK tests now read the same tasks via authenticated ASGI workspace pages.
+The current project scope is explicitly limited; global project/tag
+associations, editing/execution and complete agenda search remain open.

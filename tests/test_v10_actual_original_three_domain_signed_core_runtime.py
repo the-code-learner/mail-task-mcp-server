@@ -393,10 +393,34 @@ class RealOriginalThreeDomainSignedCoreIntegrationTests(unittest.TestCase):
             inspect_args={"operation_id":"tasks.inspect","arguments":{"job_id":job["id"]},
                           "expected_schema_digest":operations["tasks.inspect"]["schema_digest"]}
             self.assertEqual((await gateway("postmaster_execute",inspect_args))["job"]["id"],job["id"])
+            from urllib.parse import urlencode
+            page="/workspace/v10?"
+            for params,marker in (
+                ({"section":"projects"},"Real first-party v10 project"),
+                ({"section":"tasks","tab":"agenda"},"Future manual no-send original task"),
+                ({"section":"tasks","tab":"calendar","mode":"week","day":"2032-01-01","tz":"Europe/Rome"},"Future manual no-send original task"),
+                ({"section":"tasks","tab":"calendar","mode":"month","day":"2032-01-01"},"Future manual no-send original task"),
+                ({"section":"tasks","tab":"agenda","job_id":job["id"]},"created"),
+            ):
+                browser=await client.get(page+urlencode(params),headers=self.headers)
+                self.assertEqual(browser.status_code,200,browser.text[:200])
+                self.assertIn(marker,browser.text)
+                self.assertNotIn("payload_json",browser.text)
+                self.assertNotIn("result_json",browser.text)
+            for params in ({"section":"tasks","tab":"agenda","job_id":"missing-task-id"},
+                           {"section":"tasks","tab":"calendar","day":"2032-02-31"},
+                           {"section":"tasks","tab":"calendar","tz":"../UTC"},
+                           {"section":"tasks","tab":"agenda","owner_id":"person-2"}):
+                browser=await client.get(page+urlencode(params),headers=self.headers)
+                self.assertIn(browser.status_code,(400,403))
+                self.assertNotIn(job["id"],browser.text)
             foreign={**self.headers,"Cf-Access-Jwt-Assertion":self.sdk.fixture.sign(subject="person-2")}
             refused=await self.rpc(client,"postmaster_execute",inspect_args,foreign,343)
             self.assertTrue(refused.json().get("error") or refused.json().get("result",{}).get("isError"))
             self.assertNotIn(job["id"],refused.text)
+            other_browser=await client.get(page+urlencode({"section":"tasks","tab":"agenda","job_id":job["id"]}),headers=foreign)
+            self.assertIn(other_browser.status_code,(403,503))
+            self.assertNotIn("Future manual no-send original task",other_browser.text)
             for action,args,marker in (
                 ("inspect_job",{"job_id":job["id"]},job["id"]),
                 ("job_history",{"job_id":job["id"]},"created"),

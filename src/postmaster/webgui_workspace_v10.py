@@ -11,6 +11,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+from datetime import date,datetime,time,timedelta,timezone
+from zoneinfo import ZoneInfo
 from html import escape
 from typing import Mapping
 from urllib.parse import parse_qsl,urlencode
@@ -41,7 +43,7 @@ _ICONS={
 }
 _STYLE="""*{box-sizing:border-box}html{color-scheme:dark;--canvas:#101112;--panel:#1b1c1e;--text:#f0f0f2;--muted:#b7b9bf;--line:#494b50;--fill:#303236;--accent:#69acff;--safe:#64cc90}
 @media(prefers-color-scheme:light){html{color-scheme:light;--canvas:#f3f4f6;--panel:#fff;--text:#202124;--muted:#565b65;--line:#c8cbd1;--fill:#e9edf3;--accent:#075dbb;--safe:#176f3b}}
-body{margin:0;background:var(--canvas);color:var(--text);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1320px;margin:18px auto;padding:24px;border:1px solid var(--line);border-radius:24px;background:var(--panel)}a{color:inherit;text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}a:hover{background:var(--fill)}.head{display:flex;align-items:center;gap:14px}.brand{display:grid;place-items:center;width:48px;height:48px;background:var(--fill);border-radius:10px}.brand svg{width:24px;height:24px}.title{font-size:23px;font-weight:650;line-height:1.2}.sub,.muted,small{color:var(--muted)}.access{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--safe)}svg{width:19px;height:19px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.search{display:flex;gap:8px;margin:22px 0 14px}.search input[type=search]{flex:1;min-width:0;border:1px solid var(--line);border-radius:28px;background:transparent;color:var(--text);font:inherit;padding:12px 18px}.search button{background:var(--fill);color:var(--text);border:1px solid var(--line);border-radius:24px;padding:8px 18px;font:inherit}.nav,.tabs,.modes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nav a{display:flex;align-items:center;gap:7px;padding:11px 12px;border:2px solid transparent;border-radius:12px;min-height:44px}.nav a[aria-current=page]{border-color:var(--accent);font-weight:650}.tabs a,.modes a{padding:9px 16px;border-radius:24px;font-weight:550;min-height:42px}.tabs a[aria-current=page],.modes a[aria-current=page]{background:var(--fill)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}.filters label{display:block;color:var(--muted)}.filters select{width:100%;margin-top:5px;border:1px solid var(--line);border-radius:22px;background:transparent;color:var(--muted);padding:10px 12px;font:inherit;opacity:1}.heading{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:16px 0}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 8px}.panel{padding:18px;border:1px solid var(--line);border-radius:13px;margin:12px 0}.panel p{margin:5px 0 12px}.links{display:grid;gap:8px}.links a{padding:12px;border:1px solid var(--line);border-radius:10px}.links small{display:block}.mail-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font:inherit}.notice{color:var(--muted);font-size:13px}.skip{position:absolute;left:8px;top:-100px;background:var(--panel);padding:10px}.skip:focus{top:8px}footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}@media(max-width:600px){main{margin:0;border-radius:0;padding:16px;border-width:0}.nav{gap:4px}.nav a{padding:9px 7px}.tabs{gap:4px}.tabs a{padding:8px 10px}.title{font-size:20px}.filters{grid-template-columns:1fr}}"""
+body{margin:0;background:var(--canvas);color:var(--text);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1320px;margin:18px auto;padding:24px;border:1px solid var(--line);border-radius:24px;background:var(--panel)}a{color:inherit;text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}a:hover{background:var(--fill)}.head{display:flex;align-items:center;gap:14px}.brand{display:grid;place-items:center;width:48px;height:48px;background:var(--fill);border-radius:10px}.brand svg{width:24px;height:24px}.title{font-size:23px;font-weight:650;line-height:1.2}.sub,.muted,small{color:var(--muted)}.access{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--safe)}svg{width:19px;height:19px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.search{display:flex;gap:8px;margin:22px 0 14px}.search input[type=search]{flex:1;min-width:0;border:1px solid var(--line);border-radius:28px;background:transparent;color:var(--text);font:inherit;padding:12px 18px}.search button{background:var(--fill);color:var(--text);border:1px solid var(--line);border-radius:24px;padding:8px 18px;font:inherit}.nav,.tabs,.modes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nav a{display:flex;align-items:center;gap:7px;padding:11px 12px;border:2px solid transparent;border-radius:12px;min-height:44px}.nav a[aria-current=page]{border-color:var(--accent);font-weight:650}.tabs a,.modes a{padding:9px 16px;border-radius:24px;font-weight:550;min-height:42px}.tabs a[aria-current=page],.modes a[aria-current=page]{background:var(--fill)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}.filters label{display:block;color:var(--muted)}.filters select{width:100%;margin-top:5px;border:1px solid var(--line);border-radius:22px;background:transparent;color:var(--muted);padding:10px 12px;font:inherit;opacity:1}.heading{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:16px 0}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 8px}.panel{padding:18px;border:1px solid var(--line);border-radius:13px;margin:12px 0}.panel p{margin:5px 0 12px}.links{display:grid;gap:8px}.links a{padding:12px;border:1px solid var(--line);border-radius:10px}.links small{display:block}.task-calendar{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}.task-day{min-height:90px;padding:12px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}.task-day h2{font-size:14px}.task-day a{color:var(--accent)}.mail-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font:inherit}.notice{color:var(--muted);font-size:13px}.skip{position:absolute;left:8px;top:-100px;background:var(--panel);padding:10px}.skip:focus{top:8px}footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}@media(max-width:600px){main{margin:0;border-radius:0;padding:16px;border-width:0}.nav{gap:4px}.nav a{padding:9px 7px}.tabs{gap:4px}.tabs a{padding:8px 10px}.title{font-size:20px}.filters{grid-template-columns:1fr}}"""
 _CSP="default-src 'none'; style-src 'sha256-"+base64.b64encode(hashlib.sha256(_STYLE.encode("utf-8")).digest()).decode("ascii")+"'; img-src 'none'; script-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 
 
@@ -157,7 +159,100 @@ def _mail_panel(read,tab,account,q,page,detail=None):
     return filters,content
 
 
-def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,mail_read=None):
+def _task_panel(read,section,tab,mode,day,tz_name,offset,job_id,completed):
+    if section=="projects":
+        rows=read(action="projects")["projects"]
+        # Never show historical owner IDs or claim all tenant projects
+        # are available before the shared association migration is live.
+        return '<p class="notice">Current authorized project scope only.</p>'+(
+            "".join('<div class="panel"><h2>'+_e(r.get("name",""))+'</h2><p>'+
+                _e(r["id"])+' · '+("Active" if r.get("active")==1 else "Inactive")+'</p></div>' for r in rows)
+            or '<div class="panel">No project in this scope.</div>')
+    tz=ZoneInfo(tz_name)
+    def url(**overrides):
+        params={"section":"tasks","tab":tab,"tz":tz_name,"completed":"1" if completed else "0"}
+        if tab=="calendar":params.update(mode=mode,day=day.isoformat(),offset=offset)
+        params.update(overrides)
+        return WORKSPACE_PATH+"?"+urlencode(params)
+    def link(label,**kw):
+        return '<a href="'+_e(url(**kw))+'">'+_e(label)+'</a>'
+    def stamp(row):
+        return row.get("completed_at_utc") if row.get("status")=="completed" else row.get("next_run_utc")
+    def local(value):
+        if not value:return None
+        dt=datetime.fromisoformat(value)
+        if dt.tzinfo is None:raise ValueError("unqualified time")
+        return dt.astimezone(tz)
+    def task(row):
+        dt=local(stamp(row))
+        return ('<div class="panel"><h2>'+link(row.get("title","(Untitled)"),job_id=row["id"])+'</h2><p>'+
+            _e(row.get("status",""))+' · '+_e(row.get("action_type",""))+' · '+_e(
+            dt.strftime("%Y-%m-%d %H:%M %Z") if dt else "Unscheduled")+'</p></div>')
+    notice='<p class="notice">Read-only registry · '+_e(tz_name)+' · No automatic execution.</p>'
+    if job_id is not None:
+        row=read(action="inspect_job",job_id=job_id)["job"]
+        if row["id"]!=job_id:raise ValueError("unexpected job")
+        history=read(action="job_history",job_id=job_id,limit=30)
+        content=link("Back to tasks")+notice+task(row)+'<div class="panel"><h2>History</h2>'
+        for event in history["events"]:
+            dt=local(event.get("occurred_at_utc"))
+            content+='<p>'+_e(event.get("event_type",""))+' · '+_e(dt.isoformat() if dt else "")+'</p>'
+        if not history["events"]:content+='<p>No history events.</p>'
+        if history["truncated"]:content+='<p>History limited to 30 events.</p>'
+        return content+'</div>'
+    form=('<form class="filters" method="get" action="'+WORKSPACE_PATH+'">'
+          '<input type="hidden" name="section" value="tasks"><input type="hidden" name="tab" value="'+_e(tab)+'">'+
+          ('<input type="hidden" name="mode" value="'+_e(mode)+'"><input type="hidden" name="day" value="'+_e(day.isoformat())+'">' if tab=="calendar" else "")+
+          '<label>Time zone<input name="tz" value="'+_e(tz_name)+'" maxlength="64"></label>'+
+          '<label>Completed<select name="completed"><option value="1"'+(" selected" if completed else "")+'>Show</option>'+
+          '<option value="0"'+(" selected" if not completed else "")+'>Hide</option></select></label>'+
+          '<button type="submit">Apply</button></form>')
+    if tab=="agenda":
+        data=read(action="jobs",limit=100)
+        counts=read(action="status")
+        rows=[r for r in data["jobs"] if completed or r.get("status")!="completed"]
+        rows.sort(key=lambda r:(local(stamp(r)) is None,local(stamp(r)) or datetime.max.replace(tzinfo=timezone.utc),r["id"]))
+        return form+notice+'<p>'+_e(counts["total"])+' tasks in this scope</p>'+(
+            "".join(task(r) for r in rows) or '<div class="panel">No tasks in this view.</div>')+(
+            '<p class="notice">Only the first 100 registry rows are shown. Filters apply to this bounded page.</p>' if data["truncated"] else "")
+    if mode=="week":
+        start=day-timedelta(days=day.weekday())
+        end=start+timedelta(days=7)
+        previous=start-timedelta(days=7)
+        following=end
+    else:
+        start=day.replace(day=1)
+        end=(start.replace(day=28)+timedelta(days=4)).replace(day=1)
+        previous=(start-timedelta(days=1)).replace(day=1)
+        following=end
+    utc=lambda d:datetime.combine(d,time.min,tzinfo=tz).astimezone(timezone.utc).isoformat()
+    data=read(action="calendar",start_utc=utc(start),end_utc=utc(end),limit=50,offset=offset)
+    by_day={}
+    for row in data["jobs"]:
+        dt=local(stamp(row))
+        if dt is None or not start<=dt.date()<end:raise ValueError("out of period")
+        if completed or row.get("status")!="completed":by_day.setdefault(dt.date(),[]).append(row)
+    range_links=('<nav class="tabs" aria-label="Calendar period">'+link("Previous period",day=previous.isoformat(),offset=0)+link(
+        "Today",day=datetime.now(tz).date().isoformat(),offset=0)+link("Next period",day=following.isoformat(),offset=0)+
+        link("Week",mode="week",offset=0)+link("Month",mode="month",offset=0)+'</nav>')
+    content=form+notice+range_links+'<h2>'+_e(start.isoformat())+' – '+_e((end-timedelta(days=1)).isoformat())+'</h2>'
+    content+='<div class="task-calendar">'
+    current=start
+    while current<end:
+        content+='<section class="task-day"><h2>'+_e(current.strftime("%a %d %b"))+'</h2>'
+        for row in by_day.get(current,[]):
+            content+=('<p>'+link(row.get("title","(Untitled)"),job_id=row["id"])+'<br><small>'+
+                _e(local(stamp(row)).strftime("%H:%M"))+' · '+_e(row.get("status",""))+'</small></p>')
+        content+='</section>'
+        current+=timedelta(days=1)
+    content+='</div><p class="notice">Native scheduled/completed occurrences; recurring future instances are not expanded. Pages are not a frozen snapshot.</p>'
+    if offset:content+=link("Previous results",offset=max(0,offset-50))
+    if data["next_offset"] is not None and data["next_offset"]<=100000:
+        content+=link("Next results",offset=data["next_offset"])
+    return content
+
+
+def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,mail_read=None,tasks_read=None):
     """Call only inside the original authenticated gateway and response fence."""
     method=environ.get("REQUEST_METHOD")
     if method not in ("GET","HEAD"):
@@ -165,9 +260,9 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
     try:
         raw=environ.get("QUERY_STRING","")
         if type(raw) is not str or len(raw)>1024 or not raw.isascii():raise ValueError()
-        pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=8,encoding="utf-8",errors="strict")
+        pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=9,encoding="utf-8",errors="strict")
         values=dict(pairs)
-        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid"}:raise ValueError()
+        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid","day","tz","offset","job_id","completed"}:raise ValueError()
         section=values.get("section","overview")
         selected=next((s for s in _SECTIONS if s[0]==section),None)
         if selected is None:raise ValueError()
@@ -195,6 +290,29 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
                 or any(ord(c)<32 or ord(c)==127 for c in message_account+mailbox)
                 or re.fullmatch(r"[0-9]{1,20}",uid) is None):raise ValueError()
             detail=(message_account,mailbox,uid)
+        tasks_bound=tasks_read is not None and (section,tab) in (
+            ("tasks","agenda"),("tasks","calendar"),("projects","projects"))
+        task_keys={"day","tz","offset","job_id","completed"}
+        if task_keys&set(values) and (not tasks_bound or section!="tasks"):raise ValueError()
+        if {"day","offset"}&set(values) and tab!="calendar":raise ValueError()
+        tz_name=values.get("tz","UTC")
+        if not re.fullmatch(r"[A-Za-z0-9_+/-]{1,64}",tz_name) or any(
+            x in ("",".","..") for x in tz_name.split("/")):raise ValueError()
+        try:
+            tz=ZoneInfo(tz_name)
+        except Exception:raise ValueError()
+        raw_day=values.get("day",datetime.now(tz).date().isoformat())
+        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",raw_day) is None:raise ValueError()
+        day=date.fromisoformat(raw_day)
+        if not 1901<=day.year<=9997:raise ValueError()
+        raw_offset=values.get("offset","0")
+        if re.fullmatch(r"[0-9]{1,6}",raw_offset) is None:raise ValueError()
+        offset=int(raw_offset)
+        if offset>100000 or offset%50:raise ValueError()
+        job_id=values.get("job_id")
+        if job_id is not None and re.fullmatch(r"[A-Za-z0-9._:@/+%-]{1,128}",job_id) is None:raise ValueError()
+        completed=values.get("completed","1")
+        if completed not in ("0","1"):raise ValueError()
         q=values.get("q","").strip()
         if len(q)>160 or any(ord(c)<32 or ord(c)==127 for c in q):raise ValueError()
     except (ValueError,TypeError):
@@ -230,6 +348,13 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         except Exception:
             return _response(start_response,"403 Forbidden","Cached mail unavailable.",method)
         results=""
+    if tasks_bound:
+        try:
+            content=_task_panel(tasks_read,section,tab,mode,day,tz_name,offset,job_id,completed=="1")
+        except Exception:
+            return _response(start_response,"403 Forbidden","Tasks or project unavailable.",method)
+        filters='<p class="notice">Current authorized project scope. Shared project/tag filters are not yet connected.</p>'
+        modes=""
     if links:
         content+='<div class="panel"><h2>Existing protected Core pages</h2><p class="notice">Access to each page depends on its existing role and consent policy.</p><div class="links">'+''.join('<a href="'+_e(path)+'">'+_e(name)+'<small>'+_e(description)+'</small></a>' for name,path,description in links)+'</div></div>'
     mail_search=mail_bound and tab!="accounts"
