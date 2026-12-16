@@ -362,7 +362,7 @@ def attach_original_v10_readonly_mailbox_core(
         file_runtime._active()
         source=file_runtime.source
         mount=source._mount
-        _runtime_source_rows(source)
+        _runtime_source_rows(mount)
         stage=mount._stage
         workspace=stage.parents[1]
         db_root=workspace/"candidate-derived-v10-sqlite"
