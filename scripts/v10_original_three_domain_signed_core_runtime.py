@@ -341,6 +341,29 @@ class _PrivateSignedThreeDomainIngress:
                     native_structured_data_enabled=self._native_structured_data_enabled,
                     native_progressive_catalog_enabled=self._native_progressive_catalog_enabled,
                 )
+                # Preserve the original HTTP refusal for forged direct
+                # mailbox selectors. The strict parser above already
+                # rejected duplicate fields and unrecognized wire shapes.
+                # This is an admission check, not an authorization grant:
+                # the SDK handler still revalidates the signed identity,
+                # session and account under the same runtime lease.
+                rpc=json.loads(wire,object_pairs_hook=_unique_pairs)
+                if (rpc.get("method")=="tools/call"
+                    and rpc["params"]["name"]==_ORIGINAL_MAILBOX_TOOL
+                    and "account_id" in rpc["params"]["arguments"]):
+                    account=rpc["params"]["arguments"]["account_id"]
+                    if account is not None:
+                        from postmaster.core_v10_asgi_assembly import _admit_asgi_headers
+                        approval=self._owner.mailbox_approval
+                        if approval is None or type(account) is not str:_deny()
+                        headers=_admit_asgi_headers(scope,self._owner.signed_gateway._host)
+                        identity=self._owner.access_bridge.authenticate_headers({
+                            "Cf-Access-Jwt-Assertion":headers["cf-access-jwt-assertion"],
+                        })
+                        router=self._owner.original_app.state.v10_core_files
+                        with router._original_session_guard(identity):
+                            approval.resolve(identity.caller.principal_id,
+                                             identity.caller.tenant_id,account)
             except BaseException:
                 from postmaster.core_v10_asgi_assembly import _reject
                 await _reject(send,403)

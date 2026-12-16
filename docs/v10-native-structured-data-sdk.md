@@ -315,3 +315,11 @@ loads an independent account grant on both boots, verifies cached mail
 through the progressive SDK and browser, and retains the native database
 mutation/recovery and outside HEAD checks. No live provider network,
 SMTP or automatic mail authorization is introduced.
+
+Direct transitional `v10_core_mailbox` calls with a non-null explicit
+account selector retain the original HTTP 403 refusal for unauthorized
+or malformed selectors. The strict ingress authenticates the original
+Access JWT and resolves the selector under the session guard before SDK
+decoding; the shared native reader repeats all authorization checks.
+Progressive nested operation refusals remain MCP tool errors. The
+whole-system Core/Rust regression retains its original HTTP 403 assertion.

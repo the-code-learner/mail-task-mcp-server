@@ -267,8 +267,17 @@ class RealOriginalSignedMailboxCoreTests(unittest.TestCase):
             denied=await self.rpc(client,"v10_core_mailbox",{
                 "action":"messages","mailbox":"INBOX","account_id":self.other_account,
             },headers,6051)
-            self.assertTrue(denied.json()["result"].get("isError"),denied.text[:200])
+            # The original direct ingress refuses forged account selectors
+            # before SDK decoding; progressive nested calls still use the
+            # native operation error contract and repeat the same ACL.
+            self.assertEqual(denied.status_code,403,denied.text[:200])
             self.assertNotIn("MUST-NOT-LEAK-OTHER-ORIGINAL-MAIL-ACCOUNT",denied.text)
+            for unauthorized in ("nonexistent-fixture-account",{"id":self.account},123):
+                refused=await self.rpc(client,"v10_core_mailbox",{
+                    "action":"messages","mailbox":"INBOX","account_id":unauthorized,
+                },headers,6053)
+                self.assertEqual(refused.status_code,403,refused.text[:200])
+                self.assertNotIn("Source-migrated private mailbox subject",refused.text)
             aggregate=await self.rpc(client,"v10_core_mailbox",{
                 "action":"aggregate","folder_role":"received",
             },headers,6052)
