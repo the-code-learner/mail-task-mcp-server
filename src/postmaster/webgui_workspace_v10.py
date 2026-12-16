@@ -189,11 +189,12 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         detail_keys={"message_account","mailbox","uid"}
         if detail_keys&set(values):
             if (not mail_bound or tab=="accounts" or not detail_keys<=set(values)):raise ValueError()
-            selected,mailbox,uid=(values[k] for k in ("message_account","mailbox","uid"))
-            if (not 1<=len(selected)<=128 or not 1<=len(mailbox)<=200
-                or any(ord(c)<32 or ord(c)==127 for c in selected+mailbox)
+            # Keep the selected section tuple intact for tab navigation.
+            message_account,mailbox,uid=(values[k] for k in ("message_account","mailbox","uid"))
+            if (not 1<=len(message_account)<=128 or not 1<=len(mailbox)<=200
+                or any(ord(c)<32 or ord(c)==127 for c in message_account+mailbox)
                 or re.fullmatch(r"[0-9]{1,20}",uid) is None):raise ValueError()
-            detail=(selected,mailbox,uid)
+            detail=(message_account,mailbox,uid)
         q=values.get("q","").strip()
         if len(q)>160 or any(ord(c)<32 or ord(c)==127 for c in q):raise ValueError()
     except (ValueError,TypeError):
