@@ -92,3 +92,39 @@ a point-in-time local store review, not a daemon integrity attestation,
 fresh witness check at launch, or permission to create/start. The test
 suite exercises the signed review against real witnessed registry metadata
 and synthetic inspect rows; actual host CLI execution remains unproved.
+
+## Explicit single-use detached lab launch
+
+Separate from review, the reference controller accepts launch.json in the
+root-owned custody bundle. A distinct signature domain
+postmaster.v10.preproduction.owner-lab-controller-launch.v1 (NUL followed
+by canonical claim) binds schema, decision
+APPROVE_ONE_EXPLICIT_ISOLATED_LAB_CREATE_START, review_envelope_sha256,
+preflight_intent_file, preflight_intent_sha256, integer UNIX not_before
+and expires_at (maximum one hour), production_ready=false and
+live_cutover_authorized=false. The same independently pinned external
+controller public key verifies this separate explicit decision; never
+reuse the release or Core owner signing key. Retain the launch hash
+independently. The private key never reaches the host controller.
+
+Run operator/v10_owner_lab_controller_launch.py with the bundle, the
+two original pins, --expected-launch-sha256 and
+--explicit-one-isolated-lab-launch. Root must provision
+/var/lib/postmaster-v10-owner-lab-controller as private mode 0700,
+never remove a spent or ambiguous journal to retry. Use a trusted
+root-owned, non-writable checkout and dependency installation accessible
+to UID65532. The detached archive directory must be a separate private
+/tmp/postmaster-v10-owner-lab-archive-* directory. No /data, live source,
+production, inherited Docker context, mutable tags or pulls. The
+controller re-runs the original preflight as UID65532, compares the
+fresh witness, physical archive and registry contract, verifies the
+local store, creates the exact single-service Compose project and inspects
+the resulting stopped container before one start. Durable exclusive
+journal keyed by original Core approval prevents replay even across
+different controller approvals. A start acknowledgement is NOT Core
+readiness; any interruption or ambiguous daemon result requires manual
+read-only inspection. No automatic delete, stop, recovery, or cutover.
+The new mandatory test exercises a real repeated witness/registry proof,
+separate expiry-bound launch signature and command admission. Actual
+external root launch CLI, health and recovery are not yet proven by this
+test; earlier CI exercises the same Compose creation/start shape.
