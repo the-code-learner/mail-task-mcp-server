@@ -774,6 +774,17 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     self.assertEqual((await native("tasks.history",job_id=jid))["events"][0]["event_type"],"created")
                     calendar=await native("tasks.calendar",start_utc="2035-01-03T00:00:00Z",end_utc="2035-01-04T00:00:00Z")
                     self.assertEqual([j["id"] for j in calendar["jobs"]],[jid])
+                    from urllib.parse import urlencode
+                    for params,marker in (
+                        ({"section":"tasks","tab":"agenda"},"Progressive native reminder"),
+                        ({"section":"tasks","tab":"calendar","mode":"week","day":"2035-01-03","tz":"Europe/Rome"},"Progressive native reminder"),
+                        ({"section":"tasks","tab":"calendar","mode":"month","day":"2035-01-03"},"Progressive native reminder"),
+                        ({"section":"tasks","tab":"agenda","job_id":jid},"created"),
+                    ):
+                        browser=await client.get("/workspace/v10?"+urlencode(params),headers=headers)
+                        self.assertEqual(browser.status_code,200,browser.text[:200])
+                        self.assertIn(marker,browser.text)
+                        self.assertNotIn("payload_json",browser.text)
                     self.assertEqual((await native("tasks.status"))["total"],1)
                     self.assertFalse((await native("tasks.due"))["execution_enabled"])
                     preview=await native("tasks.preview_schedule",schedule_type="once",schedule_value="2035-01-03T10:00:00Z",timezone="UTC")

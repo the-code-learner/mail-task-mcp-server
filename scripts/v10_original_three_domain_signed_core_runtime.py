@@ -847,10 +847,10 @@ def _bind_authenticated_multi_domain_tools(
                 return deleted
             _deny()
 
-    def v10_core_projects_tasks(
+    def _projects_tasks(
+        identity:CoreRequestIdentity,
         action:Literal["projects","jobs","create_project","create_reminder",
                        "inspect_job","due_jobs","job_history","calendar","preview_schedule","status"],
-        ctx:Context,
         name:str|None=None,
         title:str|None=None,
         when_utc:str|None=None,
@@ -871,7 +871,8 @@ def _bind_authenticated_multi_domain_tools(
         Core host edge. There is NO guest-supplied SMTP, schedule worker,
         owner_id, project_id, provider identity or historical job mutation.
         """
-        identity=require_signed(ctx)
+        host.recheck_thread_safe_by_host()
+        if not isinstance(identity,CoreRequestIdentity):_deny()
         owner,project=host.effective_scope_by_host(identity)
         if (
             type(action) is not str
@@ -1040,6 +1041,29 @@ def _bind_authenticated_multi_domain_tools(
                                "status":result["status"],"action_type":result["action_type"],
                                "next_run_utc":result["next_run_utc"]}}
             _deny()
+
+    def v10_core_projects_tasks(
+        action:Literal["projects","jobs","create_project","create_reminder",
+                       "inspect_job","due_jobs","job_history","calendar","preview_schedule","status"],
+        ctx:Context,
+        name:str|None=None,title:str|None=None,when_utc:str|None=None,
+        job_id:str|None=None,status:str|None=None,limit:int|None=None,
+        offset:int|None=None,start_utc:str|None=None,end_utc:str|None=None,
+        schedule_type:str|None=None,schedule_value:str|None=None,
+        timezone:str|None=None,count:int|None=None,
+    )->dict[str,Any]:
+        """Manage your signed project and manual task registry; never send mail."""
+        return _projects_tasks(require_signed(ctx),action,name=name,title=title,
+            when_utc=when_utc,job_id=job_id,status=status,limit=limit,
+            offset=offset,start_utc=start_utc,end_utc=end_utc,schedule_type=schedule_type,
+            schedule_value=schedule_value,timezone=timezone,count=count)
+
+    def workspace_tasks_read(identity,*,action,**args):
+        # The browser binding has no mutation or execution surface.
+        if action not in ("projects","jobs","due_jobs","status","calendar","inspect_job","job_history"):_deny()
+        return _projects_tasks(identity,action,**args)
+
+    host.signed_gateway.bind_workspace_tasks_read_by_host(workspace_tasks_read)
 
     def _mailbox_read(
         identity:CoreRequestIdentity,
