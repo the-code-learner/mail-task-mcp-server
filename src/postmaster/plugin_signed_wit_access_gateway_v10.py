@@ -270,6 +270,8 @@ class CoreSignedWitAccessGateway:
         self._bridge=bridge
         self._workspace_mail_read=None
         self._workspace_tasks_read=None
+        self._workspace_knowledge_read=None
+        self._workspace_files_read=None
         self._authority=bridge._authority
         self._origin=allowed_origin
         self._host=parsed.netloc
@@ -443,6 +445,13 @@ class CoreSignedWitAccessGateway:
         ])
         return [response]
 
+    def bind_workspace_resources_read_by_host(self,knowledge,files):
+        if (self._workspace_knowledge_read is not None or self._workspace_files_read is not None
+            or not callable(knowledge) or not callable(files)):
+            raise CoreSignedWitAccessGatewayDenied("workspace resources binding denied")
+        self._workspace_knowledge_read=knowledge
+        self._workspace_files_read=files
+
     def bind_workspace_tasks_read_by_host(self,read):
         """One-time trusted read-only scheduler binding, not HTTP registration."""
         if self._workspace_tasks_read is not None or not callable(read):
@@ -485,9 +494,13 @@ class CoreSignedWitAccessGateway:
             if self._mail is not None:available.add("mail")
             read=self._workspace_mail_read
             tasks=self._workspace_tasks_read
+            knowledge=self._workspace_knowledge_read
+            files=self._workspace_files_read
             return render_workspace(env,available=frozenset(available),start_response=respond,
                 mail_read=(lambda **args:read(self._identity(env),**args)) if read is not None else None,
-                tasks_read=(lambda **args:tasks(self._identity(env),**args)) if tasks is not None else None)
+                tasks_read=(lambda **args:tasks(self._identity(env),**args)) if tasks is not None else None,
+                knowledge_read=(lambda **args:knowledge(self._identity(env),**args)) if knowledge is not None else None,
+                files_read=(lambda **args:files(self._identity(env),**args)) if files is not None else None)
         application=(
             workspace if route=="workspace" else
             self._admin if route=="admin" else

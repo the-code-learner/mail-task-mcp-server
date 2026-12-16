@@ -252,7 +252,101 @@ def _task_panel(read,section,tab,mode,day,tz_name,offset,job_id,completed):
     return content
 
 
-def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,mail_read=None,tasks_read=None):
+def _resource_panel(read,tab,q,offset,record_id,view,tag):
+    files=tab=="files"
+    kind="memory" if tab=="memories" else "skill"
+    def url(**extra):
+        params={"section":"knowledge","tab":tab}
+        if q:params["q"]=q
+        if tag:params["tag"]=tag
+        if offset:params["resource_offset"]=offset
+        params.update(extra)
+        return WORKSPACE_PATH+"?"+urlencode(params)
+    def link(label,**extra):
+        return '<a href="'+_e(url(**extra))+'">'+_e(label)+'</a>'
+    def bounded(value,n=300):
+        return _e(str(value or "")[:n])
+    def plain(value):
+        raw=str(value or "")
+        return '<pre class="mail-body">'+_e(raw[:16000])+'</pre>'+(
+            '<p class="notice">Preview limited to 16,000 characters.</p>' if len(raw)>16000 else "")
+    notice='<p class="notice">Read-only · Current authorized project scope only.</p>'
+    if record_id is not None:
+        row=read(action="inspect",**({"file_id":record_id} if files else {"item_id":record_id}))["file" if files else "item"]
+        if row.get("id")!=record_id or not files and row.get("kind")!=kind:
+            raise ValueError("unavailable resource")
+        content=notice+link("Back to list")+'<div class="panel"><h2>'+bounded(row.get("filename" if files else "title"))+'</h2>'
+        if files:
+            for label,key in (("File ID","id"),("Media type","media_type"),("Bytes","size_bytes"),
+                              ("SHA-256","sha256"),("Updated","updated_at")):
+                content+='<p><strong>'+label+':</strong> '+bounded(row.get(key))+'</p>'
+            content+=plain(row.get("description"))
+            content+='<p>Tags: '+bounded(", ".join(row.get("tags",[])),1000)+'</p>'
+            content+='<p class="notice">Metadata only. Existing protected File Store routes retain their independent upload and download permissions.</p>'
+        else:
+            content+='<p>Revision '+bounded(row.get("revision"))+'</p>'+plain(row.get("content"))
+            content+='<nav class="tabs">'+link("Content",record_id=record_id,view="detail")+link(
+                "Revisions",record_id=record_id,view="history")+link("Audit",record_id=record_id,view="audit")+'</nav>'
+            if view=="history":
+                entries=read(action="history",item_id=record_id,limit=10)["revisions"]
+                for entry in entries:
+                    snap=entry["snapshot"]
+                    content+='<div class="panel"><h2>Revision '+bounded(entry.get("revision"))+'</h2>'+bounded(snap.get("title"))+plain(snap.get("content"))+'</div>'
+                content+='<p class="notice">Up to 10 authorized revisions.</p>'
+            elif view=="audit":
+                entries=read(action="audit",item_id=record_id,limit=30)["events"]
+                for entry in entries:
+                    content+='<p>'+bounded(entry.get("action") or entry.get("event_type"))+' · '+bounded(entry.get("created_at") or entry.get("occurred_at_utc"))+'</p>'
+                content+='<p class="notice">Up to 30 authorized audit events; internal payloads omitted.</p>'
+        return content+'</div>'
+    if files:
+        result=read(action="list",limit=21,offset=offset,**({"tag":tag} if tag else {}))
+        rows=result["files"]
+        form=('<form class="filters" method="get" action="'+WORKSPACE_PATH+'">'
+              '<input type="hidden" name="section" value="knowledge"><input type="hidden" name="tab" value="files">'
+              '<label>File tag<input name="tag" maxlength="64" value="'+_e(tag)+'"></label>'
+              '<button type="submit">Filter files</button></form>')
+        if q:
+            form+='<p class="notice">Filename search applies to this page only.</p>'
+    elif q:
+        result=read(action="search",query=q)
+        # FTS5 returns ranked chunks, not record snapshots. Preserve
+        # first-hit order and show one canonical resource per item.
+        seen=set()
+        rows=[]
+        for hit in result["items"]:
+            if hit.get("kind")!=kind:continue
+            item_id=hit["item_id"]
+            if item_id in seen:continue
+            seen.add(item_id)
+            row=read(action="inspect",item_id=item_id)["item"]
+            if row["id"]!=item_id or row["kind"]!=kind:raise ValueError("unexpected resource")
+            rows.append(row)
+        form='<p class="notice">Native lexical search · Up to 30 ranked chunks across both kinds, deduplicated and filtered to this tab.</p>'
+    else:
+        rows=read(action="list",kind=kind,limit=21,offset=offset)["items"]
+        form=""
+    more=len(rows)>20 and (files or not q)
+    visible=rows[:20] if files or not q else rows
+    if files and q:visible=[r for r in visible if q.casefold() in str(r.get("filename","")).casefold()]
+    content=notice+form
+    for row in visible:
+        if not files and row.get("kind")!=kind:raise ValueError("unexpected resource kind")
+        title=bounded(row.get("filename" if files else "title"))
+        content+='<div class="panel"><h2>'+link(str(row.get("filename" if files else "title") or "(Untitled)")[:300],record_id=row["id"])+'</h2>'
+        content+=('<p>'+bounded(row.get("size_bytes"))+' bytes · '+bounded(row.get("media_type"))+'</p>' if files
+                  else '<p>Revision '+bounded(row.get("revision"))+'</p>')
+        content+='</div>'
+    if not visible:content+='<div class="panel">No matching resources on this page.</div>'
+    if files or not q:
+        content+='<nav class="tabs">'+(link("Previous",resource_offset=max(0,offset-20)) if offset else "")+(
+            link("Next",resource_offset=offset+20) if more and offset<100000 else "")+'</nav>'
+        content+='<p class="notice">Live paginated records; not a frozen snapshot.</p>'
+    return content
+
+
+def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,mail_read=None,tasks_read=None,
+                     knowledge_read=None,files_read=None):
     """Call only inside the original authenticated gateway and response fence."""
     method=environ.get("REQUEST_METHOD")
     if method not in ("GET","HEAD"):
@@ -262,7 +356,7 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         if type(raw) is not str or len(raw)>1024 or not raw.isascii():raise ValueError()
         pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=9,encoding="utf-8",errors="strict")
         values=dict(pairs)
-        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid","day","tz","offset","job_id","completed"}:raise ValueError()
+        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid","day","tz","offset","job_id","completed","record_id","view","resource_offset","tag"}:raise ValueError()
         section=values.get("section","overview")
         selected=next((s for s in _SECTIONS if s[0]==section),None)
         if selected is None:raise ValueError()
@@ -315,6 +409,20 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
         if completed not in ("0","1"):raise ValueError()
         q=values.get("q","").strip()
         if len(q)>160 or any(ord(c)<32 or ord(c)==127 for c in q):raise ValueError()
+        resource_bound=section=="knowledge" and (
+            tab in ("memories","skills") and knowledge_read is not None or
+            tab=="files" and files_read is not None)
+        if {"record_id","view","resource_offset","tag"}&set(values) and not resource_bound:raise ValueError()
+        record_id=values.get("record_id")
+        if record_id is not None and re.fullmatch(r"[A-Za-z0-9._:@/+%-]{1,128}",record_id) is None:raise ValueError()
+        view=values.get("view","detail")
+        if view not in ("detail","history","audit") or "view" in values and (record_id is None or tab=="files"):raise ValueError()
+        resource_raw=values.get("resource_offset","0")
+        if re.fullmatch(r"[0-9]{1,6}",resource_raw) is None:raise ValueError()
+        resource_offset=int(resource_raw)
+        if resource_offset>100000 or resource_offset%20 or (q and tab!="files" and resource_offset):raise ValueError()
+        tag=values.get("tag","")
+        if "tag" in values and tab!="files" or len(tag)>64 or any(ord(c)<32 or ord(c)==127 for c in tag):raise ValueError()
     except (ValueError,TypeError):
         return _response(start_response,"400 Bad Request","Invalid workspace navigation.",method)
     nav="".join(_link(key,None,name,key==section,icon) for key,name,icon,_ in _SECTIONS)
@@ -355,11 +463,19 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,m
             return _response(start_response,"403 Forbidden","Tasks or project unavailable.",method)
         filters='<p class="notice">Current authorized project scope. Shared project/tag filters are not yet connected.</p>'
         modes=""
+    if resource_bound:
+        try:
+            content=_resource_panel(files_read if tab=="files" else knowledge_read,tab,q,resource_offset,record_id,view,tag)
+        except Exception:
+            return _response(start_response,"403 Forbidden","Resource unavailable.",method)
+        filters='<p class="notice">Shared project/tag associations are not yet connected.</p>'
+        results=""
     if links:
         content+='<div class="panel"><h2>Existing protected Core pages</h2><p class="notice">Access to each page depends on its existing role and consent policy.</p><div class="links">'+''.join('<a href="'+_e(path)+'">'+_e(name)+'<small>'+_e(description)+'</small></a>' for name,path,description in links)+'</div></div>'
     mail_search=mail_bound and tab!="accounts"
     account_search_field=('<input type="hidden" name="account" value="'+_e(account)+'">') if mail_search else ""
-    search_label="Search cached mail" if mail_search else "Search section navigation"
+    search_label=("Search cached mail" if mail_search else "Filter filenames on this page" if resource_bound and tab=="files"
+                  else "Search native knowledge" if resource_bound else "Search section navigation")
     body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+account_search_field+'<input type="search" name="q" aria-label="'+search_label+'" placeholder="'+search_label+'..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
     return _response(start_response,"200 OK",body,method)
 

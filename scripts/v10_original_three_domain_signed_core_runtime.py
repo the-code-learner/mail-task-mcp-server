@@ -659,10 +659,10 @@ def _bind_authenticated_multi_domain_tools(
         ):
             _deny()
 
-    def v10_core_knowledge(
+    def _knowledge_request(
+        identity:CoreRequestIdentity,
         action:Literal["list","search","inspect","create","update","delete",
                        "status","history","audit","restore","export"],
-        ctx:Context,
         item_id:str|None=None,
         kind:Literal["memory","skill"]|None=None,
         query:str|None=None,
@@ -679,7 +679,8 @@ def _bind_authenticated_multi_domain_tools(
         are derived ONLY from trusted original MCP transport context, never
         from model-supplied JSON. Updates need exact revision precondition.
         """
-        identity=require_signed(ctx)
+        host.recheck_thread_safe_by_host()
+        if not isinstance(identity,CoreRequestIdentity):_deny()
         if (
             type(action) is not str
             or (item_id is not None
@@ -846,6 +847,32 @@ def _bind_authenticated_multi_domain_tools(
                 verify_committed_knowledge_event()
                 return deleted
             _deny()
+
+    def v10_core_knowledge(
+        action:Literal["list","search","inspect","create","update","delete",
+                       "status","history","audit","restore","export"],
+        ctx:Context,
+        item_id:str|None=None,kind:Literal["memory","skill"]|None=None,
+        query:str|None=None,title:str|None=None,content:str|None=None,
+        expected_revision:int|None=None,revision:int|None=None,
+        limit:int|None=None,offset:int|None=None,
+    )->dict[str,Any]:
+        """Manage signed native memories and skills with exact revision guards."""
+        return _knowledge_request(require_signed(ctx),action,item_id=item_id,kind=kind,
+            query=query,title=title,content=content,expected_revision=expected_revision,
+            revision=revision,limit=limit,offset=offset)
+
+    def workspace_knowledge_read(identity,*,action,**args):
+        if action not in ("list","search","inspect","history","audit","status"):_deny()
+        return _knowledge_request(identity,action,**args)
+
+    def workspace_files_read(identity,*,action,**args):
+        host.recheck_thread_safe_by_host()
+        if action not in ("list","inspect"):_deny()
+        return router.read_by_host_identity(identity=identity,arguments={"action":action,**args})
+
+    host.signed_gateway.bind_workspace_resources_read_by_host(
+        workspace_knowledge_read,workspace_files_read)
 
     def _projects_tasks(
         identity:CoreRequestIdentity,

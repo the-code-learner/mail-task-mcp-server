@@ -217,19 +217,16 @@ class CoreMcpFileStoreV10:
         if (info.get("owner_id"), info.get("project_id")) != scope:
             raise CoreMcpFileDispatchDenied("Core private file unavailable")
 
-    def invoke(
-        self, *, headers: Mapping[str, str], arguments: dict[str, Any],
-    ) -> dict[str, Any]:
-        """Authorized tool result; host does not forward arbitrary plugin data."""
-        if type(arguments) is not dict:
-            raise CoreMcpFileDispatchDenied("invalid Core file arguments")
-        if len(repr(arguments)) > _MAX_ARGUMENTS:
-            raise CoreMcpFileDispatchDenied("oversized Core file arguments")
-        action = arguments.get("action")
-        if type(action) is not str or action not in _ACTIONS:
-            raise CoreMcpFileDispatchDenied("unsupported Core file action")
-        ctx = self._identity(headers)
-        scope = self._effective_scope(ctx)
+    def read_by_host_identity(self, *, identity: CoreRequestIdentity,
+                              arguments: dict[str, Any]) -> dict[str, Any]:
+        """Trusted host browser/SDK read path, never a transport endpoint."""
+        if (not isinstance(identity, CoreRequestIdentity)
+            or type(arguments) is not dict or len(repr(arguments)) > _MAX_ARGUMENTS
+            or arguments.get("action") not in ("list", "inspect")):
+            raise CoreMcpFileDispatchDenied("invalid Core file read")
+        ctx=identity
+        action=arguments["action"]
+        scope=self._effective_scope(ctx)
         if action == "list":
             _check_exact_args(
                 arguments, {"action", "limit", "offset", "tag"}, {"action"},
@@ -251,6 +248,8 @@ class CoreMcpFileStoreV10:
                     project_id=scope[1],
                     include_global=False, limit=limit, offset=offset, tag=tag,
                 )
+                for info in files:
+                    self._owned_scoped(info, scope)
             return {"ok": True, "files": files, "limit": limit, "offset": offset}
         if action == "inspect":
             _check_exact_args(arguments, {"action", "file_id"},
@@ -267,6 +266,23 @@ class CoreMcpFileStoreV10:
                     ) from exc
                 self._owned_scoped(info, scope)
             return {"ok": True, "file": info}
+        raise CoreMcpFileDispatchDenied("invalid Core file read")
+
+    def invoke(
+        self, *, headers: Mapping[str, str], arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Authorized tool result; host does not forward arbitrary plugin data."""
+        if type(arguments) is not dict:
+            raise CoreMcpFileDispatchDenied("invalid Core file arguments")
+        if len(repr(arguments)) > _MAX_ARGUMENTS:
+            raise CoreMcpFileDispatchDenied("oversized Core file arguments")
+        action = arguments.get("action")
+        if type(action) is not str or action not in _ACTIONS:
+            raise CoreMcpFileDispatchDenied("unsupported Core file action")
+        ctx = self._identity(headers)
+        scope = self._effective_scope(ctx)
+        if action in ("list", "inspect"):
+            return self.read_by_host_identity(identity=ctx, arguments=arguments)
         if action == "delete":
             _check_exact_args(
                 arguments,
