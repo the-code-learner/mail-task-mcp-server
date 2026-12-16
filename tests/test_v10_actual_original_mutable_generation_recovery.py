@@ -341,6 +341,25 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
             self.assertTrue(core.recheck_by_host()["original_readonly_cached_mailbox_core_enabled"])
             self.assertEqual(core.recheck_by_host()["actual_first_party_writable_core_domains"],4)
             self.assertEqual(core.structured_data.path,db_root/candidate/"data"/mount._stores["structured_data"].relative)
+            # Disposable candidate-only seed through the original cache
+            # implementation AFTER Core verified initial byte parity.
+            # The runtime itself remains read-only and network-disabled.
+            from postmaster.mailbox_cache_v963 import MailboxCacheStore
+            cache=MailboxCacheStore(core.mailbox.reader.db_path)
+            folder="Fixture Nine Native Inbox"
+            cache.replace_mailboxes(account,cache.list_mailboxes(account)+[
+                {"name":folder,"role":"received","flags":[]}],
+                synced_at="2030-01-01T00:00:00+00:00")
+            cache.upsert_header(account_id=account,mailbox=folder,uid="903",
+                uidvalidity=903,row={"message_id":"<nine-native-903@example.invalid>",
+                    "date":"2030-01-01T00:00:00+00:00",
+                    "subject":"Nine native sealed cache fixture"},
+                flags=[],size_bytes=128,header_bytes=b"nine-native-cache-fixture")
+            cache.store_body(account,folder,"903",
+                b"Subject: Nine native sealed cache fixture\r\n"
+                b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+                b"Nine native persisted private cached body",truncated=False)
+            del cache
             async def exercise(bundle,expected,mutate):
                 task=asyncio.create_task(bundle.serve())
                 try:
@@ -367,14 +386,27 @@ class RealOriginalMigratedCleanGenerationRecoveryTests(unittest.TestCase):
                                 "expected_schema_digest":ops[name]["schema_digest"],"arguments":args})
                         self.assertEqual(decode(await mail_call("accounts",{}))["accounts"],
                                          [{"account_id":account}])
-                        cached=decode(await mail_call("aggregate",{"folder_role":"received"}))
-                        self.assertTrue(all(r["account_id"]==account for r in cached["messages"]))
+                        cached=decode(await mail_call("aggregate",{
+                            "folder_role":"received","subject":"Nine native sealed cache fixture"}))
+                        self.assertEqual(cached["total"],1)
+                        self.assertEqual([(r["account_id"],r["mailbox"],r["uid"]) for r in cached["messages"]],
+                                         [(account,folder,"903")])
+                        self.assertNotIn("Nine native persisted private cached body",str(cached))
+                        detail=decode(await mail_call("message",{
+                            "account_id":account,"mailbox":folder,"uid":"903"}))
+                        self.assertIn("Nine native persisted private cached body",detail["message"]["body"])
                         denied=await mail_call("aggregate",{"folder_role":"received","account_id":"foreign-account"})
                         self.assertTrue(denied.get("isError"))
                         browser=await client.get("/workspace/v10?section=mail&tab=inbox",headers=headers)
                         self.assertEqual(browser.status_code,200,browser.text[:180])
                         self.assertIn("Cached mail only",browser.text)
                         self.assertIn("All accounts",browser.text)
+                        from urllib.parse import urlencode
+                        detail_url="/workspace/v10?"+urlencode({"section":"mail","tab":"inbox",
+                            "message_account":account,"mailbox":folder,"uid":"903"})
+                        browser_detail=await client.get(detail_url,headers=headers)
+                        self.assertEqual(browser_detail.status_code,200,browser_detail.text[:180])
+                        self.assertIn("Nine native persisted private cached body",browser_detail.text)
                         async def native_call(op,**args):
                             name="database."+op
                             return await call("postmaster_execute",{"operation_id":name,
