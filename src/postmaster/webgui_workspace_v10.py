@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from html import escape
 from typing import Mapping
 from urllib.parse import parse_qsl,urlencode
@@ -17,7 +18,7 @@ from urllib.parse import parse_qsl,urlencode
 WORKSPACE_PATH="/workspace/v10"
 _SECTIONS=(
     ("overview","Overview","layout",(("overview","Overview"),)),
-    ("mail","Mail","mail",(("inbox","Inbox"),("sent","Sent"),("drafts","Drafts"),("compose","Compose"),("contacts","Contacts"),("accounts","Accounts"))),
+    ("mail","Mail","mail",(("inbox","Inbox"),("sent","Sent"),("drafts","Drafts"),("spam","Spam"),("archive","Archive"),("trash","Trash"),("compose","Compose"),("contacts","Contacts"),("accounts","Accounts"))),
     ("projects","Projects","folder",(("projects","All projects"),("tags","Tags"))),
     ("tasks","Tasks","calendar",(("agenda","Agenda"),("calendar","Calendar"))),
     ("knowledge","Knowledge","book",(("memories","Memories"),("skills","Skills"),("files","Files"),("database","Database"))),
@@ -40,7 +41,7 @@ _ICONS={
 }
 _STYLE="""*{box-sizing:border-box}html{color-scheme:dark;--canvas:#101112;--panel:#1b1c1e;--text:#f0f0f2;--muted:#b7b9bf;--line:#494b50;--fill:#303236;--accent:#69acff;--safe:#64cc90}
 @media(prefers-color-scheme:light){html{color-scheme:light;--canvas:#f3f4f6;--panel:#fff;--text:#202124;--muted:#565b65;--line:#c8cbd1;--fill:#e9edf3;--accent:#075dbb;--safe:#176f3b}}
-body{margin:0;background:var(--canvas);color:var(--text);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1320px;margin:18px auto;padding:24px;border:1px solid var(--line);border-radius:24px;background:var(--panel)}a{color:inherit;text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}a:hover{background:var(--fill)}.head{display:flex;align-items:center;gap:14px}.brand{display:grid;place-items:center;width:48px;height:48px;background:var(--fill);border-radius:10px}.brand svg{width:24px;height:24px}.title{font-size:23px;font-weight:650;line-height:1.2}.sub,.muted,small{color:var(--muted)}.access{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--safe)}svg{width:19px;height:19px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.search{display:flex;gap:8px;margin:22px 0 14px}.search input[type=search]{flex:1;min-width:0;border:1px solid var(--line);border-radius:28px;background:transparent;color:var(--text);font:inherit;padding:12px 18px}.search button{background:var(--fill);color:var(--text);border:1px solid var(--line);border-radius:24px;padding:8px 18px;font:inherit}.nav,.tabs,.modes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nav a{display:flex;align-items:center;gap:7px;padding:11px 12px;border:2px solid transparent;border-radius:12px;min-height:44px}.nav a[aria-current=page]{border-color:var(--accent);font-weight:650}.tabs a,.modes a{padding:9px 16px;border-radius:24px;font-weight:550;min-height:42px}.tabs a[aria-current=page],.modes a[aria-current=page]{background:var(--fill)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}.filters label{display:block;color:var(--muted)}.filters select{width:100%;margin-top:5px;border:1px solid var(--line);border-radius:22px;background:transparent;color:var(--muted);padding:10px 12px;font:inherit;opacity:1}.heading{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:16px 0}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 8px}.panel{padding:18px;border:1px solid var(--line);border-radius:13px;margin:12px 0}.panel p{margin:5px 0 12px}.links{display:grid;gap:8px}.links a{padding:12px;border:1px solid var(--line);border-radius:10px}.links small{display:block}.notice{color:var(--muted);font-size:13px}.skip{position:absolute;left:8px;top:-100px;background:var(--panel);padding:10px}.skip:focus{top:8px}footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}@media(max-width:600px){main{margin:0;border-radius:0;padding:16px;border-width:0}.nav{gap:4px}.nav a{padding:9px 7px}.tabs{gap:4px}.tabs a{padding:8px 10px}.title{font-size:20px}.filters{grid-template-columns:1fr}}"""
+body{margin:0;background:var(--canvas);color:var(--text);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1320px;margin:18px auto;padding:24px;border:1px solid var(--line);border-radius:24px;background:var(--panel)}a{color:inherit;text-decoration:none}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}a:hover{background:var(--fill)}.head{display:flex;align-items:center;gap:14px}.brand{display:grid;place-items:center;width:48px;height:48px;background:var(--fill);border-radius:10px}.brand svg{width:24px;height:24px}.title{font-size:23px;font-weight:650;line-height:1.2}.sub,.muted,small{color:var(--muted)}.access{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--safe)}svg{width:19px;height:19px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.search{display:flex;gap:8px;margin:22px 0 14px}.search input[type=search]{flex:1;min-width:0;border:1px solid var(--line);border-radius:28px;background:transparent;color:var(--text);font:inherit;padding:12px 18px}.search button{background:var(--fill);color:var(--text);border:1px solid var(--line);border-radius:24px;padding:8px 18px;font:inherit}.nav,.tabs,.modes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nav a{display:flex;align-items:center;gap:7px;padding:11px 12px;border:2px solid transparent;border-radius:12px;min-height:44px}.nav a[aria-current=page]{border-color:var(--accent);font-weight:650}.tabs a,.modes a{padding:9px 16px;border-radius:24px;font-weight:550;min-height:42px}.tabs a[aria-current=page],.modes a[aria-current=page]{background:var(--fill)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}.filters label{display:block;color:var(--muted)}.filters select{width:100%;margin-top:5px;border:1px solid var(--line);border-radius:22px;background:transparent;color:var(--muted);padding:10px 12px;font:inherit;opacity:1}.heading{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:16px 0}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 8px}.panel{padding:18px;border:1px solid var(--line);border-radius:13px;margin:12px 0}.panel p{margin:5px 0 12px}.links{display:grid;gap:8px}.links a{padding:12px;border:1px solid var(--line);border-radius:10px}.links small{display:block}.mail-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font:inherit}.notice{color:var(--muted);font-size:13px}.skip{position:absolute;left:8px;top:-100px;background:var(--panel);padding:10px}.skip:focus{top:8px}footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}@media(max-width:600px){main{margin:0;border-radius:0;padding:16px;border-width:0}.nav{gap:4px}.nav a{padding:9px 7px}.tabs{gap:4px}.tabs a{padding:8px 10px}.title{font-size:20px}.filters{grid-template-columns:1fr}}"""
 _CSP="default-src 'none'; style-src 'sha256-"+base64.b64encode(hashlib.sha256(_STYLE.encode("utf-8")).digest()).decode("ascii")+"'; img-src 'none'; script-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 
 
@@ -88,7 +89,75 @@ def _links_for(section,tab,available):
     return [all_links[k] for k in keys if k in available]
 
 
-def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
+def _mail_panel(read,tab,account,q,page,detail=None):
+    # The bound Core adapter, not form values, decides authorized accounts.
+    accounts=read(action="accounts")["accounts"]
+    ids=[row["account_id"] for row in accounts]
+    if account and account not in ids:raise ValueError("unapproved account")
+    if tab=="accounts":
+        return "",'<div class="panel"><h2>Authorized accounts</h2>'+(
+            "".join("<p>"+_e(a)+"</p>" for a in ids) or "<p>No approved accounts.</p>")+"</div>"
+    role={"inbox":"received","sent":"sent","drafts":"drafts","spam":"spam","archive":"archive","trash":"trash"}[tab]
+    options='<option value="">All accounts</option>'+''.join(
+        '<option value="'+_e(a)+'"'+(' selected' if a==account else '')+'>'+_e(a)+'</option>' for a in ids)
+    filters=('<form class="filters" method="get" action="'+WORKSPACE_PATH+'">'
+        '<input type="hidden" name="section" value="mail"><input type="hidden" name="tab" value="'+_e(tab)+'">'
+        '<label>Email account<select name="account">'+options+'</select></label>'
+        '<label>Search cached mail<input name="q" maxlength="160" value="'+_e(q)+'"></label>'
+        '<button type="submit">Apply filters</button></form>')
+    def mail_url(**extra):
+        params={"section":"mail","tab":tab,"account":account,"q":q,"page":page}
+        params.update(extra)
+        return WORKSPACE_PATH+"?"+urlencode(params)
+    if detail is not None:
+        selected,mailbox,uid=detail
+        # The detail URL identifies a single message; it never grants an
+        # account or changes the host-authorized scope.
+        if selected not in ids or account and selected!=account:raise ValueError("unapproved account")
+        result=read(action="message",account_id=selected,mailbox=mailbox,uid=uid)
+        if result["account_id"]!=selected:raise ValueError("unexpected account")
+        row=result["message"]
+        back='<a href="'+_e(mail_url())+'">Back to messages</a>'
+        if row is None:return filters,back+'<div class="panel">Cached message unavailable.</div>'
+        if row.get("mailbox")!=mailbox or row.get("uid")!=uid:raise ValueError("unexpected message")
+        content=back+'<article class="panel"><h2>'+_e(str(row.get("subject") or "(No subject)")[:1000])+'</h2>'
+        for label,key in (("From","from"),("To","to"),("Cc","cc"),("Date","date")):
+            content+='<p><strong>'+label+':</strong> '+_e(str(row.get(key) or "")[:2048])+'</p>'
+        content+='<p class="notice">'+_e(selected)+' · '+_e(mailbox)+' · UID '+_e(uid)+'</p>'
+        if row.get("content_truncated") or row.get("body_response_truncated"):
+            content+='<p class="notice">Cached body is truncated.</p>'
+        elif not row.get("body_cached"):
+            content+='<p class="notice">Message body not cached; no live fetch performed.</p>'
+        # Plain text only. Never render HTML, links, tracking pixels or
+        # remote resources supplied by the email itself.
+        content+='<pre class="mail-body">'+_e(row.get("body",""))+'</pre></article>'
+        return filters,content
+    data=read(action="aggregate",folder_role=role,account_id=account or None,text=q,page=page)
+    rows=[]
+    for row in data["messages"]:
+        subject=_e(str(row.get("subject") or "(No subject)")[:300])
+        # Respect the same selector limits as the shared Core reader.
+        if (row["account_id"] in ids and len(row["mailbox"])<=200
+            and re.fullmatch(r"[0-9]{1,20}",row["uid"])):
+            href=mail_url(message_account=row["account_id"],mailbox=row["mailbox"],uid=row["uid"])
+            if len(href.split("?",1)[1])<=1024:
+                subject='<a href="'+_e(href)+'">'+subject+'</a>'
+        rows.append('<div class="panel"><h2>'+subject+
+            '</h2><p>'+_e(str(row.get("from") or "")[:300])+'</p><small>'+
+            _e(str(row.get("date") or "")[:100])+' · '+_e(row["account_id"])+' · '+
+            _e(row["mailbox"])+' · UID '+_e(row["uid"])+'</small></div>')
+    def page_link(n,label):
+        return '<a href="'+_e(WORKSPACE_PATH+"?"+urlencode(
+            {"section":"mail","tab":tab,"account":account,"q":q,"page":n}))+'">'+label+'</a>'
+    pages=(page_link(page-1,"Previous") if page>1 else "")+(
+        page_link(page+1,"Next") if page<50 and page*data["page_size"]<data["total"] else "")
+    content='<p class="notice">Cached mail only · '+_e(data["total"])+' messages · Page '+_e(page)+'</p>'
+    content+="".join(rows) or '<div class="panel">No matching cached mail.</div>'
+    content+='<nav class="tabs" aria-label="Mail pagination">'+pages+'</nav>'
+    return filters,content
+
+
+def render_workspace(environ:Mapping,*,available:frozenset[str],start_response,mail_read=None):
     """Call only inside the original authenticated gateway and response fence."""
     method=environ.get("REQUEST_METHOD")
     if method not in ("GET","HEAD"):
@@ -96,9 +165,9 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
     try:
         raw=environ.get("QUERY_STRING","")
         if type(raw) is not str or len(raw)>1024 or not raw.isascii():raise ValueError()
-        pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=4,encoding="utf-8",errors="strict")
+        pairs=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=8,encoding="utf-8",errors="strict")
         values=dict(pairs)
-        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q"}:raise ValueError()
+        if len(values)!=len(pairs) or set(values)-{"section","tab","mode","q","account","page","message_account","mailbox","uid"}:raise ValueError()
         section=values.get("section","overview")
         selected=next((s for s in _SECTIONS if s[0]==section),None)
         if selected is None:raise ValueError()
@@ -107,12 +176,36 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
         if label is None:raise ValueError()
         mode=values.get("mode","week")
         if mode not in ("week","month") or ("mode" in values and (section,tab)!=("tasks","calendar")):raise ValueError()
+        mail_bound=mail_read is not None and section=="mail" and tab in (
+            "inbox","sent","drafts","spam","archive","trash","accounts")
+        if ("account" in values or "page" in values) and (not mail_bound or tab=="accounts"):raise ValueError()
+        account=values.get("account","")
+        if len(account)>128 or any(ord(c)<32 or ord(c)==127 for c in account):raise ValueError()
+        raw_page=values.get("page","1")
+        if not raw_page.isascii() or not raw_page.isdigit() or len(raw_page)>2:raise ValueError()
+        page=int(raw_page)
+        if not 1<=page<=50:raise ValueError()
+        detail=None
+        detail_keys={"message_account","mailbox","uid"}
+        if detail_keys&set(values):
+            if (not mail_bound or tab=="accounts" or not detail_keys<=set(values)):raise ValueError()
+            # Keep the selected section tuple intact for tab navigation.
+            message_account,mailbox,uid=(values[k] for k in ("message_account","mailbox","uid"))
+            if (not 1<=len(message_account)<=128 or not 1<=len(mailbox)<=200
+                or any(ord(c)<32 or ord(c)==127 for c in message_account+mailbox)
+                or re.fullmatch(r"[0-9]{1,20}",uid) is None):raise ValueError()
+            detail=(message_account,mailbox,uid)
         q=values.get("q","").strip()
         if len(q)>160 or any(ord(c)<32 or ord(c)==127 for c in q):raise ValueError()
     except (ValueError,TypeError):
         return _response(start_response,"400 Bad Request","Invalid workspace navigation.",method)
     nav="".join(_link(key,None,name,key==section,icon) for key,name,icon,_ in _SECTIONS)
-    tabs="".join(_link(section,key,name,key==tab) for key,name in selected[3])
+    def tab_link(key,name):
+        if mail_bound and key in ("inbox","sent","drafts","spam","archive","trash"):
+            href=WORKSPACE_PATH+"?"+urlencode({"section":"mail","tab":key,"account":account})
+            return '<a href="'+_e(href)+'"'+(' aria-current="page"' if key==tab else '')+'>'+_e(name)+'</a>'
+        return _link(section,key,name,key==tab)
+    tabs="".join(tab_link(key,name) for key,name in selected[3])
     filters=""
     if section in ("mail","projects","tasks","knowledge","analytics") and (section,tab) not in (("mail","accounts"),("projects","tags")):
         filters='<div class="filters">'+_filter("Project","All projects")+_filter("Project tag","All tags")
@@ -131,9 +224,18 @@ def render_workspace(environ:Mapping,*,available:frozenset[str],start_response):
         results='<div class="panel"><h2>Section navigation results</h2>'+("".join(_link(section,k,n) for k,n in matches) or "<p>No matching tabs.</p>")+'</div>'
     else:results=""
     content='<div class="panel"><h2>Application panel not yet connected</h2><p class="muted">This section follows the approved v10 navigation. Its full application service is not available in this workspace build. No example records or invented counts are shown.</p></div>'
+    if mail_bound:
+        try:
+            filters,content=_mail_panel(mail_read,tab,account,q,page,detail)
+        except Exception:
+            return _response(start_response,"403 Forbidden","Cached mail unavailable.",method)
+        results=""
     if links:
         content+='<div class="panel"><h2>Existing protected Core pages</h2><p class="notice">Access to each page depends on its existing role and consent policy.</p><div class="links">'+''.join('<a href="'+_e(path)+'">'+_e(name)+'<small>'+_e(description)+'</small></a>' for name,path,description in links)+'</div></div>'
-    body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+'<input type="search" name="q" aria-label="Search section navigation" placeholder="Search current section..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
+    mail_search=mail_bound and tab!="accounts"
+    account_search_field=('<input type="hidden" name="account" value="'+_e(account)+'">') if mail_search else ""
+    search_label="Search cached mail" if mail_search else "Search section navigation"
+    body=('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Postmaster v10 Workspace</title><style>'+_STYLE+'</style></head><body><a class="skip" href="#content">Skip to content</a><main><header><div class="head"><div class="brand">'+_icon("brand")+'</div><div><div class="title">Postmaster</div><div class="sub">v10 · Workspace</div></div><div class="access">'+_icon("shield")+'<span>Access verified</span></div></div><form class="search" method="get" action="'+WORKSPACE_PATH+'"><input type="hidden" name="section" value="'+_e(section)+'"><input type="hidden" name="tab" value="'+_e(tab)+'">'+('<input type="hidden" name="mode" value="'+_e(mode)+'">' if (section,tab)==("tasks","calendar") else '')+account_search_field+'<input type="search" name="q" aria-label="'+search_label+'" placeholder="'+search_label+'..." maxlength="160" value="'+_e(q)+'"><button type="submit">Search</button></form><nav class="nav" aria-label="Main navigation">'+nav+'</nav></header><hr><nav class="tabs" aria-label="Section navigation">'+tabs+'</nav>'+filters+'<section id="content"><div class="heading"><h1>'+_e("Tasks" if section=="tasks" else "Analytics" if section=="analytics" and tab=="overview" else label)+'</h1><span class="muted">Integration candidate</span></div>'+modes+results+content+'</section><footer>Native workspace · Preproduction only · Cloudflare Access · Existing protected recovery routes remain independent</footer></main></body></html>')
     return _response(start_response,"200 OK",body,method)
 
 

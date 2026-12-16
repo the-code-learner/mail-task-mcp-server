@@ -250,3 +250,76 @@ This is the isolated preproduction route; remote CAS integration for
 this exact mode, packaged deployment/controller and full product parity
 remain distinct validation obligations. No automatic mail, guest effects,
 production activation or live v9 changes.
+
+## Original cached Mail: independently approved account selector
+
+The existing source-bound mailbox grant v1 remains single-account. An
+explicit host-only `multi_account_by_host=True` issues a signed v2 grant
+for several distinct original account IDs under the same signed Access
+session identity. The project is not used as a mail account ownership
+rule. The catalog exposes `mail.accounts`, `mail.folders`, `mail.messages`
+and `mail.message` with exact account selection; when multiple accounts
+are approved an absent selector fails closed. Unapproved selectors,
+unknown principals, duplicate mappings and modified signed grants are
+refused. Account IDs are returned only to an authorized session, never
+credentials. Cache lookup remains account+folder+UID scoped and body
+reads do not include active HTML or provider network operations. The
+actual original SDK fixture covers single-account compatibility, two
+host-approved accounts, colliding UIDs, forged selector and grant drift.
+This is cached read parity, not live IMAP/SMTP, mailbox writes or a combined
+all-accounts inbox; those remain product requirements.
+
+The same host now also provides `mail.aggregate` for one explicit logical
+folder role across the signed account set, optionally filtered to one
+approved account. It reuses original MailboxCacheStore's single global
+SQL page, resolves provider folder names from the cache rather than model
+input, returns account + mailbox + UID on every row, and suppresses body
+snippets. The test exercises ordering, exact account filtering, subject
+search, empty folders, forged pairs and legacy single-account isolation.
+Live sync, provider writes, UI and nine-store integration remain open.
+
+### Cached Mail workspace connection
+
+The existing protected `/workspace/v10` now renders authorized account
+IDs and actual cached Inbox/Sent/Drafts/Spam/Archive/Trash metadata, with
+explicit account filter, text search and bounded pages. The trusted
+original Core assembler installs a one-time reader callback in the
+existing signed Access gateway. Browser and SDK invoke the same native
+read routine, including the original session writer fence, source and
+private lease checks, and signed account authorization. HTML is escaped;
+no body or active content is emitted in a listing. The gateway rechecks
+Access before returning private HTML. Without the host binding, the
+existing unconnected shell remains unchanged in authority. The real
+original Mail SDK fixture now exercises the workspace via authenticated
+ASGI GET, account filter, forged account refusal and grant revocation.
+This does not implement live provider mail, message detail in the browser,
+Compose, Contacts, Project/Tag filters, or the nine-store host attachment.
+
+Cached message detail is now connected in the same workspace: exact
+account/folder/UID, authenticated original reader, bounded escaped plain
+text, explicit unavailable/truncated state, no active HTML or remote
+resources, and return to the filtered list. Folder navigation and header
+search retain the selected account. Real browser test adds same UID across
+accounts, hostile text escaping, malformed and forged selector refusal,
+HEAD and signed grant revocation. Live mail, Compose, Contacts, Project/Tag
+filtering and nine-store attachment remain separate release requirements.
+
+### Cached Mail in the unified nine-store host
+
+The existing source-bound mailbox approval and same-generation read-only
+cache are now admitted by the explicit native ninth-store host as well
+as the legacy eight-store host. The original signed account map remains
+an independent opt-in; no mailbox rights follow from database/project
+adoption. The actual two-generation Core/Rust/TLS recovery fixture
+loads an independent account grant on both boots, verifies cached mail
+through the progressive SDK and browser, and retains the native database
+mutation/recovery and outside HEAD checks. No live provider network,
+SMTP or automatic mail authorization is introduced.
+
+Direct transitional `v10_core_mailbox` calls with a non-null explicit
+account selector retain the original HTTP 403 refusal for unauthorized
+or malformed selectors. The strict ingress authenticates the original
+Access JWT and resolves the selector under the session guard before SDK
+decoding; the shared native reader repeats all authorization checks.
+Progressive nested operation refusals remain MCP tool errors. The
+whole-system Core/Rust regression retains its original HTTP 403 assertion.

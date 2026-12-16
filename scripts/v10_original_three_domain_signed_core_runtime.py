@@ -111,7 +111,7 @@ _STRICT_PLUGIN_DESCRIBE_FIELDS=frozenset({"tool_id"})
 _STRICT_FRESH_MAIL_ACCOUNT_FIELDS=frozenset({"action","account_id"})
 _STRICT_NATIVE_EVENTS_FIELDS=frozenset({"domain","cursor","limit"})
 _STRICT_MAILBOX_FIELDS=frozenset({
-    "action","mailbox","uid","subject","text","page","unread_only",
+    "action","mailbox","uid","subject","text","page","unread_only","account_id","folder_role",
 })
 _STRICT_TASK_FIELDS=frozenset({
     "action","name","title","when_utc","job_id","status","limit","offset",
@@ -341,6 +341,29 @@ class _PrivateSignedThreeDomainIngress:
                     native_structured_data_enabled=self._native_structured_data_enabled,
                     native_progressive_catalog_enabled=self._native_progressive_catalog_enabled,
                 )
+                # Preserve the original HTTP refusal for forged direct
+                # mailbox selectors. The strict parser above already
+                # rejected duplicate fields and unrecognized wire shapes.
+                # This is an admission check, not an authorization grant:
+                # the SDK handler still revalidates the signed identity,
+                # session and account under the same runtime lease.
+                rpc=json.loads(wire,object_pairs_hook=_unique_pairs)
+                if (rpc.get("method")=="tools/call"
+                    and rpc["params"]["name"]==_ORIGINAL_MAILBOX_TOOL
+                    and "account_id" in rpc["params"]["arguments"]):
+                    account=rpc["params"]["arguments"]["account_id"]
+                    if account is not None:
+                        from postmaster.core_v10_asgi_assembly import _admit_asgi_headers
+                        approval=self._owner.mailbox_approval
+                        if approval is None or type(account) is not str:_deny()
+                        headers=_admit_asgi_headers(scope,self._owner.signed_gateway._host)
+                        identity=self._owner.access_bridge.authenticate_headers({
+                            "Cf-Access-Jwt-Assertion":headers["cf-access-jwt-assertion"],
+                        })
+                        router=self._owner.original_app.state.v10_core_files
+                        with router._original_session_guard(identity):
+                            approval.resolve(identity.caller.principal_id,
+                                             identity.caller.tenant_id,account)
             except BaseException:
                 from postmaster.core_v10_asgi_assembly import _reject
                 await _reject(send,403)
@@ -1018,9 +1041,11 @@ def _bind_authenticated_multi_domain_tools(
                                "next_run_utc":result["next_run_utc"]}}
             _deny()
 
-    def v10_core_mailbox(
-        action:Literal["folders","messages","message"],
-        ctx:Context,
+    def _mailbox_read(
+        identity:CoreRequestIdentity,
+        action:Literal["accounts","folders","messages","message","aggregate"],
+        account_id:str|None=None,
+        folder_role:Literal["received","sent","spam","drafts","trash","archive","other"]|None=None,
         mailbox:str|None=None,
         uid:str|None=None,
         subject:str|None=None,
@@ -1030,20 +1055,21 @@ def _bind_authenticated_multi_domain_tools(
     )->dict[str,Any]:
         """Read ONLY a HOST-approved account's original v9 cached email.
 
-        No account_id, network, IMAP sync, provider credentials, raw MIME or
-        HTML active resources are exposed. Unapproved JWTs cannot select an
-        original account by guessing its ID, even if they own a project.
+        List approved account IDs, select one account, or explicitly
+        aggregate a logical folder role across authorized accounts.
+        No network, IMAP sync, credentials, raw MIME or active HTML.
         """
-        identity=require_signed(ctx)
+        host.recheck_thread_safe_by_host()
         if (
-            host.mailbox is None or host.mailbox_approval is None
+            not isinstance(identity,CoreRequestIdentity)
+            or host.mailbox is None or host.mailbox_approval is None
             or type(action) is not str
             or type(page) is not int or not 1<=page<=100
             or type(unread_only) is not bool
             or any(
                 type(value) is not str or len(value)>200
                 or any(c in value for c in ("\x00","\r","\n"))
-                for value in (mailbox,subject,text) if value is not None
+                for value in (account_id,mailbox,subject,text) if value is not None
             )
             or (uid is not None and (
                 type(uid) is not str
@@ -1051,12 +1077,48 @@ def _bind_authenticated_multi_domain_tools(
             ))
         ):
             _deny()
-        account=host.mailbox_approval.resolve(
-            identity.caller.principal_id,identity.caller.tenant_id,
-        )
         reader=host.mailbox.reader
         with router._original_session_guard(identity),reader._lock:
             host.recheck_thread_safe_by_host()
+            principal=identity.caller.principal_id
+            tenant=identity.caller.tenant_id
+            if action=="accounts":
+                if (any(v is not None for v in (account_id,folder_role,mailbox,uid,subject,text))
+                    or page!=1 or unread_only):_deny()
+                return {"accounts":[{"account_id":a} for a in
+                                    host.mailbox_approval.accounts(principal,tenant)]}
+            if action=="aggregate":
+                # Never accept arbitrary account/mailbox pairs. Resolve
+                # each provider folder from its actual cached role and
+                # from the signed account grant while holding both guards.
+                if (folder_role not in ("received","sent","spam","drafts","trash","archive","other")
+                    or mailbox is not None or uid is not None or page>50):_deny()
+                granted=host.mailbox_approval.accounts(principal,tenant)
+                selected=(host.mailbox_approval.resolve(principal,tenant,account_id),) if account_id is not None else granted
+                pairs=[]
+                for account in selected:
+                    for folder in reader.list_mailboxes(account):
+                        if folder["role"]==folder_role:
+                            name=folder["name"]
+                            if not name or len(name)>1024 or any(c in name for c in ("\x00","\r","\n")):_deny()
+                            pairs.append((account,name))
+                            if len(pairs)>256:_deny()
+                result=reader.query_messages_across_accounts(
+                    account_mailboxes=pairs,page=page,page_size=20,
+                    subject=subject or "",text=text or "",unread_only=unread_only,since_days=-1)
+                safe=("account_id","mailbox","uid","message_id","date","from","to",
+                      "subject","seen","size_bytes","body_cached")
+                allowed=set(pairs)
+                if any((row.get("account_id"),row.get("mailbox")) not in allowed
+                       for row in result["messages"]):_deny()
+                # Revalidate signed account grant before releasing data.
+                if host.mailbox_approval.accounts(principal,tenant)!=granted:_deny()
+                return {"folder_role":folder_role,"account_id":account_id,
+                        "messages":[{k:row[k] for k in safe if k in row}
+                                    for row in result["messages"]],
+                        "total":result["total"],"page":page,"page_size":20}
+            if folder_role is not None:_deny()
+            account=host.mailbox_approval.resolve(principal,tenant,account_id)
             if action=="folders":
                 if (
                     any(v is not None for v in (mailbox,uid,subject,text))
@@ -1064,7 +1126,7 @@ def _bind_authenticated_multi_domain_tools(
                 ):
                     _deny()
                 folders=reader.list_mailboxes(account)
-                return {"folders":folders[:100],"truncated":len(folders)>100}
+                return {"account_id":account,"folders":folders[:100],"truncated":len(folders)>100}
             if action=="messages":
                 if (
                     not mailbox or uid is not None
@@ -1084,6 +1146,7 @@ def _bind_authenticated_multi_domain_tools(
                 safe=("mailbox","uid","message_id","date","from","to",
                       "subject","seen","size_bytes","body_cached")
                 return {
+                    "account_id":account,
                     "messages":[
                         {k:value[k] for k in safe if k in value}
                         for value in result["messages"]
@@ -1102,7 +1165,7 @@ def _bind_authenticated_multi_domain_tools(
                     account,mailbox,uid,include_body=True,
                 )
                 if value is None:
-                    return {"message":None}
+                    return {"account_id":account,"message":None}
                 safe=("mailbox","uid","message_id","date","from","to",
                       "cc","subject","snippet","seen","size_bytes",
                       "body_cached","content_truncated")
@@ -1112,8 +1175,21 @@ def _bind_authenticated_multi_domain_tools(
                     _deny()
                 message["body"]=body[:16384]
                 message["body_response_truncated"]=len(body)>16384
-                return {"message":message}
+                return {"account_id":account,"message":message}
             _deny()
+
+    def v10_core_mailbox(
+        action:Literal["accounts","folders","messages","message","aggregate"],
+        ctx:Context,
+        account_id:str|None=None,
+        folder_role:Literal["received","sent","spam","drafts","trash","archive","other"]|None=None,
+        mailbox:str|None=None,uid:str|None=None,subject:str|None=None,
+        text:str|None=None,page:int=1,unread_only:bool=False,
+    )->dict[str,Any]:
+        """Read approved cached accounts, folders, aggregate pages or one message."""
+        return _mailbox_read(require_signed(ctx),action,account_id=account_id,
+            folder_role=folder_role,mailbox=mailbox,uid=uid,subject=subject,
+            text=text,page=page,unread_only=unread_only)
 
     mcp.add_tool(v10_core_knowledge,name=_ORIGINAL_KNOWLEDGE_TOOL)
     mcp.add_tool(v10_core_projects_tasks,name=_ORIGINAL_SCHEDULER_TOOL)
@@ -1199,6 +1275,7 @@ def _bind_authenticated_multi_domain_tools(
     if host.mailbox is not None:
         if host.mailbox_approval is None:
             _deny()
+        host.signed_gateway.bind_workspace_mail_read_by_host(_mailbox_read)
         mcp.add_tool(v10_core_mailbox,name=_ORIGINAL_MAILBOX_TOOL)
         expected.add(_ORIGINAL_MAILBOX_TOOL)
     if {tool.name for tool in mcp._tool_manager.list_tools()}!=expected:
@@ -1251,7 +1328,6 @@ def assemble_first_original_three_domain_signed_core(
                               else OriginalV10MountedEightSQLiteSource)
             or (source._native_ninth_by_host and (
                 approved_native_catalog_by_host is not True
-                or approved_mailbox_accounts_by_host is not None
             ))
             or (
                 approved_owner_adoption_by_host is not None and (

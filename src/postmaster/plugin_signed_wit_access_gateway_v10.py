@@ -268,6 +268,7 @@ class CoreSignedWitAccessGateway:
                 "pinned source and original owner consent authority"
             )
         self._bridge=bridge
+        self._workspace_mail_read=None
         self._authority=bridge._authority
         self._origin=allowed_origin
         self._host=parsed.netloc
@@ -441,6 +442,12 @@ class CoreSignedWitAccessGateway:
         ])
         return [response]
 
+    def bind_workspace_mail_read_by_host(self,read):
+        """One-time trusted Core assembly hook; no HTTP registration route."""
+        if self._workspace_mail_read is not None or not callable(read):
+            raise CoreSignedWitAccessGatewayDenied("workspace Mail binding denied")
+        self._workspace_mail_read=read
+
     def __call__(self,environ:dict,start_response:Callable)->list[bytes]:
         route=self._route(environ)
         if route is None:
@@ -469,7 +476,9 @@ class CoreSignedWitAccessGateway:
             if self._settings is not None:available.add("settings")
             if self._files is not None:available.add("files")
             if self._mail is not None:available.add("mail")
-            return render_workspace(env,available=frozenset(available),start_response=respond)
+            read=self._workspace_mail_read
+            return render_workspace(env,available=frozenset(available),start_response=respond,
+                mail_read=(lambda **args:read(self._identity(env),**args)) if read is not None else None)
         application=(
             workspace if route=="workspace" else
             self._admin if route=="admin" else
