@@ -1897,6 +1897,27 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     self.assertEqual(se.status_code,200,se.text[:250])
                     self.assertIn("scheduler.reminder.created",se.text)
                     self.assertNotIn("PRIVATE-JOB-NO-EVENT-TEXT",se.text)
+                    url="/workspace/v10?section=analytics&tab=overview"
+                    browser=await client.get(url,headers=headers)
+                    self.assertEqual(browser.status_code,200,browser.text[:250])
+                    self.assertIn("knowledge.create",browser.text)
+                    self.assertIn("scheduler.reminder.created",browser.text)
+                    for secret in ("PRIVATE-KNOWLEDGE-NO-EVENT-TEXT","MUST-NOT-BE-IN-EVENT-RESULT",
+                                   "PRIVATE-JOB-NO-EVENT-TEXT"):
+                        self.assertNotIn(secret,browser.text)
+                    events="/workspace/v10?section=analytics&tab=events"
+                    scheduler=await client.get(events+"&event_domain=scheduler",headers=headers)
+                    self.assertEqual(scheduler.status_code,200,scheduler.text[:250])
+                    self.assertIn("scheduler.reminder.created",scheduler.text)
+                    self.assertNotIn("knowledge.create",scheduler.text)
+                    filtered=await client.get(events+"&event_domain=knowledge&q=nomatch",headers=headers)
+                    self.assertEqual(filtered.status_code,200,filtered.text[:250])
+                    self.assertNotIn("knowledge.create",filtered.text)
+                    for suffix in ("&event_domain=mail","&event_cursor=v1.1."+"0"*64,
+                                   "&event_domain=knowledge&owner_id=forged"):
+                        self.assertEqual((await client.get(events+suffix,headers=headers)).status_code,400)
+                    forged=await client.get(events+"&event_domain=knowledge&event_cursor=v1.1."+"0"*64,headers=headers)
+                    self.assertEqual(forged.status_code,403)
                     foreign={**headers,"Cf-Access-Jwt-Assertion":
                              self.sdk.fixture.sign(subject="person-2")}
                     other=await self.rpc(client,"v10_core_events",{
@@ -1909,6 +1930,10 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     },foreign,8716)
                     self.assertEqual(other_job.status_code,200)
                     self.assertNotIn("scheduler.reminder.created",other_job.text)
+                    foreign_page=await client.get(url,headers=foreign)
+                    self.assertEqual(foreign_page.status_code,200,foreign_page.text[:250])
+                    self.assertNotIn("knowledge.create",foreign_page.text)
+                    self.assertNotIn("scheduler.reminder.created",foreign_page.text)
                     spoof=await self.rpc(client,"v10_core_events",{
                         "domain":"knowledge","principal_id":"forged",
                     },headers,8717)
@@ -1935,12 +1960,12 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                     base_url=ORIGIN,trust_env=False,
                     timeout=httpx.Timeout(30.0),
                 ) as client:
-                    for n in (1,2):
+                    for n in range(1,22):
                         created=await self.rpc(client,"v10_core_knowledge",{
                             "action":"create","kind":"memory",
                             "title":f"Private cursor event {n}",
                             "content":f"Never transmit original body {n}",
-                        },headers,8720+n)
+                        },headers,8800+n)
                         self.assertEqual(created.status_code,200)
                     first=await self.rpc(client,"v10_core_events",{
                         "domain":"knowledge","limit":1,
@@ -1976,6 +2001,22 @@ class RealFirstFreshSignedCoreAcceptanceTests(unittest.TestCase):
                         "domain":"knowledge","dispatch":True,
                     },headers,8728)
                     self.assertEqual(extraneous.status_code,403)
+                    url="/workspace/v10?section=analytics&tab=events&event_domain=knowledge"
+                    browser=await client.get(url,headers=headers)
+                    self.assertEqual(browser.status_code,200,browser.text[:250])
+                    self.assertEqual(browser.text.count("<td>knowledge.create</td>"),20)
+                    cursors=re.findall(r"event_cursor=(v1\.[1-9][0-9]{0,5}\.[a-f0-9]{64})",browser.text)
+                    self.assertEqual(len(cursors),1)
+                    self.assertIn("Next events",browser.text)
+                    more=await client.get(url+"&event_cursor="+cursors[0],headers=headers)
+                    self.assertEqual(more.status_code,200,more.text[:250])
+                    self.assertEqual(more.text.count("<td>knowledge.create</td>"),1)
+                    self.assertNotIn("Next events",more.text)
+                    self.assertNotIn("Never transmit original body",more.text)
+                    denied=await client.get(url+"&event_cursor="+cursors[0],headers=foreign)
+                    self.assertEqual(denied.status_code,403)
+                    cross=await client.get(url.replace("=knowledge","=scheduler")+"&event_cursor="+cursors[0],headers=headers)
+                    self.assertEqual(cross.status_code,403)
         asyncio.run(live())
         self.assertFalse(host.mail_native.smtp_imap_transport_allowed)
         self.signed.base.assert_original_untouched()
