@@ -4,9 +4,7 @@
 
 # Postmaster MCP
 
-**Self-hosted MCP control plane for email, persistent tasks, project context and AI-assisted workflows.**
-
-Postmaster MCP connects MCP-capable AI clients to one or more IMAP/SMTP mailboxes while keeping credentials, recipient policy, task state, analytics, memories, skills and project context on your own server.
+Self-hosted MCP server for IMAP and SMTP email, persistent tasks, follow-ups and project memory.
 
 Version 9 moves the project from the old all-in-one Compose source layout to a normal, maintainable multi-file application **without giving up one-file deployment**: Portainer still needs only `postmaster-mcp.yml`. From v9.2 the same YAML can follow stable releases automatically or stay pinned to an exact version.
 
@@ -14,6 +12,15 @@ Version 9 moves the project from the old all-in-one Compose source layout to a n
 > Licensed under the **Apache License 2.0**. See `LICENSE` and `NOTICE`.
 
 ---
+
+## First workflow
+
+![Example workflow](./assets/workflow.svg)
+
+**Try one follow-up across two chats.** Use a test mailbox with one synthetic request. Ask your client to save the next action as a task. Open a new conversation under the same account and ask for that task. Check the due date and confirm that no message was sent.
+
+Deploy v9 from the stack guide below. The [plugin SDK](https://github.com/the-code-learner/postmaster-plugin-sdk) is experimental and separate from the v9 installation.
+[Why I built Postmaster](./docs/project-tour/follow-up.md) · [Test with synthetic mail](./docs/project-tour/test.md) · [Selected changes](./docs/project-tour/changes.md)
 
 ## v9 at a glance
 
